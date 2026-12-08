@@ -9,6 +9,7 @@ read fails here instead of only in a deployed request.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -31,14 +32,31 @@ GUEST = "01JB0000000000000000000GST"
 
 OUTSIDER = "01JB000000000000000000OUTS"
 
+SESSION_LIFETIME_SECONDS = 3600
+
+
+def unexpired_exp() -> str:
+    """An `exp` an hour ahead, as the string the gateway publishes it as.
+
+    Returns:
+        Epoch seconds one session lifetime from now.
+    """
+    return str(int(time.time()) + SESSION_LIFETIME_SECONDS)
+
 
 def sign_in(client: TestClient, subject: str, **claims: Any) -> None:
     """Make every later request on this client arrive as `subject`.
 
     Writes the header the adapter injects, so the route resolves its caller the
-    way a deployed one does.
+    way a deployed one does. The claims carry an unexpired `exp` unless one is given,
+    because the backend refuses authorizer claims without one.
+
+    Args:
+        client: The test client whose later requests carry the claims.
+        subject: The caller's user id.
+        **claims: Further claims, overriding the defaults.
     """
-    context = {"authorizer": {"jwt": {"claims": {"sub": subject, **claims}}}}
+    context = {"authorizer": {"jwt": {"claims": {"sub": subject, "exp": unexpired_exp(), **claims}}}}
     client.headers[REQUEST_CONTEXT_HEADER] = json.dumps(context)
 
 
@@ -47,8 +65,13 @@ def sign_in_through_gate(client: TestClient, subject: str, **claims: Any) -> Non
 
     The gate is a REQUEST authorizer, so its claims travel JSON encoded under one
     `authorizer.lambda` key rather than as the native `authorizer.jwt.claims` map.
+
+    Args:
+        client: The test client whose later requests carry the claims.
+        subject: The caller's user id.
+        **claims: Further claims, overriding the defaults.
     """
-    encoded = json.dumps({"sub": subject, **claims})
+    encoded = json.dumps({"sub": subject, "exp": unexpired_exp(), **claims})
     context = {"authorizer": {"lambda": {GATE_CLAIMS_KEY: encoded}}}
     client.headers[REQUEST_CONTEXT_HEADER] = json.dumps(context)
 

@@ -19,7 +19,7 @@ from webbpulse.testing import make_request_context_headers
 
 from app.common.api.middleware import rate_limit_tiers, rate_limiter
 from app.common.db.dynamo.workspaces import Plan, Workspace
-from tests.domains.helpers import GUEST, MEMBER, OUTSIDER, OWNER, add_member, make_team, make_workspace
+from tests.domains.helpers import GUEST, MEMBER, OUTSIDER, OWNER, add_member, make_team, make_workspace, unexpired_exp
 
 WORKSPACE = "01JB00000000000000000000WS"
 
@@ -31,8 +31,16 @@ CALLER_IP = "198.51.100.41"
 
 
 def _headers(sub: str | None = None, bearer: str | None = None) -> dict[str, str]:
-    """Request context headers for a caller, signed in when `sub` is set."""
-    extra = {"authorizer": {"jwt": {"claims": {"sub": sub}}}} if sub else None
+    """Request context headers for a caller, signed in when `sub` is set.
+
+    Args:
+        sub: The signed-in caller's user id, or `None` for an anonymous caller.
+        bearer: A bearer credential to present, if any.
+
+    Returns:
+        The headers, with unexpired authorizer claims when `sub` is set.
+    """
+    extra = {"authorizer": {"jwt": {"claims": {"sub": sub, "exp": unexpired_exp()}}}} if sub else None
     headers = make_request_context_headers(CALLER_IP, extra=extra)
     if bearer:
         headers["authorization"] = f"Bearer {bearer}"

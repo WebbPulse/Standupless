@@ -25,8 +25,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from webbpulse.identity.api_keys import ACTOR_CLAIM as API_KEY_ACTOR_CLAIM
 from webbpulse.identity.api_keys import TENANT_CLAIM as API_KEY_TENANT_CLAIM
 from webbpulse.identity.api_keys import effective_scopes
-from webbpulse.identity.claims import email_unverified, identity_claims, require_verified_email
+from webbpulse.identity.claims import email_unverified, require_verified_email
 
+from app.common.api.dependencies.identity_claims import UNAUTHENTICATED_DETAIL, ExpiredAuthorizerClaims, identity_claims
 from app.common.api.dependencies.repositories import (
     RepositoryBundle,
     RepositoryNotInBundle,
@@ -86,8 +87,6 @@ NOT_FOUND_DETAIL = {"error_code": "NOT_FOUND", "message": "Resource not found"}
 
 FORBIDDEN_DETAIL = {"error_code": "FORBIDDEN", "message": "Not allowed"}
 
-
-UNAUTHENTICATED_DETAIL = {"error_code": "NOT_AUTHENTICATED", "message": "Sign in first."}
 
 UNVERIFIED_ALLOWED_ROUTES = ("/api/auth", "/api/users/me")
 """The route trees a session whose address is still unconfirmed may reach.
@@ -487,8 +486,20 @@ def _bearer_claims(request: Request, repositories: RepositoryBundle | None = Non
     against the issuer's published keys. The token is last because it is the only one that
     can reach the network, and the first two answer without one. An MCP token whose address
     is unconfirmed resolves to `None`, because every caller here treats that as a refusal.
+    Expired authorizer claims are `None` too, without trying the other two, because the
+    bearer they came from is the same expired token.
+
+    Args:
+        request: The incoming request.
+        repositories: The serving bundle when the caller already holds one.
+
+    Returns:
+        The caller's claims, or `None` for any refusal.
     """
-    claims = identity_claims(request)
+    try:
+        claims = identity_claims(request)
+    except ExpiredAuthorizerClaims:
+        return None
     if claims is not None:
         require_verified_email(request, claims, allowed_routes=UNVERIFIED_ALLOWED_ROUTES)
         return claims

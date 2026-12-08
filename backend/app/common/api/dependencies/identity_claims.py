@@ -13,9 +13,12 @@ would read as anonymous.
 from __future__ import annotations
 
 import logging
+import math
+import time
+from collections.abc import Mapping
 from typing import Any, Optional
 
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from webbpulse.identity import (
     JwksVerifier,
     bearer_credential,
@@ -23,15 +26,15 @@ from webbpulse.identity import (
     clear_verifier_cache,
     verified_bearer_subject,
 )
-from webbpulse.identity.claims import (
-    GATE_CLAIMS_KEY,
-    identity_claims,
-    identity_subject,
-)
+from webbpulse.identity.claims import GATE_CLAIMS_KEY, AuthorizerClaims
+from webbpulse.identity.claims import identity_claims as authorizer_identity_claims
 
 __all__ = [
     "GATE_CLAIMS_KEY",
+    "UNAUTHENTICATED_DETAIL",
+    "ExpiredAuthorizerClaims",
     "bearer_credential",
+    "claims_expired",
     "clear_verifier_cache",
     "identity_claims",
     "identity_subject",
@@ -41,6 +44,113 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+UNAUTHENTICATED_DETAIL = {"error_code": "NOT_AUTHENTICATED", "message": "Sign in first."}
+
+
+class ExpiredAuthorizerClaims(HTTPException):
+    """A 401 for authorizer claims whose `exp` has passed or cannot be read.
+
+    An `HTTPException`, so a route that lets it propagate answers the same 401 shape as
+    any other unauthenticated caller, while a caller that must answer `None` instead of
+    raising can catch this type alone.
+    """
+
+    def __init__(self) -> None:
+        """Build the 401 carrying the module's unauthenticated detail."""
+        super().__init__(status_code=status.HTTP_401_UNAUTHORIZED, detail=dict(UNAUTHENTICATED_DETAIL))
+
+
+def claims_expired(claims: Mapping[str, Any], *, now: float | None = None) -> bool:
+    """Whether claims are past their `exp`, failing closed on a missing or unreadable one.
+
+    The gateway authorizer caches its result per Authorization header, so its claims can
+    outlive the token they came from. Both the native JWT authorizer and the staging gate
+    always publish `exp`, as a string, so a missing or malformed value is refused rather
+    than trusted.
+
+    Args:
+        claims: The claims to check, coerced or as the gateway sent them.
+        now: The current epoch seconds, defaulting to `time.time()`.
+
+    Returns:
+        True when `exp` is absent, unreadable, not finite, or at or before `now`.
+    """
+    expires_at = _epoch_seconds(claims.get("exp"))
+    if expires_at is None:
+        return True
+    moment = time.time() if now is None else now
+    return expires_at <= moment
+
+
+def _epoch_seconds(value: Any) -> float | None:
+    """Read a NumericDate claim from an int, float or numeric string.
+
+    Args:
+        value: The raw claim value.
+
+    Returns:
+        The epoch seconds, or `None` when the value is missing, boolean, non-numeric or
+        not finite.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def identity_claims(request: Request, *, now: float | None = None) -> AuthorizerClaims | None:
+    """The gateway authorizer's claims for this request, refused once they have expired.
+
+    The one place this product reads authorizer-context claims. The package reader
+    trusts whatever the gateway published, and a cached authorizer result keeps
+    publishing a token's claims after its `exp`, so the expiry is checked here before
+    anything relies on them.
+
+    Args:
+        request: The incoming request.
+        now: The current epoch seconds, defaulting to `time.time()`.
+
+    Returns:
+        The claims, or `None` when no authorizer published any.
+
+    Raises:
+        ExpiredAuthorizerClaims: The claims carry an `exp` at or before `now`, or none
+            that can be read.
+    """
+    claims = authorizer_identity_claims(request)
+    if claims is not None and claims_expired(claims, now=now):
+        raise ExpiredAuthorizerClaims()
+    return claims
+
+
+def identity_subject(request: Request) -> str:
+    """The `sub` from this request's unexpired authorizer claims, or `""`.
+
+    Expired claims read as no subject rather than raising, so an optional auth route
+    falls back to verifying the presented token, which refuses it the same way.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The subject, or `""` when no unexpired claims carry one.
+    """
+    try:
+        claims = identity_claims(request)
+    except ExpiredAuthorizerClaims:
+        return ""
+    if claims is None:
+        return ""
+    return str(claims.get("sub", "") or "")
 
 
 def verify_bearer_subject(request: Request) -> str:
@@ -106,8 +216,6 @@ def verify_mcp_bearer_claims(request: Request) -> Optional[Any]:
     except Exception:
         logger.debug("An MCP access token did not verify.", exc_info=True)
         return None
-
-    from webbpulse.identity.claims import AuthorizerClaims
 
     return AuthorizerClaims(claims)
 

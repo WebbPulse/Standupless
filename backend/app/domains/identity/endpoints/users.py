@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from webbpulse.identity.claims import identity_claims
 
 from app.common import agent_profiles, team_purge
 from app.common.account_deletion import AccountDeletionPlan, WorkspaceSummary, plan_account_deletion
@@ -25,6 +24,7 @@ from app.common.api.dependencies.authz import (
     has_two_factor,
     require_person,
 )
+from app.common.api.dependencies.identity_claims import identity_claims
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.api.schemas.initiatives_display import InitiativesDisplay, stored_initiatives_display
 from app.common.api.schemas.projects_display import ProjectsDisplay, stored_projects_display
