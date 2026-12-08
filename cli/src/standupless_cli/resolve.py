@@ -86,8 +86,16 @@ class Context:
     def bound_workspace(self) -> WorkspaceRead:
         """The workspace this key works in.
 
-        A key is bound to one workspace but lists all of its user's, so with several to
-        choose from, the one whose teams answer is the one the key belongs to.
+        The server lists only a personal key's bound workspace, so one row is the
+        answer. A server from before that change lists all of the key's user's
+        workspaces, so with several to choose from, the one whose teams answer is
+        the one the key belongs to.
+
+        Returns:
+            The workspace the key is bound to.
+
+        Raises:
+            ResolveError: When the key can read none of the listed workspaces.
         """
         workspaces = self.client.list_workspaces()
         if len(workspaces) == 1:
