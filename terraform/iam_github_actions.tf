@@ -22,6 +22,21 @@ locals {
     "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.prefix}-${domain}"
   ]
 
+  lambda_artifact_bucket_arn = "arn:aws:s3:::webbpulse-lambda-artifacts-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
+
+  lambda_artifact_policy_statements = [
+    {
+      sid       = "LambdaArtifactList"
+      actions   = ["s3:ListBucket"]
+      resources = [local.lambda_artifact_bucket_arn]
+    },
+    {
+      sid       = "LambdaArtifactReadWrite"
+      actions   = ["s3:GetObject", "s3:PutObject"]
+      resources = ["${local.lambda_artifact_bucket_arn}/lambda/*"]
+    },
+  ]
+
   lambda_probe_policy_statements = [
     {
       sid       = "LambdaProbeDomainFunctions"
@@ -125,6 +140,7 @@ module "github_actions_role" {
     local.e2e_signing_policy_statements,
     local.codeartifact_read_policy_statements,
     local.slack_config_assume_policy_statements,
+    local.lambda_artifact_policy_statements,
   )
 
   lambda_image_deploy = local.domain_functions_enabled ? {
