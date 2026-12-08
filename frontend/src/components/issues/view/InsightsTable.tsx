@@ -5,7 +5,7 @@
  * both. A row on a filterable dimension narrows the list when clicked.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowDown, LuArrowUp } from 'react-icons/lu';
 import {
   FILTER_FOR,

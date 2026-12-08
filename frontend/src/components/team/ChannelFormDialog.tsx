@@ -16,7 +16,8 @@
  * inside the dialog.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuChevronDown } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';

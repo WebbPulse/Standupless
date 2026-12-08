@@ -6,7 +6,8 @@
  * to show after the search moves on.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuCornerUpLeft, LuX } from 'react-icons/lu';
 import { useParentSearch } from '../../hooks/useParentSearch';
 import { Combobox, type ComboboxOption } from '../ui/combobox';

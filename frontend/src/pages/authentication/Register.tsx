@@ -2,7 +2,8 @@
  * The account registration page.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { safeReturnPath } from '@webbpulse/auth';
 import AuthLayout from './AuthLayout';

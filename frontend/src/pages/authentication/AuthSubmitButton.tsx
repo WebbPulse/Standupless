@@ -8,7 +8,7 @@
  * here keeps the brand colours the only ones in play.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** A full width submit button carrying the brand accent. */

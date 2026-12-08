@@ -5,7 +5,7 @@
  * member and links to their page, since the member is who to follow up with.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar } from '../ui/avatar';
 import { Badge } from '../ui/badge';

@@ -4,7 +4,7 @@
  * happened: there is nothing left to undo.
  */
 
-import React from 'react';
+import type React from 'react';
 import PublicShell from '../../components/layout/PublicShell';
 import TextLink from '../../components/ui/link';
 import { PRIVACY_PATH } from '../../lib/paths';

@@ -7,7 +7,8 @@
  * weekly digest, so they edit as one draft and save together.
  */
 
-import React, { useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

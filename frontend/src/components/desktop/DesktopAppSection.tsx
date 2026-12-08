@@ -3,7 +3,7 @@
  * already running inside it or inside the mobile app.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuDownload } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { DOWNLOAD_PATH } from '../../lib/paths';

@@ -4,7 +4,7 @@
  * why the site shows no cookie banner.
  */
 
-import React from 'react';
+import type React from 'react';
 import TextLink from '../../components/ui/link';
 import LegalPage, { ContactLink, LegalList, LegalSection } from './LegalPage';
 import { TERMS_PATH } from '../../lib/paths';

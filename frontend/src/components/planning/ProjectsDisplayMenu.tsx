@@ -9,7 +9,7 @@
  * out the choices it does not offer.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

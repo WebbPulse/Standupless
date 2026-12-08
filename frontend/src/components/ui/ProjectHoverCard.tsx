@@ -12,7 +12,8 @@
  * draws plain with no card.
  */
 
-import React, { useContext } from 'react';
+import type React from 'react';
+import { useContext } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { Link, useInRouterContext } from 'react-router-dom';

@@ -3,7 +3,7 @@
  * through a client other than the web app.
  */
 
-import React from 'react';
+import type React from 'react';
 import { viaLabel } from '../../lib/changeSource';
 import { cn } from '../../lib/cn';
 import type { ChangeSource } from '../../types/Api';

@@ -8,7 +8,8 @@
  * team's settings.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuEllipsis } from 'react-icons/lu';
 import {
   isOverridden,

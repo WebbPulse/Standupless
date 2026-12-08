@@ -15,7 +15,8 @@
  * channels reads the bot's channel list, which only a team admin may.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

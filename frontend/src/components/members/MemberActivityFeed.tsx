@@ -5,7 +5,7 @@
  * shows one person's activity, the caller's own included, draws it the same.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuMessageSquare } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import type { MemberActivity } from '../../hooks/useMemberActivity';

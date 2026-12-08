@@ -19,7 +19,8 @@
  * it follows the selection as the page scrolls.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LuListTree, LuMessageSquarePlus, LuTextQuote } from 'react-icons/lu';
 import { displayKeys, useShortcut } from '../../hooks/useShortcuts';

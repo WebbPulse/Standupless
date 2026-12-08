@@ -11,7 +11,8 @@
  * it, because a list that held live tokens would itself be a credential.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   useMutationWithRefetch,

@@ -4,7 +4,8 @@
  * comes from the list it was added from and is kept as it is here.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import type { SavedViewDisplayRead } from '../../api/views';
 import { WIDGET_KINDS, WIDGET_SIZES } from '../../lib/dashboards';
 import { INSIGHT_DIMENSIONS, INSIGHT_MEASURES } from '../../lib/insights';

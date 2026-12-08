@@ -4,7 +4,8 @@
  * researcher each know where to write.
  */
 
-import React, { useEffect } from 'react';
+import type React from 'react';
+import { useEffect } from 'react';
 import {
   LuCreditCard,
   LuLifeBuoy,

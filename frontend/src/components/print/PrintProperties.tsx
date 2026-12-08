@@ -3,7 +3,7 @@
  * where the property panels and chips are left out.
  */
 
-import React from 'react';
+import type React from 'react';
 
 /** Props for PrintProperties. */
 export interface PrintPropertiesProps {

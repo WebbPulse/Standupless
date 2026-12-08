@@ -4,7 +4,8 @@
  * menu, the resources row, and Ctrl or Cmd L.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { createUrlAttachment } from '../../api/discussion';
 import { normalizeLinkUrl } from '../../lib/attachments';

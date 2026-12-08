@@ -26,7 +26,8 @@
  * over whenever the term, the tab or a filter changes.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useDeferredValue,
   useEffect,

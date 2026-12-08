@@ -7,7 +7,8 @@
  * calls, so a staging build never hands out a production address.
  */
 
-import React, { useEffect, useId, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { LuArrowRight, LuKeyRound } from 'react-icons/lu';
 import { Link, useLocation } from 'react-router-dom';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';

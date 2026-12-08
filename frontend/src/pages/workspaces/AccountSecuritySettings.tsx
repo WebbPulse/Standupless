@@ -5,7 +5,7 @@
  * the account. All of it belongs to the person, so any member reaches it.
  */
 
-import React from 'react';
+import type React from 'react';
 import EmailSection from '../../components/account/EmailSection';
 import SessionsSection from '../../components/account/SessionsSection';
 import ApiKeysSection from '../../components/access/ApiKeysSection';

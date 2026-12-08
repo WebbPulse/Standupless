@@ -6,7 +6,7 @@
  * and clicking a notification opens the issue.
  */
 
-import React from 'react';
+import type React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import {

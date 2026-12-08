@@ -3,7 +3,8 @@
  * name, its description and its milestones are edited on the project page.
  */
 
-import React, { useRef, useState } from 'react';
+import type React from 'react';
+import { useRef, useState } from 'react';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { cn } from '../../lib/cn';
 

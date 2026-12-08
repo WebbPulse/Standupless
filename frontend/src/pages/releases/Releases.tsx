@@ -14,7 +14,8 @@
  * hand, which opens it once it lands so the stages and issues can be checked.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   useMutationWithRefetch,

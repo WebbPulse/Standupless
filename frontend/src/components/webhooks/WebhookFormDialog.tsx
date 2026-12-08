@@ -9,7 +9,8 @@
  * shown inside the dialog, beside the fields that caused it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { errorMessage } from '../../lib/errors';
 import {
   WEBHOOK_RESOURCE_TYPES,

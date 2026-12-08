@@ -2,7 +2,8 @@
  * Guards routes meant for signed-out users.
  */
 
-import React, { useEffect } from 'react';
+import type React from 'react';
+import { useEffect } from 'react';
 import { isSafeReturnPath } from '@webbpulse/auth';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { identityOrigin } from '../../api/identityClient';

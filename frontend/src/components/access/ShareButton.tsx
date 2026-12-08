@@ -17,7 +17,8 @@
  * and its refusal, the plan sentence included, is surfaced rather than guessed at.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   invalidateQueries,

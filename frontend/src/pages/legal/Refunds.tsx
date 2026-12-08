@@ -4,7 +4,7 @@
  * paid for, and past charges are not refunded.
  */
 
-import React from 'react';
+import type React from 'react';
 import TextLink from '../../components/ui/link';
 import LegalPage, { ContactLink, LegalList, LegalSection } from './LegalPage';
 import { PRICING_PATH, TERMS_PATH } from '../../lib/paths';

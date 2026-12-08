@@ -6,7 +6,8 @@
  * with a team or the workspace; anyone else sees the item off with the reason.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { LuEllipsis, LuLink, LuUserCog } from 'react-icons/lu';
 import { updateView, type SavedViewDisplayRead } from '../../api/views';

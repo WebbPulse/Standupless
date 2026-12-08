@@ -5,7 +5,7 @@
  * while the initiatives load.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuGoal } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { projectInitiativeIds } from '../../lib/planningModel';

@@ -4,7 +4,7 @@
  * confirms in place with a check for a moment.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuCheck, LuCopy } from 'react-icons/lu';
 import { useCopy } from '../../hooks/useCopy';
 import { cn } from '../../lib/cn';

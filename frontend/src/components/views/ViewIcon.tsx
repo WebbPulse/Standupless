@@ -4,7 +4,7 @@
  * sidebar and the palette, draws the same mark without storing markup.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { IconType } from 'react-icons';
 import {
   LuBug,

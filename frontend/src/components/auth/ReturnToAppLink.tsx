@@ -5,7 +5,8 @@
  * and inside the apps, which have nothing to return to.
  */
 
-import React, { useSyncExternalStore } from 'react';
+import type React from 'react';
+import { useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router-dom';
 import { DESKTOP_HANDOFF_PATH } from '../../lib/paths';
 import { appHandoffReturn } from '../../lib/pendingAppHandoff';

@@ -5,7 +5,7 @@
  * row names the provider, so the glyph is hidden from assistive technology.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** Where the import assistant can bring work over from. */

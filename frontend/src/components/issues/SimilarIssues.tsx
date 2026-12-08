@@ -10,7 +10,8 @@
  * goes out per pause, and a newer pause cancels the one still in flight.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { similarIssues } from '../../api/views';
 import { cn } from '../../lib/cn';
 import type { StatusLike } from '../../lib/statusAppearance';

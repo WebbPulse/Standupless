@@ -7,7 +7,8 @@
  * offered back as a choice instead of silently replacing their words.
  */
 
-import React, {
+import type React from 'react';
+import {
   Suspense,
   lazy,
   useCallback,

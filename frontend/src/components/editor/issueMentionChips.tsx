@@ -11,7 +11,8 @@
  */
 
 import type { Editor } from '@tiptap/core';
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useEffect,
   useLayoutEffect,

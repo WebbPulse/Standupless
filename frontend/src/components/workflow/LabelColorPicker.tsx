@@ -4,7 +4,8 @@
  * contract accepts. A swatch saves at once; the hex field saves on Enter.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { cn } from '../../lib/cn';
 import {
   STATUS_COLORS,

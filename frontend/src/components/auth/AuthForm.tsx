@@ -3,7 +3,7 @@
  * shared row spacing, and no colour of its own.
  */
 
-import React from 'react';
+import type React from 'react';
 
 /** Props for AuthForm: the submit handler and the form rows. */
 export interface AuthFormProps {

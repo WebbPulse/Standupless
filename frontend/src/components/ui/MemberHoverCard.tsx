@@ -15,7 +15,8 @@
  * when the person was last active is one more row.
  */
 
-import React, { useContext } from 'react';
+import type React from 'react';
+import { useContext } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
 import { useMemberProfile } from '../../hooks/useMemberActivity';

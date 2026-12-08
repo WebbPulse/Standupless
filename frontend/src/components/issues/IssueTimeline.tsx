@@ -19,7 +19,8 @@
  * A print leaves the timeline out and lists the open threads as endnotes.
  */
 
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   LuBox,
   LuCalendar,

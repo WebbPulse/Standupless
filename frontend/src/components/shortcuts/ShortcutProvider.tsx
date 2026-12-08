@@ -5,7 +5,8 @@
  * as `g i` survives the page it started on re-rendering.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   createShortcutRegistry,

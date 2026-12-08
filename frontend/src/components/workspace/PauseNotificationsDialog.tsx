@@ -7,7 +7,8 @@
  * filling while paused, and held emails go out as one digest when it ends.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuBell, LuBellOff } from 'react-icons/lu';
 import type { NotificationPause } from '../../hooks/useNotificationPause';
 import { errorMessage } from '../../lib/errors';

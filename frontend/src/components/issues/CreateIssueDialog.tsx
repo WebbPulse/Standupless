@@ -52,7 +52,8 @@
  * inline at once from its local bytes.
  */
 
-import React, {
+import type React from 'react';
+import {
   Suspense,
   lazy,
   useCallback,

@@ -7,7 +7,8 @@
  * while away; pausing them is its own choice in the same menu.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import type { MyStatus } from '../../hooks/useMyStatus';
 import { errorMessage } from '../../lib/errors';
 import {

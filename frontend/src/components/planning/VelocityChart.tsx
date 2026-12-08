@@ -10,7 +10,7 @@
  * scope at close, announced through a live region.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { PlanningMeasure } from '../../lib/planningModel';
 import type { VelocityCycleRead } from '../../types/Api';

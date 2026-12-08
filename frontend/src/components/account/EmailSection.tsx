@@ -7,7 +7,8 @@
  * again once they have.
  */
 
-import React, { useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useId, useMemo, useState } from 'react';
 import { StepUpRequiredError } from '@webbpulse/api-client';
 import {
   StepUpCancelledError,

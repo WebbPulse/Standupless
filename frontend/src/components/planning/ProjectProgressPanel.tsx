@@ -31,7 +31,8 @@
  * project's own account of how it is going, with a way through to the rest.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuDiamond, LuX } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import type { BreakdownField } from '../../lib/cycleBreakdown';

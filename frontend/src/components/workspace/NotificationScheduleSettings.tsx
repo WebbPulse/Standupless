@@ -10,7 +10,8 @@
  * way the rest of the page saves each change as it happens.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { LuBell, LuBellOff } from 'react-icons/lu';
 import { useNotificationPause } from '../../hooks/useNotificationPause';
 import {

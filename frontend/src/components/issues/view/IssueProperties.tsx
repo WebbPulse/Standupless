@@ -12,7 +12,7 @@
  * value instead, and the date chips stay inert.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   LuBox,
   LuCalendar,

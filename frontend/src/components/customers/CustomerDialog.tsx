@@ -4,7 +4,8 @@
  * account owner as chips picking from the workspace's lists. Cmd or Ctrl and Enter saves it from anywhere in the dialog.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { createCustomer, updateCustomer } from '../../api/customers';
 import useCustomerFields from '../../hooks/useCustomerFields';
 import { parseAmount, parseDomains } from '../../lib/customerDisplay';

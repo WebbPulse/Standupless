@@ -4,7 +4,7 @@
  * loading, and that asking for no prefix still hands back the whole list.
  */
 
-import React from 'react';
+import type React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TeamRead } from '../types/Api';

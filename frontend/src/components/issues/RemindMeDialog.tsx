@@ -7,7 +7,8 @@
  * command palette, and from H on an issue or a document.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuBellOff, LuClock } from 'react-icons/lu';
 import type { ReminderHandle } from '../../hooks/useEntityReminder';
 import {

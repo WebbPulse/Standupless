@@ -4,7 +4,7 @@
  * dialog, on the customer page's properties and in the customers list's rows.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuCheck } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { customerFieldLabel, customerFieldOf } from '../../lib/customerDisplay';

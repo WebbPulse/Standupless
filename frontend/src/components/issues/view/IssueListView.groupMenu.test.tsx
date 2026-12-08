@@ -13,7 +13,8 @@ import {
   within,
   type RenderResult,
 } from '@testing-library/react';
-import React, { useCallback, useState } from 'react';
+import type React from 'react';
+import { useCallback, useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../../api/issues';

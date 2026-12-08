@@ -15,7 +15,8 @@
  * stays the rule, as it does for who may hold duty.
  */
 
-import React, { useId } from 'react';
+import type React from 'react';
+import { useId } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

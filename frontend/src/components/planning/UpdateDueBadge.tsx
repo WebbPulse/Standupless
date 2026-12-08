@@ -4,7 +4,7 @@
  * upcoming update draws nothing, so a quiet list stays quiet.
  */
 
-import React from 'react';
+import type React from 'react';
 import { updateDueLabel } from '../../lib/planningDisplay';
 import type { ProjectRead } from '../../types/Api';
 import Badge from '../ui/badge';

@@ -6,7 +6,8 @@
  * number the plans are sold at.
  */
 
-import React, { useEffect } from 'react';
+import type React from 'react';
+import { useEffect } from 'react';
 import { LuCheck } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import PublicShell from '../../components/layout/PublicShell';

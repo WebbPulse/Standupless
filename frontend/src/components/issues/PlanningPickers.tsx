@@ -10,7 +10,8 @@
  * own project's, so it is shown only once the issue is in a project.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { listCycles, listMilestones, listProjects } from '../../api/planning';

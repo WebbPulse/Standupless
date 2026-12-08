@@ -8,7 +8,7 @@
  * listed across teams rather than under one.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import {
   projectsPath,

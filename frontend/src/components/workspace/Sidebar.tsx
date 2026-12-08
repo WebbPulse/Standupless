@@ -36,7 +36,8 @@
  * it, and the post-deploy suite signs out through that one id wherever it lands.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useContext,
   useEffect,

@@ -6,7 +6,7 @@
  * based on the last 3 cycles".
  */
 
-import React from 'react';
+import type React from 'react';
 import { capacityLabel, type CycleCapacity } from '../../lib/planningModel';
 import { cn } from '../../lib/cn';
 import { Tooltip } from '../ui/tooltip';

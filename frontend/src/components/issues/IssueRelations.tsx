@@ -8,7 +8,7 @@
  * reads under Related, so only live blocks show a flag.
  */
 
-import React from 'react';
+import type React from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { LuX } from 'react-icons/lu';
 import { Link } from 'react-router-dom';

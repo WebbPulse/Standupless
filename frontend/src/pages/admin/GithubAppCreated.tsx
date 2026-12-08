@@ -8,7 +8,8 @@
  * the App's id and slug, then the settings GitHub has no API for.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { convertGithubApp } from '../../api/admin';
 import AccountShell from '../../components/layout/AccountShell';

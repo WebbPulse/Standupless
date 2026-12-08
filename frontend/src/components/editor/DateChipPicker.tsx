@@ -5,7 +5,8 @@
  * form back so the editor can insert a date chip there.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuChevronLeft, LuChevronRight } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { monthGrid, weekdayNames } from '../../lib/dateChips';

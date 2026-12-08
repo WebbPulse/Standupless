@@ -10,7 +10,8 @@
  * that closes it on a tap.
  */
 
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { usePaletteControls } from '../../hooks/useCommandPalette';
 import { cn } from '../../lib/cn';
 import { UNPLACED, useAnchoredPlacement } from './anchoredPlacement';

@@ -5,7 +5,7 @@
  * moment, the way Linear's mobile list does.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuBellRing, LuSignal, LuUserRound } from 'react-icons/lu';
 import type { OrderedIssueRead } from '../../../api/issues';
 import { setReminder } from '../../../api/views';

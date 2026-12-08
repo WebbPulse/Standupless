@@ -2,7 +2,8 @@
 
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import React, { useRef } from 'react';
+import type React from 'react';
+import { useRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import BoundKeys from '../../test/BoundKeys';
 import { boundKeys, keysBound } from '../../test/shortcuts';

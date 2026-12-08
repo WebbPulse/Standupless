@@ -3,7 +3,7 @@
  * textarea, sharing one border, focus and disabled treatment.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** The classes every text control shares. */

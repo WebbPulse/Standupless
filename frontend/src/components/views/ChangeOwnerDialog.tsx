@@ -3,7 +3,8 @@
  * member picker and a confirm, shared so both surfaces ask the same way.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';
 import { Select } from '../ui/select';

@@ -4,7 +4,7 @@
  * the bar loses nothing.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** Props for ProgressBar: the whole percent filled, and the track's width. */

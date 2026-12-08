@@ -6,7 +6,7 @@
  * order and on any device.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuFileText, LuTrash2 } from 'react-icons/lu';
 import type { SavedIssueDraft } from '../../lib/issueDraft';
 import type { TeamRead } from '../../types/Api';

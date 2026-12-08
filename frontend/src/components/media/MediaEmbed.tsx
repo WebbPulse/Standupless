@@ -7,7 +7,8 @@
  * own controls.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuFile, LuImageOff } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { useMediaUrl } from '../../lib/mediaContext';

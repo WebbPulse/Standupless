@@ -12,7 +12,8 @@
  * page shown outside settings, the same place Escape goes.
  */
 
-import React, { useContext, useState } from 'react';
+import type React from 'react';
+import { useContext, useState } from 'react';
 import {
   LuChevronLeft,
   LuChevronRight,

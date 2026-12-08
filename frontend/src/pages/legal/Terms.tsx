@@ -4,7 +4,7 @@
  * and the limits on what the service promises while it is in development.
  */
 
-import React from 'react';
+import type React from 'react';
 import TextLink from '../../components/ui/link';
 import LegalPage, { ContactLink, LegalList, LegalSection } from './LegalPage';
 import { PRICING_PATH, PRIVACY_PATH, REFUNDS_PATH } from '../../lib/paths';

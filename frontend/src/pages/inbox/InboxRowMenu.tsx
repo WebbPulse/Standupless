@@ -10,7 +10,8 @@
  * always means following it.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import {
   LuBell,
   LuBellOff,

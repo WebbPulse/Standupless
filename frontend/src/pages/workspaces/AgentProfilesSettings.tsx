@@ -9,7 +9,8 @@
  * here: restoring is the agent's or the CLI's job.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuChevronDown, LuChevronRight, LuLayers } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

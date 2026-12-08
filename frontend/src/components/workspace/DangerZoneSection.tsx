@@ -7,7 +7,8 @@
  * Leave button is disabled with the reason beside it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   cancelWorkspaceDeletion,
   scheduleWorkspaceDeletion,

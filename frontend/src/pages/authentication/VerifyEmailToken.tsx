@@ -3,7 +3,8 @@
  * exactly once even under the StrictMode double mount.
  */
 
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { useEmailVerificationLink } from '@webbpulse/auth/react';
 import { useNavigate } from 'react-router-dom';
 import AuthLayout from './AuthLayout';

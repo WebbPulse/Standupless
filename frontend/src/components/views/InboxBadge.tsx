@@ -6,7 +6,7 @@
  * last known number on screen.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { SidebarBadgeStyle } from '../../types/Api';
 import { useInboxCount } from '../../hooks/useSidebarData';
 

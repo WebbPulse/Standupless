@@ -11,7 +11,7 @@
  * rather than shown a read the API refuses.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useChatApps } from '../../hooks/useChatApps';
 import { integrationsSettingsPath } from '../../lib/paths';
 import ChatAppConnectionRow from '../workspace/ChatAppConnectionRow';

@@ -4,7 +4,8 @@
  * here, and spent on submit.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { RESET_PASSWORD_PATH, readLinkToken } from '@webbpulse/auth';
 import AuthLayout from './AuthLayout';
 import AuthSubmitButton from './AuthSubmitButton';

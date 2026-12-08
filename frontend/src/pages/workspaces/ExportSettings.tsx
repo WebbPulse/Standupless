@@ -4,7 +4,7 @@
  * button that would answer 403.
  */
 
-import React from 'react';
+import type React from 'react';
 import WorkspaceExportSection from '../../components/workspace/WorkspaceExportSection';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useWorkspace } from '../../hooks/useWorkspace';

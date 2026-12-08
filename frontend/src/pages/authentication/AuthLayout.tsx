@@ -6,7 +6,7 @@
  * the app under every one of those pages.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Logo } from '../../brand';
 import ReturnToAppLink from '../../components/auth/ReturnToAppLink';
 import PublicShell from '../../components/layout/PublicShell';

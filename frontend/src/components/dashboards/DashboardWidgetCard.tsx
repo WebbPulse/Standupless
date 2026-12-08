@@ -5,7 +5,7 @@
  * dragged into a new order and carry an edit menu.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import {

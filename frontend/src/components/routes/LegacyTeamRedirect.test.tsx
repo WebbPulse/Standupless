@@ -4,7 +4,7 @@
  * address becomes the workspace projects list filtered to that team.
  */
 
-import React from 'react';
+import type React from 'react';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';

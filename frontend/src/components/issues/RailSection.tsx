@@ -4,7 +4,8 @@
  * end, so every connective section adds from the same place.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { LuChevronDown, LuChevronRight, LuPlus } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { IconButton } from '../ui/button';

@@ -11,7 +11,8 @@
  * admin approving it.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

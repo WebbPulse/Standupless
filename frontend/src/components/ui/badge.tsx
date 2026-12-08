@@ -3,7 +3,7 @@
  * carrying its team colour, and a keyboard key.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import { TruncatedText } from './truncated-text';
 

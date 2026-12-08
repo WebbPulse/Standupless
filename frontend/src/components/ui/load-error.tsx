@@ -4,7 +4,7 @@
  * read rather than reloading the whole app.
  */
 
-import React from 'react';
+import type React from 'react';
 import Button from './button';
 
 /** Props for LoadError: what failed, and how to try it again. */

@@ -39,7 +39,8 @@
  * description, with the comment threads as endnotes.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useContext,
   useEffect,

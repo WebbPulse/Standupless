@@ -4,7 +4,8 @@
  * administers the team, offers to bring it back.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { LuArchive } from 'react-icons/lu';
 import { unretireTeam } from '../../api/teams';

@@ -4,7 +4,7 @@
  * CORS headers, so it must be a real navigation.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   APPLE_PROVIDER,
   GITHUB_PROVIDER,

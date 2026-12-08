@@ -6,7 +6,7 @@
  * {@link openInCodingTool}, in the browser, from the issue alone.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuTerminal } from 'react-icons/lu';
 import { useShortcut } from '../../hooks/useShortcuts';
 import {

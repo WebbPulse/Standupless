@@ -6,7 +6,8 @@
  * window has no dependable platform authenticator, so a ceremony could hang.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PasskeySignInOutcome } from '@webbpulse/auth';
 import { usePasskeySignInSupport } from '@webbpulse/auth/react';
 import { LuKeyRound } from 'react-icons/lu';

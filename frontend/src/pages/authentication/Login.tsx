@@ -9,7 +9,8 @@
  * second factor and its refusals are handled on this page.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   describeOAuthCallbackError,
   PASSKEY_FACTOR,

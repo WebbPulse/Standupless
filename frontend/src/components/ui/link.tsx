@@ -2,7 +2,7 @@
  * An inline text link in the accent colour, for sentences that point somewhere.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
 import { cn } from '../../lib/cn';
 

@@ -7,7 +7,8 @@
  * keep working until an admin revokes them from connected apps settings.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { updateWorkspace } from '../../api/workspaces';
 import { useWorkspace } from '../../hooks/useWorkspace';

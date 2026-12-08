@@ -5,7 +5,8 @@
  * back to issue counts; a team that does not estimate reads in issues only.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   capacityGuidance,
   velocityMeasure,

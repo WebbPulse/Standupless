@@ -6,7 +6,8 @@
  * link joins and adds the visitor as a member when they choose to join.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { joinInviteLink, previewInviteLink } from '../../api/workspaces';
 import AccountShell from '../../components/layout/AccountShell';

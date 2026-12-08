@@ -13,7 +13,8 @@
  * since redeeming it takes the verifier the app holds.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { readDesktopHandoffRequest } from '@webbpulse/auth';
 import { useAuthClient } from '@webbpulse/auth/react';
 import { Navigate, useLocation } from 'react-router-dom';

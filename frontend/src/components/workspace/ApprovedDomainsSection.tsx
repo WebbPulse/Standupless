@@ -7,7 +7,7 @@
  * free text field that would mostly answer 403.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   useMutationWithRefetch,

@@ -6,7 +6,8 @@
  * auto-close section beside it, and both are off until a team admin turns them on.
  */
 
-import React, { useId } from 'react';
+import type React from 'react';
+import { useId } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

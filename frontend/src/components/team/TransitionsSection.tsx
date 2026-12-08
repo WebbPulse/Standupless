@@ -13,7 +13,8 @@
  * merge into staging and Done on a merge into main.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuArrowRight } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

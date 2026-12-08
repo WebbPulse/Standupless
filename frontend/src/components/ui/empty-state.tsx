@@ -4,7 +4,7 @@
  * clear the filters that hide everything.
  */
 
-import React from 'react';
+import type React from 'react';
 import { displayKeys } from '../../hooks/useShortcuts';
 import { cn } from '../../lib/cn';
 import { Kbd } from './badge';

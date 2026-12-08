@@ -17,7 +17,7 @@
  * someone signed in, the way back into the app: no section links, no footer.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowRight } from 'react-icons/lu';
 import { Link, NavLink } from 'react-router-dom';
 import { Wordmark } from '../../brand';

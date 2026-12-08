@@ -5,7 +5,7 @@
  * deletes them, and deleting an entry customers hold moves them to another.
  */
 
-import React from 'react';
+import type React from 'react';
 import CustomerFieldsEditor from '../../components/customers/CustomerFieldsEditor';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useWorkspace } from '../../hooks/useWorkspace';

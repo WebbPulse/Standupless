@@ -3,7 +3,7 @@
  * along it is. Decorative: every caller writes the number beside it.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** Props for ProgressRing: the whole percent filled and the ring's size. */

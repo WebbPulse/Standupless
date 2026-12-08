@@ -7,7 +7,8 @@
  * takes the focus when the preview opens.
  */
 
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { LuCircleDashed, LuEye } from 'react-icons/lu';
 import type { OrderedIssueRead } from '../../../api/issues';

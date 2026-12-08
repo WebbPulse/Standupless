@@ -4,7 +4,7 @@
  * Lists, favorites, the palette and the page header all draw it the same.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuFileText } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { PROJECT_ICON_GLYPHS } from '../../lib/projectLook';

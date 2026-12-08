@@ -12,7 +12,8 @@
  * threads, so the body highlights what they quote.
  */
 
-import React, { useCallback, useEffect, useId, useMemo } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useId, useMemo } from 'react';
 import { appendComments, listDocumentComments } from '../../api/discussion';
 import { useCursorPages, type CursorPage } from '../../hooks/useCursorPages';
 import { useLinkedComment } from '../../hooks/useLinkedComment';

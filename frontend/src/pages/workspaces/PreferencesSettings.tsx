@@ -5,7 +5,7 @@
  * here applies in every workspace they belong to.
  */
 
-import React from 'react';
+import type React from 'react';
 import PreferencesSection from '../../components/account/PreferencesSection';
 import { SettingsAnchor } from '../../components/workspace/SettingsSearch';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';

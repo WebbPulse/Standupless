@@ -5,7 +5,8 @@
  * and binds nothing when the issue was not opened from a list.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { LuChevronDown, LuChevronUp } from 'react-icons/lu';
 import { useNavigate } from 'react-router-dom';
 import { useShortcut } from '../../hooks/useShortcuts';

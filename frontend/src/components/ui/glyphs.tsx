@@ -4,7 +4,7 @@
  * passed. The status glyph lives in `StatusIcon`.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import type { IssuePriority } from '../../types/Api';
 

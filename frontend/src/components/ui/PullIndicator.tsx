@@ -5,7 +5,7 @@
  * motion the spinner holds still.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowDown } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { PULL_THRESHOLD_PX } from '../../hooks/usePullToRefresh';

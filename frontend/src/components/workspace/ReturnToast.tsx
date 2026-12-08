@@ -6,7 +6,8 @@
  * in plain words, and strips it from the URL so a reload does not say it again.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuCircleAlert, LuCircleCheck, LuInfo, LuX } from 'react-icons/lu';
 import { useSearchParams } from 'react-router-dom';
 import { cn } from '../../lib/cn';

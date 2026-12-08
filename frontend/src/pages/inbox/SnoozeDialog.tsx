@@ -6,7 +6,8 @@
  * now at the top.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuBellRing, LuClock } from 'react-icons/lu';
 import Button from '../../components/ui/button';
 import Dialog from '../../components/ui/dialog';

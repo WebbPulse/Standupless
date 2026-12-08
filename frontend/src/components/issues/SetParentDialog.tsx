@@ -7,7 +7,8 @@
  * never offers a target as its own parent.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuCornerUpLeft, LuX } from 'react-icons/lu';
 import { useParentSearch } from '../../hooks/useParentSearch';
 import type { IssueRead } from '../../types/Api';

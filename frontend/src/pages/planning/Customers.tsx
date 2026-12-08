@@ -12,7 +12,8 @@
  * confirmed. The row menu lists the same keys.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import {
   LuArrowDown,

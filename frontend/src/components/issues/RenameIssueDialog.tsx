@@ -4,7 +4,8 @@
  * closes without writing, the same rules the issue page's title follows.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { validateTitle } from '../../lib/validation';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';

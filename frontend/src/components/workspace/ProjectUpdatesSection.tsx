@@ -4,7 +4,8 @@
  * reminders for every project that inherits it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { updateWorkspace } from '../../api/workspaces';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import {
