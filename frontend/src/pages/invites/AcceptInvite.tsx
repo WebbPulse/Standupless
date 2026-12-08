@@ -5,7 +5,8 @@
  * trip and is redeemed once they land back here signed in.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { acceptInvite, listWorkspaces } from '../../api/workspaces';
 import AccountShell from '../../components/layout/AccountShell';

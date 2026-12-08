@@ -6,7 +6,7 @@
  * while it is open.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { Assignable } from '../../lib/issuePeople';
 import type { CommentAnchor, CommentRead } from '../../types/Api';
 import CommentComposer from './CommentComposer';

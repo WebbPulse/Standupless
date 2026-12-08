@@ -5,7 +5,7 @@
  * and a second click on the active row clears that filter.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import type { BreakdownField } from '../../lib/cycleBreakdown';
 import type { IssueContext } from '../../lib/issueView';

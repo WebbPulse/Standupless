@@ -12,7 +12,8 @@
  * with a lower upcoming count, how many empty upcoming cycles it removes.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

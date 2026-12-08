@@ -6,7 +6,8 @@
  * dismisses every notice.
  */
 
-import React, { useEffect, useId, useSyncExternalStore } from 'react';
+import type React from 'react';
+import { useEffect, useId, useSyncExternalStore } from 'react';
 import { LuX } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { useShortcut } from '../../hooks/useShortcuts';

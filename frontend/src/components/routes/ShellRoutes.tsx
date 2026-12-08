@@ -6,7 +6,8 @@
  * field. In a browser all of these render the web page unchanged.
  */
 
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { desktopBrowserSignIn } from '../../lib/desktop';

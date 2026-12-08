@@ -2,7 +2,7 @@
  * Guards routes that need a signed-in user.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { usePinnedViewport } from '../../hooks/usePinnedViewport';

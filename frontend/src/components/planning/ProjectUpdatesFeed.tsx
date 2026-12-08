@@ -17,7 +17,8 @@
  * once it has loaded, which is where email, webhook and inbox links land.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LuPencilLine } from 'react-icons/lu';
 import { useLocation } from 'react-router-dom';
 import type { StatusUpdateFeed } from '../../hooks/useProjectUpdates';

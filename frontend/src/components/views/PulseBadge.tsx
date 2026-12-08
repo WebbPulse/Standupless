@@ -4,7 +4,7 @@
  * they last read their Pulse.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { SidebarBadgeStyle } from '../../types/Api';
 import { usePulseCount } from '../../hooks/useSidebarData';
 

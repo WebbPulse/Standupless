@@ -10,7 +10,8 @@
  * were before so the save can be undone.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { cycleTitle } from '../../lib/cycleBreakdown';
 import { errorMessage } from '../../lib/errors';
 import { isoDate } from '../../lib/propertyOptions';

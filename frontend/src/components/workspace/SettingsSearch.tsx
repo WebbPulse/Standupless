@@ -8,7 +8,8 @@
  * any settings data has loaded and ranks the same way on every visit.
  */
 
-import React, { useContext, useId, useMemo, useRef, useState } from 'react';
+import type React from 'react';
+import { useContext, useId, useMemo, useRef, useState } from 'react';
 import { LuSearch } from 'react-icons/lu';
 import { useNavigate } from 'react-router-dom';
 import { TeamsContext } from '../../contexts/TeamsContextDefinition';

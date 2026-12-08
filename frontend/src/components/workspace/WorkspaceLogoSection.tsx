@@ -4,7 +4,7 @@
  * reaches this page, which is what the icon routes check.
  */
 
-import React from 'react';
+import type React from 'react';
 import { uploadIcon, workspaceIcon } from '../../api/icons';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import type { WorkspaceRead } from '../../types/Api';

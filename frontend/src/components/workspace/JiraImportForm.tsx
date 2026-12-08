@@ -11,7 +11,8 @@
  * preview, so the start button always sends the mapping the admin last saw.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuDownload } from 'react-icons/lu';
 import {
   listJiraProjects,

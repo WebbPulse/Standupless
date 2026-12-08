@@ -4,7 +4,7 @@
  * a form that would answer 403.
  */
 
-import React from 'react';
+import type React from 'react';
 import WorkspaceImportSection from '../../components/workspace/WorkspaceImportSection';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useWorkspace } from '../../hooks/useWorkspace';

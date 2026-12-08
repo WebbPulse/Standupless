@@ -6,7 +6,8 @@
  * to the body so a list row can host it without clipping it.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import CloseProjectDialog, {
   type ClosingStatus,

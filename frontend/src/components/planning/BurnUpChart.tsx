@@ -23,7 +23,7 @@
  * through a live region.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import type { BurnUpPoint, ProjectForecast } from '../../lib/planningModel';
 import {

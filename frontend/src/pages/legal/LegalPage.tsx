@@ -3,7 +3,8 @@
  * heading with the effective date, and a readable column of numbered sections.
  */
 
-import React, { useEffect } from 'react';
+import type React from 'react';
+import { useEffect } from 'react';
 import PublicShell from '../../components/layout/PublicShell';
 import { LEGAL_CONTACT_EMAIL, LEGAL_EFFECTIVE_DATE } from '../../lib/legal';
 

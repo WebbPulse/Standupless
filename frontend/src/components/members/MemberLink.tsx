@@ -6,7 +6,8 @@
  * works the same in a test or a preview.
  */
 
-import React, { useContext } from 'react';
+import type React from 'react';
+import { useContext } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useMemberById } from '../../contexts/MentionMembersContextDefinition';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';

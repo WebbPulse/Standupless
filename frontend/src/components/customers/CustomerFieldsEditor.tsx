@@ -6,7 +6,8 @@
  * to, and one held entry with nothing else in the list cannot go.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

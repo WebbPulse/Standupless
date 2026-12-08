@@ -5,7 +5,7 @@
  * workspace's settings, so a person with no workspace yet can still reach them.
  */
 
-import React from 'react';
+import type React from 'react';
 import EmailSection from '../../components/account/EmailSection';
 import PreferencesSection from '../../components/account/PreferencesSection';
 import ProfileSection from '../../components/account/ProfileSection';

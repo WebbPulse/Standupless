@@ -7,7 +7,8 @@
  * the workspace list is read again, so the switcher no longer offers it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   clearPolledQueryCache,
   invalidateQueries,

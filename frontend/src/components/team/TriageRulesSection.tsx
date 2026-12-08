@@ -11,7 +11,8 @@
  * and it can still be moved or deleted until it is edited to a real target.
  */
 
-import React, { useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

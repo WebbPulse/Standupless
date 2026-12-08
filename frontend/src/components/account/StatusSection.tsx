@@ -5,7 +5,8 @@
  * A status belongs to the workspace it is set in, unlike the rest of the page.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useMyStatus } from '../../hooks/useMyStatus';
 import { awayNote, statusUntilLabel } from '../../lib/userStatus';
 import UserStatusDialog from '../workspace/UserStatusDialog';

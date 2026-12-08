@@ -4,7 +4,7 @@
  * read, so there is nothing for the page to filter on the caller's behalf.
  */
 
-import React from 'react';
+import type React from 'react';
 import ShareLinksSection from '../../components/access/ShareLinksSection';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useWorkspace } from '../../hooks/useWorkspace';

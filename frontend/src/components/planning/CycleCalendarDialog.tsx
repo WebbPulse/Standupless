@@ -8,7 +8,8 @@
  * URL, which stops the old one working, or turn the feed off.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuCalendarPlus, LuCheck, LuCopy } from 'react-icons/lu';
 import {
   createCycleCalendarFeed,

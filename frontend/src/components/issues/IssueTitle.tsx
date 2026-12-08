@@ -8,7 +8,8 @@
  * palette's Rename issue, puts the caret in the field with the title selected.
  */
 
-import React, { useImperativeHandle, useRef, useState } from 'react';
+import type React from 'react';
+import { useImperativeHandle, useRef, useState } from 'react';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { useShortcut } from '../../hooks/useShortcuts';

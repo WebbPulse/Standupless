@@ -11,7 +11,8 @@
  * For me at once and offers Undo, which follows it again.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuActivity } from 'react-icons/lu';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryAuth } from '@webbpulse/auth/react';

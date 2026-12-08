@@ -4,7 +4,7 @@
  * command palette shows here at once.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuMonitor, LuMoon, LuSun } from 'react-icons/lu';
 import { useTheme } from '../../hooks/useTheme';
 import { nextTheme, themeLabel } from '../../lib/theme';

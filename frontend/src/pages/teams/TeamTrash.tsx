@@ -5,7 +5,8 @@
  * the retention window, so the page says how long an issue stays here.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';

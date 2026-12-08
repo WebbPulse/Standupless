@@ -37,7 +37,8 @@
  * refetches it.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useContext,
   useEffect,

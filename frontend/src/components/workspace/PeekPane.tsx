@@ -6,7 +6,8 @@
  * beside the next page, and nothing has to write state back on navigation.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LuX } from 'react-icons/lu';
 import { useLocation } from 'react-router-dom';

@@ -6,7 +6,8 @@
  * The SVG comes from Mermaid at its strict security level, already sanitised.
  */
 
-import React, {
+import type React from 'react';
+import {
   useEffect,
   useLayoutEffect,
   useRef,

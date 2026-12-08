@@ -5,7 +5,8 @@
  * a workspace admin deletes one, and text that used it keeps its `:name:`.
  */
 
-import React, { useRef, useState } from 'react';
+import type React from 'react';
+import { useRef, useState } from 'react';
 import { LuTrash2 } from 'react-icons/lu';
 import { useMutationWithRefetch } from '@webbpulse/api-client/react';
 import {

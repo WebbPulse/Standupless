@@ -6,7 +6,8 @@
  * as one screen with no jump or flash between them.
  */
 
-import React, { useLayoutEffect, useState } from 'react';
+import type React from 'react';
+import { useLayoutEffect, useState } from 'react';
 import Logo from '../../brand/Logo';
 import {
   BOOT_SPLASH_MARK_SIZE,

@@ -7,7 +7,8 @@
  * same as the server allows.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { SettingsAnchor } from '../../components/workspace/SettingsSearch';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import Checkbox from '../../components/ui/checkbox';

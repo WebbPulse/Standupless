@@ -3,7 +3,8 @@
  * belong to no workspace yet, and links here for anyone who wants another.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useMutationWithRefetch } from '@webbpulse/api-client/react';
 import { useNavigate } from 'react-router-dom';
 import { createWorkspace } from '../../api/workspaces';

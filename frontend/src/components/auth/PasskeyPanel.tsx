@@ -4,7 +4,7 @@
  * server's own sentence, rendered verbatim.
  */
 
-import React from 'react';
+import type React from 'react';
 import { usePasskeyPanel } from '@webbpulse/auth/panels';
 import type { Passkey } from '@webbpulse/auth';
 import { LuKeyRound, LuPlus } from 'react-icons/lu';

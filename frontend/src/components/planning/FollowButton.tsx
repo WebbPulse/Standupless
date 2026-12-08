@@ -7,7 +7,8 @@
  * the label stays as its accessible name.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuBell, LuBellOff } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';

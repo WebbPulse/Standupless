@@ -20,7 +20,8 @@
  * its thread, and resolving the thread clears the highlight.
  */
 
-import React, {
+import type React from 'react';
+import {
   Suspense,
   lazy,
   useCallback,

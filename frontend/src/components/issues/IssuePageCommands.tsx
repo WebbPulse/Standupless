@@ -14,7 +14,8 @@
  * can set them directly.
  */
 
-import React, { useContext, useMemo, useState } from 'react';
+import type React from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { OrderedIssueRead } from '../../api/issues';
 import { usePublishIssueSubject } from '../../hooks/useIssueSubject';

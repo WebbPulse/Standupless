@@ -8,7 +8,8 @@
  * count, and Save as view keeps a view over the issue ids the keys resolved to.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { IssueListFilters, OrderedIssueRead } from '../../api/issues';
 import IssueViewPage from '../../components/issues/view/IssueViewPage';
 import { ErrorAlert } from '../../components/ui/alert';

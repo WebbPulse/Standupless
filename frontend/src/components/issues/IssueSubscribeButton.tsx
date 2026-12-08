@@ -5,7 +5,7 @@
  * subscription state rather than reading its own.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuBell, LuBellOff } from 'react-icons/lu';
 import {
   subscriptionTitle,

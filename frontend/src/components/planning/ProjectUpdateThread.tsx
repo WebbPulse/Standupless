@@ -10,7 +10,8 @@
  * menu, which is what the server's `can_edit` says.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   invalidateQueries,
   useMutationWithRefetch,

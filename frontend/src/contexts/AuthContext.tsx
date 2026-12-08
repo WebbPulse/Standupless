@@ -3,7 +3,8 @@
  * calls on top of it.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import {
   AuthProvider as PackageAuthProvider,

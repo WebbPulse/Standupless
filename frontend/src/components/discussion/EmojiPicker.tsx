@@ -7,7 +7,8 @@
  * picked as their `:name:` shortcode.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { useCustomEmoji } from '../../lib/customEmoji';
 import {

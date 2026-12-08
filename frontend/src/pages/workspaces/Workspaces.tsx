@@ -10,7 +10,8 @@
  * confirmation the workspace settings use, and the list is read again after.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   useMutationWithRefetch,

@@ -4,7 +4,8 @@
  * the results live and Save asks only for the name, look and location.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import IssueViewPage from '../../components/issues/view/IssueViewPage';
 import { SkeletonRows } from '../../components/ui/skeleton';

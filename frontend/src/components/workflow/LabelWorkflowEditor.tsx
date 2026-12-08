@@ -8,7 +8,8 @@
  * own, marked as inherited and offered only the team overrides.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuEllipsis, LuFolder } from 'react-icons/lu';
 import { errorMessage } from '../../lib/errors';
 import {

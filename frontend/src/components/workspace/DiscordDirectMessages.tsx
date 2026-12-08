@@ -10,7 +10,8 @@
  * again.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { getDiscordLinkUrl, unlinkDiscord } from '../../api/integrations';
 import { ErrorAlert } from '../ui/alert';
 import { Button } from '../ui/button';

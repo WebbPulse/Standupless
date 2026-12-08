@@ -29,7 +29,8 @@
  * shows until it arrives.
  */
 
-import React, { Suspense, lazy, useCallback, useRef, useState } from 'react';
+import type React from 'react';
+import { Suspense, lazy, useCallback, useRef, useState } from 'react';
 import { LuChevronDown, LuFileText } from 'react-icons/lu';
 import type { CommentDraftParent, UpdateDraftTarget } from '../../api/drafts';
 import { useCommentDraft } from '../../hooks/useCommentDraft';

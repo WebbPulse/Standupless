@@ -7,7 +7,8 @@
  * lists a team's project labels apart from the workspace's.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuEllipsis } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { useMutationWithRefetch } from '@webbpulse/api-client/react';

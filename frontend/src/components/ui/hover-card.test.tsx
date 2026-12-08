@@ -4,7 +4,7 @@
  * opens from keyboard focus, and never opens from touch.
  */
 
-import React from 'react';
+import type React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {

@@ -5,7 +5,7 @@
  * button and closing keeps what was picked.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useSidebarPreference } from '../../hooks/useSidebarPreference';
 import {
   SIDEBAR_BADGE_STYLES,

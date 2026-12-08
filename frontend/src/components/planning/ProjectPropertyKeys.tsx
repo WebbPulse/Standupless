@@ -7,7 +7,7 @@
  * through the same component, listed under its own heading.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useShortcut } from '../../hooks/useShortcuts';
 
 /** One property shortcut: its keys, palette label and the chip it opens. */

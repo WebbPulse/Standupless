@@ -8,7 +8,8 @@
  * would fill. "Show more" reveals the held rows and reads the next page.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import type { IconType } from 'react-icons';
 import {
   LuArchive,

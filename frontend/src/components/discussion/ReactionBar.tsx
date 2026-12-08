@@ -14,7 +14,7 @@
  * document carries `documentId` in its place.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   useMutationWithRefetch,
   usePolledQuery,

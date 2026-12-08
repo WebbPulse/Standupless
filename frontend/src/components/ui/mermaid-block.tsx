@@ -5,7 +5,8 @@
  * Markdown itself stays an ordinary fenced block.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuCheck, LuCopy } from 'react-icons/lu';
 import { useCopy } from '../../hooks/useCopy';
 import { MERMAID_LANGUAGE } from '../../lib/mermaid';

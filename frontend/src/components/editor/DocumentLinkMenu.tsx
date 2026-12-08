@@ -13,7 +13,8 @@
 
 import type { Editor } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createDocument, listWorkspaceDocuments } from '../../api/documents';
 import {
   DocumentLinkContext,

@@ -9,7 +9,8 @@
  * not turn it off and may not know why it went quiet.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   LuEllipsis,
   LuPencil,

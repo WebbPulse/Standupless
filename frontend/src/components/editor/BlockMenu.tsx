@@ -6,7 +6,8 @@
  * close the Turn into list, and Escape closes the menu.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { IconType } from 'react-icons';
 import {
   LuChevronRight,

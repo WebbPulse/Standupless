@@ -7,7 +7,7 @@
  * editor owns the query, the highlight and what a pick writes.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuFileText, LuPlus } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { pullRequestStateStyle } from '../../lib/pullRequestState';

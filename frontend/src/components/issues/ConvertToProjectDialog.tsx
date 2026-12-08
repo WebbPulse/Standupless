@@ -4,7 +4,8 @@
  * Convert button, so Enter confirms and Escape cancels.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { convertIssueToProject } from '../../api/issues';
 import { errorMessage } from '../../lib/errors';

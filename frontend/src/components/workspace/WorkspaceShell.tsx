@@ -24,7 +24,8 @@
  * page is the page body alone.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LuChevronLeft, LuMenu, LuPanelLeftOpen, LuX } from 'react-icons/lu';
 import { useLocation } from 'react-router-dom';

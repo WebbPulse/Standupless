@@ -22,7 +22,8 @@
  * given less is never widened this way.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuPlug } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

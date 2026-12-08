@@ -4,7 +4,7 @@
  * can link to and return to.
  */
 
-import React from 'react';
+import type React from 'react';
 import TeamIssuesPage from '../../components/issues/view/TeamIssuesPage';
 
 /** The issue list of the team named by the route's key prefix. */

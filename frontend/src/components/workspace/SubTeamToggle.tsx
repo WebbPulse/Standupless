@@ -4,7 +4,7 @@
  * projects so each reads the same way.
  */
 
-import React from 'react';
+import type React from 'react';
 import Button from '../ui/button';
 
 /** Props for SubTeamToggle. */

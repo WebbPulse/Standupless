@@ -12,7 +12,8 @@
  * J and K highlight rests on is ringed here too and scrolled into view.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   TimelineDateHeader,

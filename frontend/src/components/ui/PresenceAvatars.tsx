@@ -8,7 +8,8 @@
  * their own, and with no socket the list is empty and nothing renders.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { memberName } from '../../lib/memberDirectory';

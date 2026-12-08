@@ -5,7 +5,8 @@
  * picker leads with the same glyph the rail and the rows draw for that type.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { createLink, listIssues } from '../../api/issues';

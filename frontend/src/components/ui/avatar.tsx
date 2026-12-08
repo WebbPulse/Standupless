@@ -5,7 +5,8 @@
  * person marked away carries a small dot on the lower right edge, as in Linear.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { cn } from '../../lib/cn';
 
 /** Props for Avatar: the name to abbreviate, an optional image and the size. */

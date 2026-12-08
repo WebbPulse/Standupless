@@ -10,7 +10,8 @@
  * channels, the same as the server allows, so anybody else is told so.
  */
 
-import React, { useCallback } from 'react';
+import type React from 'react';
+import { useCallback } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import ChannelsPanel from '../../components/team/ChannelsPanel';
 import DiscordReturnToast from '../../components/team/DiscordReturnToast';

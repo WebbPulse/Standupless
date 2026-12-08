@@ -5,7 +5,8 @@
  * URL so an arranged roadmap can be shared, and lanes can be grouped under pinned group headers.
  */
 
-import React, { useMemo, useRef, useState } from 'react';
+import type React from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { LuCalendarRange } from 'react-icons/lu';
 import { useSearchParams } from 'react-router-dom';
 import { TeamKey } from '../../components/planning/ProjectPickers';

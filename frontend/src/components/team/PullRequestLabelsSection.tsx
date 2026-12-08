@@ -7,7 +7,8 @@
  * re-read through the teams list key, which is where the page reads it from.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { updateTeam } from '../../api/teams';
 import { errorMessage } from '../../lib/errors';

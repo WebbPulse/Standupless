@@ -10,7 +10,8 @@
  * `ProtectedRoute`, so a signed out visitor comes back here after login.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { getAppAccessRequest, requestAppAccess } from '../../api/appApprovals';
 import AccountShell from '../../components/layout/AccountShell';

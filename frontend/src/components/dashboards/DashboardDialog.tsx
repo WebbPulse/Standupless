@@ -4,7 +4,8 @@
  * dashboard, where a new location moves it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { DASHBOARD_SCOPES, type DashboardDetails } from '../../lib/dashboards';
 import type { DashboardScope, TeamRead } from '../../types/Api';
 import Button from '../ui/button';

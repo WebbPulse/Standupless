@@ -12,7 +12,8 @@
  * cell of every list row reads it without rendering for each badge re-read.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { getPulseCount } from '../api/pulse';

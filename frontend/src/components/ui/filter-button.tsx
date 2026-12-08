@@ -5,7 +5,7 @@
  * planning list filters the same way.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import { Combobox, type ComboboxOption } from './combobox';
 import { Popover } from './popover';

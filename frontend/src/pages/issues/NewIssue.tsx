@@ -10,7 +10,8 @@
  * created until the person submits the dialog.
  */
 
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { listCycles, listMilestones, listProjects } from '../../api/planning';
 import { listLabels, listStatuses, listTeamMembers } from '../../api/teams';

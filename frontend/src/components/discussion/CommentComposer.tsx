@@ -31,7 +31,8 @@
  * the document, one per thread like an issue.
  */
 
-import React, {
+import type React from 'react';
+import {
   Suspense,
   lazy,
   useCallback,

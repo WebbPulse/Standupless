@@ -20,7 +20,8 @@
  * Today and stepping controls and keys as the projects timeline.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import {
   LuCalendar,

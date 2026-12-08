@@ -9,7 +9,8 @@
  * already be stale by the time somebody pressed it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuDownload } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

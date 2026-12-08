@@ -4,7 +4,7 @@
  * and back to the team's lists and board.
  */
 
-import React from 'react';
+import type React from 'react';
 import TeamIssuesPage from '../../components/issues/view/TeamIssuesPage';
 
 /** The archived issues of the team named by the route's key prefix. */

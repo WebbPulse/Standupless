@@ -3,7 +3,7 @@
  * it reads the same whether or not the visitor is signed in.
  */
 
-import React from 'react';
+import type React from 'react';
 import PublicShell from '../components/layout/PublicShell';
 import TextLink from '../components/ui/link';
 

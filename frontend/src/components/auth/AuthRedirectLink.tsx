@@ -2,7 +2,7 @@
  * The footer line on an auth page pointing at another auth route.
  */
 
-import React from 'react';
+import type React from 'react';
 import TextLink from '../ui/link';
 
 /** Props for AuthRedirectLink: the lead-in text, the link text and its target. */

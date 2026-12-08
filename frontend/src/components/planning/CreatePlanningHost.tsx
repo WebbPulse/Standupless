@@ -7,7 +7,7 @@
  * presets the Projects and Initiatives pages use. Either one opens on creation.
  */
 
-import React from 'react';
+import type React from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { useNavigate } from 'react-router-dom';
 import useWorkspaceMembers from '../../hooks/useWorkspaceMembers';

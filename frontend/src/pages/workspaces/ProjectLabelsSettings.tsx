@@ -7,7 +7,7 @@
  * which their team admins manage in team settings.
  */
 
-import React from 'react';
+import type React from 'react';
 import ProjectLabelsEditor from '../../components/planning/ProjectLabelsEditor';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useTeamsFor } from '../../hooks/useTeams';

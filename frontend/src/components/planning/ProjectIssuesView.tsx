@@ -8,7 +8,8 @@
  * issues", a choice remembered in this browser per project.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { useIssueCollection } from '../../hooks/useIssueCollection';

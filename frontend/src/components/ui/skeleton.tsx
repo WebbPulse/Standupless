@@ -4,7 +4,7 @@
  * and jumping when the rows land.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** Props for Skeleton: the shape to hold, through the usual class list. */

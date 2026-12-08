@@ -11,7 +11,8 @@
  * only ever read and write teams that exist.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuDownload, LuEye } from 'react-icons/lu';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import {

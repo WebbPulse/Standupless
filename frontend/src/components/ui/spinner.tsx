@@ -3,7 +3,7 @@
  * and by any page waiting on a first read.
  */
 
-import React from 'react';
+import type React from 'react';
 
 /** Props for Spinner: an accessible label for screen readers. */
 export interface SpinnerProps {

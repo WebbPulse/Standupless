@@ -5,7 +5,7 @@
  * "Create document" starts one here.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useParams } from 'react-router-dom';
 import DocumentsSection from '../../components/planning/DocumentsSection';
 import { ErrorAlert } from '../../components/ui/alert';

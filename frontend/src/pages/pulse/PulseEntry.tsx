@@ -5,7 +5,8 @@
  * ends in the overflow menu the feed hands in.
  */
 
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { LuActivity, LuFlag, LuGoal } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { HealthPill } from '../../components/planning/ProjectUpdateCard';

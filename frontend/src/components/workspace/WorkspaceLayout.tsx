@@ -18,7 +18,8 @@
  * from the sidebar does not close because the page underneath re-rendered.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   clearPolledQueryCache,

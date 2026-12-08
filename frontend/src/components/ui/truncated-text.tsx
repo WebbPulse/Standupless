@@ -12,7 +12,8 @@
  * assistive technology reads the full label from the element itself.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { TOOLTIP_DELAY_MS, TooltipBubble, focusIsVisible } from './tooltip';
 

@@ -6,7 +6,7 @@
  * usually carries them.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   FILTER_FOR,
   barDetail,

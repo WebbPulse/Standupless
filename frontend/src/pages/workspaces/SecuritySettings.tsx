@@ -6,7 +6,7 @@
  * answer 403.
  */
 
-import React from 'react';
+import type React from 'react';
 import ApprovedDomainsSection from '../../components/workspace/ApprovedDomainsSection';
 import PermissionsSection from '../../components/workspace/PermissionsSection';
 import { SettingsAnchor } from '../../components/workspace/SettingsSearch';

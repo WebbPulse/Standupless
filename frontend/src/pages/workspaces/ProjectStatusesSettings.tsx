@@ -10,7 +10,7 @@
  * team, and are changed in that team's settings.
  */
 
-import React from 'react';
+import type React from 'react';
 import ProjectStatusesEditor from '../../components/planning/ProjectStatusesEditor';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useTeamsFor } from '../../hooks/useTeams';

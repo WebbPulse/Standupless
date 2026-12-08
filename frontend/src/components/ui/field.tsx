@@ -2,7 +2,7 @@
  * A labelled text input, with room for a hint below it.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import Input, { type InputProps } from './input';
 import Label from './label';

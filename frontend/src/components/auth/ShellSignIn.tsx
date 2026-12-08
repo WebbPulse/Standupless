@@ -9,7 +9,8 @@
  * because a failed handoff navigates to this same route without remounting it.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { isDesktopHandoffCallback } from '@webbpulse/auth';
 import { useAuthClient } from '@webbpulse/auth/react';
 import { useNavigate, useSearchParams } from 'react-router-dom';

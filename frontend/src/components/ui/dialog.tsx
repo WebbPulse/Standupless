@@ -7,7 +7,8 @@
  * than the screen.
  */
 
-import React, { useEffect, useId, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { LuX } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { IconButton } from './button';

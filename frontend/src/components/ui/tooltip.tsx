@@ -20,7 +20,8 @@
  * that reveals truncated text shares the same look and placement.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useEffect,
   useLayoutEffect,

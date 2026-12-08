@@ -5,7 +5,7 @@
  * keys and one write path, and undo records the change like any picker edit.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useShortcut, type ShortcutScope } from '../../../hooks/useShortcuts';
 import {
   setStatusByPosition,

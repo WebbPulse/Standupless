@@ -12,7 +12,8 @@
  * property picker and could equally sit inside a command palette.
  */
 
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { LuCheck, LuPlus } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 

@@ -13,7 +13,8 @@
  * Only one card is open at a time across the page.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useEffect,
   useLayoutEffect,

@@ -14,7 +14,8 @@
  * the name cell sits over the Today chip, which scrolls beneath it.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useEffect,
   useImperativeHandle,

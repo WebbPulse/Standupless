@@ -4,7 +4,8 @@
  * technology. It re-renders once a minute so "just now" does not stay put.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { fullTimestamp, relativeTime } from '../../lib/relativeTime';
 import Tooltip from './tooltip';

@@ -9,7 +9,8 @@
  * below the rest. Project bars are drawn for context and open their project.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import {
   LuArrowLeft,
   LuArrowRight,

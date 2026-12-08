@@ -8,7 +8,7 @@
  * planning list is arranged the same way, and it writes nothing itself.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { IconType } from 'react-icons';
 import { LuCalendarRange, LuList, LuSlidersHorizontal } from 'react-icons/lu';
 import { cn } from '../../lib/cn';

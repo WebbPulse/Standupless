@@ -3,7 +3,7 @@
  * in member lists, assignees and comments, in every workspace they belong to.
  */
 
-import React from 'react';
+import type React from 'react';
 import { avatarIcon, uploadIcon } from '../../api/icons';
 import { useAuth } from '../../hooks/useAuth';
 import IconUploader from '../ui/icon-uploader';

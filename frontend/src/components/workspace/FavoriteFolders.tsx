@@ -6,7 +6,8 @@
  * never unstars anything: its favorites move back to the top level.
  */
 
-import React, { useRef, useState } from 'react';
+import type React from 'react';
+import { useRef, useState } from 'react';
 import {
   LuChevronRight,
   LuEllipsis,

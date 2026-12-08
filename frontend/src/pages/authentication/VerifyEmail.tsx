@@ -5,7 +5,8 @@
  * by `VERIFY_EMAIL_PATH` in the identity contract.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LINK_TOKEN_PARAM } from '@webbpulse/auth';
 import { useEmailVerificationResend } from '@webbpulse/auth/react';
 import { useSearchParams } from 'react-router-dom';

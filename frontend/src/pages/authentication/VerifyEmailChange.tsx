@@ -7,7 +7,8 @@
  * the address, so a session here moves onto a token that says so.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EmailChangeConfirmOutcome } from '@webbpulse/auth';
 import { useSearchParams } from 'react-router-dom';
 import AuthLayout from './AuthLayout';

@@ -11,7 +11,8 @@
  * in the issue bar, the shortcuts and the command palette always agree.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuBell, LuBellOff, LuUserPlus, LuX } from 'react-icons/lu';
 import {
   subscriptionTitle,

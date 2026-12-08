@@ -8,7 +8,8 @@
  * as one undo, which moves the issues back.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuUsers } from 'react-icons/lu';
 import { issueCount, moveIssues } from '../../lib/bulkIssueActions';
 import { useTeamsFor } from '../../hooks/useTeams';

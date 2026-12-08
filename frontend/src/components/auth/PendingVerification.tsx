@@ -8,7 +8,8 @@
  * the link in another tab carries this one on without churning refresh tokens.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   useEmailVerificationResend,
   useEmailVerificationWatch,

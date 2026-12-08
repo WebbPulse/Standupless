@@ -4,7 +4,8 @@
  * Duplicate button, so Enter confirms and Escape cancels.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   DUPLICATE_ISSUE_LABEL,
   INCLUDE_SUB_ISSUES_LABEL,

@@ -4,7 +4,8 @@
  * is screen only, so the print carries the discussion as plain text instead.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { buildEndnotes } from '../../lib/printEndnotes';
 import type { CommentRead } from '../../types/Api';
 import Markdown from '../ui/markdown';

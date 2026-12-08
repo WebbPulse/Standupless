@@ -22,7 +22,8 @@
  * there is none, from anywhere on the issue.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { LuChevronRight, LuGitBranch } from 'react-icons/lu';

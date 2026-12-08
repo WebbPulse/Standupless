@@ -5,7 +5,7 @@
  * wherever there is a star.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuStar } from 'react-icons/lu';
 import { useFavorites } from '../../hooks/useFavorites';
 import { useShortcut, type ShortcutScope } from '../../hooks/useShortcuts';

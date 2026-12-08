@@ -5,7 +5,8 @@
  * only draws; the editor owns the query, the highlight and what a pick does.
  */
 
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { cn } from '../../lib/cn';
 import { shortcutLabel } from './formatting';
 import type { SlashCommand } from './slashCommands';

@@ -7,7 +7,8 @@
  * someone outside the workspace reads as not found. No email is shown.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { type IssueListFilters } from '../../api/issues';
 import IssueViewPage from '../../components/issues/view/IssueViewPage';

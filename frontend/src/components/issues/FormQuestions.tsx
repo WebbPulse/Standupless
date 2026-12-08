@@ -4,7 +4,7 @@
  * server renders them into the description and files the issue to triage.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { FormFieldRead } from '../../types/Api';
 import { Checkbox } from '../ui/checkbox';
 import { Input, Textarea } from '../ui/input';

@@ -6,7 +6,7 @@
  * dialog can name the ones it keeps.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowDown, LuArrowUp, LuPlus, LuX } from 'react-icons/lu';
 import type { Assignable } from '../../lib/issuePeople';
 import { nextTemplateKey } from '../../lib/projectTemplates';
