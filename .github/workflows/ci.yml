@@ -422,6 +422,10 @@ jobs:
           STANDUPLESS_MOBILE_ENV: ${{ matrix.environment }}
         run: npx cap sync android
 
+      - name: Run the Android unit tests
+        working-directory: mobile/android
+        run: ./gradlew --no-daemon testDebugUnitTest
+
       - name: Build the debug APK
         working-directory: mobile/android
         env:
