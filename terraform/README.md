@@ -168,6 +168,13 @@ Each value lives in exactly one of five places.
 | `E2E_API_ID` | `api_id` |
 | `E2E_ACCESS_LOG_GROUP` | `api_access_log_group` |
 | `SLACK_CONFIG_ROLE_ARN`, optional | `slack_config_role_arn`, the same value on both environments; the deploy workflow defaults to it |
+| `LAMBDA_DEPLOY_TARGETS_API` | `backend_deploy_targets.api`, the raw JSON string (`terraform output -json backend_deploy_targets \| jq -r .api`) |
+| `LAMBDA_DEPLOY_TARGETS_WORKER` | `backend_deploy_targets.worker`, taken the same way |
+| `LAMBDA_ARTIFACT_BUCKET` | none; WebbPulse-Platform writes it for the account's `webbpulse-lambda-artifacts-<account>-us-west-2` bucket |
+
+The deploy workflow's backend jobs fail while a `LAMBDA_DEPLOY_TARGETS_*` variable is unset on the
+Environment, so set both once the apply that creates `module.backend` lands. After an apply that
+changes the backend's configuration, run Deploy Backend by `workflow_dispatch` to publish it.
 
 `CI_AWS_ROLE_ARN` is repository-scoped rather than environment-scoped, because a `pull_request` job
 cannot read an Environment whose deployment branch policy admits only `main` and `staging`. Take the

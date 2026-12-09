@@ -148,7 +148,7 @@ jobs:
           - function: worker
             handler: app.lambda_worker.handler
             import-target: ""
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@0a260cc14a6671aca67235fcc9a0461c1f4f7db5
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
     with:
       environment: ""
       artifact-name: standupless-${{ matrix.function }}

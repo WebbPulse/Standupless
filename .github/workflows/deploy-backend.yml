@@ -72,6 +72,154 @@ jobs:
       plane-workspace-production: Standupless
       plane-workspace-staging: Standupless-staging
 
+  backend-zip-api:
+    name: Build the backend API zip
+    if: github.ref_name == 'main' || github.ref_name == 'staging'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      artifact-name: standupless-api
+      source-paths: |
+        backend/app
+        backend/run.sh
+      handler: run.sh
+      import-target: app.lambda_api
+      lockfile: backend/uv.lock
+      upgrade-packages: webbpulse
+      seed-bootstrap-key: lambda/standupless-api/bootstrap.zip
+      aws-region: us-west-2
+
+  backend-zip-worker:
+    name: Build the backend worker zip
+    if: github.ref_name == 'main' || github.ref_name == 'staging'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      artifact-name: standupless-worker
+      source-paths: |
+        backend/app
+        backend/run.sh
+      handler: app.lambda_worker.handler
+      import-target: ""
+      lockfile: backend/uv.lock
+      upgrade-packages: webbpulse
+      aws-region: us-west-2
+
+  backend-deploy-api:
+    name: Publish the backend API
+    needs: backend-zip-api
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      s3-bucket: ${{ needs.backend-zip-api.outputs.s3-bucket }}
+      s3-key: ${{ needs.backend-zip-api.outputs.s3-key }}
+      s3-object-version: ${{ needs.backend-zip-api.outputs.s3-object-version }}
+      source-code-hash: ${{ needs.backend-zip-api.outputs.source-code-hash }}
+      deploy-targets-variable: LAMBDA_DEPLOY_TARGETS_API
+      aws-region: us-west-2
+
+  backend-deploy-worker:
+    name: Publish the backend workers
+    needs: backend-zip-worker
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      s3-bucket: ${{ needs.backend-zip-worker.outputs.s3-bucket }}
+      s3-key: ${{ needs.backend-zip-worker.outputs.s3-key }}
+      s3-object-version: ${{ needs.backend-zip-worker.outputs.s3-object-version }}
+      source-code-hash: ${{ needs.backend-zip-worker.outputs.source-code-hash }}
+      deploy-targets-variable: LAMBDA_DEPLOY_TARGETS_WORKER
+      aws-region: us-west-2
+
+  backend-verify:
+    name: Verify the live backend ${{ matrix.zip }} aliases
+    needs: [backend-zip-api, backend-zip-worker, backend-deploy-api, backend-deploy-worker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - zip: api
+            source-code-hash: ${{ needs.backend-zip-api.outputs.source-code-hash }}
+            deploy-skipped: ${{ needs.backend-deploy-api.outputs.skipped }}
+            published-versions: ${{ needs.backend-deploy-api.outputs.published-versions }}
+            skipped-functions: ${{ needs.backend-deploy-api.outputs.skipped-functions }}
+            targets-variable: LAMBDA_DEPLOY_TARGETS_API
+          - zip: worker
+            source-code-hash: ${{ needs.backend-zip-worker.outputs.source-code-hash }}
+            deploy-skipped: ${{ needs.backend-deploy-worker.outputs.skipped }}
+            published-versions: ${{ needs.backend-deploy-worker.outputs.published-versions }}
+            skipped-functions: ${{ needs.backend-deploy-worker.outputs.skipped-functions }}
+            targets-variable: LAMBDA_DEPLOY_TARGETS_WORKER
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Check every alias serves the zip this run built
+        env:
+          EXPECTED_HASH: ${{ matrix.source-code-hash }}
+          DEPLOY_SKIPPED: ${{ matrix.deploy-skipped }}
+          PUBLISHED: ${{ matrix.published-versions }}
+          SKIPPED_FUNCTIONS: ${{ matrix.skipped-functions }}
+          TARGETS: ${{ vars[matrix.targets-variable] }}
+          TARGETS_VARIABLE: ${{ matrix.targets-variable }}
+        run: |
+          set -euo pipefail
+          if [ -z "$EXPECTED_HASH" ] || [ "$DEPLOY_SKIPPED" != "false" ]; then
+            echo "::error::The zip was not uploaded or the deploy skipped, so nothing was published."
+            exit 1
+          fi
+          if [ -z "$TARGETS" ]; then
+            echo "::error::vars.${TARGETS_VARIABLE} is not set on this environment."
+            exit 1
+          fi
+          if [ "$(printf '%s' "${SKIPPED_FUNCTIONS:-[]}" | jq 'length')" != "0" ]; then
+            echo "::error::The deploy skipped functions that do not exist: ${SKIPPED_FUNCTIONS}"
+            exit 1
+          fi
+          if [ -z "$PUBLISHED" ]; then
+            PUBLISHED='{}'
+          fi
+          FAILED=0
+          while IFS=$'\t' read -r FUNCTION ALIAS; do
+            PUBLISHED_VERSION=$(printf '%s' "$PUBLISHED" | jq -r --arg f "$FUNCTION" '.[$f] // ""')
+            if [ -z "$PUBLISHED_VERSION" ]; then
+              echo "::error::${FUNCTION} has no version published by this run."
+              FAILED=1
+              continue
+            fi
+            LIVE_VERSION=$(aws lambda get-alias --function-name "$FUNCTION" --name "$ALIAS" --query FunctionVersion --output text)
+            LIVE_HASH=$(aws lambda get-function-configuration --function-name "$FUNCTION" --qualifier "$LIVE_VERSION" --query CodeSha256 --output text)
+            if [ "$LIVE_VERSION" != "$PUBLISHED_VERSION" ] || [ "$LIVE_HASH" != "$EXPECTED_HASH" ]; then
+              echo "::error::${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION} (CodeSha256 ${LIVE_HASH}); expected version ${PUBLISHED_VERSION} with ${EXPECTED_HASH}."
+              FAILED=1
+              continue
+            fi
+            echo "${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION} with the built zip."
+            echo "- \`${FUNCTION}:${ALIAS}\` → version ${LIVE_VERSION}, CodeSha256 matches the built zip" >> "$GITHUB_STEP_SUMMARY"
+          done < <(printf '%s' "$TARGETS" | jq -r 'to_entries[] | .key as $f | (.value | if type == "string" then [.] else . end)[] | [$f, .] | @tsv')
+          exit "$FAILED"
+
   slack-manifest-changed:
     name: Check whether the Slack manifest changed
     needs: deploy
