@@ -7,13 +7,16 @@
 
 import type React from 'react';
 import { LuStar } from 'react-icons/lu';
-import { useFavorites } from '../../hooks/useFavorites';
+import {
+  type FavoriteTarget,
+  useFavoriteToggle,
+} from '../../hooks/useFavoriteToggle';
 import { useShortcut, type ShortcutScope } from '../../hooks/useShortcuts';
 import { cn } from '../../lib/cn';
-import { showToast } from '../../lib/toast';
 import type { FavoritePreview } from '../../lib/favorites';
 import type { FavoriteKind } from '../../types/Api';
 import { IconButton } from './button';
+import { MenuItem } from './menu';
 
 /** The keys the favorite toggle answers to. */
 export const FAVORITE_SHORTCUT = 'alt+f';
@@ -36,6 +39,25 @@ export interface FavoriteButtonProps {
   className?: string;
 }
 
+/**
+ * The favorite toggle as an item in a Menu, for a bar too narrow for the star.
+ *
+ * @param props - The target to star or unstar.
+ * @returns The menu item.
+ */
+export const FavoriteMenuItem: React.FC<FavoriteTarget> = (props) => {
+  const { starred, label, run } = useFavoriteToggle(props);
+  return (
+    <MenuItem onSelect={run}>
+      <LuStar
+        aria-hidden="true"
+        className={cn('h-3.5 w-3.5', starred && 'fill-current text-warning')}
+      />
+      {label}
+    </MenuItem>
+  );
+};
+
 /** A star toggle for one favorite target. */
 export const FavoriteButton: React.FC<FavoriteButtonProps> = ({
   workspaceId,
@@ -48,21 +70,14 @@ export const FavoriteButton: React.FC<FavoriteButtonProps> = ({
   bindShortcut = true,
   className = '',
 }) => {
-  const { isFavorite, toggle } = useFavorites(workspaceId);
-  const starred = isFavorite(kind, targetId);
-  const label = starred ? 'Remove from favorites' : 'Add to favorites';
-
-  const run = (): void => {
-    void toggle(
-      { kind, target_id: targetId, team_id: teamId },
-      title,
-      preview
-    ).then((now) => {
-      if (now !== starred) {
-        showToast(now ? 'Added to favorites' : 'Removed from favorites');
-      }
-    });
-  };
+  const { starred, label, run } = useFavoriteToggle({
+    workspaceId,
+    kind,
+    targetId,
+    title,
+    teamId,
+    ...(preview === undefined ? {} : { preview }),
+  });
 
   useShortcut({
     keys: FAVORITE_SHORTCUT,
