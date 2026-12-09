@@ -54,9 +54,10 @@ def seed_user(email: str, password: str) -> str:
     stack pass a check the deployed one fails.
     """
     import bcrypt
+    from webbpulse.dynamodb import now_iso
     from webbpulse.identity.flows import PASSWORD_CREDENTIAL_TYPE
     from webbpulse.identity.passwords import check_password, normalise_password
-    from webbpulse.identity.storage import CredentialRecord, now_iso
+    from webbpulse.identity.storage import CredentialRecord
 
     from app.common.db.dynamo.users import User, UserRepository
 
