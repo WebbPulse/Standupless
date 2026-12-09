@@ -605,7 +605,91 @@ def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = 
     }
 
 
-def summaries_json(call: ToolCall, rows: Iterable[Issue]) -> list[dict[str, Any]]:
+SUMMARY_FIELDS: tuple[str, ...] = (
+    "issue_id",
+    "issue_key",
+    "team_id",
+    "title",
+    "status_id",
+    "in_triage",
+    "priority",
+    "estimate",
+    "assignee_id",
+    "label_ids",
+    "parent_id",
+    "parent_key",
+    "parent_title",
+    "cycle_id",
+    "project_id",
+    "updated_at",
+    "archived_at",
+    "sla_breaches_at",
+    "sla_status",
+    "started_at",
+    "completed_at",
+    "cancelled_at",
+)
+"""Every field an issue summary carries, in the order `summary_json` writes them."""
+
+SUMMARY_KEPT_FIELDS: tuple[str, ...] = ("issue_id", "issue_key")
+"""The fields a projected summary keeps whatever `fields` names, so each row stays addressable."""
+
+SUMMARY_FIELDS_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "string", "enum": list(SUMMARY_FIELDS)},
+    "minItems": 1,
+    "description": (
+        "Answer only these summary fields for each issue, plus issue_id and issue_key, which are always kept; "
+        "left out, every field is answered"
+    ),
+}
+"""The opt-in a summary-listing tool takes to answer a compact row per issue, sparing a large sweep's context."""
+
+
+def summary_fields(call: ToolCall) -> Optional[tuple[str, ...]]:
+    """The summary fields a call asked for with `fields`, validated, or None when it named none.
+
+    Args:
+        call: The tool call being answered.
+
+    Returns:
+        The fields to keep, issue_id and issue_key and then the named ones, or None
+        when the call sent no `fields`.
+
+    Raises:
+        ToolError: When `fields` is not a non-empty list of names, or names a field
+            a summary does not carry; the message lists the valid names.
+    """
+    raw = call.optional("fields")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw or not all(isinstance(name, str) for name in raw):
+        raise ToolError(f"fields must be a non-empty list of summary field names: {', '.join(SUMMARY_FIELDS)}")
+    named: list[str] = [name for name in raw if isinstance(name, str)]
+    unknown = [name for name in named if name not in SUMMARY_FIELDS]
+    if unknown:
+        raise ToolError(f"Unknown summary fields: {', '.join(unknown)}. Valid fields: {', '.join(SUMMARY_FIELDS)}")
+    return tuple(dict.fromkeys((*SUMMARY_KEPT_FIELDS, *named)))
+
+
+def project_summary(summary: dict[str, Any], fields: Optional[tuple[str, ...]]) -> dict[str, Any]:
+    """One summary narrowed to the requested fields, or whole when none were requested.
+
+    Args:
+        summary: A summary as `summary_json` renders it.
+        fields: The fields to keep, as `summary_fields` answers them, or None for all.
+
+    Returns:
+        The summary holding only `fields`, or the summary unchanged.
+    """
+    if fields is None:
+        return summary
+    return {name: summary[name] for name in fields}
+
+
+def summaries_json(
+    call: ToolCall, rows: Iterable[Issue], fields: Optional[tuple[str, ...]] = None
+) -> list[dict[str, Any]]:
     """Several issues as a listing renders them, each sub-issue naming its parent.
 
     The parents are loaded with one batch read for the whole response, reusing any
@@ -615,6 +699,8 @@ def summaries_json(call: ToolCall, rows: Iterable[Issue]) -> list[dict[str, Any]
     Args:
         call: The tool call whose repositories and workspace the rows belong to.
         rows: The issues to render, in the order the answer lists them.
+        fields: The fields each summary keeps, as `summary_fields` answers them, or
+            None for every field.
 
     Returns:
         One summary per row, in the same order.
@@ -622,7 +708,7 @@ def summaries_json(call: ToolCall, rows: Iterable[Issue]) -> list[dict[str, Any]
     page = list(rows)
     teams = call.repositories.teams
     parents = parents_of(call.repositories.issues, teams, call.context.workspace_id, page)
-    return [summary_json(teams, row, parents.get(row.parent_id or "")) for row in page]
+    return [project_summary(summary_json(teams, row, parents.get(row.parent_id or "")), fields) for row in page]
 
 
 PLAN_REFUSAL_CODES: frozenset[str] = frozenset({PLAN_FEATURE_UNAVAILABLE, PLAN_LIMIT_REACHED, FEATURE_DISABLED})

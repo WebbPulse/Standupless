@@ -84,6 +84,7 @@ from app.domains.integrations.mcp.toolkit import (
     EDITS_PROPERTY,
     INCLUDE_BODY_PROPERTY,
     PRIORITIES,
+    SUMMARY_FIELDS_PROPERTY,
     Tool,
     ToolCall,
     edits_argument,
@@ -103,6 +104,7 @@ from app.domains.integrations.mcp.toolkit import (
     string,
     string_list,
     summaries_json,
+    summary_fields,
     team_id_ref,
     user_ref,
     wants_body,
@@ -469,7 +471,9 @@ def _page(call: ToolCall, **overrides: Any) -> dict[str, Any]:
     """One page of the issue list, through the same fan-out the HTTP list runs, each sub-issue naming its parent.
 
     "Subscribed by me" reads the caller's own subscription index, as the HTTP list does.
+    `fields` narrows each summary, and an unknown name is refused before any read.
     """
+    fields = summary_fields(call)
     subscribed = subscribed_by_caller(call.optional("subscriber_id"), call.optional("match"), call.context.user_id)
     if subscribed:
         overrides = {**overrides, "subscriber_id": None}
@@ -487,7 +491,7 @@ def _page(call: ToolCall, **overrides: Any) -> dict[str, Any]:
         reverse=_reverse(call),
         subscribed=subscribed,
     )
-    return {"issues": summaries_json(call, rows), "next_cursor": next_cursor}
+    return {"issues": summaries_json(call, rows, fields), "next_cursor": next_cursor}
 
 
 def _list_issues(call: ToolCall) -> Any:
@@ -558,8 +562,10 @@ def _search_issues(call: ToolCall) -> Any:
     only each body's opening. Each team is walked through every page up to the list's
     scan budget, and when the budget stops the walk `next_cursor` resumes it.
     Archived issues are found too unless `include_archived` is false, as the app's
-    search finds them, and so are issues awaiting triage.
+    search finds them, and so are issues awaiting triage. `fields` narrows each
+    summary, and an unknown name is refused before the walk.
     """
+    fields = summary_fields(call)
     query = str(call.optional("query", "") or "").strip().lower()
     terms = _query_terms(query)
     team_id = call.optional("team_id")
@@ -622,7 +628,7 @@ def _search_issues(call: ToolCall) -> Any:
         descending=descending(sort) != reverse,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
     )
-    return {"issues": summaries_json(call, found), "next_cursor": next_cursor}
+    return {"issues": summaries_json(call, found, fields), "next_cursor": next_cursor}
 
 
 PULL_REQUEST_LIMIT = 50
@@ -1334,7 +1340,15 @@ def _bulk_update_issues(call: ToolCall) -> Any:
     call with nothing changed. `only_if_estimate` writes only the issues still
     holding that estimate and lists the rest under `skipped`, so an agent
     backfilling estimates never overwrites a value a peer set meanwhile.
+
+    `fields` narrows each written issue's summary and `summary_only` answers just
+    the count written; either is checked before anything is written, and the two
+    cannot be combined.
     """
+    fields = summary_fields(call)
+    summary_only = call.optional("summary_only") is True
+    if summary_only and fields is not None:
+        raise ToolError("give fields or summary_only, not both")
     issue_ids = _bulk_selection(call)
     patch: dict[str, Any] = {}
     for name in ("status_id", "priority", "archived", "add_label_ids", "remove_label_ids"):
@@ -1355,7 +1369,9 @@ def _bulk_update_issues(call: ToolCall) -> Any:
         body["only_if_estimate"] = str(call.arguments["only_if_estimate"])
     payload = IssueBulkUpdate.model_validate(body)
     stored, skipped = bulk_update_issues(call.repositories, call.context, payload)
-    return {"issues": summaries_json(call, stored), "skipped": skipped}
+    if summary_only:
+        return {"updated": len(stored), "skipped": skipped}
+    return {"issues": summaries_json(call, stored, fields), "skipped": skipped}
 
 
 ISSUE_REF = "The issue's id, or its key such as ABC-123"
@@ -1367,7 +1383,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             "One page of issues this credential can see, with the issue list filters, a sort and a cursor. "
             "Every filter takes one value or a list, ORed, and filters are ANDed unless match is any; "
             "groups nest conditions two levels deep with their own match. Answers issue summaries, each with "
-            "started_at, completed_at and cancelled_at as ISO 8601 UTC or null, and next_cursor."
+            "started_at, completed_at and cancelled_at as ISO 8601 UTC or null, and next_cursor. "
+            "fields narrows each summary to the named fields for a compact page."
         ),
         scopes=("issues:read",),
         schema=object_schema(
@@ -1381,6 +1398,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 },
                 "sort": enum(SORTS, SORT_HELP),
                 "reverse": {"type": "boolean", "description": REVERSE_HELP},
+                "fields": SUMMARY_FIELDS_PROPERTY,
                 **page_properties(),
             }
         ),
@@ -1441,7 +1459,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             "with the issue list filters. "
             "Answers summaries with the closest matches first and then the most recently updated, "
             "or in the order of an explicit sort or reverse, "
-            "and a next_cursor while more issues remain to search."
+            "and a next_cursor while more issues remain to search. "
+            "fields narrows each summary to the named fields for a compact page."
         ),
         scopes=("issues:read",),
         schema=object_schema(
@@ -1451,6 +1470,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "include_archived": {"type": "boolean", "description": "Include archived issues, default true"},
                 "sort": enum(SORTS, SORT_HELP),
                 "reverse": {"type": "boolean", "description": REVERSE_HELP},
+                "fields": SUMMARY_FIELDS_PROPERTY,
                 **page_properties(),
             }
         ),
@@ -1885,7 +1905,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             f"Apply one change to up to {BULK_MAX_ISSUES} issues at once: status, assignee, priority, labels added "
             "or removed, project, milestone, cycle, estimate, parent issue, or archived. All or nothing: one refused "
             "issue changes none. Status, label, cycle, project and milestone accept names when the issues share a "
-            "team. Answers the written issues and the ids skipped."
+            "team. Answers the written issues and the ids skipped; fields narrows each written issue's summary, and "
+            "summary_only answers only the count updated and the ids skipped."
         ),
         scopes=("issues:write",),
         schema=object_schema(
@@ -1916,6 +1937,11 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                     "Write only issues whose estimate is this now, 'none' for unestimated; the rest come back "
                     "under skipped"
                 ),
+                "fields": SUMMARY_FIELDS_PROPERTY,
+                "summary_only": {
+                    "type": "boolean",
+                    "description": "Answer only {updated, skipped}, the count written and the ids skipped, not fields",
+                },
             },
             required=("issue_ids",),
         ),
