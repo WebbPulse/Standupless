@@ -270,7 +270,7 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/{workspace_id}/issues/by-keys"): ISSUES_READ,
     ("GET", "/{workspace_id}/issues/{issue_id}"): ISSUES_READ,
     ("PATCH", "/{workspace_id}/issues/{issue_id}"): ISSUES_WRITE,
-    ("DELETE", "/{workspace_id}/issues/{issue_id}"): NO_KEY_ACCESS,
+    ("DELETE", "/{workspace_id}/issues/{issue_id}"): ISSUES_WRITE,
     ("GET", "/{workspace_id}/issues/deleted"): ISSUES_READ,
     ("POST", "/{workspace_id}/issues/{issue_id}/restore"): ISSUES_WRITE,
     ("DELETE", "/{workspace_id}/issues/{issue_id}/permanent"): NO_KEY_ACCESS,
