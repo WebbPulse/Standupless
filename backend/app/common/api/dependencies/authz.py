@@ -1240,6 +1240,19 @@ def bearer_claims_of(request: Request, repositories: RepositoryBundle | None = N
     return _bearer_claims(request, repositories)
 
 
+def bound_workspace_of(claims: Any) -> str:
+    """The workspace a tenant-bound credential was minted in, read from its verified claims.
+
+    Args:
+        claims: The verified claims of the request, from any credential kind.
+
+    Returns:
+        The bound workspace id for an API key or MCP token, or an empty string for a
+        session token, which carries no tenant claim.
+    """
+    return str(claims.get(API_KEY_TENANT_CLAIM, "") or "").strip()
+
+
 def tenant_claim_of(request: Request, repositories: RepositoryBundle | None = None) -> str:
     """The workspace a tenant-bound credential names, or empty for a session token.
 
@@ -1265,9 +1278,10 @@ def caller_subject(
 ) -> str:
     """The signed in caller's user id for a route with no workspace in its path.
 
-    `GET /api/workspaces` and `POST /api/invites/accept` authenticate without a
-    tenant, so they cannot go through `require`, but they still must fail closed
-    on claims that will not read.
+    The account routes under `/api/users/me` authenticate without a tenant, so
+    they cannot go through `require`, but they still must fail closed on claims
+    that will not read. None of them checks the credential kind, so each pairs it
+    with `require_person`.
     """
     del credentials
     return _subject(_claims(request))
@@ -1280,7 +1294,10 @@ def caller_claims(
     """The signed in caller's verified claims for a route with no workspace in its path.
 
     `GET /api/workspaces` reads them to flag each workspace whose authentication
-    policy the caller's session does not meet.
+    policy the caller's session does not meet and to narrow a tenant-bound
+    credential to its own workspace. The routes that create or join a workspace
+    read them to refuse any credential but a person's own session, through
+    `refuse_delegated_claims`.
     """
     del credentials
     claims = _claims(request)

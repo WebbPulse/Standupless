@@ -21,9 +21,10 @@ from app.common.api.dependencies.authz import (
     Capability,
     auth_policy_refusal,
     auth_strength_of,
+    bound_workspace_of,
     caller_claims,
-    caller_subject,
     refuse_api_key_actor,
+    refuse_delegated_claims,
     request_context,
     require,
 )
@@ -111,12 +112,22 @@ def list_workspaces(
     authentication policy refuses the caller's session is still listed, flagged,
     so the client can say why instead of failing every call inside it. A
     workspace that suspended the caller is left out, since it grants them nothing.
+    A personal API key or MCP token sees only the workspace it is bound to, so it
+    cannot enumerate its owner's other workspaces.
+
+    Args:
+        claims: The caller's verified claims, from a session, an API key or an MCP token.
+        repositories: The serving repository bundle.
+
+    Returns:
+        The listed workspaces, each with the caller's role and any policy refusal.
     """
     subject = str(claims.get("sub", "") or "").strip()
+    bound = bound_workspace_of(claims)
     memberships = [
         membership
         for membership in repositories.memberships.list_workspaces_for_user(subject)
-        if not membership.is_suspended
+        if not membership.is_suspended and (not bound or membership.workspace_id == bound)
     ]
     if not memberships:
         return WorkspaceListRead(workspaces=[])
@@ -144,7 +155,7 @@ def list_workspaces(
 def create_workspace(
     payload: WorkspaceCreate,
     request: Request,
-    subject: Annotated[str, Depends(caller_subject)],
+    claims: Annotated[Any, Depends(caller_claims)],
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> WorkspaceRead:
     """Create a workspace and make the caller its first owner.
@@ -153,8 +164,25 @@ def create_workspace(
     owner is recoverable while an owner row pointing at nothing is not. The
     creation opens the new workspace's audit log with its creator as the actor,
     since there is no earlier admin to act for. A workspace an e2e user creates is
-    stamped `e2e_owned`, which is what the e2e plan limit exemption reads.
+    stamped `e2e_owned`, which is what the e2e plan limit exemption reads. Only a
+    signed in person may create one: an API key or MCP token is bound to one
+    workspace and is refused with a 403 `API_KEY_ACTOR_REFUSED`.
+
+    Args:
+        payload: The new workspace's name and slug.
+        request: The incoming request, for the audit context.
+        claims: The caller's verified claims.
+        repositories: The serving repository bundle.
+
+    Returns:
+        The created workspace, with the caller as its owner.
+
+    Raises:
+        HTTPException: 403 for a delegated credential, 401 for a deleted account,
+            409 when the slug is taken.
     """
+    refuse_delegated_claims(claims)
+    subject = str(claims.get("sub", "")).strip()
     creator = refuse_deleted_caller(repositories, subject)
     workspace = Workspace(
         id=new_workspace_id(),
@@ -471,7 +499,7 @@ def delete_invite(
 def accept_invite(
     payload: InviteAccept,
     request: Request,
-    subject: Annotated[str, Depends(caller_subject)],
+    claims: Annotated[Any, Depends(caller_claims)],
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> MemberRead:
     """Turn a token into a membership, idempotently for an existing member.
@@ -480,12 +508,29 @@ def accept_invite(
     readable invite token. An expired or unknown token answers the same error, so
     the response cannot tell one from the other. The token alone is not enough:
     the caller's verified address must be the one the invite was sent to, so a
-    forwarded or leaked link cannot join anyone else at the invited role.
+    forwarded or leaked link cannot join anyone else at the invited role. Only a
+    signed in person may accept: an API key or MCP token is bound to one workspace
+    and is refused with a 403 `API_KEY_ACTOR_REFUSED` rather than joining another.
 
     The membership takes its plan slot, and the invite gives back its pending one,
     in the same transaction as the two rows, so racing accepts at the last slot
     land one member and refuse the rest.
+
+    Args:
+        payload: The invite token.
+        request: The incoming request, for the audit context.
+        claims: The caller's verified claims.
+        repositories: The serving repository bundle.
+
+    Returns:
+        The caller's membership in the invited workspace.
+
+    Raises:
+        HTTPException: 403 for a delegated credential or another address, 401 for
+            a deleted account, 400 for an unknown or expired token.
     """
+    refuse_delegated_claims(claims)
+    subject = str(claims.get("sub", "")).strip()
     refuse_deleted_caller(repositories, subject)
     invite = repositories.invites.get_by_token_hash(hash_token(payload.token.strip()))
     if invite is None or invite.is_expired():
