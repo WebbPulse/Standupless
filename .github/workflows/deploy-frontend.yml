@@ -12,9 +12,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: frontend-deploy-workflow-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   resolve-env:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     outputs:
       environment: ${{ steps.pick.outputs.environment }}
