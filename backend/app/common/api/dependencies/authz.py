@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from fastapi import Depends, HTTPException, Path, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from webbpulse.identity import SECOND_FACTOR_METHODS, amr_of, auth_time_of, is_recently_authenticated
 from webbpulse.identity.api_keys import ACTOR_CLAIM as API_KEY_ACTOR_CLAIM
 from webbpulse.identity.api_keys import TENANT_CLAIM as API_KEY_TENANT_CLAIM
 from webbpulse.identity.api_keys import effective_scopes
@@ -121,12 +122,6 @@ SIGN_IN_METHOD_LABELS: dict[str, str] = {
     "passkey": "a passkey",
 }
 """How a refusal names each sign-in method in a sentence."""
-
-SECOND_FACTOR_METHODS = frozenset({"otp", "recovery", "swk"})
-"""The `amr` values only a TOTP code, a recovery code or a passkey gesture puts on a token.
-
-`mfa` is not one of them: an OAuth sign-in can carry `mfa` with no second factor.
-"""
 
 TWO_FACTOR_CLAIM = "two_factor"
 """The session claim saying the person has an active authenticator app or a passkey second factor."""
@@ -765,34 +760,6 @@ def has_two_factor(claims: Any) -> bool:
         return True
     amr = set(amr_of(claims))
     return "mfa" in amr and bool(SECOND_FACTOR_METHODS & amr)
-
-
-def amr_of(claims: Any) -> tuple[str, ...]:
-    """The token's `amr` as a tuple, whichever spelling the gateway forwarded it in.
-
-    A list passes through. A string is the bracketed array the gateway flattens a
-    claim into, or a space separated list.
-    """
-    raw = claims.get("amr") if claims is not None else None
-    if isinstance(raw, (list, tuple)):
-        return tuple(str(part) for part in raw if str(part))
-    if not isinstance(raw, str):
-        return ()
-    text = raw.strip()
-    if text.startswith("[") and text.endswith("]"):
-        text = text[1:-1].replace(",", " ")
-    parts = (part.strip("\"'") for part in text.split())
-    return tuple(part for part in parts if part)
-
-
-def auth_time_of(claims: Any) -> int:
-    """When the session's sign-in happened, in epoch seconds, or 0 when the token does not say."""
-    if claims is None:
-        return 0
-    try:
-        return int(claims.get("auth_time") or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 def sso_connection_of(claims: Any) -> Optional[str]:
@@ -1643,15 +1610,6 @@ def refuse_delegated_claims(claims: Any) -> None:
 STEP_UP_WINDOW_SECONDS = 600
 """How recent a second factor has to be for a destructive request to count as stepped up."""
 
-STEP_UP_METHODS = SECOND_FACTOR_METHODS
-"""The `amr` values that make a recent `auth_time` a step-up.
-
-A refreshed token carries the sign-in's `amr` and `auth_time`, so one of these
-with a recent `auth_time` means the person proved a factor recently, whether at
-sign-in or in a step-up. `mfa` is left out, since an OAuth sign-in can carry it
-with no second factor.
-"""
-
 
 def client_ip_of(request: Request) -> str:
     """The caller's IP as API Gateway observed it, or empty when it cannot be read."""
@@ -1707,15 +1665,10 @@ def auth_strength_of(request: Request, *, now: float | None = None) -> AuthStren
     """
     claims = identity_claims(request)
     amr = amr_of(claims)
-    try:
-        auth_time = int(claims.get("auth_time") or 0) if claims is not None else 0
-    except (TypeError, ValueError):
-        auth_time = 0
+    auth_time = auth_time_of(claims)
     return AuthStrength(amr=amr, auth_time=auth_time, stepped_up=is_stepped_up(amr, auth_time, now=now))
 
 
 def is_stepped_up(amr: Iterable[str], auth_time: int, *, now: float | None = None) -> bool:
     """Whether `amr` shows a second factor or passkey proved within `STEP_UP_WINDOW_SECONDS`."""
-    moment = time.time() if now is None else now
-    recent = auth_time > 0 and moment - auth_time <= STEP_UP_WINDOW_SECONDS
-    return recent and bool(STEP_UP_METHODS & set(amr))
+    return is_recently_authenticated(amr, auth_time, max_age=STEP_UP_WINDOW_SECONDS, now=now)
