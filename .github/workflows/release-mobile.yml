@@ -318,5 +318,5 @@ jobs:
             gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" \
               --verify-tag --latest=false \
               --title "Standupless mobile ${VERSION}" \
-              --notes "Standupless mobile ${VERSION}. Signed iOS builds go to TestFlight and are not attached here. Until its signing is set up, Android is a debug APK. See mobile/SIGNING.md."
+              --notes "Standupless mobile ${VERSION}. Signed iOS builds go to TestFlight and are not attached here. Until its signing is set up, Android is a debug APK. See the Standupless mobile build signing document."
           fi

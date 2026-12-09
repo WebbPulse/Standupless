@@ -122,7 +122,7 @@ def test_the_status_reports_a_missing_secret(client: TestClient, monkeypatch: py
 
 
 def test_the_manifest_matches_the_documented_app(client: TestClient, store: FakeSecretStore) -> None:
-    """The manifest carries the permissions, events and URLs in docs/github-app.md."""
+    """The manifest carries the permissions, events and URLs in the "Standupless GitHub App" Standupless document."""
     sign_in(client, PLATFORM_ADMIN)
     body = client.post(MANIFEST).json()
     manifest = body["manifest"]

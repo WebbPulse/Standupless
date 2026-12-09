@@ -54,7 +54,7 @@ PERMISSIONS: Mapping[str, str] = {
     "deployments": "read",
     "metadata": "read",
 }
-"""The repository permissions in docs/github-app.md, and nothing at organization or account level."""
+"""The repository permissions the GitHub App holds, and nothing at organization or account level."""
 
 EVENTS: tuple[str, ...] = (
     "pull_request",
@@ -94,7 +94,7 @@ def app_name() -> str:
 
 
 def build_manifest() -> dict[str, Any]:
-    """The manifest for this environment's App, matching the table in docs/github-app.md.
+    """The manifest for this environment's App, matching the table in the "Standupless GitHub App" Standupless document.
 
     User authorization during installation is on, so GitHub sends an installing
     admin to the first callback URL and ignores `setup_url`; the setup URL is still

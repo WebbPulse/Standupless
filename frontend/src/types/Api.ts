@@ -1,6 +1,5 @@
 /**
- * Shapes the Standupless API returns, hand written against `docs/api/m1.md`
- * until a generated client exists. Every list body is an object with one plural
+ * Shapes the Standupless API returns, hand written until a generated client exists. Every list body is an object with one plural
  * key, never a bare array.
  */
 

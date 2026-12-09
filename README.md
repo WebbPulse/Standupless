@@ -7,7 +7,7 @@ every key carries the workspace id so no read can cross a tenant boundary.
 container images behind an HTTP API), with Terraform for infrastructure.
 
 **Status:** day one skeleton. The auth shell and one `workspaces` domain are in
-place. The product surface it grows into is [docs/design.md](docs/design.md).
+place.
 
 ---
 
@@ -17,11 +17,10 @@ place. The product surface it grows into is [docs/design.md](docs/design.md).
 backend/      FastAPI app, one Lambda image per domain, DynamoDB table definitions
 frontend/     React + Vite, on the shared @webbpulse packages
 terraform/    AWS infrastructure, applied by the WebbPulse control plane
-docs/         Technical design
 ```
 
-The MVP technical design, covering domains, tenancy, tables, GitHub and MCP, is
-[docs/design.md](docs/design.md).
+Signing, the GitHub, Slack and Discord Apps, and the import and export formats are
+documented as Standupless documents under the STUP team.
 
 ---
 
