@@ -192,3 +192,13 @@ output "backend_role_policy_arns" {
   description = "Managed policy ARNs for the lambda-api backend's two roles, keyed api and worker, then by a stable policy key. They are passed to the backend module's api_role and worker_role additional_policy_arns."
   value       = local.backend_role_policy_arns
 }
+
+output "backend_deploy_targets" {
+  description = "JSON of the lambda-api backend's deploy targets, function name to the aliases the deploy job moves after publishing. Set it as LAMBDA_DEPLOY_TARGETS on the GitHub Environment. Null while the domain functions are off."
+  value       = local.backend_enabled ? jsonencode(module.backend[0].deploy_targets) : null
+}
+
+output "backend_artifact_s3_prefix" {
+  description = "Key prefix in the environment's Lambda artifact bucket that the backend's zips are uploaded under and the deploy role may read: the artifact-name the CI zip build must use."
+  value       = local.backend_artifact_prefix
+}
