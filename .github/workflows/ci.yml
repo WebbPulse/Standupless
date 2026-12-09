@@ -15,6 +15,7 @@ jobs:
   changes:
     name: Detect changed components
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -62,6 +63,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -216,6 +218,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -337,6 +340,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -483,6 +487,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend_paths == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -627,9 +632,16 @@ jobs:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
+  workflow-lint:
+    name: Workflow lint
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs:
       - changes
       - affected
@@ -643,6 +655,7 @@ jobs:
       - mobile-android
       - frontend-paths
       - e2e-local
+      - workflow-lint
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was skipped
