@@ -45,6 +45,7 @@
     "@tiptap/react": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
     "@webbpulse/api-client": ">=0.23.0 <1",
+    "@webbpulse/app-shell": "0.1.0",
     "@webbpulse/auth": ">=0.32.0 <1",
     "@webbpulse/config": ">=0.14.0 <1",
     "@webbpulse/discovery": ">=0.13.19 <1",
@@ -90,6 +91,6 @@
     "vitest": "^5.0.0"
   },
   "overrides": {
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.10"
   }
 }

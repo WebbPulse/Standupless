@@ -20,15 +20,9 @@
  * its thread, and resolving the thread clears the highlight.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
-import {
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   invalidateQueries,
@@ -125,7 +119,7 @@ import type {
   TeamRead,
 } from '../../types/Api';
 
-const RichMarkdownEditor = lazy(
+const RichMarkdownEditor = lazyWithRecovery(
   () => import('../../components/editor/RichMarkdownEditor')
 );
 

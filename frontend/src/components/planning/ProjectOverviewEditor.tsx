@@ -7,15 +7,9 @@
  * offered back as a choice instead of silently replacing their words.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
-import {
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@webbpulse/api-client';
 import { updateProject } from '../../api/planning';
 import { copyText } from '../../lib/copyIssue';
@@ -27,7 +21,9 @@ import BodyConflictBanner from '../editor/BodyConflictBanner';
 import type { RichMarkdownHandle } from '../editor/RichMarkdownEditor';
 import Markdown from '../ui/markdown';
 
-const RichMarkdownEditor = lazy(() => import('../editor/RichMarkdownEditor'));
+const RichMarkdownEditor = lazyWithRecovery(
+  () => import('../editor/RichMarkdownEditor')
+);
 
 /** How long typing pauses before the overview saves on its own. */
 export const OVERVIEW_AUTOSAVE_MS = 1500;

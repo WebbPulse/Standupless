@@ -23,15 +23,9 @@
  * are pinned to wear a soft highlight, and pressing one scrolls to its thread.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
-import {
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { uploadAttachment } from '../../api/discussion';
 import { usePassageThreads } from '../../contexts/PassageThreadsContextDefinition';
@@ -59,7 +53,9 @@ import { ErrorAlert } from '../ui/alert';
 import Markdown from '../ui/markdown';
 import IssueTitle, { type IssueTitleHandle } from './IssueTitle';
 
-const RichMarkdownEditor = lazy(() => import('../editor/RichMarkdownEditor'));
+const RichMarkdownEditor = lazyWithRecovery(
+  () => import('../editor/RichMarkdownEditor')
+);
 
 /** Props for IssueBody: the issue, whether it may be edited, and the save. */
 export interface IssueBodyProps {

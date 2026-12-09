@@ -40,25 +40,8 @@
     />
     <meta name="twitter:image" content="https://standupless.dev/og.png" />
 
-    <script>
-      try {
-        var theme = localStorage.getItem('standupless-theme');
-        var root = document.documentElement;
-        if (theme === 'light') {
-          root.setAttribute('data-theme', 'light');
-        } else if (theme === 'system') {
-          root.removeAttribute('data-theme');
-        }
-        if (
-          theme === 'light' ||
-          (theme === 'system' &&
-            !window.matchMedia('(prefers-color-scheme: dark)').matches)
-        ) {
-          document
-            .querySelector('meta[name="theme-color"]')
-            .setAttribute('content', '#ffffff');
-        }
-      } catch (error) {}
+    <!-- prettier-ignore -->
+    <script>(function(){var o={"k":"standupless-theme","d":"dark","a":"data-theme","f":"light","c":{"dark":"#141518","light":"#ffffff"}};var p=null;try{p=localStorage.getItem(o.k);}catch(e){}if(p!=='system'&&p!=='light'&&p!=='dark'){p=o.d;}var r=p;if(p==='system'){r=o.f;try{if(window.matchMedia){r=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}}catch(e){}}document.documentElement.setAttribute(o.a,r);if(o.c){var m=document.querySelector('meta[name="theme-color"]');if(m){m.setAttribute('content',o.c[r]);}}})();
       try {
         var fontSize = localStorage.getItem('standupless-font-size');
         if (fontSize === 'small' || fontSize === 'large') {
@@ -106,14 +89,6 @@
         --boot-mark: #b8451a;
         --boot-track: #cfd0d7;
         --boot-head: #62646f;
-      }
-      @media (prefers-color-scheme: light) {
-        :root:not([data-theme]) .boot-splash {
-          --boot-bg: #ffffff;
-          --boot-mark: #b8451a;
-          --boot-track: #cfd0d7;
-          --boot-head: #62646f;
-        }
       }
       html:not([data-prerender='stale']) #root:not(:empty) ~ #boot-splash {
         display: none;

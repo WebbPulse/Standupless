@@ -13,7 +13,7 @@
 
 import type mermaid from 'mermaid';
 import type { MermaidConfig } from 'mermaid';
-import { isDarkNow, parseTheme } from './theme';
+import { isDarkNow } from './theme';
 
 /** The Mermaid module's API. */
 export type MermaidApi = typeof mermaid;
@@ -126,11 +126,16 @@ export const mermaidConfig = (
   },
 });
 
-/** Whether the page is painted dark, from the attribute the theme sets. */
+/**
+ * Whether the page is painted dark, from the resolved theme the attribute
+ * holds, or from the theme store before anything has painted it.
+ *
+ * @returns True when the page is painted dark.
+ */
 export const isPaintedDark = (): boolean => {
   const attribute =
     globalThis.document.documentElement.getAttribute('data-theme');
-  return isDarkNow(attribute === null ? 'system' : parseTheme(attribute));
+  return attribute === null ? isDarkNow() : attribute === 'dark';
 };
 
 /**
