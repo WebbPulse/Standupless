@@ -253,4 +253,100 @@ describe('the product API client', () => {
       vi.useRealTimers();
     }
   });
+
+  it('fails fast on a 429 whose named wait is beyond the minute it would wait', async () => {
+    const fetchStub = vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ detail: 'Daily quota spent' }), {
+          status: 429,
+          headers: {
+            'content-type': 'application/json',
+            'Retry-After': '3600',
+          },
+        })
+      )
+    );
+    vi.stubGlobal('fetch', fetchStub);
+    const { apiClient } = await importClientSignedIn();
+
+    await expect(apiClient.get('/workspaces')).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays a write refused with a 429', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const answers = [
+        new Response(JSON.stringify({ detail: 'Too many requests' }), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'Retry-After': '1' },
+        }),
+        new Response(JSON.stringify({ id: 'iss-1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ];
+      const fetchStub = vi.fn(() =>
+        Promise.resolve(answers.shift() ?? new Response(null, { status: 500 }))
+      );
+      vi.stubGlobal('fetch', fetchStub);
+      const { apiClient } = await importClientSignedIn();
+
+      const write = apiClient.post<{ id: string }>('/issues', { title: 'x' });
+      await vi.advanceTimersByTimeAsync(1000);
+
+      await expect(write).resolves.toMatchObject({ data: { id: 'iss-1' } });
+      expect(fetchStub).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends identical reads in flight together once', async () => {
+    const { apiClient } = await importClientSignedIn();
+
+    const [first, second] = await Promise.all([
+      apiClient.get('/workspaces'),
+      apiClient.get('/workspaces'),
+    ]);
+
+    expect(first.data).toEqual({ id: 'ok' });
+    expect(second.data).toEqual({ id: 'ok' });
+    expect(captured).toHaveLength(1);
+  });
+
+  it('reports a gateway denial that survives the refresh as a gateway denial', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ message: 'Forbidden' }), {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+          })
+        )
+      )
+    );
+    const identity = await import('./identityClient');
+    const authClient = identity.getIdentityClient();
+    if (authClient === null) {
+      throw new Error(
+        'the identity client could not be built, so nothing holds a token'
+      );
+    }
+    vi.spyOn(authClient, 'getAccessToken').mockReturnValue(ACCESS_TOKEN);
+    vi.spyOn(authClient, 'waitForToken').mockResolvedValue(ACCESS_TOKEN);
+    vi.spyOn(authClient, 'refresh').mockResolvedValue(ACCESS_TOKEN);
+    const { apiClient, isGatewayDenial } = await import('./client');
+
+    const failure: unknown = await apiClient.get('/workspaces').then(
+      () => null,
+      (error: unknown) => error
+    );
+
+    expect(isGatewayDenial(failure)).toBe(true);
+    expect(failure).toMatchObject({ status: 401 });
+  });
 });
