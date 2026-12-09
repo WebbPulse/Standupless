@@ -70,12 +70,12 @@ const setSystemDark = (dark: boolean): void => {
 };
 
 /**
- * The inline pre-paint script that paints the theme.
+ * The theme statement that opens the inline pre-paint script.
  *
- * @returns Its body.
+ * @returns The statement, as themeBootScript emits it.
  */
 const prePaint = (): string => {
-  const match = /<script>(\(function\(\)[\s\S]*?)<\/script>/.exec(html);
+  const match = /<script>(\(function\(\)[^\n]*)\n/.exec(html);
   if (match?.[1] === undefined) throw new Error('no pre-paint script');
   return match[1];
 };
