@@ -15,11 +15,12 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from app.common.db.dynamo.api_keys import service_subject
 from app.common.db.dynamo.base import utc_now
 from app.domains.issues import trash_purge
 from app.domains.issues.consumers.rollup import handle_record
 from app.domains.issues.cycle_close import CYCLE_CLOSE_SOURCE
-from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, sign_in
+from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, sign_in, sign_out
 from tests.domains.issues.conftest import OTHER_TEAM, TEAM, create_issue
 
 
@@ -46,6 +47,29 @@ def _delete(client: TestClient, workspace: str, issue: Any) -> None:
     """Move one issue to the trash, failing loudly on a refusal."""
     response = client.delete(f"{_base(workspace)}/{issue['id']}")
     assert response.status_code == 204, response.text
+
+
+def _present_workspace_key(client: TestClient, repositories: Any, workspace: str) -> None:
+    """Make every later request arrive as a workspace key the owner minted, with the scopes the e2e key holds.
+
+    Args:
+        client: The test client whose later requests present the key.
+        repositories: The mocked repository bundle the key is stored in.
+        workspace: The workspace the key acts for.
+    """
+    from webbpulse.identity.api_keys import mint
+
+    secret = mint(
+        user_id=service_subject(workspace),
+        tenant_id=workspace,
+        scopes=("issues:read", "issues:write", "projects:read", "projects:write", "teams:read"),
+        name="E2E key",
+        store=repositories.api_keys,
+        kind="workspace",
+        created_by=OWNER,
+    ).plaintext
+    sign_out(client)
+    client.headers["authorization"] = f"Bearer {secret}"
 
 
 def _backdate(repositories: Any, workspace: str, issue_id: str, days: int) -> None:
@@ -185,7 +209,53 @@ def test_a_member_cannot_restore_someone_else_s_issue(client: TestClient, worksp
     _delete(client, workspace, issue)
 
     sign_in(client, MEMBER)
-    assert client.post(f"{_base(workspace)}/{issue['id']}/restore").status_code == 403
+    response = client.post(f"{_base(workspace)}/{issue['id']}/restore")
+
+    assert response.status_code == 403
+    assert response.json()["details"]["reason"] == "NOT_CREATOR"
+
+
+def test_a_workspace_key_trashes_an_issue_it_created(
+    client: TestClient, workspace: str, statuses: Any, repositories: Any
+) -> None:
+    """An issue a workspace key filed counts as its own, so the key can clean it up."""
+    _present_workspace_key(client, repositories, workspace)
+    issue = create_issue(client, workspace, title="Filed by a key")
+
+    response = client.delete(f"{_base(workspace)}/{issue['id']}")
+
+    assert response.status_code == 204, response.text
+    stored = repositories.issues.get(workspace, issue["id"], include_deleted=True)
+    assert stored is not None
+    assert stored.deleted_by == service_subject(workspace)
+
+
+def test_a_workspace_key_cannot_trash_someone_else_s_issue(
+    client: TestClient, workspace: str, statuses: Any, repositories: Any
+) -> None:
+    """A key is no team admin, so a person's issue stays out of its reach, and the 403 says why."""
+    sign_in(client, MEMBER)
+    issue = create_issue(client, workspace, title="A person's")
+    _present_workspace_key(client, repositories, workspace)
+
+    response = client.delete(f"{_base(workspace)}/{issue['id']}")
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error_code"] == "FORBIDDEN"
+    assert response.json()["details"]["reason"] == "NOT_CREATOR"
+    assert repositories.issues.get(workspace, issue["id"]) is not None
+
+
+def test_a_creator_cannot_trash_their_issue_with_sub_issues(client: TestClient, workspace: str, statuses: Any) -> None:
+    """Only a team admin hides a tree, and the refusal names the sub-issue rule."""
+    sign_in(client, MEMBER)
+    parent = create_issue(client, workspace, title="Parent")
+    create_issue(client, workspace, title="Child", parent_id=parent["id"])
+
+    response = client.delete(f"{_base(workspace)}/{parent['id']}")
+
+    assert response.status_code == 403, response.text
+    assert response.json()["details"]["reason"] == "HAS_SUB_ISSUES"
 
 
 def test_a_guest_outside_the_team_sees_no_trash(client: TestClient, workspace: str, statuses: Any) -> None:

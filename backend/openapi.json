@@ -51959,7 +51959,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}": {
       "delete": {
-        "description": "Move an issue to its team's trash, where it stays restorable for 30 days.\n\nA team admin may always delete. Anyone else may delete only an issue they\ncreated and only while it has no sub-issues, so an ordinary member cannot hide\nsomeone else's tree. Its children, links and history wait for a restore.",
+        "description": "Move an issue to its team's trash, where it stays restorable for 30 days.\n\nA team admin may always delete. Anyone else may delete only an issue they\ncreated and only while it has no sub-issues, so an ordinary member cannot hide\nsomeone else's tree. An issue a workspace key filed counts as that key's own.\nIts children, links and history wait for a restore.\n\nA refused caller gets a 403 whose `details.reason` names the rule: `NOT_CREATOR`,\n`HAS_SUB_ISSUES` or `NOT_TEAM_MEMBER`.",
         "operationId": "delete_issue_api_workspaces__workspace_id__issues__issue_id__delete",
         "parameters": [
           {
@@ -53852,7 +53852,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}/restore": {
       "post": {
-        "description": "Bring a deleted issue back from the trash with its sub-issues, links, labels and comments.\n\nAllowed for the same people who may delete it. Idempotent: restoring a live\nissue answers with it unchanged.",
+        "description": "Bring a deleted issue back from the trash with its sub-issues, links, labels and comments.\n\nAllowed for the same people who may delete it, and refused with the same\n`details.reason`. Idempotent: restoring a live issue answers with it unchanged.",
         "operationId": "restore_issue_api_workspaces__workspace_id__issues__issue_id__restore_post",
         "parameters": [
           {
