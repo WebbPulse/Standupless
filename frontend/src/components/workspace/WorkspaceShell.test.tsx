@@ -7,7 +7,10 @@
  * sidebar collapses to a hover zone and an expand button, and its edge resizes
  * it within bounds from the keyboard and resets on a double click. Under the
  * settings layout the settings sidebar takes the app sidebar's place, and on a
- * phone the page bar's back button opens it as a full screen list.
+ * phone the page bar's back button opens it as a full screen list. On a phone
+ * the navigation drawer keeps its header and close button below the status
+ * bar and paints its own background behind both safe area insets, and the
+ * content panel marks where the scrolled content reserves the bottom inset.
  */
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -255,5 +258,40 @@ describe('a settings page', () => {
     );
 
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+  });
+});
+
+describe('the navigation drawer on a phone', () => {
+  it('pads the panel clear of the status bar and home indicator and paints behind them', () => {
+    renderShell(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(drawer).toHaveClass('fixed', 'inset-0');
+    expect(within(drawer).getByTestId('navigation-drawer-panel')).toHaveClass(
+      'bg-app',
+      'pt-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))]',
+      'pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))]'
+    );
+  });
+
+  it('offsets the close button below the status bar', () => {
+    renderShell(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+
+    const close = screen.getByRole('button', { name: 'Close navigation' });
+    expect(close.closest('div.absolute')).toHaveClass(
+      'top-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+0.5rem)]'
+    );
+
+    fireEvent.click(close);
+    expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull();
+  });
+
+  it('leaves the bottom inset to the scrolled content of the content panel', () => {
+    renderShell(false);
+    expect(screen.getByTestId('content-panel')).toHaveAttribute(
+      'data-safe-area-bottom'
+    );
   });
 });
