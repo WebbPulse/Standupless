@@ -32,6 +32,7 @@ import Badge from '../ui/badge';
 import Button from '../ui/button';
 import Field from '../ui/field';
 import { SelectField } from '../ui/select';
+import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 import InviteLinkSection from './InviteLinkSection';
 
@@ -152,7 +153,6 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<InviteRole>('member');
   const [created, setCreated] = useState<InviteCreatedRead | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const {
     mutate: invite,
@@ -172,19 +172,8 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
     void invite({ email: email.trim(), role })
       .then((result) => {
         setCreated(result);
-        setCopied(false);
         setEmail('');
         setRole('member');
-      })
-      .catch(() => undefined);
-  };
-
-  const onCopy = (): void => {
-    if (created === null) return;
-    void globalThis.navigator.clipboard
-      ?.writeText(inviteLink(created.token))
-      .then(() => {
-        setCopied(true);
       })
       .catch(() => undefined);
   };
@@ -201,32 +190,15 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
       </div>
 
       {created !== null && (
-        <div
-          role="status"
-          className="space-y-3 rounded-md border border-success/30 bg-success-soft p-3"
-        >
-          <p className="text-sm text-text">
-            Invite created for {created.email}. This link is shown once, so copy
-            it now and send it to them.
-          </p>
-          <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-            {inviteLink(created.token)}
-          </code>
-          <div className="flex gap-1.5">
-            <Button variant="primary" size="sm" onClick={onCopy}>
-              {copied ? 'Copied' : 'Copy link'}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setCreated(null);
-              }}
-            >
-              Dismiss
-            </Button>
-          </div>
-        </div>
+        <OneTimeSecretNotice
+          message={`Invite created for ${created.email}. This link is shown once, so copy it now and send it to them.`}
+          values={[
+            { value: inviteLink(created.token), copyLabel: 'Copy link' },
+          ]}
+          onDismiss={() => {
+            setCreated(null);
+          }}
+        />
       )}
 
       <InviteLinkSection workspace={workspace} />

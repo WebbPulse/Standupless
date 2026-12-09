@@ -13,6 +13,7 @@ import type {
   ScimTokenRead,
 } from '../../types/Api';
 import ScimBlock from './ScimBlock';
+import { liveRegionContent } from '../../test/liveRegions';
 
 const getScimSettings = vi.fn<() => Promise<ScimSettingsRead>>();
 const createScimToken = vi.fn<(name: string) => Promise<ScimTokenCreated>>();
@@ -85,6 +86,8 @@ describe('ScimBlock', () => {
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     expect(createScimToken).toHaveBeenCalledWith('Okta');
     expect(await screen.findByText('wpk_secret')).toBeInTheDocument();
+    expect(liveRegionContent()).toContain('This is the only time the token');
+    expect(liveRegionContent()).not.toContain('wpk_secret');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText('wpk_secret')).not.toBeInTheDocument();
     expect(await screen.findByText('wpk_abc12345')).toBeInTheDocument();

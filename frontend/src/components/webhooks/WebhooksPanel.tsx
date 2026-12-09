@@ -52,6 +52,7 @@ import Button, { IconButton } from '../ui/button';
 import Dialog from '../ui/dialog';
 import { Menu, MenuItem, MenuSeparator } from '../ui/menu';
 import RelativeTime from '../ui/relative-time';
+import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 import WebhookDeliveries from './WebhookDeliveries';
 import WebhookFormDialog from './WebhookFormDialog';
@@ -129,7 +130,6 @@ export const WebhooksPanel: React.FC<WebhooksPanelProps> = ({
   const [form, setForm] = useState<FormState | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [revealed, setRevealed] = useState<WebhookEndpointRead | null>(null);
-  const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const { data, error, isLoading } = usePolledQuery(
@@ -187,7 +187,6 @@ export const WebhooksPanel: React.FC<WebhooksPanelProps> = ({
 
   const reveal = (webhook: WebhookEndpointRead): void => {
     setRevealed(webhook);
-    setCopied(false);
   };
 
   const onSave = async (body: WebhookEndpointCreate): Promise<void> => {
@@ -218,17 +217,6 @@ export const WebhooksPanel: React.FC<WebhooksPanelProps> = ({
         setConfirm(null);
         if (expanded === webhook.webhook_id) setExpanded(null);
         if (revealed?.webhook_id === webhook.webhook_id) setRevealed(null);
-      })
-      .catch(() => undefined);
-  };
-
-  const onCopy = (): void => {
-    const secret = revealed?.secret;
-    if (secret === null || secret === undefined) return;
-    void globalThis.navigator.clipboard
-      ?.writeText(secret)
-      .then(() => {
-        setCopied(true);
       })
       .catch(() => undefined);
   };
@@ -276,32 +264,13 @@ export const WebhooksPanel: React.FC<WebhooksPanelProps> = ({
       {revealed !== null &&
         revealed.secret !== null &&
         revealed.secret !== undefined && (
-          <div
-            role="status"
-            className="space-y-3 rounded-md border border-success/30 bg-success-soft p-3"
-          >
-            <p className="text-sm text-text">
-              This signing secret for {revealed.label} is shown once, so copy it
-              now. Nothing can read it again.
-            </p>
-            <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-              {revealed.secret}
-            </code>
-            <div className="flex gap-1.5">
-              <Button variant="primary" size="sm" onClick={onCopy}>
-                {copied ? 'Copied' : 'Copy secret'}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setRevealed(null);
-                }}
-              >
-                Dismiss
-              </Button>
-            </div>
-          </div>
+          <OneTimeSecretNotice
+            message={`This signing secret for ${revealed.label} is shown once, so copy it now. Nothing can read it again.`}
+            values={[{ value: revealed.secret, copyLabel: 'Copy secret' }]}
+            onDismiss={() => {
+              setRevealed(null);
+            }}
+          />
         )}
 
       {isLoading || data === null ? (
