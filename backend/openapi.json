@@ -50396,7 +50396,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/export": {
       "get": {
-        "description": "One page of the CSV of every issue the caller may see that the filters keep.\n\nThe filters are the issue list's, so a team list or a saved view exports\nexactly what it shows by sending its own query. Without `team_id` the export\nspans every team the caller can read, which for a workspace admin is the whole\nworkspace, and `include_sub_teams` adds the named team's visible sub-teams as\nthe rolled-up list shows them. Rows come in team order, then by issue number, whatever the list's\nsort, because that order is what lets each page continue a key-bounded read.",
+        "description": "One page of the CSV of every issue the caller may see that the filters keep.\n\nThe filters are the issue list's, so a team list or a saved view exports\nexactly what it shows by sending its own query. Without `team_id` the export\nspans every team the caller can read, which for a workspace admin is the whole\nworkspace, and `include_sub_teams` adds the named team's visible sub-teams as\nthe rolled-up list shows them. Rows come in team order, then by issue number, whatever the list's\nsort, because that order is what lets each page continue a key-bounded read.\n\nIssues awaiting triage are left out unless `include_triage` is set, as the\nlist leaves them out, and `triage_only` exports nothing but them. A triage\nissue's row shows the synthetic Triage status rather than its hidden one.",
         "operationId": "export_issues_api_workspaces__workspace_id__issues_export_get",
         "parameters": [
           {
@@ -51640,6 +51640,26 @@
             "schema": {
               "default": false,
               "title": "Archived Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_triage",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Triage",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "triage_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Triage Only",
               "type": "boolean"
             }
           },

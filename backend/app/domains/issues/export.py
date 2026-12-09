@@ -25,6 +25,7 @@ from app.common.db.dynamo.issues import Issue
 from app.common.filter_resolution import resolve_issue_filter
 from app.common.issue_filters import IssueFilter
 from app.common.issue_keys import current
+from app.common.issue_rules import TRIAGE_STATUS_CATEGORY, TRIAGE_STATUS_NAME
 from app.common.sub_teams import listed_teams
 
 COLUMNS: tuple[str, ...] = (
@@ -179,8 +180,11 @@ class _Names:
 
 
 def _row(names: _Names, issue: Issue) -> list[str]:
-    """One issue as its CSV cells, in `COLUMNS` order."""
-    status_name, category = names.status(issue.team_id, issue.status_id)
+    """One issue as its CSV cells, in `COLUMNS` order, a triage issue under the synthetic Triage status."""
+    if issue.in_triage:
+        status_name, category = TRIAGE_STATUS_NAME, TRIAGE_STATUS_CATEGORY
+    else:
+        status_name, category = names.status(issue.team_id, issue.status_id)
     return [
         issue.key,
         names.team(issue.team_id),

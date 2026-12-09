@@ -1252,7 +1252,32 @@ def test_issue_export_joins_every_page(runner: CliRunner, api: respx.MockRouter,
     assert first["team_id"] == ["team-1"]
     assert "status_category" not in first
     assert "cursor" not in first
+    assert first["include_triage"] == ["true"]
     assert _query(route)["cursor"] == ["c1"]
+
+
+def test_issue_export_open_leaves_triage_out(runner: CliRunner, api: respx.MockRouter) -> None:
+    """--open asks for open categories only and never for triage issues."""
+    route = api.get(f"/api/workspaces/{WS}/issues/export").respond(
+        json={"csv": "ID\r\n", "rows": 0, "next_cursor": None}
+    )
+    result = invoke(runner, "issue", "export", "-t", "eng", "--open")
+    assert result.exit_code == 0, result.output
+    query = _query(route)
+    assert query["status_category"] == ["backlog", "unstarted", "started"]
+    assert "include_triage" not in query
+
+
+def test_issue_export_status_triage_names_only_triage(runner: CliRunner, api: respx.MockRouter) -> None:
+    """--status triage sends the synthetic triage status, which the route reads as triage issues only."""
+    route = api.get(f"/api/workspaces/{WS}/issues/export").respond(
+        json={"csv": "ID\r\n", "rows": 0, "next_cursor": None}
+    )
+    result = invoke(runner, "issue", "export", "-t", "eng", "--status", "triage")
+    assert result.exit_code == 0, result.output
+    query = _query(route)
+    assert query["status_id"] == ["triage"]
+    assert "status_category" not in query
 
 
 def test_issue_export_starts_from_a_saved_view(runner: CliRunner, api: respx.MockRouter) -> None:
@@ -1282,7 +1307,29 @@ def test_issue_export_starts_from_a_saved_view(runner: CliRunner, api: respx.Moc
     assert query["label_id"] == ["lb-bug"]
     assert query["include_archived"] == ["true"]
     assert query["status_category"] == ["backlog", "unstarted", "started"]
+    assert "include_triage" not in query
     assert "q" not in query
+
+
+def test_issue_export_keeps_a_saved_views_triage_setting(runner: CliRunner, api: respx.MockRouter) -> None:
+    """--view exports what the view shows: triage only when the view itself asks for it."""
+    api.get(f"/api/workspaces/{WS}/views").respond(
+        json={
+            "views": [
+                {"view_id": "vw-1", "name": "Plain", "team_id": "team-1", "filter": {"priority": ["urgent"]}},
+                {"view_id": "vw-2", "name": "Inbox", "team_id": "team-1", "filter": {"include_triage": True}},
+            ]
+        }
+    )
+    route = api.get(f"/api/workspaces/{WS}/issues/export").respond(
+        json={"csv": "ID\r\n", "rows": 0, "next_cursor": None}
+    )
+    plain = invoke(runner, "issue", "export", "--view", "plain")
+    assert plain.exit_code == 0, plain.output
+    assert "include_triage" not in _query(route)
+    inbox = invoke(runner, "issue", "export", "--view", "inbox")
+    assert inbox.exit_code == 0, inbox.output
+    assert _query(route)["include_triage"] == ["true"]
 
 
 def test_issue_export_names_an_unknown_view(runner: CliRunner, api: respx.MockRouter) -> None:

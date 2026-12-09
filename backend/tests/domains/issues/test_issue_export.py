@@ -13,9 +13,10 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from app.common.db.dynamo.team_config import default_triage_settings
 from app.domains.issues import export as export_module
 from app.domains.issues.export import COLUMNS, safe_cell
-from tests.domains.helpers import GUEST, MEMBER, OWNER, make_user, sign_in
+from tests.domains.helpers import GUEST, MEMBER, OWNER, add_team_member, make_user, sign_in
 from tests.domains.issues.conftest import OTHER_TEAM, TEAM, create_issue
 
 
@@ -104,6 +105,33 @@ def test_archived_issues_stay_out_unless_asked_for(client: TestClient, workspace
     archived = _export(client, workspace, team_id=TEAM, archived_only=True)
     assert [row["ID"] for row in archived] == [gone["key"]]
     assert archived[0]["Archived"]
+
+
+def test_triage_issues_stay_out_unless_asked_for(
+    client: TestClient, workspace: str, repositories: Any, statuses: Any
+) -> None:
+    """The list's triage rule holds for the export, and a triage row shows the Triage status."""
+    repositories.team_config.put_triage_settings(
+        default_triage_settings(workspace, TEAM).model_copy(update={"enabled": True})
+    )
+    add_team_member(repositories, workspace, TEAM, OWNER, "admin")
+    sign_in(client, OWNER)
+    accepted = create_issue(client, workspace, title="Accepted", status_id=statuses["backlog"].status_id)
+    waiting = create_issue(client, workspace, title="Waiting", status_id="triage")
+
+    assert [row["ID"] for row in _export(client, workspace, team_id=TEAM)] == [accepted["key"]]
+
+    rows = {row["ID"]: row for row in _export(client, workspace, team_id=TEAM, include_triage=True)}
+    assert set(rows) == {accepted["key"], waiting["key"]}
+    assert rows[waiting["key"]]["Status"] == "Triage"
+    assert rows[waiting["key"]]["Status type"] == "backlog"
+    assert rows[accepted["key"]]["Status"] != "Triage"
+
+    only = _export(client, workspace, team_id=TEAM, triage_only=True)
+    assert [row["ID"] for row in only] == [waiting["key"]]
+    named = _export(client, workspace, team_id=TEAM, status_id=["triage"])
+    assert [row["ID"] for row in named] == [waiting["key"]]
+    assert named[0]["Status"] == "Triage"
 
 
 def test_without_a_team_the_export_spans_every_visible_team(client: TestClient, workspace: str, statuses: Any) -> None:
