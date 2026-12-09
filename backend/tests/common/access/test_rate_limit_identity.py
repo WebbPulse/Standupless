@@ -6,6 +6,7 @@ single GET bucket, and the owner's browser was refused on page load (SUP-41).
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -20,8 +21,20 @@ SHARED_IP = "198.51.100.40"
 
 
 def _headers(*, sub: str | None = None, bearer: str | None = None) -> dict[str, str]:
-    """Request context headers for one caller behind the shared address."""
-    extra = {"authorizer": {"jwt": {"claims": {"sub": sub}}}} if sub else None
+    """Request context headers for one caller behind the shared address.
+
+    The claims carry an `exp` an hour out, as the gateway's always do, because claims
+    without a readable unexpired `exp` are refused and the caller falls back to its IP.
+
+    Args:
+        sub: The signed-in caller's subject, or `None` for an anonymous caller.
+        bearer: A bearer credential to present, if any.
+
+    Returns:
+        The headers.
+    """
+    claims = {"sub": sub, "exp": str(int(time.time()) + 3600)}
+    extra = {"authorizer": {"jwt": {"claims": claims}}} if sub else None
     headers = make_request_context_headers(SHARED_IP, extra=extra)
     if bearer:
         headers["authorization"] = f"Bearer {bearer}"

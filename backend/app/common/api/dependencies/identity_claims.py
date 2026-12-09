@@ -26,8 +26,13 @@ from webbpulse.identity import (
     clear_verifier_cache,
     verified_bearer_subject,
 )
-from webbpulse.identity.claims import GATE_CLAIMS_KEY, AuthorizerClaims
-from webbpulse.identity.claims import identity_claims as authorizer_identity_claims
+from webbpulse.identity.claims import (
+    GATE_CLAIMS_KEY,
+    AuthorizerClaims,
+    ClaimsUnavailable,
+    gate_claims,
+    read_authorizer_claims,
+)
 
 __all__ = [
     "GATE_CLAIMS_KEY",
@@ -107,6 +112,26 @@ def _epoch_seconds(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _published_claims(request: Request) -> AuthorizerClaims | None:
+    """Whatever claims an authorizer published, expired or not.
+
+    Reads the native JWT authorizer's claims first and the staging gate's second, without
+    the package's own expiry filter, so `identity_claims` can tell expired claims, which
+    it refuses with a 401, from no claims at all.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The coerced claims, or `None` when no authorizer published any.
+    """
+    try:
+        return read_authorizer_claims(request)
+    except ClaimsUnavailable:
+        gate = gate_claims(request)
+        return None if gate is None else AuthorizerClaims(gate)
+
+
 def identity_claims(request: Request, *, now: float | None = None) -> AuthorizerClaims | None:
     """The gateway authorizer's claims for this request, refused once they have expired.
 
@@ -126,7 +151,7 @@ def identity_claims(request: Request, *, now: float | None = None) -> Authorizer
         ExpiredAuthorizerClaims: The claims carry an `exp` at or before `now`, or none
             that can be read.
     """
-    claims = authorizer_identity_claims(request)
+    claims = _published_claims(request)
     if claims is not None and claims_expired(claims, now=now):
         raise ExpiredAuthorizerClaims()
     return claims
