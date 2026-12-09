@@ -239,7 +239,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
             {isMinting ? 'Creating link' : 'Create public link'}
           </Button>
         ) : (
-          <div role="status" className="space-y-1.5">
+          <div className="space-y-1.5">
             <div className="flex items-center gap-1.5">
               <input
                 readOnly
@@ -259,7 +259,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
                 {copied ? 'Copied' : 'Copy'}
               </Button>
             </div>
-            <p className="text-xs text-text-faint">
+            <p role="status" className="text-xs text-text-faint">
               This link is shown once. Copy it now; you can revoke it here or
               from settings.
             </p>

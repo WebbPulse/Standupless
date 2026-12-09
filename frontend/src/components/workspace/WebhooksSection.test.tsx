@@ -19,6 +19,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import WebhooksSection from './WebhooksSection';
+import { liveRegionContent } from '../../test/liveRegions';
 
 const listWebhooks =
   vi.fn<(scope: WebhookScope) => Promise<WebhookEndpointRead[]>>();
@@ -208,6 +209,8 @@ describe('the workspace webhooks section', () => {
       });
     });
     expect(await screen.findByText('whsec_created')).toBeInTheDocument();
+    expect(liveRegionContent()).toContain('is shown once');
+    expect(liveRegionContent()).not.toContain('whsec_created');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -387,6 +390,7 @@ describe('the workspace webhooks section', () => {
     );
 
     expect(await screen.findByText('whsec_rotated')).toBeInTheDocument();
+    expect(liveRegionContent()).not.toContain('whsec_rotated');
     expect(rotateWebhookSecret).toHaveBeenCalledWith('wh-1');
   });
 

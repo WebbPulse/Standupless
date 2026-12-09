@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareLinkCreatedRead, ShareLinkRead } from '../../types/Api';
 import ShareButton, { type ShareButtonProps } from './ShareButton';
+import { liveRegionContent } from '../../test/liveRegions';
 
 const createShareLink =
   vi.fn<(body: unknown) => Promise<ShareLinkCreatedRead>>();
@@ -135,6 +136,8 @@ describe('the share popover', () => {
     expect(await screen.findByLabelText('Share link')).toHaveValue(
       'https://standupless.dev/shared/shr_abcdef'
     );
+    expect(liveRegionContent()).toContain('This link is shown once');
+    expect(liveRegionContent()).not.toContain('shr_abcdef');
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
         'https://standupless.dev/shared/shr_abcdef'
