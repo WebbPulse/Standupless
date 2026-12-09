@@ -273,8 +273,9 @@ def test_delete_cycle_needs_a_team_admin(client: TestClient, repositories: Any, 
 def test_add_issues_to_cycle_accepts_issue_keys(
     client: TestClient, repositories: Any, issue: Issue, planning: dict[str, str]
 ) -> None:
-    """Issues named by key join a cycle named by name, the team inferred from the issues."""
-    seed_issue(repositories, WORKSPACE, TEAM, SECOND_ISSUE, "ABC", 2)
+    """Issues named by key join a cycle named by name, the team inferred from the issues, each naming its parent."""
+    second = seed_issue(repositories, WORKSPACE, TEAM, SECOND_ISSUE, "ABC", 2)
+    repositories.issues.replace(second.model_copy(update={"parent_id": issue.issue_id}))
     secret = mint_for(repositories, MEMBER, ISSUES)
 
     moved = answer(
@@ -282,7 +283,10 @@ def test_add_issues_to_cycle_accepts_issue_keys(
     )
 
     assert moved["cycle_id"] == planning["cycle_id"]
-    assert sorted(row["issue_key"] for row in moved["issues"]) == ["ABC-1", "ABC-2"]
+    assert sorted((row["issue_key"], row["parent_key"], row["parent_title"]) for row in moved["issues"]) == [
+        ("ABC-1", None, None),
+        ("ABC-2", "ABC-1", "An issue"),
+    ]
     assert repositories.issues.get(WORKSPACE, issue.issue_id).cycle_id == planning["cycle_id"]
     assert repositories.issues.get(WORKSPACE, SECOND_ISSUE).cycle_id == planning["cycle_id"]
 

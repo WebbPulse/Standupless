@@ -57,7 +57,6 @@ from app.common.issue_filters import UnknownStatusCategory, build_issue_filter, 
 from app.common.issue_keys import current
 from app.common.issue_links import create_link, delete_link, list_links
 from app.common.issue_move import move_issue
-from app.common.issue_parents import parents_of
 from app.common.issue_privacy import can_see_issue, issue_reader
 from app.common.issue_rules import TRIAGE_STATUS_ID, TRIAGE_STATUS_NAME, require_team_reader, visible_team_ids
 from app.common.issue_subscribers import list_subscribers, subscribe, unsubscribe
@@ -103,7 +102,7 @@ from app.domains.integrations.mcp.toolkit import (
     resolve_user,
     string,
     string_list,
-    summary_json,
+    summaries_json,
     team_id_ref,
     user_ref,
     wants_body,
@@ -488,11 +487,7 @@ def _page(call: ToolCall, **overrides: Any) -> dict[str, Any]:
         reverse=_reverse(call),
         subscribed=subscribed,
     )
-    parents = parents_of(call.repositories.issues, call.repositories.teams, call.context.workspace_id, rows)
-    return {
-        "issues": [summary_json(call.repositories.teams, row, parents.get(row.parent_id or "")) for row in rows],
-        "next_cursor": next_cursor,
-    }
+    return {"issues": summaries_json(call, rows), "next_cursor": next_cursor}
 
 
 def _list_issues(call: ToolCall) -> Any:
@@ -627,7 +622,7 @@ def _search_issues(call: ToolCall) -> Any:
         descending=descending(sort) != reverse,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
     )
-    return {"issues": [summary_json(call.repositories.teams, issue) for issue in found], "next_cursor": next_cursor}
+    return {"issues": summaries_json(call, found), "next_cursor": next_cursor}
 
 
 PULL_REQUEST_LIMIT = 50
@@ -1360,7 +1355,7 @@ def _bulk_update_issues(call: ToolCall) -> Any:
         body["only_if_estimate"] = str(call.arguments["only_if_estimate"])
     payload = IssueBulkUpdate.model_validate(body)
     stored, skipped = bulk_update_issues(call.repositories, call.context, payload)
-    return {"issues": [summary_json(call.repositories.teams, row) for row in stored], "skipped": skipped}
+    return {"issues": summaries_json(call, stored), "skipped": skipped}
 
 
 ISSUE_REF = "The issue's id, or its key such as ABC-123"
