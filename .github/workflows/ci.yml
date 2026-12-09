@@ -101,7 +101,6 @@ jobs:
       working-directory: backend
       install-command: >-
         uv lock --check &&
-        uv lock --upgrade-package webbpulse &&
         uv sync --locked &&
         uv run --no-sync python -c
         'import importlib.metadata as m; print("webbpulse", m.version("webbpulse"))'
@@ -158,7 +157,6 @@ jobs:
       handler: ${{ matrix.handler }}
       import-target: ${{ matrix.import-target }}
       lockfile: backend/uv.lock
-      upgrade-packages: webbpulse
       upload: false
       aws-region: us-west-2
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
@@ -175,8 +173,7 @@ jobs:
     with:
       node-version: "22"
       working-directory: frontend
-      install-command: |
-        npm ci && npm update $(node -p "const p=require('./package.json');Object.keys({...p.dependencies,...p.devDependencies}).filter(n=>n.startsWith('@webbpulse/')).join(' ')") && { npm ls --depth=0 2>/dev/null | grep @webbpulse || true; }
+      install-command: npm ci
       lint-command: npm run lint
       format-check-command: npm run format:check
       typecheck-command: npm run type-check
@@ -497,16 +494,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.10"
           python-version: "3.13"
 
-      - name: Install pytest
-        run: python -m pip install "pytest>=9.1.1"
-
       - name: Check every frontend path against the route contract
-        run: python -m pytest tests/common/test_frontend_paths.py --noconftest -p no:cacheprovider -o addopts= -q
+        run: uv run --locked --only-group dev python -m pytest tests/common/test_frontend_paths.py --noconftest -p no:cacheprovider -o addopts= -q
 
   e2e-local:
     name: E2E on a local stack
@@ -521,7 +516,6 @@ jobs:
       working-directory: backend
       install-command: >-
         uv lock --check &&
-        uv lock --upgrade-package webbpulse &&
         uv sync --locked --group e2e &&
         uv run --no-sync python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))"
       pytest-args: "-o addopts="
