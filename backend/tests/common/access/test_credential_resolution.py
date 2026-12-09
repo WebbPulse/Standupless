@@ -40,6 +40,7 @@ from tests.domains.helpers import (
     make_team,
     make_user,
     make_workspace,
+    unexpired_exp,
 )
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -67,10 +68,17 @@ def tenant(repositories: Any) -> str:
 
 
 def session_request(subject: str) -> Request:
-    """A request carrying a signed in caller, in the shape the adapter injects."""
+    """A request carrying a signed in caller, in the shape the adapter injects.
+
+    Args:
+        subject: The caller's user id.
+
+    Returns:
+        A request whose authorizer claims name `subject` and have not expired.
+    """
     import json
 
-    context = {"authorizer": {"jwt": {"claims": {"sub": subject}}}}
+    context = {"authorizer": {"jwt": {"claims": {"sub": subject, "exp": unexpired_exp()}}}}
     return _request({REQUEST_CONTEXT_HEADER: json.dumps(context)})
 
 
