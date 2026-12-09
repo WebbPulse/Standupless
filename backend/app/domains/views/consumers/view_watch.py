@@ -199,7 +199,9 @@ def newly_entered(
             continue
         for row in sorted(rows, key=lambda item: item.created_at):
             try:
-                wanted = resolve_issue_filter(repositories, workspace_id, teams, _view_filter(view, row.user_id))
+                wanted = resolve_issue_filter(
+                    repositories, workspace_id, teams, _view_filter(view, row.user_id), check_statuses=False
+                )
             except (UnknownStatusCategory, HTTPException, TypeError, ValueError):
                 _log.info(
                     "Skipped a view subscription whose filter does not run.",

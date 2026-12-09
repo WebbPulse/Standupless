@@ -166,7 +166,11 @@ def test_project_and_cycle_none_list_the_unattached(client: TestClient, workspac
 def test_a_guest_filtering_by_status_never_sees_the_other_team(
     client: TestClient, workspace: str, statuses: Any, repositories: Any
 ) -> None:
-    """A filter narrows what the caller may see; it never widens it."""
+    """A filter narrows what the caller may see; it never widens it.
+
+    The other team's status is one the guest's teams lack, so it is refused as
+    unknown, the same answer any made up id gets, rather than listing its issues.
+    """
     other = {row.category: row for row in repositories.team_config.list_statuses(workspace, OTHER_TEAM)}
     sign_in(client, OWNER)
     create_issue(client, workspace, team_id=OTHER_TEAM, status_id=other["backlog"].status_id)
@@ -176,10 +180,12 @@ def test_a_guest_filtering_by_status_never_sees_the_other_team(
     listed = client.get(
         f"/api/workspaces/{workspace}/issues",
         params=[("status_category", "backlog"), ("status_id", other["backlog"].status_id)],
-    ).json()
+    )
     unfiltered = client.get(f"/api/workspaces/{workspace}/issues", params={"status_category": "backlog"}).json()
 
-    assert _ids(listed) == set()
+    assert listed.status_code == 400
+    assert listed.json()["error_code"] == "UNKNOWN_STATUS"
+    assert "issues" not in listed.json()
     assert _ids(unfiltered) == {visible["id"]}
 
 

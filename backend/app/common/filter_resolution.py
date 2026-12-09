@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Iterable, Mapping, Optional
+from typing import TYPE_CHECKING, Iterable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException, status
 
@@ -23,7 +23,9 @@ from app.common.customer_index import CUSTOMER_SORTS, REVENUE_SORT, CustomerInde
 from app.common.cycle_added import cycle_start_instant
 from app.common.cycle_schedule import RELATIVE_CYCLES, relative_cycle
 from app.common.db.dynamo.planning import Cycle
+from app.common.db.dynamo.team_config import Status
 from app.common.issue_filters import MY_TEAMS, FilterValues, IssueFilter
+from app.common.issue_rules import TRIAGE_STATUS_ID, unknown_status_message
 from app.common.team_time import team_timezone, teams_today
 
 if TYPE_CHECKING:
@@ -79,6 +81,73 @@ def _resolve_cycles(values: FilterValues, by_team: dict[str, list[Cycle]], days:
     return frozenset(resolved)
 
 
+def unknown_status(
+    repositories: Repositories, workspace_id: str, teams: Sequence[str], statuses: Sequence[Status], value: str
+) -> HTTPException:
+    """The 400 a status value naming no status of the teams, or more than one, answers, listing the statuses.
+
+    One team's refusal is the one its writes give, closest name included. A name
+    two teams' statuses share under different ids names neither, so it is refused
+    with each candidate's id rather than guessing.
+    """
+    folded = value.casefold()
+    named = {row.status_id: row for row in statuses if row.name.casefold() == folded}
+    if named:
+        listed = ", ".join(f"{row.name} ({row.status_id})" for row in named.values())
+        message = f"Status {value} names more than one status: {listed}. Use one of their ids."
+    elif len(teams) == 1:
+        message = unknown_status_message(repositories, workspace_id, teams[0], value)
+    else:
+        unique = {row.status_id: row for row in statuses if not row.hidden}
+        ordered = sorted(unique.values(), key=lambda row: (row.name.casefold(), row.status_id))
+        listed = ", ".join(f"{row.name} ({row.status_id})" for row in ordered) or "none"
+        message = f"No such status: {value}. These teams' statuses are: {listed}."
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={"error_code": "UNKNOWN_STATUS", "message": message, "value": value},
+    )
+
+
+def _status_id(value: str, statuses: Sequence[Status]) -> Optional[str]:
+    """The one status id a filter value names among `statuses`, or `None` when it names none or several.
+
+    An id names itself, `triage` in any case is the synthetic triage status, and a
+    name, in any case, names the status ids that carry it.
+    """
+    if any(row.status_id == value for row in statuses):
+        return value
+    folded = value.casefold()
+    if folded == TRIAGE_STATUS_ID:
+        return TRIAGE_STATUS_ID
+    named = {row.status_id for row in statuses if row.name.casefold() == folded}
+    return named.pop() if len(named) == 1 else None
+
+
+def _resolve_statuses(values: FilterValues, statuses: Sequence[Status]) -> FilterValues:
+    """One status set with each name swapped for its id, a value naming no one status kept as given."""
+    return frozenset(value if value is None else (_status_id(value, statuses) or value) for value in values)
+
+
+def _unresolved_status(values: FilterValues, statuses: Sequence[Status]) -> Optional[str]:
+    """The first value of a status set that names no one status, in a stable order, or `None`."""
+    for value in sorted(item for item in values if item is not None):
+        if _status_id(value, statuses) is None:
+            return value
+    return None
+
+
+def _check_statuses(
+    repositories: Repositories, workspace_id: str, teams: Sequence[str], statuses: Sequence[Status], wanted: IssueFilter
+) -> None:
+    """Refuse a filter, groups included, whose status values do not each name one status of the teams."""
+    for values in (wanted.status_ids, wanted.status_ids_not):
+        value = _unresolved_status(values, statuses)
+        if value is not None:
+            raise unknown_status(repositories, workspace_id, teams, statuses, value)
+    for group in wanted.groups:
+        _check_statuses(repositories, workspace_id, teams, statuses, group)
+
+
 def cycle_starts(
     repositories: Repositories, workspace_id: str, by_team: Mapping[str, list[Cycle]]
 ) -> dict[str, datetime]:
@@ -119,8 +188,9 @@ def resolve_issue_filter(
     *,
     today: Optional[date] = None,
     sort: Optional[str] = None,
+    check_statuses: bool = True,
 ) -> IssueFilter:
-    """The filter with relative cycles and `my_teams` named and every index it needs attached.
+    """The filter with relative cycles, status names and `my_teams` named and every index it needs attached.
 
     The link, subscription, customer and release indexes are each read only when
     the filter or its groups ask for them.
@@ -139,6 +209,11 @@ def resolve_issue_filter(
 
     A cycle value that is neither `none`, a relative cycle nor a cycle of one of
     `teams` is refused with a 400 naming it, rather than quietly matching nothing.
+    A status value may be a status id or a status name, in any case; a name
+    resolves to the one status id it names among `teams`. A value naming no status
+    of `teams`, or a name that two of them hold under different ids, is refused
+    with a 400 listing the statuses, unless `check_statuses` is false, as for a
+    matcher reading a subset of a saved view's teams, where it passes through.
     Groups are resolved with the same reads, taken once for the whole filter. A
     filter needing no read comes back as it went in, so the common path costs
     nothing.
@@ -150,6 +225,7 @@ def resolve_issue_filter(
     needs_starts = wanted.needs_cycle_starts
     if not (
         wanted.needs_cycles
+        or wanted.needs_statuses
         or needs_starts
         or wanted.needs_relations
         or people
@@ -159,6 +235,12 @@ def resolve_issue_filter(
     ):
         return wanted
     mine = viewer_team_ids(repositories, workspace_id, wanted.viewer_id) if needs_memberships else None
+    statuses: Optional[list[Status]] = None
+    if wanted.needs_statuses:
+        listed = list(dict.fromkeys(teams))
+        statuses = [row for team in listed for row in repositories.team_config.list_statuses(workspace_id, team)]
+        if check_statuses:
+            _check_statuses(repositories, workspace_id, listed, statuses, wanted)
     by_team: Optional[dict[str, list[Cycle]]] = None
     days: dict[str, date] = {}
     starts: Optional[dict[str, datetime]] = None
@@ -192,7 +274,7 @@ def resolve_issue_filter(
             with_profiles=wanted.needs_customer_profiles,
         )
     releases = repositories.releases.release_ids_by_issue(workspace_id) if needs_releases else None
-    return _attach(wanted, by_team, days, relation_ids, subscribed, customers, mine, releases, starts)
+    return _attach(wanted, by_team, days, relation_ids, subscribed, customers, mine, releases, starts, statuses)
 
 
 def _attach(
@@ -205,8 +287,13 @@ def _attach(
     mine: Optional[frozenset[str]] = None,
     releases: Optional[Mapping[str, frozenset[str]]] = None,
     starts: Optional[Mapping[str, datetime]] = None,
+    statuses: Optional[Sequence[Status]] = None,
 ) -> IssueFilter:
     """One filter and each of its groups with the reads `resolve_issue_filter` took applied."""
+    status_ids, status_ids_not = wanted.status_ids, wanted.status_ids_not
+    if statuses is not None:
+        status_ids = _resolve_statuses(status_ids, statuses)
+        status_ids_not = _resolve_statuses(status_ids_not, statuses)
     cycle_ids, cycle_ids_not = wanted.cycle_ids, wanted.cycle_ids_not
     if by_team is not None:
         cycle_ids = _resolve_cycles(cycle_ids, by_team, days)
@@ -219,6 +306,8 @@ def _attach(
         wanted,
         team_ids=team_ids,
         team_ids_not=team_ids_not,
+        status_ids=status_ids,
+        status_ids_not=status_ids_not,
         cycle_ids=cycle_ids,
         cycle_ids_not=cycle_ids_not,
         relation_ids=relation_ids if relation_ids is not None else wanted.relation_ids,
@@ -227,7 +316,7 @@ def _attach(
         release_index=releases if releases is not None else wanted.release_index,
         cycle_starts=starts if starts is not None else wanted.cycle_starts,
         groups=tuple(
-            _attach(group, by_team, days, relation_ids, subscribed, customers, mine, releases, starts)
+            _attach(group, by_team, days, relation_ids, subscribed, customers, mine, releases, starts, statuses)
             for group in wanted.groups
         ),
     )

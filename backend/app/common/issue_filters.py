@@ -447,6 +447,12 @@ class IssueFilter:
         return own or any(group.needs_cycles for group in self.groups)
 
     @property
+    def needs_statuses(self) -> bool:
+        """Whether a status value other than triage must be checked or resolved against the teams' statuses."""
+        own = bool((self.status_ids | self.status_ids_not) - {TRIAGE_STATUS_ID, None})
+        return own or any(group.needs_statuses for group in self.groups)
+
+    @property
     def needs_cycle_starts(self) -> bool:
         """Whether an "Added to cycle" phase must be judged against each cycle's start, which costs a cycles read."""
         own = bool(self.cycle_added or self.cycle_added_not)
