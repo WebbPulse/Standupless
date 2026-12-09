@@ -1,5 +1,6 @@
 package dev.standupless.app;
 
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.webkit.WebSettingsCompat;
@@ -14,11 +15,20 @@ import com.getcapacitor.BridgeActivity;
  */
 public class MainActivity extends BridgeActivity {
 
-    /** Builds the bridge, then turns on WebAuthn where the WebView offers it. */
+    /** Locks phones to portrait, builds the bridge, then turns on WebAuthn where the WebView offers it. */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        lockPhonesToPortrait();
         super.onCreate(savedInstanceState);
         enablePasskeys();
+    }
+
+    /** Requests portrait on phones and leaves tablets free to rotate. */
+    private void lockPhonesToPortrait() {
+        int smallestScreenWidthDp = getResources().getConfiguration().smallestScreenWidthDp;
+        if (OrientationPolicy.locksToPortrait(smallestScreenWidthDp)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        }
     }
 
     /** Lets the web view call WebAuthn as this app, on WebViews that support it. */
