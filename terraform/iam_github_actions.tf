@@ -1,3 +1,7 @@
+data "aws_kms_alias" "ssm" {
+  name = "alias/aws/ssm"
+}
+
 locals {
   artifacts_account_id = "432410731887"
 
@@ -92,7 +96,7 @@ locals {
       {
         sid       = "E2EDecryptGateParameter"
         actions   = ["kms:Decrypt"]
-        resources = ["*"]
+        resources = [data.aws_kms_alias.ssm.target_key_arn]
         condition = {
           StringEquals = {
             "kms:ViaService" = ["ssm.${var.aws_region}.amazonaws.com"]
