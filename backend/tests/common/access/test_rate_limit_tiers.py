@@ -8,6 +8,7 @@ its own members and credentials, and that the aggregate scales with the plan.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Iterator
 
 import pytest
@@ -45,6 +46,19 @@ def _headers(sub: str | None = None, bearer: str | None = None) -> dict[str, str
     if bearer:
         headers["authorization"] = f"Bearer {bearer}"
     return headers
+
+
+def _expired_headers(sub: str) -> dict[str, str]:
+    """Request context headers carrying authorizer claims for `sub` that expired a minute ago.
+
+    Args:
+        sub: The user id the expired claims name.
+
+    Returns:
+        The headers, with an `exp` in the past.
+    """
+    claims = {"sub": sub, "exp": str(int(time.time()) - 60)}
+    return make_request_context_headers(CALLER_IP, extra={"authorizer": {"jwt": {"claims": claims}}})
 
 
 def _key(repositories: Any, tenant_id: str = WORKSPACE, user_id: str = MEMBER) -> str:
@@ -221,4 +235,17 @@ def test_an_outsider_hammering_a_workspace_leaves_its_aggregate_alone(client: Te
     path = f"/api/workspaces/{WORKSPACE}/teams"
     for _ in range(3):
         client.get(path, headers=_headers(sub=OUTSIDER))
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+
+
+def test_expired_claims_name_no_principal_and_count_against_the_ip(workspace: Any, client: TestClient) -> None:
+    """Expired claims resolve to no subject, so they spend the IP's allowance, not the person's."""
+    path = f"/api/workspaces/{WORKSPACE}/teams"
+    assert _resolve(workspace, path, _expired_headers(MEMBER)) is None
+    for _ in range(3):
+        refused = client.get(path, headers=_expired_headers(MEMBER))
+        assert refused.status_code == 401, refused.text
+        assert '"get"' in refused.headers["ratelimit-policy"]
+        assert '"user-read"' not in refused.headers["ratelimit-policy"]
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
     assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
