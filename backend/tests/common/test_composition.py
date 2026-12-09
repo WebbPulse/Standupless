@@ -268,3 +268,24 @@ def test_every_app_shares_one_repository_override() -> None:
     second = build_domain_app(DOMAINS["workspaces"])
     assert first.dependency_overrides[get_repositories] is second.dependency_overrides[get_repositories]
     assert bound_repositories(first) is not bound_repositories(second)
+
+
+def test_every_lambda_app_flushes_telemetry_even_with_tracing_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Metrics are flushed at the end of each request on Lambda, whether or not spans are traced."""
+    from webbpulse.otel import TelemetryFlushMiddleware
+
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "standupless-test")
+    monkeypatch.setattr("webbpulse.otel.is_tracing_enabled", lambda: False)
+
+    for name in DOMAIN_NAMES:
+        app = build_domain_app(name)
+        assert isinstance(app.build_middleware_stack(), TelemetryFlushMiddleware), name
+
+
+def test_an_app_off_lambda_does_not_flush_per_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long-lived server exports on its own schedule, so it is not wrapped."""
+    from webbpulse.otel import TelemetryFlushMiddleware
+
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+
+    assert not isinstance(build_domain_app(DOMAIN_NAMES[0]).build_middleware_stack(), TelemetryFlushMiddleware)

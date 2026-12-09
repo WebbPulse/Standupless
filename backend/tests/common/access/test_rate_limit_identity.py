@@ -15,13 +15,22 @@ from starlette.requests import Request
 from webbpulse.testing import make_request_context_headers
 
 from app.common.api.middleware import rate_limiter
+from tests.domains.helpers import unexpired_exp
 
 SHARED_IP = "198.51.100.40"
 
 
 def _headers(*, sub: str | None = None, bearer: str | None = None) -> dict[str, str]:
-    """Request context headers for one caller behind the shared address."""
-    extra = {"authorizer": {"jwt": {"claims": {"sub": sub}}}} if sub else None
+    """Request context headers for one caller behind the shared address.
+
+    Args:
+        sub: The signed-in caller's user id, or `None` for an anonymous caller.
+        bearer: A bearer credential to present, if any.
+
+    Returns:
+        The headers, with unexpired authorizer claims when `sub` is set.
+    """
+    extra = {"authorizer": {"jwt": {"claims": {"sub": sub, "exp": unexpired_exp()}}}} if sub else None
     headers = make_request_context_headers(SHARED_IP, extra=extra)
     if bearer:
         headers["authorization"] = f"Bearer {bearer}"
