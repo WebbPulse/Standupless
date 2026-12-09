@@ -90,6 +90,23 @@ def test_a_video_plays_inline(client: TestClient, workspace: str, issue: Any, at
     assert query["response-content-disposition"][0].startswith("inline")
 
 
+def test_an_embedded_svg_is_never_served_inline(
+    client: TestClient, workspace: str, issue: Any, attachments_bucket: str
+) -> None:
+    """Opening an SVG's content URL on its own downloads it rather than running its script."""
+    sign_in(client, MEMBER)
+    created = upload(client, workspace, issue.issue_id, filename="logo.svg", content_type="image/svg+xml")
+    token = media_tokens(client, workspace, issue.issue_id)[created["attachment_id"]]
+    sign_out(client)
+
+    response = client.get(content_url(workspace, created["attachment_id"], token), follow_redirects=False)
+
+    assert response.status_code == 302, response.text
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    assert query["response-content-type"] == ["image/svg+xml"]
+    assert query["response-content-disposition"][0].startswith("attachment")
+
+
 def test_a_missing_or_garbled_token_is_a_404(
     client: TestClient, workspace: str, issue: Any, attachments_bucket: str
 ) -> None:

@@ -348,8 +348,9 @@ def _commit_attachment_upload(call: ToolCall) -> Any:
 FILENAME_HELP = "The file's name, at most 200 characters"
 
 CONTENT_TYPE_HELP = (
-    "The file's content type, such as image/png. Images other than SVG, video, PDF, text and common "
-    "document types are accepted, as in the web editor"
+    "The file's content type, such as image/png or image/svg+xml. Images, video, PDF, text and common "
+    "document types are accepted; an SVG is kept as image/svg+xml and always downloads rather than "
+    "rendering as a page"
 )
 
 TITLE_HELP = "What the file reads as on the issue; its filename when left out"

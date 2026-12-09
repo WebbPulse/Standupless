@@ -386,10 +386,34 @@ def test_an_inline_upload_takes_wrapped_base64_and_a_title(
     assert uploaded["filename"] == "The bug"
 
 
+def test_an_inline_svg_keeps_its_type(
+    client: TestClient, repositories: Any, issue: Issue, attachments_bucket: str
+) -> None:
+    """An agent's SVG is stored as image/svg+xml rather than refused or sent as text."""
+    secret = mint_for(repositories, MEMBER, WRITE)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+
+    uploaded = answer(
+        tool(
+            client,
+            secret,
+            "upload_attachment",
+            inline_upload(
+                filename="logo.svg",
+                content_type="image/svg+xml",
+                content_base64=base64.b64encode(svg).decode("ascii"),
+            ),
+        )
+    )
+
+    assert uploaded["content_type"] == "image/svg+xml"
+    assert uploaded["size_bytes"] == len(svg)
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"content_type": "image/svg+xml"}, "cannot be uploaded"),
+        ({"content_type": "text/html"}, "cannot be uploaded"),
         ({"content_base64": "not base64!"}, "valid base64"),
         ({"content_base64": "===="}, "valid base64"),
         ({"filename": "x" * 201}, "at most 200"),

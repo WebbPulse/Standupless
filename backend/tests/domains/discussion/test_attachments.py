@@ -11,6 +11,7 @@ what the commit route's existence check reads.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +23,8 @@ from tests.domains.discussion.conftest import put_object
 from tests.domains.helpers import ADMIN, MEMBER, sign_in
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
 
 
 def request_upload(client: TestClient, workspace: str, issue_id: str, **payload: Any) -> "dict[str, Any]":
@@ -197,22 +200,40 @@ def test_an_unsupported_type_never_gets_a_signature(
     assert response.json()["error_code"] == "UNSUPPORTED_MEDIA_TYPE"
 
 
-def test_svg_is_refused_even_though_the_package_allows_it(
+def test_an_svg_is_stored_under_its_own_type(
     client: TestClient, workspace: str, issue: Any, attachments_bucket: str
 ) -> None:
-    """An SVG is a script the bucket origin would otherwise be asked to serve."""
+    """An SVG uploads as image/svg+xml rather than being refused or relabelled."""
     sign_in(client, MEMBER)
-    response = client.post(
-        f"/api/workspaces/{workspace}/attachments/uploads",
-        json={
-            "issue_id": issue.issue_id,
-            "filename": "logo.svg",
-            "content_type": "image/svg+xml",
-            "size_bytes": 10,
-        },
+    ticket = request_upload(
+        client, workspace, issue.issue_id, filename="logo.svg", content_type="image/svg+xml", size_bytes=len(SVG)
     )
-    assert response.status_code == 422, response.text
-    assert response.json()["error_code"] == "UNSUPPORTED_MEDIA_TYPE"
+    land_object(ticket, SVG)
+
+    response = client.post(
+        f"/api/workspaces/{workspace}/attachments",
+        json={"issue_id": issue.issue_id, "upload_id": ticket["upload_id"], "ticket": ticket["ticket"]},
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["content_type"] == "image/svg+xml"
+
+
+def test_an_svg_download_is_signed_as_an_attachment(
+    client: TestClient, workspace: str, issue: Any, attachments_bucket: str
+) -> None:
+    """The download keeps the SVG type and forces a save, so it never renders as a page."""
+    sign_in(client, MEMBER)
+    created = upload(client, workspace, issue.issue_id, filename="logo.svg", content_type="image/svg+xml")
+
+    url = client.get(
+        f"/api/workspaces/{workspace}/attachments/{created['attachment_id']}/download",
+        params={"issue_id": issue.issue_id},
+    ).json()["url"]
+
+    query = parse_qs(urlparse(url).query)
+    assert query["response-content-type"] == ["image/svg+xml"]
+    assert query["response-content-disposition"][0].startswith('attachment; filename="logo.svg"')
 
 
 def test_a_file_over_the_cap_is_refused_before_the_upload(
