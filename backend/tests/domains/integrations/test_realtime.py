@@ -8,6 +8,10 @@ the membership checks and the notice derivation, runs against the mocked tables.
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Mapping
 
 import pytest
@@ -17,6 +21,7 @@ from fastapi.testclient import TestClient
 from webbpulse.dynamodb import table_name
 from webbpulse.http import REQUEST_CONTEXT_HEADER
 
+from app.common.api.dependencies import identity_claims
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.planning import CYCLE, INITIATIVE, PROJECT
@@ -246,6 +251,93 @@ def test_the_websocket_route_refuses_a_gateway_request(repositories: Any, worksp
         )
 
     assert response.status_code == 404
+
+
+ISSUER_COLD_START_SECONDS = 3.5
+"""How long the slow issuer takes to answer its key set: past the package's three second
+default, inside the product's fetch timeout, the way a just deployed identity function is."""
+
+SLOW_ISSUER = "https://identity.test/api/auth"
+
+SLOW_AUDIENCE = "standupless-test-api"
+
+SLOW_KEY_ID = "realtime-cold-start-key"
+
+
+@pytest.fixture
+def cold_issuer(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """Serve a key set that answers only after a cold start, and point the verifier at it.
+
+    Yields:
+        The private key the issuer's published key set verifies.
+    """
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = {**jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True), "kid": SLOW_KEY_ID, "alg": "RS256"}
+    body = json.dumps({"keys": [jwk]}).encode()
+
+    class ColdStartHandler(BaseHTTPRequestHandler):
+        """Answers every request with the key set once the cold start has passed."""
+
+        def do_GET(self) -> None:
+            """Wait out the cold start, then send the key set."""
+            time.sleep(ISSUER_COLD_START_SECONDS)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            """Keep the test output quiet."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ColdStartHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(settings, "IDENTITY_ISSUER", SLOW_ISSUER, raising=False)
+    monkeypatch.setattr(settings, "IDENTITY_AUDIENCE", SLOW_AUDIENCE, raising=False)
+    monkeypatch.setattr(
+        settings, "IDENTITY_JWKS_URL", f"http://127.0.0.1:{server.server_port}/.well-known/jwks.json", raising=False
+    )
+    identity_claims.clear_verifier_cache()
+    try:
+        yield key
+    finally:
+        identity_claims.clear_verifier_cache()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_connect_verifies_while_the_issuer_cold_starts(repositories: Any, workspace: str, cold_issuer: Any) -> None:
+    """A deploy cold starts the issuer, and the first connect after it still verifies.
+
+    The production verifier is the one under test: only the issuer's key set endpoint is
+    local, and it answers slower than the package default would wait.
+    """
+    import jwt
+
+    now = int(time.time())
+    claims = {
+        "typ": "access",
+        "sub": MEMBER,
+        "iss": SLOW_ISSUER,
+        "aud": SLOW_AUDIENCE,
+        "iat": now,
+        "nbf": now,
+        "exp": now + 600,
+    }
+    token = jwt.encode(claims, cold_issuer, algorithm="RS256", headers={"kid": SLOW_KEY_ID})
+    event = ws_event("$connect", "c-1", queryStringParameters={"token": token, "workspace_id": WORKSPACE})
+    app = FastAPI()
+    app.include_router(websocket.build_router(repositories))
+    with TestClient(app) as client:
+        response = client.post("/events", json=event)
+
+    assert response.json() == {"statusCode": 200}
+    [row] = repositories.realtime_connections.list_for_workspace(WORKSPACE)
+    assert row.user_id == MEMBER
 
 
 def test_an_issue_write_becomes_one_notice_without_content() -> None:
