@@ -318,7 +318,7 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/{workspace_id}/attachments"): ISSUES_READ,
     ("POST", "/{workspace_id}/attachments"): NO_KEY_ACCESS,
     ("POST", "/{workspace_id}/attachments/uploads"): NO_KEY_ACCESS,
-    ("POST", "/{workspace_id}/attachments/url"): NO_KEY_ACCESS,
+    ("POST", "/{workspace_id}/attachments/url"): ISSUES_WRITE,
     ("GET", "/{workspace_id}/attachments/{attachment_id}/download"): ISSUES_READ,
     ("GET", "/{workspace_id}/attachments/media"): ISSUES_READ,
     ("GET", "/{workspace_id}/attachments/usage"): NO_KEY_ACCESS,
