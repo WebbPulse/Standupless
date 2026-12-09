@@ -59,7 +59,8 @@ locals {
   ]
 
   frontend_inline_script_hashes = [
-    "'sha256-CA5GmqIxPIosCNhtIYRq2uallsAeWsW7SHiVQ3PjyOY='",
+    "'sha256-f19bsqouK5x14pdPso1Z7U7czfYnegloPEfOvkaUmX0='",
+    "'sha256-IiFQYzf0lJKy4gZjt37qMfEE4FDbtQTwjzEqIRwRegQ='",
     "'sha256-OJ51BiuphfP+CCkdfbfEQjk0YXcMl7sov6F3sFWxcno='",
     "'sha256-7/80D4r4ucpgYeiI1HmNzb88iy+cYVm1gu3nv2axxH8='",
     "'sha256-aHeq0umUK6AtDNMDQ0RY0YvqRFR3YYji35k2ABaI/6M='",

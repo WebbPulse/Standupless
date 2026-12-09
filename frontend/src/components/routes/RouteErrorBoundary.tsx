@@ -11,10 +11,10 @@
  * the back button still lead somewhere that works.
  */
 
-import React from 'react';
+import { ErrorBoundary, isChunkLoadError } from '@webbpulse/app-shell';
+import type React from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import { isChunkLoadError, joinChunkReload } from '../../lib/chunkReload';
 import BootSplash from '../layout/BootSplash';
 import Button from '../ui/button';
 
@@ -32,18 +32,6 @@ export interface RouteErrorBoundaryProps {
   fallback?: React.ComponentType<RouteErrorFallbackProps>;
   /** Started for a chunk error. Defaults to joining or starting a reload. */
   reloadForChunk?: () => boolean;
-}
-
-/** Props for the class that does the catching. */
-interface BoundaryProps extends RouteErrorBoundaryProps {
-  resetKey: string;
-}
-
-/** What the boundary holds: the caught error, and whether a reload is on. */
-interface BoundaryState {
-  error: unknown;
-  reloading: boolean;
-  resetKey: string;
 }
 
 /** The message and actions shown in place of a page that failed. */
@@ -87,60 +75,36 @@ export const RouteErrorState: React.FC<RouteErrorFallbackProps> = ({
   </div>
 );
 
-/** Catches what the page throws and draws the fallback in its place. */
-class Boundary extends React.Component<BoundaryProps, BoundaryState> {
-  /** Starts with nothing caught. */
-  constructor(props: BoundaryProps) {
-    super(props);
-    this.state = { error: null, reloading: false, resetKey: props.resetKey };
-  }
-
-  /** Holds the error so the next render draws the fallback. */
-  static getDerivedStateFromError(error: unknown): Partial<BoundaryState> {
-    return { error: error ?? new Error('Unknown render error') };
-  }
-
-  /** Clears a caught error once the address moves on. */
-  static getDerivedStateFromProps(
-    props: BoundaryProps,
-    state: BoundaryState
-  ): Partial<BoundaryState> | null {
-    if (props.resetKey === state.resetKey) return null;
-    return { error: null, reloading: false, resetKey: props.resetKey };
-  }
-
-  /** Reloads once for a chunk that failed to load. */
-  override componentDidCatch(error: unknown): void {
-    if (!isChunkLoadError(error)) return;
-    const reload = this.props.reloadForChunk ?? joinChunkReload;
-    if (reload()) this.setState({ reloading: true });
-  }
-
-  /** Renders the page again, or reloads when a chunk is what failed. */
-  retry = (): void => {
-    if (isChunkLoadError(this.state.error)) {
-      globalThis.location.reload();
-      return;
-    }
-    this.setState({ error: null, reloading: false });
-  };
-
-  /** The page, the reload screen or the fallback. */
-  override render(): ReactNode {
-    const { error, reloading } = this.state;
-    if (error === null) return this.props.children;
-    if (reloading) return <BootSplash label="Loading the latest version" />;
-    const Fallback = this.props.fallback ?? RouteErrorState;
-    return <Fallback error={error} retry={this.retry} />;
-  }
-}
-
-/** Keys the boundary on the address, so navigating away recovers. */
-export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = (
-  props
-) => {
+/**
+ * Keys the shared error boundary on the address, so navigating away recovers,
+ * and draws the cold start screen while a chunk reload is on its way.
+ *
+ * @param props - The page, an optional fallback and an optional chunk reload.
+ * @returns The page, the reload screen or the fallback.
+ */
+export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({
+  children,
+  fallback: Fallback = RouteErrorState,
+  reloadForChunk,
+}) => {
   const { pathname } = useLocation();
-  return <Boundary {...props} resetKey={pathname} />;
+  return (
+    <ErrorBoundary
+      resetKey={pathname}
+      {...(reloadForChunk === undefined
+        ? {}
+        : { recoverChunk: reloadForChunk })}
+      fallback={({ error, retry, reloading }) =>
+        reloading ? (
+          <BootSplash label="Loading the latest version" />
+        ) : (
+          <Fallback error={error} retry={retry} />
+        )
+      }
+    >
+      {children}
+    </ErrorBoundary>
+  );
 };
 
 export default RouteErrorBoundary;

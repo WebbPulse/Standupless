@@ -50,8 +50,9 @@
  * list's key is shared, and GitHub sync and the activity feed play no part.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
-import { Suspense, lazy, useContext, useEffect, useRef, useState } from 'react';
+import { Suspense, useContext, useEffect, useRef, useState } from 'react';
 import {
   invalidateQueries,
   useMutationWithRefetch,
@@ -137,7 +138,9 @@ import CommentComposer from './CommentComposer';
 import ReactionBar from './ReactionBar';
 import SelectionQuote from './SelectionQuote';
 
-const RichMarkdownEditor = lazy(() => import('../editor/RichMarkdownEditor'));
+const RichMarkdownEditor = lazyWithRecovery(
+  () => import('../editor/RichMarkdownEditor')
+);
 
 /** What every comment in a card needs to know about its reader. */
 interface ReaderProps {

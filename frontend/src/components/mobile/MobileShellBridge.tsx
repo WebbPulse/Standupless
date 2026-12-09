@@ -25,7 +25,7 @@ import {
   completeMobileBrowserSignIn,
   mobileHandoffVerifier,
 } from '../../lib/mobileHandoff';
-import { isDarkNow, readTheme, subscribeTheme } from '../../lib/theme';
+import { isDarkNow, subscribeTheme } from '../../lib/theme';
 import './mobile.css';
 
 /** The viewport the app needs so the page can paint under the system bars. */
@@ -93,9 +93,7 @@ const MobileShellBridge = (): null => {
 
       const syncBars = (): void => {
         void SystemBars.setStyle({
-          style: isDarkNow(readTheme())
-            ? SystemBarsStyle.Dark
-            : SystemBarsStyle.Light,
+          style: isDarkNow() ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
         }).catch(() => undefined);
       };
       syncBars();

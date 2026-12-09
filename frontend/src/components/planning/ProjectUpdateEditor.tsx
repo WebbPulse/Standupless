@@ -29,8 +29,9 @@
  * shows until it arrives.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
-import { Suspense, lazy, useCallback, useRef, useState } from 'react';
+import { Suspense, useCallback, useRef, useState } from 'react';
 import { LuChevronDown, LuFileText } from 'react-icons/lu';
 import type { CommentDraftParent, UpdateDraftTarget } from '../../api/drafts';
 import { useCommentDraft } from '../../hooks/useCommentDraft';
@@ -46,7 +47,9 @@ import Checkbox from '../ui/checkbox';
 import Menu, { MenuItem } from '../ui/menu';
 import ProjectHealthGlyph from './ProjectHealthGlyph';
 
-const RichMarkdownEditor = lazy(() => import('../editor/RichMarkdownEditor'));
+const RichMarkdownEditor = lazyWithRecovery(
+  () => import('../editor/RichMarkdownEditor')
+);
 
 /** Props for HealthChooser: the chosen health and how to change it. */
 export interface HealthChooserProps {
