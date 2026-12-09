@@ -9,8 +9,10 @@ locals {
 
   backend_job_functions = ["workspaces-export-consumer", "integrations-import-consumer"]
 
+  backend_deferred_functions = sort(keys(local.team_purge_functions))
+
   backend_worker_functions = {
-    events = [for name in local.backend_role_functions.worker : name if !contains(local.backend_job_functions, name)]
+    events = [for name in local.backend_role_functions.worker : name if !contains(concat(local.backend_job_functions, local.backend_deferred_functions), name)]
     jobs   = [for name in local.backend_role_functions.worker : name if contains(local.backend_job_functions, name)]
   }
 

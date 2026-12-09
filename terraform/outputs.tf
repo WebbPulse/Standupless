@@ -202,3 +202,8 @@ output "backend_artifact_s3_prefix" {
   description = "Key prefix in the environment's Lambda artifact bucket that the backend's zips are uploaded under and the deploy role may read: the artifact-name the CI zip build must use."
   value       = local.backend_artifact_prefix
 }
+
+output "backend_deferred_functions" {
+  description = "Domain functions the backend does not host yet and that stay on their own container functions: the team purge consumers, whose queue URLs push the events worker past Lambda's 4 KB environment because lambda-api merges every worker's environment over the API's."
+  value       = local.backend_enabled ? local.backend_deferred_functions : []
+}
