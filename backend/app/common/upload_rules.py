@@ -32,14 +32,15 @@ Held here rather than upstream because this product is the one consumer that pla
 video; the platform list stays the conservative document set.
 """
 
-ATTACHMENT_CONTENT_TYPES: frozenset[str] = (frozenset(UPLOAD_CONTENT_TYPES) - {"image/svg+xml"}) | VIDEO_CONTENT_TYPES
-"""What an upload may declare here: the platform allow list minus SVG, plus video.
+ATTACHMENT_CONTENT_TYPES: frozenset[str] = frozenset(UPLOAD_CONTENT_TYPES) | VIDEO_CONTENT_TYPES
+"""What an upload may declare here: the platform allow list plus video.
 
 The shared list admits `image/svg+xml` and leans on `disposition_for` to force it
-to download, which is a correct answer for a product that needs SVG. This contract
-refuses it outright, so the product narrows the platform list rather than restating
-it: a type added upstream arrives here, and the one exclusion says why it is an
-exclusion.
+to download, and that is the answer here too: an SVG is stored under its real type
+so it downloads intact, and every presigned GET for it is signed with an
+`attachment` disposition, so opening one never renders it as a page from the bucket
+origin. An `<img>` that embeds one renders it as a static image, where script does
+not run.
 """
 
 
