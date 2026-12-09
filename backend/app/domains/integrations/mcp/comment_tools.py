@@ -15,15 +15,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.common.comment_writes import delete_comment, update_comment
+from app.common.comment_writes import delete_comment, load_comment, update_comment
 from app.common.discussion_reads import check_emoji
-from app.common.document_comments import delete_document_comment, edit_document_comment
+from app.common.document_comments import delete_document_comment, edit_document_comment, load_document_comment
 from app.common.reaction_writes import add_reaction, remove_reaction
+from app.common.text_edits import apply_text_edits
 from app.domains.integrations.mcp.issue_tools import ISSUE_REF, _comment_json, _document_target
 from app.domains.integrations.mcp.toolkit import (
+    EDITS_PROPERTY,
     INCLUDE_BODY_PROPERTY,
     Tool,
     ToolCall,
+    edits_argument,
     issue_ref,
     object_schema,
     string,
@@ -51,15 +54,39 @@ def _emoji(call: ToolCall) -> str:
 
 
 def _update_comment(call: ToolCall) -> Any:
-    """Rewrite one's own comment on an issue or a document through the route's path."""
+    """Rewrite one's own comment on an issue or a document through the route's path.
+
+    `body` replaces the text whole; `edits` instead applies replacements to the
+    stored text, all or none, and the result is saved the same way.
+
+    Args:
+        call: The update_comment call.
+
+    Returns:
+        The edited comment, with its body only when `include_body` asks.
+
+    Raises:
+        ToolError: When neither or both of `body` and `edits` are given.
+    """
     comment_id = str(call.require("comment_id"))
-    body = str(call.require("body"))
+    edits = edits_argument(call)
+    if edits is None and call.optional("body") is None:
+        raise ToolError("give body or edits")
     if _document_target(call):
-        updated = edit_document_comment(
-            call.repositories, call.context, str(call.require("document_id")), comment_id, body
-        )
+        document_id = str(call.require("document_id"))
+        if edits is None:
+            body = str(call.require("body"))
+        else:
+            stored = load_document_comment(call.repositories, call.context, document_id, comment_id)
+            body = apply_text_edits(stored.body, edits)
+        updated = edit_document_comment(call.repositories, call.context, document_id, comment_id, body)
     else:
         issue = issue_ref(call, call.require("issue_id"))
+        if edits is None:
+            body = str(call.require("body"))
+        else:
+            stored = load_comment(call.repositories, call.context, issue.issue_id, comment_id)
+            body = apply_text_edits(stored.body, edits)
         updated = update_comment(call.repositories, call.context, issue.issue_id, comment_id, body)
     return _comment_json(updated, include_body=wants_body(call))
 
@@ -121,18 +148,20 @@ COMMENT_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="update_comment",
         description=(
-            "Rewrite a comment on an issue or a document, in Markdown. Only the comment's author may edit it, "
-            "team admins included; the edit stamps edited_at and notifies only people it newly @mentions."
+            "Rewrite a comment on an issue or a document, in Markdown, with a whole new body or with edits "
+            "replacing exact passages. Only the comment's author may edit it, team admins included; the edit "
+            "stamps edited_at and notifies only people it newly @mentions."
         ),
         scopes=("comments:write",),
         schema=object_schema(
             {
                 **TARGET_PROPERTIES,
                 "comment_id": string("The comment to rewrite"),
-                "body": string("The new comment body, in Markdown; @mentions notify"),
+                "body": string("The new comment body, in Markdown; @mentions notify. Give this or edits"),
+                "edits": EDITS_PROPERTY,
                 "include_body": INCLUDE_BODY_PROPERTY,
             },
-            required=("comment_id", "body"),
+            required=("comment_id",),
         ),
         handler=_update_comment,
         idempotent=True,

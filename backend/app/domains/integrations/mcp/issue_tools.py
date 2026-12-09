@@ -75,16 +75,19 @@ from app.common.issue_writes import (
     walk_page,
 )
 from app.common.similar_issues import find_similar
+from app.common.text_edits import edited_body
 from app.common.thread_resolution import resolve_thread, unresolve_thread
 from app.domains.integrations import pr_status, thread_sync
 from app.domains.integrations.mcp.attachment_tools import embedded_attachments
 from app.domains.integrations.mcp.team_tools import boolean
 from app.domains.integrations.mcp.template_tools import template_ref
 from app.domains.integrations.mcp.toolkit import (
+    EDITS_PROPERTY,
     INCLUDE_BODY_PROPERTY,
     PRIORITIES,
     Tool,
     ToolCall,
+    edits_argument,
     enum,
     filter_values,
     issue_by_key,
@@ -748,7 +751,8 @@ def _update_issue(call: ToolCall) -> Any:
     Only the arguments present are written. A null clears the fields that can be
     unset, such as the parent, cycle, project or assignee, and is ignored on the
     ones that cannot. `base_body_version` guards a new body against overwriting
-    a description someone else changed since it was read.
+    a description someone else changed since it was read. `edits` rewrites the
+    description in place of `body`, guarded on the description it was applied to.
     """
     issue = issue_ref(call, call.require("issue_id"))
     patch: dict[str, Any] = {}
@@ -768,6 +772,9 @@ def _update_issue(call: ToolCall) -> Any:
         patch["label_ids"] = _label_refs(call, issue.team_id, patch["label_ids"])
     if call.optional("base_body_version") is not None:
         patch["base_body_version"] = call.arguments["base_body_version"]
+    edits = edits_argument(call)
+    if edits is not None:
+        patch["body"], patch["base_body_version"] = edited_body(issue.body, edits, call.optional("base_body_version"))
     attributes = IssueUpdate.model_validate(patch).model_dump(exclude_unset=True)
     updated = update_issue(call.repositories, call.context, issue, attributes)
     return _answer(call, updated, include_body=wants_body(call))
@@ -1535,9 +1542,10 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "issue_id": string(ISSUE_REF),
                 "title": string("A new title"),
                 "body": nullable("A new body, in Markdown"),
+                "edits": EDITS_PROPERTY,
                 "base_body_version": string(
-                    "The body_version the new body was written against; when the description changed since, "
-                    "the update is refused with the current body and version instead of overwriting it"
+                    "The body_version the new body or edits were written against; when the description changed "
+                    "since, the update is refused with the current body and version instead of overwriting it"
                 ),
                 "include_body": INCLUDE_BODY_PROPERTY,
                 "status_id": string(
