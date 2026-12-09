@@ -338,3 +338,44 @@ def test_the_routes_apple_posts_to_stay_outside_the_access_gate(route_key: str) 
     declaration = r'\s*=\s*\{\s*integration\s*=\s*"identity",\s*authorization_type\s*=\s*"NONE"\s*\}'
     pattern = f'"{re.escape(route_key)}"{declaration}'
     assert re.search(pattern, _terraform_source()), f"{route_key} is not an explicit NONE route on identity"
+
+
+BACKEND_ROLES = TERRAFORM.with_name("lambda_backend_roles.tf")
+
+
+def _string_list(source: str, name: str) -> "list[str]":
+    """The quoted strings of the first list literal assigned to one local."""
+    match = re.search(rf"^\s*{re.escape(name)}\s*=[^\[\n]*\[([^\]]*)\]", source, re.M)
+    assert match, f"no list is assigned to {name}"
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def test_the_domains_moved_to_the_api_function_are_domains_it_serves() -> None:
+    """Every domain whose routes integrate with the API function is one that function carries.
+
+    The API function gets its environment and table grants from `backend_api_domains`,
+    so a domain routed to it without being listed there would reach a function that
+    cannot read that domain's tables.
+    """
+    source = _terraform_source()
+    routed = _string_list(source, "backend_routed_domains")
+    served = _string_list(BACKEND_ROLES.read_text(), "backend_api_domains")
+    declared = _string_list(source, "routed_lambda_domains_declared")
+
+    assert routed, "no domain is routed to the API function"
+    assert set(routed) <= set(served), (
+        f"routed to the API function but not served by it: {sorted(set(routed) - set(served))}"
+    )
+    assert set(routed) <= set(declared), (
+        f"routed to the API function but not a gateway domain: {sorted(set(routed) - set(declared))}"
+    )
+
+
+def test_the_moved_domains_routes_integrate_with_the_api_function() -> None:
+    """The route keys are remapped onto the `backend` integration the API function's alias backs."""
+    source = _terraform_source()
+    integrations = re.search(r"^  integrations = (.*?)^  default_integration", source, re.S | re.M)
+    assert integrations, "module.api declares no integrations"
+    assert "module.backend[0].http_api_integration" in integrations.group(1)
+    assert re.search(r"^  routes = local\.api_route_keys$", source, re.M)
+    assert re.search(r'contains\(local\.backend_routed_domains, route\.integration\) \? "backend"', source)
