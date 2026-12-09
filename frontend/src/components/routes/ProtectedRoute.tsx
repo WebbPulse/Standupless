@@ -3,12 +3,16 @@
  */
 
 import type React from 'react';
+import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
 import { usePinnedViewport } from '../../hooks/usePinnedViewport';
 import { isNewIssuePath } from '../../lib/newIssueUrl';
+import { dismissAllToasts } from '../../lib/toast';
 import BootSplash from '../layout/BootSplash';
 import PendingVerification from '../auth/PendingVerification';
+import ProfileUnavailable from '../auth/ProfileUnavailable';
 
 /**
  * Shows the cold start screen while the session has never settled, redirects to login when
@@ -32,15 +36,24 @@ import PendingVerification from '../auth/PendingVerification';
  *
  * An account whose email is not yet verified sees the pending verification
  * screen in place of the route, so none of the workspace calls the API would
- * refuse it are made.
+ * refuse it are made. The same screen replaces the route the moment any call
+ * comes back 403 `EMAIL_NOT_VERIFIED`, and the notices the failed calls raised
+ * are dropped, so the person sees what to do rather than an error. A signed in
+ * session whose profile failed to load sees a retry screen instead of the
+ * route, because nothing yet says the API will accept it.
  *
  * A prefilled new issue link sends the visitor to sign in with the link in
  * `returnTo`, so they land back on the dialog with its fields set.
  */
 const ProtectedRoute: React.FC = () => {
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
+  const gate = useEmailVerificationGate();
   const location = useLocation();
   usePinnedViewport();
+
+  useEffect(() => {
+    if (gate === 'pending') dismissAllToasts();
+  }, [gate]);
 
   if (isLoading) {
     return <BootSplash />;
@@ -60,7 +73,11 @@ const ProtectedRoute: React.FC = () => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (user?.email_verified === false) {
+  if (gate === 'unresolved') {
+    return <ProfileUnavailable />;
+  }
+
+  if (gate === 'pending') {
     return <PendingVerification />;
   }
 
