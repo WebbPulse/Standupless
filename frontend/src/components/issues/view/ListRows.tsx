@@ -744,9 +744,7 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
         data-slot="select"
         className={cn(
           'flex shrink-0 items-center',
-          !selecting &&
-            (tree === undefined || tree.childCount === 0) &&
-            'max-sm:hidden',
+          !selecting && tree === undefined && 'max-sm:hidden',
           !selectable && tree === undefined && 'hidden'
         )}
       >
@@ -783,7 +781,10 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
       {shows('id') && (
         <span
           data-slot="key"
-          className="shrink-0 truncate font-mono text-xs text-text-faint max-sm:w-auto!"
+          className={cn(
+            'shrink-0 truncate font-mono text-xs text-text-faint',
+            tree === undefined && 'max-sm:w-auto!'
+          )}
           style={{ width: `calc(var(${KEY_WIDTH_VAR}, 8) * 1ch)` }}
         >
           {issue.key}
