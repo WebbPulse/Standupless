@@ -4,6 +4,12 @@
   @apply text-sm leading-6 break-words whitespace-pre-wrap text-text outline-none;
 }
 
+@media (pointer: coarse) {
+  .rich-markdown[contenteditable='true'] {
+    font-size: 16px;
+  }
+}
+
 .rich-markdown:focus-visible {
   outline: none;
 }
