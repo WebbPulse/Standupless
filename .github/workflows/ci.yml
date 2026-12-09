@@ -638,6 +638,12 @@ jobs:
       contents: read
     uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
 
+  dependency-pins:
+    name: Dependency pins
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
@@ -656,6 +662,7 @@ jobs:
       - frontend-paths
       - e2e-local
       - workflow-lint
+      - dependency-pins
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was skipped
