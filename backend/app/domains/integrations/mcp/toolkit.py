@@ -35,6 +35,7 @@ from app.common.sla import sla_status
 from app.common.sla_clock import calendar_of
 from app.common.team_refs import TEAM_NOT_FOUND_CODE, find_team, team_not_found_message
 from app.common.team_retirement import refuse_if_retired
+from app.common.text_edits import TEXT_EDITS, TextEdit
 from app.common.workspace_features import FEATURE_DISABLED
 from app.domains.integrations.mcp.arguments import client_schema, with_alternatives
 from app.domains.integrations.mcp.transport import ToolError
@@ -446,6 +447,47 @@ INCLUDE_BODY_PROPERTY: dict[str, Any] = {
     "description": "Also answer the body as stored; left out, the answer carries its body_version but not the text",
 }
 """The opt-in a write tool takes to echo the body it wrote, which it otherwise leaves out to spare context."""
+
+
+EDITS_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "description": (
+        "Instead of body: replacements applied in order to the current body, all or none. Each old_text must "
+        "occur exactly once in the body as it stands when that edit runs, or nothing is written"
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "old_text": {"type": "string", "description": "Text that occurs exactly once in the body"},
+            "new_text": {"type": "string", "description": "The text to put in its place; empty deletes old_text"},
+        },
+        "required": ["old_text", "new_text"],
+        "additionalProperties": False,
+    },
+    "minItems": 1,
+}
+"""The `edits` argument the body-writing update tools take in place of a full `body`."""
+
+
+def edits_argument(call: ToolCall) -> Optional[list[TextEdit]]:
+    """The `edits` a call sent, validated, or None when it sent none.
+
+    Args:
+        call: The update call.
+
+    Returns:
+        The replacements in order, or None when the call names no `edits`.
+
+    Raises:
+        ToolError: When the call names both `body` and `edits`.
+        ValidationError: When an edit is not an `{old_text, new_text}` pair.
+    """
+    raw = call.optional("edits")
+    if raw is None:
+        return None
+    if call.optional("body") is not None:
+        raise ToolError("give body or edits, not both")
+    return TEXT_EDITS.validate_python(raw)
 
 
 def wants_body(call: ToolCall) -> bool:
