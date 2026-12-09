@@ -1,7 +1,7 @@
 """Rendering: rich tables for people, plain JSON for scripts.
 
-`--json` always prints the API's own shapes unchanged, so a script written against
-the CLI keeps working as the tables change.
+`--json` prints the API's own shapes, so a script written against the CLI keeps
+working as the tables change. An issue also carries the MCP tools' field names.
 """
 
 from __future__ import annotations
@@ -24,6 +24,16 @@ PRIORITY_LABELS = {"urgent": "Urgent", "high": "High", "medium": "Medium", "low"
 def print_json(data: Any) -> None:
     """Write JSON to stdout without rich markup, so it pipes cleanly into jq."""
     sys.stdout.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
+
+
+def issue_json(issue: Mapping[str, Any]) -> dict[str, Any]:
+    """One issue as `--json` prints it: the API's shape plus `issue_id` and `issue_key`.
+
+    The MCP tools name an issue's id and key `issue_id` and `issue_key`, so a script
+    written against either surface reads the same fields. `id` and `key` stay beside
+    them for scripts written against the API's own names.
+    """
+    return {**issue, "issue_id": issue.get("id"), "issue_key": issue.get("key")}
 
 
 def error(message: str) -> None:

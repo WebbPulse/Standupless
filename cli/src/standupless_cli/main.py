@@ -505,7 +505,9 @@ def issue_list(
         list[str] | None, typer.Option("--estimate-not", help="Leave out this estimate, `none` for unestimated.")
     ] = None,
     search: Annotated[str | None, typer.Option("--search", "-q", help="Match text in the key or title.")] = None,
-    include_closed: Annotated[bool, typer.Option("--all", help="Include completed and cancelled issues.")] = False,
+    include_all: Annotated[
+        bool, typer.Option("--all", help="Include issues in triage and completed and cancelled issues.")
+    ] = False,
     sort: Annotated[
         str,
         typer.Option(
@@ -516,7 +518,7 @@ def issue_list(
     limit: Annotated[int, typer.Option("--limit", "-L", min=1, help="Most issues to fetch.")] = 50,
     as_json: JsonFlag = False,
 ) -> None:
-    """List issues. Without --status or --all, only open issues are shown."""
+    """List issues. Without --status or --all, only open issues out of triage are shown."""
     context = _state(ctx).context()
     teams = context.scoped_teams(team)
     params = _issue_filters(
@@ -533,12 +535,14 @@ def issue_list(
         estimate=estimate,
         estimate_not=estimate_not,
         search=search,
-        include_closed=include_closed,
+        include_closed=include_all,
     )
+    if include_all:
+        params["include_triage"] = True
     params["sort"] = sort
     issues = context.client.list_issues(context.workspace_id, params, limit=limit)
     if as_json:
-        output.print_json(issues)
+        output.print_json([output.issue_json(issue) for issue in issues])
         return
     statuses: dict[str, str] = {}
     for team_id in {issue["team_id"] for issue in issues}:
@@ -782,7 +786,7 @@ def issue_create(
     )
     created = context.client.create_issue(context.workspace_id, cast(IssueCreate, payload))
     if as_json:
-        output.print_json(created)
+        output.print_json(output.issue_json(created))
     else:
         output.success(f"Created {created['key']}: {created['title']}")
         typer.echo(context.issue_url(created["key"]))
