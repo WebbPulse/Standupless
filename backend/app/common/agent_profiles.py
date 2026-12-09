@@ -10,8 +10,8 @@ by the caller's own user id, so no member, admin or workspace credential reaches
 another person's profiles, and nothing here takes a user id from a request.
 
 Each version is sealed before it is stored: the sorted file manifest is compressed
-and encrypted with `SecretMasterKeyCipher` under a key expanded from the
-environment's master key with an HKDF info string of its own, and bound to the
+and sealed with a `PurposeEnvelope` under a key derived from the environment's
+master key for a purpose of its own, and bound to the
 person, the profile and the version, so a ciphertext copied onto another row does
 not open. Only counts, sizes and a digest are stored in the clear.
 
@@ -35,8 +35,7 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from webbpulse.audit import AuditActor, AuditCatalogue, AuditEvent, AuditQuery, AuditRecorder, AuditTarget
 from webbpulse.dynamodb import ConditionFailed, InvalidStartKey
-from webbpulse.identity.crypto import EnvelopeDecryptionFailed, SealedSecret, SecretMasterKeyCipher
-from webbpulse.security import expand_key
+from webbpulse.identity.crypto import EnvelopeDecryptionFailed, PurposeEnvelope, SealedSecret
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.agent_profiles import (
@@ -54,8 +53,11 @@ from app.common.core.config import settings
 from app.common.db.dynamo.agent_profiles import ProfileHead, ProfileVersion
 from app.common.db.dynamo.audit import RETENTION
 from app.common.db.dynamo.base import utc_now
+from app.common.secret_envelopes import master_key_envelope
 
 _log = logging.getLogger(__name__)
+
+PURPOSE = "agent-profile"
 
 KEY_INFO = b"standupless.agent-profile.v1"
 
@@ -341,12 +343,12 @@ def _canonical(files: Sequence[AgentProfileFile]) -> bytes:
     return json.dumps({"files": manifest}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def _cipher() -> SecretMasterKeyCipher:
-    """The cipher for profiles, keyed from the environment master key under this feature's own info string."""
+def _envelope() -> PurposeEnvelope:
+    """The envelope for profiles, keyed from the environment master key under this feature's own purpose."""
     master = settings.WEBHOOK_SIGNING_KEY
     if not master:
         raise ProfileKeyMissing("Agent profiles are not available in this environment.")
-    return SecretMasterKeyCipher(expand_key(hashlib.sha256(master.encode()).digest(), KEY_INFO, 32))
+    return master_key_envelope(master, PURPOSE, legacy_key_info=KEY_INFO, legacy_purpose=SEAL_PURPOSE)
 
 
 def _context(user_id: str, name: str, version: int) -> str:
@@ -356,7 +358,7 @@ def _context(user_id: str, name: str, version: int) -> str:
 
 def _seal(user_id: str, name: str, version: int, canonical: bytes) -> tuple[SealedSecret, list[str]]:
     """A version's manifest sealed, and its ciphertext cut into row-sized chunks."""
-    sealed = _cipher().seal(zlib.compress(canonical, 9), user_id=_context(user_id, name, version), purpose=SEAL_PURPOSE)
+    sealed = _envelope().seal(zlib.compress(canonical, 9), context=_context(user_id, name, version))
     text = sealed.ciphertext
     chunks = [text[start : start + CHUNK_CHARACTERS] for start in range(0, len(text), CHUNK_CHARACTERS)] or [""]
     return sealed, chunks
@@ -368,7 +370,7 @@ def _open(user_id: str, row: ProfileVersion, chunks: list[str]) -> list[AgentPro
         raise ProfileUnreadable(f"Version {row.version} of {row.name} is still being saved; try again shortly.")
     sealed = SealedSecret(ciphertext="".join(chunks), nonce=row.nonce, wrapped_key=row.wrapped_key, scheme=row.scheme)
     try:
-        plaintext = _cipher().open(sealed, user_id=_context(user_id, row.name, row.version), purpose=SEAL_PURPOSE)
+        plaintext = _envelope().open(sealed, context=_context(user_id, row.name, row.version))
         manifest = json.loads(zlib.decompress(plaintext))
     except (EnvelopeDecryptionFailed, zlib.error, ValueError) as exc:
         _log.warning("agent_profile_unreadable", extra={"profile_version": row.version, "reason": type(exc).__name__})

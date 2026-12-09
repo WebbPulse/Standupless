@@ -41,7 +41,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -73,9 +73,15 @@ from app.common.linear_api import (
     Page,
 )
 
+if TYPE_CHECKING:
+    from webbpulse.identity.crypto import PurposeEnvelope
+
 _log = logging.getLogger(__name__)
 
 KEY_FILE = "key.json"
+
+IMPORT_KEY_PURPOSE = "import-api-key"
+"""The purpose stem an importer's sealed key is derived under, followed by the importer's own seal purpose."""
 
 KEY_INFO = b"standupless.linear-import-key.v1"
 
@@ -180,15 +186,26 @@ class KeyGone(Exception):
     """The sealed key of a running import is missing, so the import cannot go on."""
 
 
-def _cipher() -> Any:
-    """The cipher import keys are sealed with, keyed from the environment master key."""
-    from webbpulse.identity.crypto import SecretMasterKeyCipher
-    from webbpulse.security import expand_key
+def _envelope(purpose: str) -> PurposeEnvelope:
+    """The envelope one importer's keys are sealed with, keyed from the environment master key.
+
+    Args:
+        purpose: The importer's seal purpose, such as `linear_import_key`.
+
+    Returns:
+        An envelope writing the current scheme for that importer and opening its legacy one.
+
+    Raises:
+        KeyGone: When this environment has no master key.
+    """
+    from app.common.secret_envelopes import master_key_envelope
 
     master = settings.WEBHOOK_SIGNING_KEY
     if not master:
         raise KeyGone()
-    return SecretMasterKeyCipher(expand_key(hashlib.sha256(master.encode()).digest(), KEY_INFO, 32))
+    return master_key_envelope(
+        master, f"{IMPORT_KEY_PURPOSE}/{purpose}", legacy_key_info=KEY_INFO, legacy_purpose=purpose
+    )
 
 
 def can_seal() -> bool:
@@ -216,7 +233,7 @@ def seal_key(workspace_id: str, import_id: str, api_key: str, *, purpose: str = 
     """
     from app.common.issue_import import _s3, bucket
 
-    sealed = _cipher().seal(api_key.encode(), user_id=_bound_to(workspace_id, import_id), purpose=purpose)
+    sealed = _envelope(purpose).seal(api_key.encode(), context=_bound_to(workspace_id, import_id))
     body = {
         "ciphertext": sealed.ciphertext,
         "nonce": sealed.nonce,
@@ -247,7 +264,7 @@ def open_key(workspace_id: str, import_id: str, *, purpose: str = SEAL_PURPOSE) 
             wrapped_key=stored["wrapped_key"],
             scheme=stored["scheme"],
         )
-        plaintext = _cipher().open(sealed, user_id=_bound_to(workspace_id, import_id), purpose=purpose)
+        plaintext = _envelope(purpose).open(sealed, context=_bound_to(workspace_id, import_id))
     except (ClientError, EnvelopeDecryptionFailed, KeyError, ValueError, TypeError):
         raise KeyGone() from None
     return bytes(plaintext).decode()

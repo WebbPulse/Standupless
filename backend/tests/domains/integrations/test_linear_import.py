@@ -30,6 +30,7 @@ from tests.domains.integrations.conftest import TEAM, WORKSPACE, sqs_record
 from tests.domains.integrations.linear_fake import FAKE_KEY, FakeLinear, ref, sample
 from tests.domains.integrations.test_mcp import tool
 from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
+from tests.legacy_sealing import legacy_seal
 
 BUCKET = "standupless-test-imports"
 
@@ -744,6 +745,48 @@ def test_a_sealed_key_opens_only_for_its_own_import(workspace: str, bucket: str,
     assert linear_import.open_key(WORKSPACE, "01JB0000000000000000IMPRT1") == FAKE_KEY
     with pytest.raises(linear_import.KeyGone):
         linear_import.open_key(WORKSPACE, "01JB0000000000000000IMPRT2")
+
+
+@pytest.mark.parametrize(
+    "purpose", [linear_import.SEAL_PURPOSE, "jira_import_key", "asana_import_key", "shortcut_import_token"]
+)
+def test_a_key_sealed_by_the_old_builder_still_opens(
+    workspace: str, bucket: str, github_env: None, purpose: str
+) -> None:
+    """A key a running import sealed before the envelope opens unchanged, for every importer."""
+    import boto3
+
+    import_id = "01JB0000000000000000IMPRT1"
+    sealed = legacy_seal(
+        FAKE_KEY.encode(), key_info=linear_import.KEY_INFO, seal_purpose=purpose, context=f"{WORKSPACE}:{import_id}"
+    )
+    body = {"ciphertext": sealed.ciphertext, "nonce": sealed.nonce, "wrapped_key": sealed.wrapped_key}
+    boto3.client("s3", region_name="us-west-2").put_object(
+        Bucket=BUCKET,
+        Key=linear_import.key_key(WORKSPACE, import_id),
+        Body=json.dumps({**body, "scheme": sealed.scheme}).encode(),
+    )
+
+    assert sealed.scheme == "secret-hkdf-v1"
+    assert linear_import.open_key(WORKSPACE, import_id, purpose=purpose) == FAKE_KEY
+
+
+def test_a_new_key_is_sealed_in_the_purpose_scheme_and_only_for_its_importer(
+    workspace: str, bucket: str, github_env: None
+) -> None:
+    """A key sealed now records the purpose scheme and never opens as another importer's."""
+    import boto3
+
+    import_id = "01JB0000000000000000IMPRT1"
+    linear_import.seal_key(WORKSPACE, import_id, FAKE_KEY)
+    raw = boto3.client("s3", region_name="us-west-2").get_object(
+        Bucket=BUCKET, Key=linear_import.key_key(WORKSPACE, import_id)
+    )["Body"]
+
+    assert json.loads(raw.read())["scheme"] == "purpose-hkdf-v1"
+    assert linear_import.open_key(WORKSPACE, import_id) == FAKE_KEY
+    with pytest.raises(linear_import.KeyGone):
+        linear_import.open_key(WORKSPACE, import_id, purpose="jira_import_key")
 
 
 def test_one_import_runs_per_workspace(
