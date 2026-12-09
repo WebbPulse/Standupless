@@ -1,5 +1,0 @@
-[[allow]]
-rule = "terraform-module"
-path = "terraform/*.tf"
-ticket = "STUP-849"
-expires = 2026-12-23
