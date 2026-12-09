@@ -3,7 +3,9 @@
  * for the offered providers only, the linked account or "Not connected",
  * connect handing the browser to the provider, disconnect behind a confirm, the
  * step-up retry and cancel on both legs, the last sign-in method refusal, a
- * failed load, and the callback flags turned into toasts.
+ * failed load, and the callback flags turned into toasts. Inside the desktop
+ * and mobile apps, Connect and the provider sign-in links give way to the
+ * system browser.
  */
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -51,6 +53,59 @@ vi.mock('../../api/identityClient', () => ({
 vi.mock('@webbpulse/discovery/react', () => ({
   useOAuthProviders: () => providers,
 }));
+
+const mobileBrowserOpen = vi.hoisted(() =>
+  vi.fn<(options: { url: string }) => Promise<void>>()
+);
+
+vi.mock('@capacitor/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@capacitor/core')>();
+  return {
+    ...actual,
+    registerPlugin: () => ({ open: mobileBrowserOpen }),
+  };
+});
+
+/** Every provider the deployment can offer. */
+const ALL_PROVIDERS = [
+  { id: 'google', displayName: 'Google' },
+  { id: 'github', displayName: 'GitHub' },
+  { id: 'apple', displayName: 'Apple' },
+];
+
+/** The desktop app's bridge, as its preload installs it. */
+const installDesktopBridge = (openExternal: (url: string) => void): void => {
+  (window as { standuplessDesktop?: unknown }).standuplessDesktop = {
+    platform: 'darwin',
+    version: '0.1.3',
+    setBadgeCount: () => undefined,
+    notify: () => undefined,
+    setTheme: () => undefined,
+    openExternal,
+  };
+};
+
+/** Makes the page look like it runs in the mobile app's web view. */
+const enterMobileApp = (): void => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+    'Mozilla/5.0 (iPhone) StanduplessMobile/production'
+  );
+};
+
+/** Opens the step-up prompt by disconnecting GitHub against a stale session. */
+const openStepUpFromDisconnect = async (): Promise<HTMLElement> => {
+  unlinkOAuthProvider.mockRejectedValueOnce(stepUpError());
+  renderAt();
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Disconnect GitHub' })
+  );
+  await userEvent.click(
+    within(await screen.findByRole('dialog')).getByRole('button', {
+      name: 'Disconnect',
+    })
+  );
+  return screen.findByRole('dialog', { name: 'Confirm it is you' });
+};
 
 /** A step-up challenge as the client throws it. */
 const stepUpError = (): StepUpRequiredError =>
@@ -109,6 +164,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  mobileBrowserOpen.mockReset();
+  delete (window as { standuplessDesktop?: unknown }).standuplessDesktop;
 });
 
 describe('accountLabel', () => {
@@ -445,5 +503,114 @@ describe('ConnectedAccountsPanel', () => {
         'That sign in needs your authenticator code. Confirm with the code instead.'
       )
     );
+  });
+});
+
+describe('ConnectedAccountsPanel inside the apps', () => {
+  it('hides Connect for every provider on desktop and explains it', async () => {
+    installDesktopBridge(vi.fn());
+    providers = ALL_PROVIDERS;
+    listOAuthLinks.mockResolvedValue({ ok: true, links: [] });
+    renderAt();
+    for (const provider of ALL_PROVIDERS) {
+      const row = await screen.findByTestId(`connected-account-${provider.id}`);
+      expect(within(row).getByText('Not connected')).toBeInTheDocument();
+      expect(within(row).queryByRole('button')).toBeNull();
+    }
+    expect(
+      screen.getByText('Connecting an account happens in your browser.')
+    ).toBeInTheDocument();
+    expect(linkOAuthProvider).not.toHaveBeenCalled();
+  });
+
+  it('opens this page in the system browser from desktop', async () => {
+    const openExternal = vi.fn<(url: string) => void>();
+    installDesktopBridge(openExternal);
+    renderAt();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open in browser' })
+    );
+    expect(openExternal).toHaveBeenCalledWith(
+      `${window.location.origin}/security`
+    );
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('hides Connect for every provider on mobile and opens the browser', async () => {
+    enterMobileApp();
+    mobileBrowserOpen.mockResolvedValue(undefined);
+    providers = ALL_PROVIDERS;
+    listOAuthLinks.mockResolvedValue({ ok: true, links: [] });
+    renderAt();
+    for (const provider of ALL_PROVIDERS) {
+      const row = await screen.findByTestId(`connected-account-${provider.id}`);
+      expect(within(row).queryByRole('button')).toBeNull();
+    }
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open in browser' })
+    );
+    await waitFor(() =>
+      expect(mobileBrowserOpen).toHaveBeenCalledWith({
+        url: `${window.location.origin}/security`,
+      })
+    );
+  });
+
+  it('keeps Disconnect in the apps', async () => {
+    enterMobileApp();
+    renderAt();
+    expect(
+      await screen.findByRole('button', { name: 'Disconnect GitHub' })
+    ).toBeInTheDocument();
+  });
+
+  it('swaps the provider sign-in links for the browser in a mobile step-up', async () => {
+    enterMobileApp();
+    mobileBrowserOpen.mockResolvedValue(undefined);
+    providers = ALL_PROVIDERS;
+    listOAuthLinks.mockResolvedValue({
+      ok: true,
+      links: [
+        githubLink,
+        { ...githubLink, provider: 'google', login: undefined },
+        { ...githubLink, provider: 'apple', login: undefined },
+      ],
+    });
+    const dialog = await openStepUpFromDisconnect();
+    expect(within(dialog).queryByRole('link')).toBeNull();
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Continue in browser' })
+    );
+    await waitFor(() =>
+      expect(mobileBrowserOpen).toHaveBeenCalledWith({
+        url: `${window.location.origin}/security`,
+      })
+    );
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('swaps the provider sign-in links for the browser in a desktop step-up', async () => {
+    const openExternal = vi.fn<(url: string) => void>();
+    installDesktopBridge(openExternal);
+    const dialog = await openStepUpFromDisconnect();
+    expect(
+      within(dialog).queryByRole('link', { name: 'Sign in again with GitHub' })
+    ).toBeNull();
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Continue in browser' })
+    );
+    expect(openExternal).toHaveBeenCalledWith(
+      `${window.location.origin}/security`
+    );
+  });
+
+  it('still offers the provider sign-in links in a browser', async () => {
+    const dialog = await openStepUpFromDisconnect();
+    expect(
+      within(dialog).getByRole('link', { name: 'Sign in again with GitHub' })
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('button', { name: 'Continue in browser' })
+    ).toBeNull();
   });
 });
