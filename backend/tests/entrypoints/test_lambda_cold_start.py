@@ -71,6 +71,22 @@ def test_importing_the_handlers_calls_no_aws_service_and_opens_no_socket() -> No
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
 
 
+def test_building_the_api_app_leaves_the_stripe_sdk_unimported() -> None:
+    """The Stripe SDK loads on a route's first Stripe call, never during the cold start."""
+    program = "import sys, app.lambda_api as api; api.build_app(); print('stripe' in sys.modules)"
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().splitlines()[-1] == "False"
+
+
 @pytest.fixture
 def flushes(monkeypatch: pytest.MonkeyPatch) -> List[int]:
     """Run as a traced Lambda function and record each end-of-request trace flush.

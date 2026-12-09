@@ -10,9 +10,8 @@ one where billing is off or Stripe is not configured.
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-import stripe
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from webbpulse.integrations.stripe import StripeNotConfigured, StripeSignatureError
@@ -34,6 +33,9 @@ from app.domains.workspaces.schemas.billing import (
     CheckoutCreate,
     StripeWebhookAck,
 )
+
+if TYPE_CHECKING:
+    import stripe
 
 _log = logging.getLogger(__name__)
 
@@ -172,7 +174,7 @@ def create_checkout_session(
         )
     except billing.PriceNotFound:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=STRIPE_PRICE_MISSING) from None
-    except stripe.StripeError as error:
+    except billing.stripe_error() as error:
         raise _stripe_failed(error, workspace.id) from None
     return BillingSessionRead(url=url)
 
@@ -199,7 +201,7 @@ def create_portal_session(
             customer_id=workspace.stripe_customer_id,
             return_url=billing.billing_page_url(workspace),
         )
-    except stripe.StripeError as error:
+    except billing.stripe_error() as error:
         raise _stripe_failed(error, workspace.id) from None
     return BillingSessionRead(url=url)
 
@@ -224,7 +226,7 @@ def _handle_webhook(
         handled, duplicate = billing.process_webhook_event(
             event, repositories, gateway, repositories.idempotency.event_store
         )
-    except stripe.StripeError as error:
+    except billing.stripe_error() as error:
         _log.warning("A Stripe webhook could not be applied.", extra={"error": type(error).__name__})
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=STRIPE_ERROR) from None
     return StripeWebhookAck(handled=handled, duplicate=duplicate)

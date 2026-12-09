@@ -6,6 +6,7 @@ import json
 from typing import Any, Iterator
 
 import pytest
+import stripe
 from fastapi.testclient import TestClient
 from webbpulse.testing import FakeStripeGateway, sign_stripe_payload
 
@@ -200,6 +201,27 @@ def test_an_admin_opens_the_portal(client: TestClient, workspace: str, stripe_on
     response = client.post(f"/api/workspaces/{workspace}/billing/portal-session")
     assert response.status_code == 201, response.text
     assert response.json()["url"].startswith("https://billing.stripe.test")
+
+
+def test_a_stripe_failure_opening_the_portal_is_a_bad_gateway(
+    client: TestClient,
+    workspace: str,
+    stripe_on: None,
+    gateway: FakeStripeGateway,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Stripe outage behind the route answers 502, through the lazily imported error class."""
+
+    def down(**_kwargs: Any) -> str:
+        """Raise a connection error, as an unreachable Stripe would."""
+        raise stripe.APIConnectionError("down")
+
+    monkeypatch.setattr(gateway, "create_portal_session", down)
+    repositories.workspaces.set_billing(workspace, stripe_customer_id="cus_1")
+    sign_in(client, ADMIN)
+    response = client.post(f"/api/workspaces/{workspace}/billing/portal-session")
+    assert response.status_code == 502, response.text
 
 
 def test_an_unsigned_webhook_is_refused_even_with_billing_off(client: TestClient) -> None:
