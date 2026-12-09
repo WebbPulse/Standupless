@@ -1,7 +1,12 @@
 import { ApiError } from '@webbpulse/api-client';
 import { describe, expect, it } from 'vitest';
 
-import { errorMessage, isPlanFeatureUnavailable, isPlanLimit } from './errors';
+import {
+  errorMessage,
+  isEmailNotVerified,
+  isPlanFeatureUnavailable,
+  isPlanLimit,
+} from './errors';
 
 /** A refusal carrying the given envelope body, as the shared client throws it. */
 const refusal = (status: number, body: unknown): ApiError =>
@@ -91,5 +96,26 @@ describe('plan feature errors', () => {
     expect(errorMessage(unnamed, 'Could not save.')).toBe(
       'This feature is not included in the workspace plan. Upgrade the workspace on the billing page to use it.'
     );
+  });
+});
+
+describe('email not verified errors', () => {
+  const body = (errorCode: string) => ({
+    success: false,
+    status: 403,
+    message: 'Confirm your email address first.',
+    request_id: 'req-1',
+    error_code: errorCode,
+  });
+
+  it('recognises a 403 carrying the code and nothing else', () => {
+    expect(isEmailNotVerified(refusal(403, body('EMAIL_NOT_VERIFIED')))).toBe(
+      true
+    );
+    expect(isEmailNotVerified(refusal(403, body('FORBIDDEN')))).toBe(false);
+    expect(isEmailNotVerified(refusal(401, body('EMAIL_NOT_VERIFIED')))).toBe(
+      false
+    );
+    expect(isEmailNotVerified(new Error('EMAIL_NOT_VERIFIED'))).toBe(false);
   });
 });

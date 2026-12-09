@@ -5,13 +5,31 @@
  * flight is not unmounted mid-request.
  */
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import globalStyles from '../../index.css?raw';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
+import type { UserRead } from '../../types/Api';
+import {
+  reportEmailNotVerified,
+  resetEmailNotVerifiedForTests,
+} from '../../api/emailNotVerified';
+import {
+  currentToasts,
+  dismissAllToasts,
+  showErrorToast,
+} from '../../lib/toast';
 import GuestRoute from './GuestRoute';
 import ProtectedRoute from './ProtectedRoute';
+
+/** A signed in account whose address is confirmed. */
+const VERIFIED: UserRead = {
+  id: 'user-1',
+  email: 'someone@example.com',
+  display_name: 'Someone',
+  email_verified: true,
+};
 
 const useAuthMock = vi.fn<() => AuthContextType>();
 
@@ -19,12 +37,19 @@ vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => useAuthMock(),
 }));
 
+const accessToken = vi.fn<() => string | null>(() => 'token-1');
+
 vi.mock('../../api/identityClient', () => ({
   identityOrigin: () => 'https://api.standupless.dev',
+  getIdentityClient: () => ({ getAccessToken: () => accessToken() }),
 }));
 
 vi.mock('../auth/PendingVerification', () => ({
   default: () => <p>pending verification</p>,
+}));
+
+vi.mock('../auth/ProfileUnavailable', () => ({
+  default: () => <p>profile unavailable</p>,
 }));
 
 /** Builds a session value with every flag defaulted to a settled signed-out one. */
@@ -70,6 +95,10 @@ const renderGuest = (initialPath = '/login') =>
 
 beforeEach(() => {
   useAuthMock.mockReset();
+  accessToken.mockReset();
+  accessToken.mockReturnValue('token-1');
+  resetEmailNotVerifiedForTests();
+  dismissAllToasts();
 });
 
 afterEach(() => {
@@ -81,7 +110,9 @@ const AUTHORIZE =
 
 describe('ProtectedRoute', () => {
   it('contains and clips everything below it so the document never scrolls', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     renderProtected();
 
     const shell = screen.getByTestId('app-shell');
@@ -105,7 +136,9 @@ describe('ProtectedRoute', () => {
   });
 
   it('scrolls the document back when script moves it under the shell', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     const scrollTo = vi.fn();
     const savedScrollTo = Object.getOwnPropertyDescriptor(window, 'scrollTo');
     const savedScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
@@ -169,6 +202,44 @@ describe('ProtectedRoute', () => {
     expect(screen.queryByText('pending verification')).not.toBeInTheDocument();
   });
 
+  it('holds a session whose profile failed to load on the retry screen', () => {
+    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    renderProtected();
+
+    expect(screen.getByText('profile unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('workspaces page')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument();
+  });
+
+  it('swaps the route for the pending screen once the API refuses the current token', () => {
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    renderProtected();
+    expect(screen.getByText('workspaces page')).toBeInTheDocument();
+
+    act(() => {
+      showErrorToast('Confirm your email address first.');
+      reportEmailNotVerified('token-1');
+    });
+
+    expect(screen.getByText('pending verification')).toBeInTheDocument();
+    expect(screen.queryByText('workspaces page')).not.toBeInTheDocument();
+    expect(currentToasts()).toEqual([]);
+  });
+
+  it('renders the route once the session holds a token the API has not refused', () => {
+    reportEmailNotVerified('token-1');
+    accessToken.mockReturnValue('token-2');
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    renderProtected();
+
+    expect(screen.getByText('workspaces page')).toBeInTheDocument();
+    expect(screen.queryByText('pending verification')).not.toBeInTheDocument();
+  });
+
   it('shows a spinner while the session has never settled', () => {
     useAuthMock.mockReturnValue(session({ isLoading: true }));
     renderProtected();
@@ -186,7 +257,9 @@ describe('ProtectedRoute', () => {
   });
 
   it('renders the route for a signed in user', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     renderProtected();
 
     expect(screen.getByText('workspaces page')).toBeInTheDocument();
@@ -194,7 +267,7 @@ describe('ProtectedRoute', () => {
 
   it('keeps a signed in user mounted while a session call is in flight', () => {
     useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, isBusy: true })
+      session({ isAuthenticated: true, isBusy: true, user: VERIFIED })
     );
     renderProtected();
 
@@ -203,6 +276,44 @@ describe('ProtectedRoute', () => {
 });
 
 describe('GuestRoute', () => {
+  it('holds a session whose profile failed to load on the retry screen', () => {
+    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    renderProtected();
+
+    expect(screen.getByText('profile unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('workspaces page')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument();
+  });
+
+  it('swaps the route for the pending screen once the API refuses the current token', () => {
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    renderProtected();
+    expect(screen.getByText('workspaces page')).toBeInTheDocument();
+
+    act(() => {
+      showErrorToast('Confirm your email address first.');
+      reportEmailNotVerified('token-1');
+    });
+
+    expect(screen.getByText('pending verification')).toBeInTheDocument();
+    expect(screen.queryByText('workspaces page')).not.toBeInTheDocument();
+    expect(currentToasts()).toEqual([]);
+  });
+
+  it('renders the route once the session holds a token the API has not refused', () => {
+    reportEmailNotVerified('token-1');
+    accessToken.mockReturnValue('token-2');
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    renderProtected();
+
+    expect(screen.getByText('workspaces page')).toBeInTheDocument();
+    expect(screen.queryByText('pending verification')).not.toBeInTheDocument();
+  });
+
   it('shows a spinner while the session has never settled', () => {
     useAuthMock.mockReturnValue(session({ isLoading: true }));
     renderGuest();

@@ -7,9 +7,10 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { ApiError } from '@webbpulse/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
-import type { InviteLinkPreview, MemberRead } from '../../types/Api';
+import type { InviteLinkPreview, MemberRead, UserRead } from '../../types/Api';
 import JoinWorkspace from './JoinWorkspace';
 
 const previewInviteLink =
@@ -20,6 +21,33 @@ vi.mock('../../api/workspaces', () => ({
   previewInviteLink: (token: string) => previewInviteLink(token),
   joinInviteLink: (token: string) => joinInviteLink(token),
 }));
+
+vi.mock('../../components/auth/ProfileUnavailable', () => ({
+  default: () => <p>profile unavailable</p>,
+}));
+
+/** The refusal the API answers a session whose address is not confirmed. */
+const UNVERIFIED_REFUSAL = new ApiError({
+  status: 403,
+  statusText: 'Forbidden',
+  body: {
+    success: false,
+    status: 403,
+    message: 'Confirm your email address first.',
+    request_id: 'req-1',
+    error_code: 'EMAIL_NOT_VERIFIED',
+  },
+  url: '/api/invites/accept',
+  method: 'POST',
+});
+
+/** A signed in account whose address is confirmed. */
+const VERIFIED: UserRead = {
+  id: 'user-1',
+  email: 'someone@example.com',
+  display_name: 'Someone',
+  email_verified: true,
+};
 
 const useAuthMock = vi.fn<() => AuthContextType>();
 
@@ -74,7 +102,9 @@ beforeEach(() => {
 
 describe('JoinWorkspace', () => {
   it('asks for the link again when the token is missing', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     renderPage('/join');
     expect(screen.getByText(/missing its invite token/)).toBeInTheDocument();
     expect(previewInviteLink).not.toHaveBeenCalled();
@@ -95,7 +125,9 @@ describe('JoinWorkspace', () => {
   });
 
   it('names the workspace and joins it', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     previewInviteLink.mockResolvedValue(PREVIEW);
     joinInviteLink.mockResolvedValue(MEMBER);
     const user = userEvent.setup();
@@ -111,7 +143,9 @@ describe('JoinWorkspace', () => {
   });
 
   it('points an existing member at the workspace', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     previewInviteLink.mockResolvedValue({ ...PREVIEW, already_member: true });
     renderPage('/join?token=tok-abc');
     expect(
@@ -121,11 +155,40 @@ describe('JoinWorkspace', () => {
   });
 
   it('explains a dead link', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     previewInviteLink.mockRejectedValue(new Error('gone'));
     renderPage('/join?token=tok-abc');
     expect(
       await screen.findByText(/This invite link is not valid/)
     ).toBeInTheDocument();
+  });
+
+  it('holds a session whose profile failed to load without calling the API', () => {
+    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    renderPage('/join?token=tok-abc');
+
+    expect(screen.getByText('profile unavailable')).toBeInTheDocument();
+    expect(previewInviteLink).not.toHaveBeenCalled();
+  });
+
+  it('shows no raw error when the API refuses an unconfirmed address', async () => {
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    previewInviteLink.mockResolvedValue(PREVIEW);
+    joinInviteLink.mockRejectedValue(UNVERIFIED_REFUSAL);
+    const user = userEvent.setup();
+    renderPage('/join?token=tok-abc');
+    await user.click(await screen.findByRole('button', { name: 'Join Acme' }));
+
+    expect(joinInviteLink).toHaveBeenCalledWith('tok-abc');
+    expect(
+      screen.queryByText('Confirm your email address first.')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Could not join the workspace/)
+    ).not.toBeInTheDocument();
   });
 });

@@ -3,7 +3,9 @@
  * `AuthClient` and never from `localStorage`, and passing `auth` turns on the
  * shared client's refresh-once-on-401 pipeline. Requests go out through
  * `sharedFetch`, which shares identical reads and waits out rate limits, and
- * a gateway authorizer denial comes back as the 401 it means.
+ * a gateway authorizer denial comes back as the 401 it means. A refusal for an
+ * unconfirmed email address is recorded on the way through, so the route guard
+ * can put the pending verification screen up in place of the page.
  */
 
 import {
@@ -16,6 +18,7 @@ import {
 import { appConfig } from '../config/app';
 import { getIdentityClient } from './identityClient';
 import { withAuthorizerDenialAsUnauthorized } from './authorizerDenial';
+import { withEmailNotVerifiedSignal } from './emailNotVerified';
 import { sharedFetch } from './sharedFetch';
 
 const identityAuth = getIdentityClient();
@@ -25,7 +28,9 @@ export const apiClient: ApiClient = createApiClient({
   baseUrl: appConfig.apiBaseUrl,
   credentials: 'include',
   timeoutMs: 30000,
-  fetch: withAuthorizerDenialAsUnauthorized(sharedFetch),
+  fetch: withEmailNotVerifiedSignal(
+    withAuthorizerDenialAsUnauthorized(sharedFetch)
+  ),
   ...(identityAuth !== null ? { auth: identityAuth } : {}),
 });
 

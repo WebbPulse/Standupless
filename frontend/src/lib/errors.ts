@@ -9,6 +9,7 @@ import {
   formatApiErrorMessage,
   getErrorCode,
 } from '@webbpulse/api-client';
+import { EMAIL_NOT_VERIFIED } from '../api/emailNotVerified';
 
 /** The status the API answers when a workspace is invisible to the caller. */
 export const NOT_FOUND = 404;
@@ -82,6 +83,14 @@ export const errorMessage = (error: unknown, fallback: string): string => {
 /** Whether a failure came back carrying this HTTP status. */
 export const hasStatus = (error: unknown, status: number): boolean =>
   error instanceof ApiError && error.status === status;
+
+/**
+ * Whether a failure was the API refusing a session whose email address is not
+ * yet confirmed. The route guard already swaps the page for the pending
+ * verification screen on such a refusal, so a caller skips its own error for it.
+ */
+export const isEmailNotVerified = (error: unknown): boolean =>
+  hasStatus(error, 403) && getErrorCode(error) === EMAIL_NOT_VERIFIED;
 
 /** The status the API answers when a body is refused on its own terms. */
 export const UNPROCESSABLE = 422;

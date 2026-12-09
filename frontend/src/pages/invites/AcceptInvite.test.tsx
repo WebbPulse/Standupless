@@ -7,9 +7,10 @@
 
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { ApiError } from '@webbpulse/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
-import type { MemberRead, WorkspaceRead } from '../../types/Api';
+import type { MemberRead, UserRead, WorkspaceRead } from '../../types/Api';
 import AcceptInvite from './AcceptInvite';
 
 const listWorkspaces = vi.fn<() => Promise<WorkspaceRead[]>>();
@@ -19,6 +20,33 @@ vi.mock('../../api/workspaces', () => ({
   listWorkspaces: () => listWorkspaces(),
   acceptInvite: (token: string) => acceptInvite(token),
 }));
+
+vi.mock('../../components/auth/ProfileUnavailable', () => ({
+  default: () => <p>profile unavailable</p>,
+}));
+
+/** The refusal the API answers a session whose address is not confirmed. */
+const UNVERIFIED_REFUSAL = new ApiError({
+  status: 403,
+  statusText: 'Forbidden',
+  body: {
+    success: false,
+    status: 403,
+    message: 'Confirm your email address first.',
+    request_id: 'req-1',
+    error_code: 'EMAIL_NOT_VERIFIED',
+  },
+  url: '/api/invites/accept',
+  method: 'POST',
+});
+
+/** A signed in account whose address is confirmed. */
+const VERIFIED: UserRead = {
+  id: 'user-1',
+  email: 'someone@example.com',
+  display_name: 'Someone',
+  email_verified: true,
+};
 
 const useAuthMock = vi.fn<() => AuthContextType>();
 
@@ -84,7 +112,9 @@ beforeEach(() => {
 
 describe('AcceptInvite', () => {
   it('asks for the link again when the token is missing', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     renderPage('/invites/accept');
 
     expect(screen.getByText(/missing its invite token/)).toBeInTheDocument();
@@ -113,7 +143,9 @@ describe('AcceptInvite', () => {
   });
 
   it('redeems the token and points at the workspace that appeared', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     acceptInvite.mockResolvedValue(member);
     listWorkspaces
       .mockResolvedValueOnce([workspace('ws-old', 'existing')])
@@ -133,7 +165,9 @@ describe('AcceptInvite', () => {
   });
 
   it('redeems the token only once', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     acceptInvite.mockResolvedValue(member);
     listWorkspaces.mockResolvedValue([]);
     const { rerender } = renderPage('/invites/accept?token=tok-abc');
@@ -153,7 +187,9 @@ describe('AcceptInvite', () => {
   });
 
   it('falls back to the workspace list when no new workspace can be told apart', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     acceptInvite.mockResolvedValue(member);
     listWorkspaces.mockResolvedValue([workspace('ws-old', 'existing')]);
     renderPage('/invites/accept?token=tok-abc');
@@ -167,7 +203,9 @@ describe('AcceptInvite', () => {
   });
 
   it('explains a token that is expired or already spent', async () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
     listWorkspaces.mockResolvedValue([]);
     acceptInvite.mockRejectedValue(new Error('gone'));
     renderPage('/invites/accept?token=tok-abc');
@@ -175,5 +213,33 @@ describe('AcceptInvite', () => {
     expect(
       await screen.findByText(/That invite could not be accepted/)
     ).toBeInTheDocument();
+  });
+
+  it('holds a session whose profile failed to load without redeeming', () => {
+    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    renderPage('/invites/accept?token=tok-abc');
+
+    expect(screen.getByText('profile unavailable')).toBeInTheDocument();
+    expect(acceptInvite).not.toHaveBeenCalled();
+    expect(listWorkspaces).not.toHaveBeenCalled();
+  });
+
+  it('shows no raw error when the API refuses an unconfirmed address', async () => {
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    listWorkspaces.mockResolvedValue([]);
+    acceptInvite.mockRejectedValue(UNVERIFIED_REFUSAL);
+    renderPage('/invites/accept?token=tok-abc');
+
+    await waitFor(() => {
+      expect(acceptInvite).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      screen.queryByText(/That invite could not be accepted/)
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Confirm your email address first.')
+    ).not.toBeInTheDocument();
   });
 });
