@@ -192,3 +192,24 @@ output "backend_role_policy_arns" {
   description = "Managed policy ARNs for the lambda-api backend's two roles, keyed api and worker, then by a stable policy key. They are passed to the backend module's api_role and worker_role additional_policy_arns."
   value       = local.backend_role_policy_arns
 }
+
+output "backend_deploy_targets" {
+  description = "JSON deploy targets of the lambda-api backend per zip, function name to the aliases the deploy job moves after publishing: api for the standupless-api zip, worker for the standupless-worker zip, since one deploy run ships one zip. Null while the domain functions are off."
+  value = local.backend_enabled ? {
+    api    = jsonencode({ for name, aliases in module.backend[0].deploy_targets : name => aliases if name == module.backend[0].function_name })
+    worker = jsonencode({ for name, aliases in module.backend[0].deploy_targets : name => aliases if name != module.backend[0].function_name })
+  } : null
+}
+
+output "backend_artifact_s3_prefix" {
+  description = "Key prefixes in the environment's Lambda artifact bucket that CI's lambda-zip job uploads the standupless-api and standupless-worker zips under, and that the deploy role may read."
+  value = {
+    api    = local.backend_artifact_prefix
+    worker = local.backend_worker_artifact_prefix
+  }
+}
+
+output "backend_deferred_functions" {
+  description = "Domain functions the backend does not host yet and that stay on their own container functions: the team purge consumers, whose queue URLs push the events worker past Lambda's 4 KB environment because lambda-api merges every worker's environment over the API's."
+  value       = local.backend_enabled ? local.backend_deferred_functions : []
+}

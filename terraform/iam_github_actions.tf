@@ -36,7 +36,7 @@ locals {
     },
     {
       sid       = "LambdaArtifactReadWrite"
-      actions   = ["s3:GetObject", "s3:PutObject"]
+      actions   = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"]
       resources = ["${local.lambda_artifact_bucket_arn}/lambda/*"]
     },
   ]
@@ -119,7 +119,7 @@ locals {
 
 module "github_actions_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "~> 2.45"
+  version = "~> 2.51"
 
   role_name = "${local.prefix}-github-actions-deploy"
   subjects  = ["repo:WebbPulse@185014056/Standupless@1375434030:environment:${var.environment}"]
@@ -149,6 +149,13 @@ module "github_actions_role" {
 
   lambda_image_deploy = local.domain_functions_enabled ? {
     function_arns = local.lambda_domain_function_arns
+  } : null
+
+  lambda_zip_deploy = local.backend_enabled ? {
+    function_arns = [
+      for name in concat([module.backend[0].function_name], [for worker in values(module.backend[0].workers) : worker.function_name]) :
+      "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${name}"
+    ]
   } : null
 
   ecr_push = {
