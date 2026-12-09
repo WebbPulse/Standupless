@@ -131,6 +131,39 @@ jobs:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
+  lambda-zip:
+    name: Lambda zip (${{ matrix.function }})
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - function: api
+            handler: run.sh
+            import-target: app.lambda_api
+          - function: worker
+            handler: app.lambda_worker.handler
+            import-target: ""
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@51d5aed5fc9374a7080989932af6c7a8328809e4
+    with:
+      environment: ""
+      artifact-name: standupless-${{ matrix.function }}
+      source-paths: |
+        backend/app
+        backend/run.sh
+      handler: ${{ matrix.handler }}
+      import-target: ${{ matrix.import-target }}
+      lockfile: backend/uv.lock
+      upgrade-packages: webbpulse
+      upload: false
+      aws-region: us-west-2
+      role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
+      codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+
   frontend:
     name: Frontend
     needs: changes
@@ -606,6 +639,7 @@ jobs:
       - changes
       - affected
       - backend
+      - lambda-zip
       - frontend
       - cli
       - desktop
