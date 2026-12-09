@@ -23,7 +23,7 @@ jobs:
       mobile: ${{ steps.filter.outputs.mobile }}
       frontend_paths: ${{ steps.filter.outputs.frontend_paths }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -70,7 +70,7 @@ jobs:
       reason: ${{ steps.affected.outputs.reason }}
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -148,7 +148,7 @@ jobs:
           - function: worker
             handler: app.lambda_worker.handler
             import-target: ""
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@51d5aed5fc9374a7080989932af6c7a8328809e4
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@0a260cc14a6671aca67235fcc9a0461c1f4f7db5
     with:
       environment: ""
       artifact-name: standupless-${{ matrix.function }}
@@ -227,7 +227,7 @@ jobs:
         working-directory: desktop
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -287,7 +287,7 @@ jobs:
         shell: bash
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -351,7 +351,7 @@ jobs:
         working-directory: mobile
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -414,6 +414,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -425,7 +426,7 @@ jobs:
         working-directory: mobile
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -467,7 +468,7 @@ jobs:
           set -euo pipefail
           ./gradlew --no-daemon assembleDebug
           APK=app/build/outputs/apk/debug/app-debug.apk
-          AAPT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)/aapt2"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)/aapt2"
           "$AAPT" dump badging "$APK" | grep -E "^package:|^application-label:"
           "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" | grep -E 'android:(scheme|host|pathPattern)'
           cp "$APK" "standupless-android-debug-${ENVIRONMENT}.apk"
@@ -492,7 +493,7 @@ jobs:
         working-directory: backend
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
