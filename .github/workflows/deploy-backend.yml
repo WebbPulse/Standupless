@@ -72,6 +72,77 @@ jobs:
       plane-workspace-production: Standupless
       plane-workspace-staging: Standupless-staging
 
+  backend-zip-api:
+    name: Build the backend API zip
+    if: github.ref_name == 'main' || github.ref_name == 'staging'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      artifact-name: standupless-api
+      source-paths: |
+        backend/app
+        backend/run.sh
+      handler: run.sh
+      import-target: app.lambda_api
+      lockfile: backend/uv.lock
+      upgrade-packages: webbpulse
+      seed-bootstrap-key: lambda/standupless-api/bootstrap.zip
+      aws-region: us-west-2
+
+  backend-zip-worker:
+    name: Build the backend worker zip
+    if: github.ref_name == 'main' || github.ref_name == 'staging'
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      artifact-name: standupless-worker
+      source-paths: |
+        backend/app
+        backend/run.sh
+      handler: app.lambda_worker.handler
+      import-target: ""
+      lockfile: backend/uv.lock
+      upgrade-packages: webbpulse
+      aws-region: us-west-2
+
+  backend-deploy-api:
+    name: Publish the backend API
+    needs: backend-zip-api
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      s3-bucket: ${{ needs.backend-zip-api.outputs.s3-bucket }}
+      s3-key: ${{ needs.backend-zip-api.outputs.s3-key }}
+      s3-object-version: ${{ needs.backend-zip-api.outputs.s3-object-version }}
+      source-code-hash: ${{ needs.backend-zip-api.outputs.source-code-hash }}
+      deploy-targets-variable: LAMBDA_DEPLOY_TARGETS_API
+      aws-region: us-west-2
+
+  backend-deploy-worker:
+    name: Publish the backend workers
+    needs: backend-zip-worker
+    permissions:
+      contents: read
+      id-token: write
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    with:
+      environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      s3-bucket: ${{ needs.backend-zip-worker.outputs.s3-bucket }}
+      s3-key: ${{ needs.backend-zip-worker.outputs.s3-key }}
+      s3-object-version: ${{ needs.backend-zip-worker.outputs.s3-object-version }}
+      source-code-hash: ${{ needs.backend-zip-worker.outputs.source-code-hash }}
+      deploy-targets-variable: LAMBDA_DEPLOY_TARGETS_WORKER
+      aws-region: us-west-2
+
   slack-manifest-changed:
     name: Check whether the Slack manifest changed
     needs: deploy
