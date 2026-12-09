@@ -16,7 +16,6 @@ make it redeliver work that is already running.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 from datetime import datetime, timezone
@@ -31,17 +30,23 @@ from webbpulse.http import SignatureMismatch, verify_hmac_signature
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.core.config import settings
 from app.domains.integrations import github_oauth
+from app.domains.integrations.github_event_time import is_stale
 from app.domains.integrations.install_state import StateError, redeem_state, workspace_hint
 from app.domains.integrations.installs import BindRejected, bind_installation, refresh_installation
 from app.domains.integrations.pr_status import is_own_check
 from app.domains.integrations.service import not_configured, unavailable
+from app.domains.integrations.webhook_intake import (
+    MAX_BODY_BYTES,
+    body_digest,
+    claim_delivery,
+    read_body,
+    release_delivery,
+    too_large,
+)
 
 router = APIRouter(prefix="/api", tags=["integrations"])
 
 _log = logging.getLogger(__name__)
-
-DELIVERY_TTL_SECONDS = 3 * 86400.0
-"""How long a delivery stays claimed: GitHub redelivers only deliveries from the past three days."""
 
 DELIVERY_SCOPE = "github-delivery"
 
@@ -51,17 +56,6 @@ BODY_SCOPE = "github-delivery-body"
 `X-GitHub-Delivery` is not covered by the signature, so a replay of a captured
 body under a fresh delivery id would pass a claim on the id alone. The body is
 signed, so its digest is claimed too.
-"""
-
-MAX_BODY_BYTES = 10 * 1024 * 1024
-"""The largest delivery read: API Gateway's own payload ceiling, and the cap WebbPulse Terraform applies."""
-
-PLATFORM_SCOPE = "_platform"
-"""The sentinel workspace a delivery id is claimed under.
-
-A delivery arrives before anything has resolved which workspace it belongs to, and
-the id is globally unique to GitHub anyway, so it is claimed in one namespace
-rather than being claimed twice or claimed late.
 """
 
 RELEVANT_EVENTS = frozenset(
@@ -234,61 +228,6 @@ def github_callback(
     return _redirect(repositories, workspace_id, outcome)
 
 
-def _declared_length(request: Request) -> int | None:
-    """The body size the `Content-Length` header declares, or `None` when it is absent or not a number."""
-    raw = request.headers.get("content-length")
-    if raw is None or not raw.strip().isdigit():
-        return None
-    return int(raw)
-
-
-async def _read_capped(request: Request, limit: int) -> bytes | None:
-    """The request body, read chunk by chunk, or `None` as soon as it exceeds `limit` bytes."""
-    chunks: list[bytes] = []
-    size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > limit:
-            return None
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _too_large() -> Response:
-    """The 413 answered for a delivery over `MAX_BODY_BYTES`, before its signature is checked."""
-    _log.warning("Refused an oversized GitHub delivery.", extra={"event": "integrations.delivery_too_large"})
-    return Response(
-        content=json.dumps({"error_code": "PAYLOAD_TOO_LARGE", "message": "The delivery is too large."}),
-        media_type="application/json",
-        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-    )
-
-
-def _claim_delivery(repositories: Repositories, delivery: str, digest: str) -> bool:
-    """Claim a delivery by its id and by its body digest, answering whether both were unclaimed.
-
-    The id is claimed first, so GitHub's own redelivery loses there. A replay under a
-    forged id then loses on the digest, and the id it took is released so the claim
-    records nothing for a delivery that was refused.
-    """
-    if delivery and not repositories.idempotency.claim(
-        PLATFORM_SCOPE, DELIVERY_SCOPE, delivery, ttl_seconds=DELIVERY_TTL_SECONDS
-    ):
-        return False
-    if repositories.idempotency.claim(PLATFORM_SCOPE, BODY_SCOPE, digest, ttl_seconds=DELIVERY_TTL_SECONDS):
-        return True
-    if delivery:
-        repositories.idempotency.release(PLATFORM_SCOPE, DELIVERY_SCOPE, delivery)
-    return False
-
-
-def _release_delivery(repositories: Repositories, delivery: str, digest: str) -> None:
-    """Drop both claims `_claim_delivery` took, so GitHub's redelivery after a failure does the work."""
-    if delivery:
-        repositories.idempotency.release(PLATFORM_SCOPE, DELIVERY_SCOPE, delivery)
-    repositories.idempotency.release(PLATFORM_SCOPE, BODY_SCOPE, digest)
-
-
 @router.post("/github/webhooks")
 async def receive_webhook(
     request: Request,
@@ -304,7 +243,9 @@ async def receive_webhook(
     before `json.loads` runs, so a forged delivery never reaches a parser. The
     delivery id and the body digest are then claimed in `idempotency`, which makes
     GitHub's redelivery of a request whose response it never saw, or a replay of a
-    captured body under any id, a no-op rather than a second set of transitions. A
+    captured body under any id, a no-op rather than a second set of transitions.
+    Those claims last only as long as GitHub's redelivery window, so a delivery
+    whose signed event time is older than that window is refused as stale. A
     failed enqueue releases the claims, so GitHub's redelivery of the error it was
     answered does the work rather than being dropped as a replay.
 
@@ -317,14 +258,11 @@ async def receive_webhook(
 
     Returns:
         413 for an oversized body, 401 for a bad signature, 200 for a delivery
-        acknowledged but not queued, or 202 once it is queued.
+        acknowledged but not queued, a stale one included, or 202 once it is queued.
     """
-    declared = _declared_length(request)
-    if declared is not None and declared > MAX_BODY_BYTES:
-        return _too_large()
-    body = await _read_capped(request, MAX_BODY_BYTES)
+    body = await read_body(request, MAX_BODY_BYTES)
     if body is None:
-        return _too_large()
+        return too_large("github")
     secret = settings.GITHUB_WEBHOOK_SECRET
     if not secret:
         raise unavailable("The GitHub App is not configured.")
@@ -351,8 +289,10 @@ async def receive_webhook(
         )
 
     delivery = x_github_delivery or ""
-    digest = hashlib.sha256(body).hexdigest()
-    if not _claim_delivery(repositories, delivery, digest):
+    digest = body_digest(body)
+    if not claim_delivery(
+        repositories, delivery_scope=DELIVERY_SCOPE, body_scope=BODY_SCOPE, delivery=delivery, digest=digest
+    ):
         _log.info(
             "Dropped a replayed GitHub delivery.",
             extra={"event": "integrations.delivery_replayed", "github_event": event},
@@ -368,6 +308,17 @@ async def receive_webhook(
     except ValueError:
         return Response(
             content=json.dumps({"accepted": False, "reason": "unparseable"}),
+            media_type="application/json",
+            status_code=status.HTTP_200_OK,
+        )
+
+    if is_stale(event, payload):
+        _log.warning(
+            "Dropped a GitHub delivery older than the redelivery window.",
+            extra={"event": "integrations.delivery_stale", "github_event": event},
+        )
+        return Response(
+            content=json.dumps({"accepted": False, "reason": "stale"}),
             media_type="application/json",
             status_code=status.HTTP_200_OK,
         )
@@ -399,7 +350,9 @@ async def receive_webhook(
             ),
         )
     except Exception:
-        _release_delivery(repositories, delivery, digest)
+        release_delivery(
+            repositories, delivery_scope=DELIVERY_SCOPE, body_scope=BODY_SCOPE, delivery=delivery, digest=digest
+        )
         raise
     return Response(
         content=json.dumps({"accepted": True}),

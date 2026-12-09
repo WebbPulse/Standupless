@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -549,3 +550,91 @@ def test_a_body_at_the_cap_is_still_verified(
     assert response.status_code == 401
     assert [len(checked) for checked in signature_checks] == [MAX_BODY_BYTES]
     assert enqueued == []
+
+
+def _iso(age: timedelta) -> str:
+    """An ISO 8601 time `age` before now, as GitHub writes payload times."""
+    return (datetime.now(UTC) - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _post_signed(client: TestClient, event: str, payload: Any, delivery_id: str) -> Any:
+    """Post one correctly signed delivery."""
+    body = delivery(payload)
+    return client.post(
+        PATH,
+        content=body,
+        headers={
+            "X-Hub-Signature-256": signature(body),
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": delivery_id,
+            "Content-Type": "application/json",
+        },
+    )
+
+
+def test_a_signed_pull_request_older_than_the_redelivery_window_is_stale(
+    client: TestClient, enqueued: list[tuple[str, Any]]
+) -> None:
+    """A captured body replayed after its claims expired is answered 200 stale and not queued."""
+    payload = pull_request_payload()
+    payload["pull_request"]["updated_at"] = _iso(timedelta(days=3, hours=1))
+
+    response = _post_signed(client, "pull_request", payload, "delivery-stale-pr")
+
+    assert response.status_code == 200
+    assert response.json() == {"accepted": False, "reason": "stale"}
+    assert enqueued == []
+
+
+def test_a_signed_push_older_than_the_window_is_stale_by_its_epoch_time(
+    client: TestClient, enqueued: list[tuple[str, Any]]
+) -> None:
+    """A push carries `repository.pushed_at` as epoch seconds, and an old one is refused."""
+    pushed_at = int((datetime.now(UTC) - timedelta(days=4)).timestamp())
+    payload = {
+        "ref": "refs/heads/main",
+        "installation": {"id": int(INSTALLATION_ID)},
+        "repository": {"id": int(REPOSITORY_ID), "full_name": REPOSITORY_FULL_NAME, "pushed_at": pushed_at},
+        "commits": [],
+    }
+
+    response = _post_signed(client, "push", payload, "delivery-stale-push")
+
+    assert response.json() == {"accepted": False, "reason": "stale"}
+    assert enqueued == []
+
+
+def test_a_fresh_signed_pull_request_is_queued(client: TestClient, enqueued: list[tuple[str, Any]]) -> None:
+    """A delivery whose event time is inside the window goes through."""
+    payload = pull_request_payload()
+    payload["pull_request"]["updated_at"] = _iso(timedelta(days=2, hours=23))
+
+    response = _post_signed(client, "pull_request", payload, "delivery-fresh-pr")
+
+    assert response.status_code == 202
+    assert len(enqueued) == 1
+
+
+def test_a_ping_is_still_acknowledged(client: TestClient, enqueued: list[tuple[str, Any]]) -> None:
+    """A ping carries no event time and is answered as before, never as stale."""
+    response = _post_signed(client, "ping", {"zen": "Keep it logically awesome.", "hook_id": 1}, "delivery-ping")
+
+    assert response.status_code == 200
+    assert response.json() == {"accepted": False, "reason": "ignored"}
+
+
+def test_an_action_that_keeps_an_old_time_is_left_to_the_claims(
+    client: TestClient, enqueued: list[tuple[str, Any]]
+) -> None:
+    """A deleted issue carries its last edit time, so it is queued rather than refused as stale."""
+    payload = {
+        "action": "deleted",
+        "installation": {"id": int(INSTALLATION_ID)},
+        "repository": {"id": int(REPOSITORY_ID), "full_name": REPOSITORY_FULL_NAME},
+        "issue": {"number": 3, "updated_at": _iso(timedelta(days=30))},
+    }
+
+    response = _post_signed(client, "issues", payload, "delivery-deleted-issue")
+
+    assert response.status_code == 202
+    assert len(enqueued) == 1
