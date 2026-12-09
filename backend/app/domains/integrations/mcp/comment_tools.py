@@ -20,7 +20,15 @@ from app.common.discussion_reads import check_emoji
 from app.common.document_comments import delete_document_comment, edit_document_comment
 from app.common.reaction_writes import add_reaction, remove_reaction
 from app.domains.integrations.mcp.issue_tools import ISSUE_REF, _comment_json, _document_target
-from app.domains.integrations.mcp.toolkit import Tool, ToolCall, issue_ref, object_schema, string
+from app.domains.integrations.mcp.toolkit import (
+    INCLUDE_BODY_PROPERTY,
+    Tool,
+    ToolCall,
+    issue_ref,
+    object_schema,
+    string,
+    wants_body,
+)
 from app.domains.integrations.mcp.transport import ToolError
 
 EMOJI_HELP = (
@@ -53,7 +61,7 @@ def _update_comment(call: ToolCall) -> Any:
     else:
         issue = issue_ref(call, call.require("issue_id"))
         updated = update_comment(call.repositories, call.context, issue.issue_id, comment_id, body)
-    return _comment_json(updated)
+    return _comment_json(updated, include_body=wants_body(call))
 
 
 def _delete_comment(call: ToolCall) -> Any:
@@ -122,6 +130,7 @@ COMMENT_TOOLS: tuple[Tool, ...] = (
                 **TARGET_PROPERTIES,
                 "comment_id": string("The comment to rewrite"),
                 "body": string("The new comment body, in Markdown; @mentions notify"),
+                "include_body": INCLUDE_BODY_PROPERTY,
             },
             required=("comment_id", "body"),
         ),

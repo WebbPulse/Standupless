@@ -29,6 +29,7 @@ from app.common.documents import (
     update_document,
 )
 from app.domains.integrations.mcp.toolkit import (
+    INCLUDE_BODY_PROPERTY,
     Tool,
     ToolCall,
     initiative_id_ref,
@@ -36,6 +37,7 @@ from app.domains.integrations.mcp.toolkit import (
     project_id_ref,
     string,
     team_id_ref,
+    wants_body,
 )
 from app.domains.integrations.mcp.transport import ToolError
 
@@ -78,14 +80,25 @@ def _summary_json(document: DocumentSummaryRead) -> dict[str, Any]:
     }
 
 
-def _document_json(document: DocumentRead) -> dict[str, Any]:
-    """One document with its Markdown and the issues it mentions."""
-    return {
+def _document_json(document: DocumentRead, *, include_body: bool = True) -> dict[str, Any]:
+    """One document with its Markdown and the issues it mentions.
+
+    Args:
+        document: The document to answer.
+        include_body: Whether to carry the body text; a write tool leaves it out unless asked.
+
+    Returns:
+        The document's tool shape.
+    """
+    answer: dict[str, Any] = {
         **_summary_json(document),
         "body": document.body,
         "body_version": document.body_version,
         "mentions": [mention.model_dump() for mention in document.mentions],
     }
+    if not include_body:
+        del answer["body"]
+    return answer
 
 
 def _named_parent(call: ToolCall) -> tuple[str, str] | None:
@@ -149,7 +162,8 @@ def _update_document(call: ToolCall) -> Any:
         fields["parent_kind"], fields["parent_id"] = parent
     payload = DocumentPatch.model_validate(fields)
     document_id = str(call.require("document_id"))
-    return _document_json(update_document(call.repositories, call.context, document_id, payload))
+    updated = update_document(call.repositories, call.context, document_id, payload)
+    return _document_json(updated, include_body=wants_body(call))
 
 
 def _delete_document(call: ToolCall) -> Any:
@@ -231,6 +245,7 @@ DOCUMENT_TOOLS: tuple[Tool, ...] = (
                     "The body_version the new body was written against; when the body changed since, the update "
                     "is refused with the current body and version instead of overwriting it"
                 ),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "icon": ICON_PROPERTY,
                 **MOVE_PROPERTIES,
             },

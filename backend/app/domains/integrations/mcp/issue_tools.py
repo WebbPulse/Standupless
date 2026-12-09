@@ -81,6 +81,7 @@ from app.domains.integrations.mcp.attachment_tools import embedded_attachments
 from app.domains.integrations.mcp.team_tools import boolean
 from app.domains.integrations.mcp.template_tools import template_ref
 from app.domains.integrations.mcp.toolkit import (
+    INCLUDE_BODY_PROPERTY,
     PRIORITIES,
     Tool,
     ToolCall,
@@ -102,6 +103,7 @@ from app.domains.integrations.mcp.toolkit import (
     summary_json,
     team_id_ref,
     user_ref,
+    wants_body,
 )
 from app.domains.integrations.mcp.transport import ToolError
 from app.domains.integrations.service import link_reads
@@ -169,9 +171,18 @@ def _status_name(call: ToolCall, issue: Issue) -> str:
     return row.name if row is not None else ""
 
 
-def _answer(call: ToolCall, issue: Issue) -> dict[str, Any]:
-    """One written or read issue as the tools answer it, under its current key."""
-    return issue_json(call.repositories.teams, issue, status_name=_status_name(call, issue))
+def _answer(call: ToolCall, issue: Issue, *, include_body: bool = True) -> dict[str, Any]:
+    """One written or read issue as the tools answer it, under its current key.
+
+    Args:
+        call: The tool call being answered.
+        issue: The issue to answer.
+        include_body: Whether to carry the body text.
+
+    Returns:
+        The issue's tool shape.
+    """
+    return issue_json(call.repositories.teams, issue, status_name=_status_name(call, issue), include_body=include_body)
 
 
 FILTER_ARGUMENTS: tuple[str, ...] = (
@@ -711,7 +722,7 @@ def _create_issue(call: ToolCall) -> Any:
         payload["label_ids"] = _label_refs(call, str(payload["team_id"]), payload["label_ids"])
     created, sub_issues = create_issue_tree(call.repositories, call.context, IssueCreate.model_validate(payload))
     return {
-        **_answer(call, created),
+        **_answer(call, created, include_body=wants_body(call)),
         "sub_issues": [{"issue_id": row.issue_id, "issue_key": row.key, "title": row.title} for row in sub_issues],
         "possible_duplicates": _safe_duplicates(call, created),
         "hints": priority_hints(created),
@@ -758,7 +769,8 @@ def _update_issue(call: ToolCall) -> Any:
     if call.optional("base_body_version") is not None:
         patch["base_body_version"] = call.arguments["base_body_version"]
     attributes = IssueUpdate.model_validate(patch).model_dump(exclude_unset=True)
-    return _answer(call, update_issue(call.repositories, call.context, issue, attributes))
+    updated = update_issue(call.repositories, call.context, issue, attributes)
+    return _answer(call, updated, include_body=wants_body(call))
 
 
 def _assign_issue(call: ToolCall) -> Any:
@@ -810,9 +822,17 @@ def _list_deleted_issues(call: ToolCall) -> Any:
     return {"issues": [_answer(call, row) for row in rows], "retention_days": TRASH_RETENTION_DAYS}
 
 
-def _comment_json(comment: Comment) -> dict[str, Any]:
-    """One comment as the tools answer it."""
-    return {
+def _comment_json(comment: Comment, *, include_body: bool = True) -> dict[str, Any]:
+    """One comment as the tools answer it.
+
+    Args:
+        comment: The comment to answer.
+        include_body: Whether to carry the body text; a write tool leaves it out unless asked.
+
+    Returns:
+        The comment's tool shape.
+    """
+    answer: dict[str, Any] = {
         "comment_id": comment.comment_id,
         "issue_id": None if comment.document_id else comment.issue_id,
         "document_id": comment.document_id,
@@ -827,6 +847,9 @@ def _comment_json(comment: Comment) -> dict[str, Any]:
         "resolution": comment.resolution.model_dump(mode="json") if comment.resolution else None,
         "anchor": comment.anchor.model_dump(mode="json") if comment.anchor else None,
     }
+    if not include_body:
+        del answer["body"]
+    return answer
 
 
 def _sync_root(call: ToolCall, issue: Issue, comment_id: str) -> Comment:
@@ -872,7 +895,7 @@ def _add_comment(call: ToolCall) -> Any:
     )
     if sync and not parent:
         created = _sync_root(call, issue, created.comment_id)
-    return _comment_json(created)
+    return _comment_json(created, include_body=wants_body(call))
 
 
 def _sync_comment_thread(call: ToolCall) -> Any:
@@ -965,7 +988,7 @@ def _add_document_comment(call: ToolCall) -> Any:
         parent_comment_id=str(parent) if parent else None,
         anchor=anchor,
     )
-    return _comment_json(created)
+    return _comment_json(created, include_body=wants_body(call))
 
 
 def _list_document_comments(call: ToolCall) -> Any:
@@ -1483,6 +1506,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "project_id": string("A project the team is on"),
                 "project_milestone_id": string("A milestone of that project"),
                 "template_id": string("A template the team offers, by id or name, filling the fields not passed"),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "form_answers": {
                     "type": "object",
                     "description": (
@@ -1515,6 +1539,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                     "The body_version the new body was written against; when the description changed since, "
                     "the update is refused with the current body and version instead of overwriting it"
                 ),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "status_id": string(
                     "A new status of the same team, by id or name; 'triage' sends it to triage, "
                     "and a real status accepts an issue waiting there"
@@ -1687,6 +1712,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "issue_id": string(ISSUE_REF),
                 "document_id": string("A document to comment on, instead of an issue"),
                 "body": string("The comment body, in Markdown; @mentions notify"),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "parent_comment_id": string("A top level comment on the same issue or document to reply to"),
                 "quote": string(
                     "Pin a new thread to this passage of the issue description or the document, copied as "
