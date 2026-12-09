@@ -63,6 +63,7 @@ from webbpulse.dynamodb import ConditionFailed, Repository, new_ulid
 
 from app.common.db.dynamo.base import as_item, build_repository, delete_partition, utc_now
 from app.common.db.dynamo.tables import TEAM_CONFIG
+from app.common.db.dynamo.team_oncall import OncallRows
 from app.common.db.dynamo.team_recurring import RecurringRows
 from app.common.db.dynamo.team_templates import TemplateRows
 
@@ -956,7 +957,7 @@ class StandupRows:
         return True
 
 
-class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows):
+class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows):
     """Reads and writes `team_config` rows, every method workspace first."""
 
     def __init__(self, repository: Repository | None = None) -> None:
@@ -1669,6 +1670,7 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows):
             self._repository.delete({"workspace_id": workspace_id, "config_key": parent_key(team_id)})
             removed += 1
         removed += self.delete_team_recurring(workspace_id, team_id, batch=batch)
+        removed += self.delete_team_oncall(workspace_id, team_id)
         removed += self.delete_team_templates(workspace_id, team_id, batch=batch)
         for prefix in (
             status_prefix(team_id),

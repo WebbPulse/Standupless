@@ -1909,6 +1909,31 @@ class NotificationRead(TypedDict):
     workspace_id: str
 
 
+class OnCallRead(TypedDict):
+    at: str
+    layer_id: NotRequired[str | None]
+    override_id: NotRequired[str | None]
+    schedule_id: str
+    source: NotRequired[Literal["override", "layer"] | None]
+    user_id: NotRequired[str | None]
+
+
+class OverrideCreate(TypedDict):
+    ends_at: str
+    starts_at: str
+    user_id: str
+
+
+class OverrideRead(TypedDict):
+    created_at: str
+    created_by: str
+    ends_at: str
+    id: str
+    schedule_id: str
+    starts_at: str
+    user_id: str
+
+
 class OverrideUpdate(TypedDict):
     hidden: NotRequired[bool | None]
     name: NotRequired[str | None]
@@ -1924,6 +1949,16 @@ class ParentAutoCloseSettingsRead(TypedDict):
 class ParentAutoCloseSettingsUpdate(TypedDict):
     close_parent: NotRequired[bool | None]
     close_sub_issues: NotRequired[bool | None]
+
+
+class ParticipantBody(TypedDict):
+    id: str
+    kind: NotRequired[Literal["user"]]
+
+
+class ParticipantRead(TypedDict):
+    id: str
+    kind: Literal["user"]
 
 
 class PipelineStageRead(TypedDict):
@@ -2588,6 +2623,18 @@ class RepositoryReleaseSourceWrite(TypedDict):
     move_issues: NotRequired[bool]
     status: NotRequired[str | None]
     tag_pattern: NotRequired[str | None]
+
+
+class RestrictionBody(TypedDict):
+    end: NotRequired[str]
+    start: NotRequired[str]
+    weekdays: NotRequired[list[int]]
+
+
+class RestrictionRead(TypedDict):
+    end: str
+    start: str
+    weekdays: list[int]
 
 
 class ReviewCountsRead(TypedDict):
@@ -4941,6 +4988,26 @@ class LabelMergeRead(TypedDict):
     views_updated: NotRequired[int]
 
 
+class LayerBody(TypedDict):
+    handoff_time: NotRequired[str]
+    layer_id: NotRequired[str | None]
+    name: NotRequired[str]
+    participants: list[ParticipantBody]
+    restriction: NotRequired[RestrictionBody | None]
+    rotation_days: NotRequired[int]
+    starts_on: str
+
+
+class LayerRead(TypedDict):
+    handoff_time: str
+    layer_id: str
+    name: str
+    participants: list[ParticipantRead]
+    restriction: NotRequired[RestrictionRead | None]
+    rotation_days: int
+    starts_on: str
+
+
 class LinearImportPreviewRead(TypedDict):
     teams: list[LinearPreviewTeamRead]
 
@@ -5010,6 +5077,10 @@ class MemberRead(TypedDict):
 class MilestoneListRead(TypedDict):
     milestones: list[MilestoneRead]
     next_cursor: NotRequired[str | None]
+
+
+class OverrideListRead(TypedDict):
+    overrides: list[OverrideRead]
 
 
 class ProjectActivityListRead(TypedDict):
@@ -5232,6 +5303,32 @@ class RepositoryRead(TypedDict):
     release_source: NotRequired[RepositoryReleaseSourceRead]
     repository_id: str
     team_id: NotRequired[str | None]
+
+
+class ScheduleCreate(TypedDict):
+    description: NotRequired[str]
+    layers: NotRequired[list[LayerBody]]
+    name: str
+    timezone: NotRequired[str]
+
+
+class ScheduleRead(TypedDict):
+    created_at: str
+    created_by: str
+    description: str
+    id: str
+    layers: list[LayerRead]
+    name: str
+    team_id: str
+    timezone: str
+    updated_at: str
+
+
+class ScheduleUpdate(TypedDict):
+    description: NotRequired[str | None]
+    layers: NotRequired[list[LayerBody] | None]
+    name: NotRequired[str | None]
+    timezone: NotRequired[str | None]
 
 
 class ScimSettingsRead(TypedDict):
@@ -5711,6 +5808,10 @@ class ProjectUpdateListRead(TypedDict):
 class ReleaseListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     releases: list[ReleaseRead]
+
+
+class ScheduleListRead(TypedDict):
+    schedules: list[ScheduleRead]
 
 
 class ShortcutImportPreviewRead(TypedDict):
