@@ -42,7 +42,7 @@ def test_the_author_edits_their_comment_by_issue_key(client: TestClient, reposit
             client,
             secret,
             "update_comment",
-            {"issue_id": "ABC-1", "comment_id": comment["comment_id"], "body": "Second draft"},
+            {"issue_id": "ABC-1", "comment_id": comment["comment_id"], "body": "Second draft", "include_body": True},
         )
     )
     stored = repositories.comments.get(WORKSPACE, issue.issue_id, comment["comment_id"])

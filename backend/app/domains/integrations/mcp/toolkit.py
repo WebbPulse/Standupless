@@ -441,16 +441,48 @@ def priority_hints(issue: Issue) -> list[str]:
     return [PRIORITY_HINT] if issue.priority == "none" else []
 
 
-def issue_json(teams: TeamRepository, issue: Issue, *, status_name: str = "") -> dict[str, Any]:
+INCLUDE_BODY_PROPERTY: dict[str, Any] = {
+    "type": "boolean",
+    "description": "Also answer the body as stored; left out, the answer carries its body_version but not the text",
+}
+"""The opt-in a write tool takes to echo the body it wrote, which it otherwise leaves out to spare context."""
+
+
+def wants_body(call: ToolCall) -> bool:
+    """Whether a write call asked for the stored body back with `include_body`.
+
+    Args:
+        call: The tool call being answered.
+
+    Returns:
+        True only when the caller sent `include_body: true`.
+    """
+    return call.optional("include_body") is True
+
+
+def issue_json(
+    teams: TeamRepository, issue: Issue, *, status_name: str = "", include_body: bool = True
+) -> dict[str, Any]:
     """One issue as a tool answers it, under its team's current key.
 
     Ids are included here, unlike in the public share shapes, because the caller is
     inside the workspace and needs them to make the next call. What bounds this
     credential is its scopes and its membership, not the ids it can see. An issue
     waiting in triage reports the synthetic triage status, as every client shows it.
+    A write tool leaves the body out unless asked, keeping `body_version` so the
+    caller can still guard its next save.
+
+    Args:
+        teams: The team repository, to read the team's current key.
+        issue: The issue to answer.
+        status_name: The display name of the issue's status.
+        include_body: Whether to carry the body text.
+
+    Returns:
+        The issue's tool shape.
     """
     issue = current(teams, issue)
-    return {
+    answer: dict[str, Any] = {
         "issue_id": issue.issue_id,
         "issue_key": issue.key,
         "team_id": issue.team_id,
@@ -489,6 +521,9 @@ def issue_json(teams: TeamRepository, issue: Issue, *, status_name: str = "") ->
         "cycle_added_at": issue.cycle_added_at.isoformat() if issue.cycle_id and issue.cycle_added_at else None,
         "external_ref": issue.external_ref,
     }
+    if not include_body:
+        del answer["body"]
+    return answer
 
 
 def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = None) -> dict[str, Any]:
