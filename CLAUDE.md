@@ -127,7 +127,9 @@ existing two-way link drops to one-way when the App sees the repo public.
 - Docstrings: Google style on every Python module, class and function; TSDoc on
   every TS function and component; a `description` on every Terraform variable and
   output.
-- Typing: target is pyright `strict` and TS `strict` + `noUncheckedIndexedAccess`.
+- Typing: pyright `standard` is the intended Python level; don't raise it, write
+  precisely typed code per the global typing standard. TS target is `strict` +
+  `noUncheckedIndexedAccess`.
   Actual: `backend/pyrightconfig.json` and `cli/pyproject.toml` are
   `typeCheckingMode = "standard"`; `desktop/` and `mobile/` tsconfigs are strict
   with `noUncheckedIndexedAccess`; `frontend/` inherits
@@ -136,5 +138,5 @@ existing two-way link drops to one-way when the App sees the repo public.
   `uv run bandit -r app -ll` (backend ruff selects only `E`, `F`, `I`; cli adds
   `B`, `UP`); `npm run lint` and `npm run format:check` (eslint + prettier) in
   `frontend/`, `desktop/`, `mobile/`. Target: ruff `ALL` with deliberate excludes,
-  typescript-eslint `strict-type-checked` + `stylistic-type-checked`, plus
+  typescript-eslint `recommendedTypeChecked` (the expected level), plus
   `tflint`, `shellcheck`, `actionlint`.
