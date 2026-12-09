@@ -34,7 +34,7 @@ import '@testing-library/jest-dom';
 import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { clearPolledQueryCache } from '@webbpulse/api-client/react';
-import { clearSharedGetCache } from '../api/sharedFetch';
+import { clearSharedReads } from '@webbpulse/api-client';
 import { clearUndo } from '../lib/undo';
 
 configure({ asyncUtilTimeout: 5000 });
@@ -66,7 +66,7 @@ for (const prototype of [Text.prototype, Range.prototype]) {
 afterEach(() => {
   cleanup();
   globalThis.localStorage.clear();
-  clearSharedGetCache();
+  clearSharedReads();
   clearPolledQueryCache();
   clearUndo();
 });
