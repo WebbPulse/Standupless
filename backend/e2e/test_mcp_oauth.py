@@ -345,7 +345,7 @@ EXPECTED_TOOLS = frozenset(
         "commit_attachment_upload",
     }
 )
-"""The tools `docs/api/m6.md` fixes, named here so a silent addition fails.
+"""The MCP tool set, named here so a silent addition fails.
 
 An extra tool on the list is a new capability handed to every connected agent, which is
 worth failing a deploy over rather than discovering from a model calling it.
@@ -767,7 +767,7 @@ class TestMcpOAuthFlow:
         assert "error" not in listed, f"MCP tools/list returned an error: {listed['error']}"
         names = {str(tool["name"]) for tool in listed["result"]["tools"]}
         assert names == EXPECTED_TOOLS, (
-            f"the tool list is {sorted(names)}, which is not the tool set docs/api/m6.md fixes: "
+            f"the tool list is {sorted(names)}, which is not the expected tool set: "
             f"{sorted(EXPECTED_TOOLS)}. Missing: {sorted(EXPECTED_TOOLS - names)}. "
             f"Unexpected: {sorted(names - EXPECTED_TOOLS)}."
         )

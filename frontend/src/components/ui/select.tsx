@@ -5,7 +5,7 @@
  * the chevron stays inside the control however wide it is.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuChevronDown } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { CONTROL_CLASS } from './input';

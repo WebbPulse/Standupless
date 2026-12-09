@@ -6,7 +6,7 @@
  * the roadmap so their group headers read alike.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuCalendar, LuGoal } from 'react-icons/lu';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import { groupValue, type ProjectGroup } from '../../lib/projectList';

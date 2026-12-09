@@ -25,8 +25,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from webbpulse.identity.api_keys import ACTOR_CLAIM as API_KEY_ACTOR_CLAIM
 from webbpulse.identity.api_keys import TENANT_CLAIM as API_KEY_TENANT_CLAIM
 from webbpulse.identity.api_keys import effective_scopes
-from webbpulse.identity.claims import email_unverified, identity_claims, require_verified_email
+from webbpulse.identity.claims import email_unverified, require_verified_email
 
+from app.common.api.dependencies.identity_claims import UNAUTHENTICATED_DETAIL, identity_claims
 from app.common.api.dependencies.repositories import (
     RepositoryBundle,
     RepositoryNotInBundle,
@@ -86,8 +87,6 @@ NOT_FOUND_DETAIL = {"error_code": "NOT_FOUND", "message": "Resource not found"}
 
 FORBIDDEN_DETAIL = {"error_code": "FORBIDDEN", "message": "Not allowed"}
 
-
-UNAUTHENTICATED_DETAIL = {"error_code": "NOT_AUTHENTICATED", "message": "Sign in first."}
 
 UNVERIFIED_ALLOWED_ROUTES = ("/api/auth", "/api/users/me")
 """The route trees a session whose address is still unconfirmed may reach.
@@ -419,9 +418,38 @@ def _api_key_claims(request: Request, repositories: RepositoryBundle | None = No
             **claims_for_key(record).raw,
             CREATOR_CLAIM: record.created_by or "",
             ISSUED_AT_CLAIM: epoch_of(record.created_at),
+            "exp": api_key_claims_exp(record.expires_at),
             **_key_teams_claim(record.metadata),
         }
     )
+
+
+API_KEY_CLAIMS_TTL_SECONDS = 300
+"""How long claims rendered for a verified API key may be trusted, in seconds.
+
+The same horizon as the gateway's cached `api_key` authorizer result, so claims for a key
+are never trusted longer than a cached admission of that key would be.
+"""
+
+
+def api_key_claims_exp(key_expires_at: int, *, now: float | None = None) -> int:
+    """The `exp` to publish on claims for a verified API key.
+
+    Every principal's claims carry a numeric `exp`, because the package refuses claims
+    without one. A key's claims expire at the cache horizon, `now` plus
+    `API_KEY_CLAIMS_TTL_SECONDS`, or at the key's own expiry when that comes first, so a
+    revocation or an expiry is never masked for longer than one cached result.
+
+    Args:
+        key_expires_at: The key's stored expiry in epoch seconds, or 0 for a key that
+            never expires.
+        now: The current epoch seconds. Defaults to `time.time()`.
+
+    Returns:
+        The expiry in whole epoch seconds.
+    """
+    horizon = int(time.time() if now is None else now) + API_KEY_CLAIMS_TTL_SECONDS
+    return min(horizon, key_expires_at) if key_expires_at > 0 else horizon
 
 
 KEY_TEAMS_CLAIM = "api_key_team_ids"
@@ -487,6 +515,15 @@ def _bearer_claims(request: Request, repositories: RepositoryBundle | None = Non
     against the issuer's published keys. The token is last because it is the only one that
     can reach the network, and the first two answer without one. An MCP token whose address
     is unconfirmed resolves to `None`, because every caller here treats that as a refusal.
+    Expired authorizer claims read as none at all, so the bearer they came from is tried
+    as a key and then as an MCP token, and an expired token fails both.
+
+    Args:
+        request: The incoming request.
+        repositories: The serving bundle when the caller already holds one.
+
+    Returns:
+        The caller's claims, or `None` for any refusal.
     """
     claims = identity_claims(request)
     if claims is not None:
@@ -1240,6 +1277,19 @@ def bearer_claims_of(request: Request, repositories: RepositoryBundle | None = N
     return _bearer_claims(request, repositories)
 
 
+def bound_workspace_of(claims: Any) -> str:
+    """The workspace a tenant-bound credential was minted in, read from its verified claims.
+
+    Args:
+        claims: The verified claims of the request, from any credential kind.
+
+    Returns:
+        The bound workspace id for an API key or MCP token, or an empty string for a
+        session token, which carries no tenant claim.
+    """
+    return str(claims.get(API_KEY_TENANT_CLAIM, "") or "").strip()
+
+
 def tenant_claim_of(request: Request, repositories: RepositoryBundle | None = None) -> str:
     """The workspace a tenant-bound credential names, or empty for a session token.
 
@@ -1265,9 +1315,10 @@ def caller_subject(
 ) -> str:
     """The signed in caller's user id for a route with no workspace in its path.
 
-    `GET /api/workspaces` and `POST /api/invites/accept` authenticate without a
-    tenant, so they cannot go through `require`, but they still must fail closed
-    on claims that will not read.
+    The account routes under `/api/users/me` authenticate without a tenant, so
+    they cannot go through `require`, but they still must fail closed on claims
+    that will not read. None of them checks the credential kind, so each pairs it
+    with `require_person`.
     """
     del credentials
     return _subject(_claims(request))
@@ -1280,7 +1331,10 @@ def caller_claims(
     """The signed in caller's verified claims for a route with no workspace in its path.
 
     `GET /api/workspaces` reads them to flag each workspace whose authentication
-    policy the caller's session does not meet.
+    policy the caller's session does not meet and to narrow a tenant-bound
+    credential to its own workspace. The routes that create or join a workspace
+    read them to refuse any credential but a person's own session, through
+    `refuse_delegated_claims`.
     """
     del credentials
     claims = _claims(request)

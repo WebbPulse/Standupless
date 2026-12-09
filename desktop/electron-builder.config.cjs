@@ -12,7 +12,7 @@
  * Windows and Linux builds are unsigned and macOS builds are ad-hoc signed,
  * because Apple Silicon kills any binary whose code signature does not match
  * its pages, and flipping the Electron fuses rewrites the framework binary.
- * SIGNING.md lists what turns full signing on for each platform. The packaged
+ * The "Standupless desktop build signing" Standupless document lists what turns full signing on for each platform. The packaged
  * `standupless.signed` field tells the updater whether a Mac build can install
  * its own updates.
  *

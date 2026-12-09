@@ -8,7 +8,8 @@
  * signing in again. Old mentions keep pointing at the same person.
  */
 
-import React, { useEffect, useId, useState } from 'react';
+import type React from 'react';
+import { useEffect, useId, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { updateProfile } from '../../api/profile';
 import { useAuth } from '../../hooks/useAuth';

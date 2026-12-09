@@ -5,7 +5,8 @@
  * the page points at the plans instead of showing an empty log that looks quiet.
  */
 
-import React, { useCallback, useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import {

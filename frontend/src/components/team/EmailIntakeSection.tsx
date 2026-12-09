@@ -8,7 +8,8 @@
  * one click to retire. Nothing is ever sent back to whoever mailed it.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

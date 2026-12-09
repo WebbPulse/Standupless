@@ -10,7 +10,8 @@
  * cycle in view is one; the list still offers them under their own heading.
  */
 
-import React, { useCallback, useMemo } from 'react';
+import type React from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { LuChevronDown, LuChevronLeft, LuChevronRight } from 'react-icons/lu';

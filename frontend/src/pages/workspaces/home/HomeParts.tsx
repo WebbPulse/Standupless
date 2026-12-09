@@ -6,7 +6,7 @@
  * issue row does, so j and k walk the whole page as one list.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   LuCalendarRange,
   LuCheck,

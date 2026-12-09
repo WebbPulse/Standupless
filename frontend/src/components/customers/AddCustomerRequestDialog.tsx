@@ -5,7 +5,8 @@
  * Cmd or Ctrl and Enter saves it from anywhere in the dialog.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { LuBuilding2 } from 'react-icons/lu';
 import {

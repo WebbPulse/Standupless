@@ -7,7 +7,8 @@
  * Whoever may invite also manages the workspace's reusable invite link.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

@@ -6,7 +6,7 @@
  * modified or middle click opens the page in a new tab.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowUpRight } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import Tooltip from '../ui/tooltip';

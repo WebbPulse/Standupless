@@ -6,7 +6,7 @@
  * or keep theirs and save it over the other version on purpose.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Button } from '../ui/button';
 
 /** Props for BodyConflictBanner: the two ways out of the conflict. */

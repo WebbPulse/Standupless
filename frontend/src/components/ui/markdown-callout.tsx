@@ -4,7 +4,7 @@
  * a comment, a share page and an inbox preview show it as the editor does.
  */
 
-import React from 'react';
+import type React from 'react';
 import { CALLOUT_LABELS, type CalloutKind } from '../../lib/callouts';
 import { CALLOUT_ICON_PATHS } from './calloutIcons';
 import './callout.css';

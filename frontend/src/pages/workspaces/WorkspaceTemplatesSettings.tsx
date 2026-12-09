@@ -8,7 +8,7 @@
  * new document or update.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

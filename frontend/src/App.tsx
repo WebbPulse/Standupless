@@ -40,7 +40,7 @@
  * bookmarks and in links people have already sent each other.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Route, Routes } from 'react-router-dom';
 import GuestRoute from './components/routes/GuestRoute';
 import ProtectedRoute from './components/routes/ProtectedRoute';

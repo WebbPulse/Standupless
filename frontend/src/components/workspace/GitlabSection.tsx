@@ -11,7 +11,8 @@
  * says so.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuEllipsis, LuPlus, LuRotateCw, LuTrash2 } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

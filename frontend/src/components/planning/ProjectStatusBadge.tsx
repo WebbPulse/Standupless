@@ -4,7 +4,7 @@
  * started from work under way.
  */
 
-import React from 'react';
+import type React from 'react';
 import Badge, { type BadgeTone } from '../ui/badge';
 import { PROJECT_STATUS_LABELS } from '../../lib/planningDisplay';
 import type { ProjectStatus } from '../../types/Api';

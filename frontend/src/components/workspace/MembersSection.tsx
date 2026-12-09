@@ -11,13 +11,8 @@
  * by the caller's role for clarity only; the API authorizes every call.
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

@@ -4,7 +4,7 @@
  * stars the target there, or moves it there when it is already a favorite.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuFolder } from 'react-icons/lu';
 import { useFavorites } from '../../hooks/useFavorites';
 import { sameFavorite, type FavoritePreview } from '../../lib/favorites';

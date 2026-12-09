@@ -4,7 +4,7 @@
  * listing carries, so a long list never fetches each release's issues.
  */
 
-import React from 'react';
+import type React from 'react';
 import { CATEGORY_DEFAULT_COLOR } from '../../lib/statusAppearance';
 import type { StatusCategory } from '../../types/Api';
 import Tooltip from '../ui/tooltip';

@@ -8,7 +8,8 @@
  * hooks, so the web app polls nothing extra.
  */
 
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 import { listInbox } from '../../api/views';
 import { useAuth } from '../../hooks/useAuth';
 import { useInboxCount } from '../../hooks/useSidebarData';

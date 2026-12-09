@@ -13,7 +13,8 @@
  * which each read the workspace, do not render again for it.
  */
 
-import React, { useCallback, useMemo } from 'react';
+import type React from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';

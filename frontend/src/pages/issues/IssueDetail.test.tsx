@@ -4,12 +4,13 @@
  * lands, the rollback when a write fails, the rail sections for the parent,
  * sub-issues, relations and links, the issue menu that adds them, the unified
  * timeline, following issue links within and across teams, and the
- * capability gate that hides every control, and the phone layout that folds
- * the properties behind a toggle.
+ * capability gate that hides every control, the phone layout that folds
+ * the properties behind a toggle, and the phone bar that keeps the key on one
+ * line by moving the rarer actions into the issue menu.
  */
 
 import type { Editor } from '@tiptap/core';
-import React from 'react';
+import type React from 'react';
 import {
   act,
   fireEvent,
@@ -26,7 +27,7 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
@@ -50,6 +51,7 @@ import {
   createShortcutRegistry,
   ShortcutRegistryContext,
 } from '../../hooks/useShortcuts';
+import IssuePane from '../../components/issues/IssuePane';
 import IssueDetail from './IssueDetail';
 
 const getIssueByKey = vi.fn<(key?: string) => Promise<IssueRead>>();
@@ -99,6 +101,7 @@ vi.mock('../../api/issues', async () => {
   return {
     ...actual,
     getIssueByKey: (_w: string, key: string) => getIssueByKey(key),
+    getIssue: (_w: string, id: string) => getIssueByKey(id),
     updateIssue: (_w: string, id: string, body: unknown) =>
       updateIssue(id, body),
     listIssues: (_w: string, query: unknown) => listIssues(query),
@@ -1434,5 +1437,115 @@ describe('on a phone', () => {
     expect(
       title.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+  });
+});
+
+describe('the issue bar on a phone', () => {
+  /** Makes every media query miss, as a viewport below the `sm` breakpoint does. */
+  const stubPhone = (): void => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the key on one line and folds the rarer actions into More', async () => {
+    stubPhone();
+    const user = userEvent.setup();
+    renderPage();
+
+    const key = await screen.findByText('ENG-1', { selector: 'span' });
+    expect(key).toHaveClass('whitespace-nowrap', 'shrink-0');
+    expect(
+      screen.queryByRole('button', { name: 'Hide details panel' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Share' })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Issue actions' }));
+    const menu = screen.getByRole('menu', { name: 'Issue actions' });
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Hide details panel' })
+    ).toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Share…' }));
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Share' })
+    ).toBeInTheDocument();
+  });
+
+  it('opens and closes the details panel from More', async () => {
+    stubPhone();
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Issue actions' })
+    );
+    await user.click(
+      screen.getByRole('menuitem', { name: 'Hide details panel' })
+    );
+
+    expect(localStorage.getItem(DETAILS_PANEL_STORAGE_KEY)).toBe('hidden');
+  });
+
+  it('keeps Close in a pane and moves the favorite and full page into More', async () => {
+    stubPhone();
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/w/mine/inbox']}>
+        <Routes>
+          <Route
+            path="/w/:slug/inbox"
+            element={<IssuePane issueId="iss-1" onClose={onClose} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    const key = await screen.findByText('ENG-1', { selector: 'span' });
+    expect(key).toHaveClass('whitespace-nowrap', 'shrink-0');
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: 'Open full page' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Add to favorites' })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Issue actions' }));
+    const menu = screen.getByRole('menu', { name: 'Issue actions' });
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Add to favorites' })
+    ).toBeInTheDocument();
+    expect(
+      within(menu).getByRole('menuitem', { name: 'Open full page' })
+    ).toHaveAttribute('href', '/w/mine/issues/ENG-1');
+  });
+
+  it('leaves the desktop bar as it was', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(
+      await screen.findByRole('button', { name: 'Hide details panel' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Issue actions' }));
+    expect(
+      screen.queryByRole('menuitem', { name: 'Hide details panel' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Share…' })
+    ).not.toBeInTheDocument();
   });
 });

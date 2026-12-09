@@ -3,7 +3,7 @@
  * description history and the document history so both read the same way.
  */
 
-import React from 'react';
+import type React from 'react';
 import { hasChanges, type DiffLine } from '../../lib/textDiff';
 
 /** Props for TextDiff. */

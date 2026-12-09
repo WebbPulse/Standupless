@@ -171,10 +171,20 @@ async def resolve_subject(request: Request) -> RateLimitSubject | None:
 
 
 def _resolve_subject(request: Request) -> RateLimitSubject | None:
-    """The synchronous resolver body, reading through the request's bundle."""
-    from webbpulse.identity.api_keys import TENANT_CLAIM
-    from webbpulse.identity.claims import identity_claims
+    """The synchronous resolver body, reading through the request's bundle.
 
+    Expired authorizer claims leave the request on the per-IP classes, the same as an
+    anonymous caller, rather than counting against the person they named.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        The subject to count against, or `None` for the per-IP classes.
+    """
+    from webbpulse.identity.api_keys import TENANT_CLAIM
+
+    from app.common.api.dependencies.identity_claims import identity_claims
     from app.common.api.dependencies.repositories import repositories_for
 
     repositories = repositories_for(request)

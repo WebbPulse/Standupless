@@ -4,7 +4,7 @@
  * swaps the preset, so the choice sits in the URL and survives a reload.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { cn } from '../../lib/cn';
 import {

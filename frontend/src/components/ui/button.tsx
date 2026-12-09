@@ -9,7 +9,7 @@
  * connection.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import Tooltip from './tooltip';
 import { OFFLINE_WRITE_HINT, useOffline } from '../../hooks/useOffline';

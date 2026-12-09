@@ -6,7 +6,7 @@
  * status with its own color draws in that color.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import type { ProjectStatus } from '../../types/Api';
 

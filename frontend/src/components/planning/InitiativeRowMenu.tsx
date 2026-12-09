@@ -6,7 +6,7 @@
  * the keys and a click share one picker and one save path.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   LuActivity,
   LuArrowUpRight,

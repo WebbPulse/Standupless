@@ -6,7 +6,8 @@
  * "Done" on a selection spanning two teams lands in each team's "Done".
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import type { OrderedIssueRead } from '../../../api/issues';
 import { useProjectStatuses } from '../../../hooks/useProjectStatuses';
 import { useTriageTeamIds } from '../../../hooks/useTriageTeams';

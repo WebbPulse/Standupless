@@ -5,7 +5,7 @@
  * own picker, so the menu and the card share one picker and one save path.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowUpRight, LuLink } from 'react-icons/lu';
 import { ContextMenu, MenuItem, MenuSeparator } from '../ui/menu';
 import { copyText } from '../../lib/copyIssue';

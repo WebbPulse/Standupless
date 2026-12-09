@@ -13,12 +13,16 @@ switch. Its stores are built only when that switch is on, because they are the o
 thing the package refuses to mount without, and a deployment that does not host an
 MCP resource should reach none of their tables.
 
-Single sign-on mounts whenever this function can open a connection's client secret,
-which needs the master key every deployed environment's app secret carries. Its
+Single sign-on mounts whenever configuration names a master key source, either the
+app secret every deployed environment carries or `IDENTITY_TOTP_MASTER_KEY`. Its
 OIDC states and links are the package's own TTL tables, and a SAML assertion id is
 claimed in the `idempotency` table, whose rows expire on their TTL, so a replayed
 response is refused by every execution environment and no claim outlives the
 assertion it guards.
+
+Nothing here reads Secrets Manager while the application is built. The OAuth client
+secrets and the single sign-on cipher are both lazy, so the first sign-in that needs
+one pays for the read and a cold start that serves anything else never does.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import APIRouter
+    from webbpulse.identity import LazyCipher
 
     from app.common.core.config import Settings
 
@@ -36,6 +41,7 @@ IDENTITY_ROUTER_VERSION = "1.0.0"
 OAUTH_SECRET_KEYS = {
     "google": "OAUTH_GOOGLE_CLIENT_SECRET",
     "github": "OAUTH_GITHUB_CLIENT_SECRET",
+    "apple": "OAUTH_APPLE_CLIENT_SECRET",
 }
 
 
@@ -113,6 +119,7 @@ def build_router(settings: "Settings") -> "APIRouter":
 
     from fastapi import APIRouter, Depends
     from webbpulse.identity import build_identity_router, signing_client
+    from webbpulse.security import LazySecrets
 
     from app.common.session_audit import capture_request, client_names_from, login_attempt_store, refresh_token_store
     from app.domains.identity.app_approval_gate import capture_consent_request
@@ -150,7 +157,7 @@ def build_router(settings: "Settings") -> "APIRouter":
         version=IDENTITY_ROUTER_VERSION,
         attempts=login_attempt_store(settings),
         email_sender=build_email_sender(identity_settings),
-        oauth_client_secrets=build_oauth_client_secrets(settings),
+        oauth_client_secrets=LazySecrets(partial(build_oauth_client_secrets, settings)),
         oauth_server_stores=oauth_server_stores,
         session_tenant_resolver=partial(resolve_tenants, has_two_factor=hooks.has_two_factor),
         refresh_guard=refresh_allowed if oauth_server_stores is None else build_refresh_guard(oauth_server_stores),
@@ -163,25 +170,33 @@ def build_router(settings: "Settings") -> "APIRouter":
 
 
 def build_sso_service(identity_settings: Any, hooks: Any, stores: Any) -> Any:
-    """The single sign-on service, or `None` when this function has no master key to open secrets with.
+    """The single sign-on service, or `None` when configuration names no master key source.
 
     `None` mounts no single sign-on route at all, which is what a test application
-    without an app secret wants. The URL guard trusts provider hosts only on the
-    local stack, where the test provider runs over HTTP on loopback.
+    without an app secret wants. The decision reads configuration only; the cipher
+    itself is built on the first seal or open, so building the service reads no
+    secret. The URL guard trusts provider hosts only on the local stack, where the
+    test provider runs over HTTP on loopback.
+
+    Args:
+        identity_settings: The package's `IdentitySettings`.
+        hooks: The product's identity hooks.
+        stores: The identity stores, which must carry the OAuth state and link stores.
+
+    Returns:
+        The `SsoService`, or `None` when single sign-on is not configured.
     """
     import logging
 
     from webbpulse.identity import PublicUrlGuard, SsoService
 
     from app.common.db.dynamo.idempotency import IdempotencyRepository
-    from app.common.sso import SsoUnavailable, sso_cipher, trusted_provider_hosts
+    from app.common.sso import sso_master_key_configured, trusted_provider_hosts
     from app.domains.identity.sso_hooks import StanduplessSsoHooks
 
-    try:
-        cipher = sso_cipher()
-    except SsoUnavailable:
+    if not sso_master_key_configured():
         logging.getLogger(__name__).info(
-            "Single sign-on is not mounted: no master key is available.",
+            "Single sign-on is not mounted: no master key is configured.",
             extra={"event": "sso.unavailable"},
         )
         return None
@@ -192,10 +207,24 @@ def build_sso_service(identity_settings: Any, hooks: Any, stores: Any) -> Any:
         StanduplessSsoHooks(),
         states=stores.require_oauth_states(),
         links=stores.require_oauth_links(),
-        cipher=cipher,
+        cipher=build_sso_cipher(),
         url_guard=PublicUrlGuard(trusted_hosts=trusted_provider_hosts()),
         saml_replay=IdempotencyRepository().event_store,
     )
+
+
+def build_sso_cipher() -> "LazyCipher":
+    """The cipher single sign-on opens a connection's client secret with, built on first use.
+
+    Returns:
+        A `LazyCipher` whose first seal or open resolves the master key through
+        `app.common.sso.sso_cipher`, and which keeps that cipher afterwards.
+    """
+    from webbpulse.identity import LazyCipher
+
+    from app.common.sso import sso_cipher
+
+    return LazyCipher(sso_cipher)
 
 
 def build_oauth_client_secrets(settings: "Settings") -> dict[str, str]:
@@ -226,7 +255,10 @@ def build_email_sender(identity_settings: Any) -> Any:
     """The `EmailSender` for the email routes, or `None` when SES is absent.
 
     `None` is a supported state: the package then declares no email route rather
-    than several that answer 503. The client is built here, never at import.
+    than several that answer 503. The client is built here, never at import. The
+    sender sits behind the same per-recipient cap as product mail, with
+    verification and reset counted as transactional so notifications cannot use up
+    their allowance.
     """
     if not identity_settings.email_from:
         return None
@@ -234,4 +266,6 @@ def build_email_sender(identity_settings: Any) -> Any:
     import boto3
     from webbpulse.identity.email import SesV2EmailSender
 
-    return SesV2EmailSender.from_settings(identity_settings, boto3.client("sesv2"))
+    from app.common.email.cap import capped
+
+    return capped(SesV2EmailSender.from_settings(identity_settings, boto3.client("sesv2")))

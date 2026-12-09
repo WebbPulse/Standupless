@@ -5,7 +5,7 @@
  * Display also holds the split inbox setting, which saves to the account.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuListFilter, LuSlidersHorizontal } from 'react-icons/lu';
 import Button from '../../components/ui/button';
 import Checkbox from '../../components/ui/checkbox';

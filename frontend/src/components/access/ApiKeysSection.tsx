@@ -19,7 +19,8 @@
  * leaving out emails and prefixes, from the list already loaded.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuDownload } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

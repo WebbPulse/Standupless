@@ -8,6 +8,7 @@ its own members and credentials, and that the aggregate scales with the plan.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Iterator
 
 import pytest
@@ -19,7 +20,7 @@ from webbpulse.testing import make_request_context_headers
 
 from app.common.api.middleware import rate_limit_tiers, rate_limiter
 from app.common.db.dynamo.workspaces import Plan, Workspace
-from tests.domains.helpers import GUEST, MEMBER, OUTSIDER, OWNER, add_member, make_team, make_workspace
+from tests.domains.helpers import GUEST, MEMBER, OUTSIDER, OWNER, add_member, make_team, make_workspace, unexpired_exp
 
 WORKSPACE = "01JB00000000000000000000WS"
 
@@ -31,12 +32,33 @@ CALLER_IP = "198.51.100.41"
 
 
 def _headers(sub: str | None = None, bearer: str | None = None) -> dict[str, str]:
-    """Request context headers for a caller, signed in when `sub` is set."""
-    extra = {"authorizer": {"jwt": {"claims": {"sub": sub}}}} if sub else None
+    """Request context headers for a caller, signed in when `sub` is set.
+
+    Args:
+        sub: The signed-in caller's user id, or `None` for an anonymous caller.
+        bearer: A bearer credential to present, if any.
+
+    Returns:
+        The headers, with unexpired authorizer claims when `sub` is set.
+    """
+    extra = {"authorizer": {"jwt": {"claims": {"sub": sub, "exp": unexpired_exp()}}}} if sub else None
     headers = make_request_context_headers(CALLER_IP, extra=extra)
     if bearer:
         headers["authorization"] = f"Bearer {bearer}"
     return headers
+
+
+def _expired_headers(sub: str) -> dict[str, str]:
+    """Request context headers carrying authorizer claims for `sub` that expired a minute ago.
+
+    Args:
+        sub: The user id the expired claims name.
+
+    Returns:
+        The headers, with an `exp` in the past.
+    """
+    claims = {"sub": sub, "exp": str(int(time.time()) - 60)}
+    return make_request_context_headers(CALLER_IP, extra={"authorizer": {"jwt": {"claims": claims}}})
 
 
 def _key(repositories: Any, tenant_id: str = WORKSPACE, user_id: str = MEMBER) -> str:
@@ -213,4 +235,17 @@ def test_an_outsider_hammering_a_workspace_leaves_its_aggregate_alone(client: Te
     path = f"/api/workspaces/{WORKSPACE}/teams"
     for _ in range(3):
         client.get(path, headers=_headers(sub=OUTSIDER))
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+
+
+def test_expired_claims_name_no_principal_and_count_against_the_ip(workspace: Any, client: TestClient) -> None:
+    """Expired claims resolve to no subject, so they spend the IP's allowance, not the person's."""
+    path = f"/api/workspaces/{WORKSPACE}/teams"
+    assert _resolve(workspace, path, _expired_headers(MEMBER)) is None
+    for _ in range(3):
+        refused = client.get(path, headers=_expired_headers(MEMBER))
+        assert refused.status_code == 401, refused.text
+        assert '"get"' in refused.headers["ratelimit-policy"]
+        assert '"user-read"' not in refused.headers["ratelimit-policy"]
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
     assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200

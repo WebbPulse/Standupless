@@ -3,13 +3,8 @@
  * description and the timeline that sit side by side under it.
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnchoredThread } from '../components/editor/commentAnchors';
 import {
   PassageThreadsContext,

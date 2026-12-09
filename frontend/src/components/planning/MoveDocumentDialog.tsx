@@ -6,7 +6,8 @@
  * under one.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuGoal } from 'react-icons/lu';
 import useInitiatives from '../../hooks/useInitiatives';
 import { useTeamsFor } from '../../hooks/useTeams';

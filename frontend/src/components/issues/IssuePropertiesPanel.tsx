@@ -13,7 +13,8 @@
  * page keep working whether a row is showing or not.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   LuArrowLeftRight,
   LuCalendar,

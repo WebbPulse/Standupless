@@ -4,7 +4,8 @@
  * stays busy until the last page lands and a failure says so in a toast.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuDownload } from 'react-icons/lu';
 import { exportIssuesCsv, type IssueListFilters } from '../../../api/issues';
 import { downloadText, fileSlug, todayStamp } from '../../../lib/download';

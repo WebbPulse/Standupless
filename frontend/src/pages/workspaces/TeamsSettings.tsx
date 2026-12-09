@@ -14,7 +14,8 @@
  * retired ones included, built from the list already loaded.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import {
   LuDownload,

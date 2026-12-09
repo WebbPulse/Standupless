@@ -3,7 +3,8 @@
  * holding the set steady while only the counts change.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import type { TriageSummaryRead } from '../types/Api';
 import {
   NO_TRIAGE_TEAMS,

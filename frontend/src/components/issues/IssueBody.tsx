@@ -23,7 +23,8 @@
  * are pinned to wear a soft highlight, and pressing one scrolls to its thread.
  */
 
-import React, {
+import type React from 'react';
+import {
   Suspense,
   lazy,
   useCallback,

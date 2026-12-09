@@ -9,7 +9,7 @@
  * the API key and share link pages beside this one are open to any member.
  */
 
-import React from 'react';
+import type React from 'react';
 import AccentColorSection from '../../components/workspace/AccentColorSection';
 import DangerZoneSection from '../../components/workspace/DangerZoneSection';
 import ExportSection from '../../components/workspace/ExportSection';

@@ -14,7 +14,8 @@
  * on the way and returning to the page the member was on.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuShieldAlert } from 'react-icons/lu';
 import { getIdentityClient } from '../../api/identityClient';
 import { useLocation } from 'react-router-dom';

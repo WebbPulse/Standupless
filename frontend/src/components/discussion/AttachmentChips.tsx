@@ -7,7 +7,8 @@
  * caller's access.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuFile, LuFileText, LuGlobe, LuImage, LuX } from 'react-icons/lu';
 import { getAttachmentDownload } from '../../api/discussion';
 import {

@@ -5,7 +5,8 @@
  * the old and new request appear in.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { updateCustomerRequest } from '../api/customers';
 import AddCustomerRequestDialog from '../components/customers/AddCustomerRequestDialog';

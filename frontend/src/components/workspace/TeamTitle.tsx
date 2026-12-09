@@ -4,7 +4,7 @@
  * seeing it next to the name is how they learn the two go together.
  */
 
-import React from 'react';
+import type React from 'react';
 
 /** Props for TeamTitle: the name and the key prefix beside it. */
 export interface TeamTitleProps {

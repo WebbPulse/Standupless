@@ -11,7 +11,8 @@
  * why it shows and offers Follow instead.
  */
 
-import React, { useRef, useState } from 'react';
+import type React from 'react';
+import { useRef, useState } from 'react';
 import {
   LuArrowUpRight,
   LuBell,

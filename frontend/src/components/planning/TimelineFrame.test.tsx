@@ -9,7 +9,8 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import React, { useRef } from 'react';
+import type React from 'react';
+import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PX_PER_DAY, type TimelineZoom } from '../../lib/timeline';
 import { TimelineControls } from './ProjectTimeline';

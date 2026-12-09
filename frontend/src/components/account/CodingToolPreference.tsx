@@ -5,7 +5,8 @@
  * next, so it saves at once and needs no server round trip.
  */
 
-import React, { useId } from 'react';
+import type React from 'react';
+import { useId } from 'react';
 import { displayKeys } from '../../hooks/useShortcuts';
 import {
   CODING_TOOLS,

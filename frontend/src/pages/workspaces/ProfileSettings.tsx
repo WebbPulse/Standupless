@@ -5,7 +5,7 @@
  * section is the exception: a status is set per workspace.
  */
 
-import React from 'react';
+import type React from 'react';
 import ProfileSection from '../../components/account/ProfileSection';
 import StatusSection from '../../components/account/StatusSection';
 import AvatarPanel from '../../components/auth/AvatarPanel';

@@ -2,7 +2,7 @@
  * A checkbox with its text, laid out as one clickable row.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** Props for Checkbox: the native input props plus the text beside the box. */

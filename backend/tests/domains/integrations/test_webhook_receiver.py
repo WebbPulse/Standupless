@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -424,3 +425,127 @@ def test_only_a_created_tag_or_a_published_release_is_queued(
 
     assert response.status_code == (202 if queued else 200)
     assert len(enqueued) == (1 if queued else 0)
+
+
+def test_a_replay_under_a_fresh_delivery_id_short_circuits(client: TestClient, enqueued: list[tuple[str, Any]]) -> None:
+    """A captured signed body sent again under a new, unsigned delivery id enqueues once."""
+    body = delivery(pull_request_payload())
+    headers = {
+        "X-Hub-Signature-256": signature(body),
+        "X-GitHub-Event": "pull_request",
+        "Content-Type": "application/json",
+    }
+
+    first = client.post(PATH, content=body, headers={**headers, "X-GitHub-Delivery": "delivery-original"})
+    second = client.post(PATH, content=body, headers={**headers, "X-GitHub-Delivery": "delivery-forged-id"})
+    third = client.post(PATH, content=body, headers=headers)
+
+    assert first.status_code == 202
+    assert second.status_code == 200
+    assert second.json() == {"accepted": False, "reason": "duplicate"}
+    assert third.status_code == 200
+    assert third.json() == {"accepted": False, "reason": "duplicate"}
+    assert len(enqueued) == 1
+
+
+@pytest.fixture
+def signature_checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """Record every body the receiver computes a signature over."""
+    import app.domains.integrations.endpoints.github as github_endpoint
+
+    checked: list[bytes] = []
+    verify = github_endpoint.verify_hmac_signature
+
+    def recording(body: bytes, header_value: str | None, secret: str | bytes) -> None:
+        """Record the body, then verify it as the receiver would."""
+        checked.append(body)
+        verify(body, header_value, secret)
+
+    monkeypatch.setattr(github_endpoint, "verify_hmac_signature", recording)
+    return checked
+
+
+def test_an_oversized_declared_body_is_refused_before_the_signature(
+    client: TestClient,
+    enqueued: list[tuple[str, Any]],
+    signature_checks: list[bytes],
+) -> None:
+    """A Content-Length over the cap is answered 413 without the signature being computed."""
+    from app.domains.integrations.endpoints.github import MAX_BODY_BYTES
+
+    body = b"x" * (MAX_BODY_BYTES + 1)
+    response = client.post(
+        PATH,
+        content=body,
+        headers={
+            "X-Hub-Signature-256": signature(body),
+            "X-GitHub-Event": "pull_request",
+            "X-GitHub-Delivery": "delivery-oversized",
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+    assert signature_checks == []
+    assert enqueued == []
+
+
+def test_an_oversized_body_without_a_length_is_refused_while_streaming(
+    client: TestClient,
+    enqueued: list[tuple[str, Any]],
+    signature_checks: list[bytes],
+) -> None:
+    """A chunked body with no Content-Length is cut off at the cap and answered 413 unverified."""
+    from app.domains.integrations.endpoints.github import MAX_BODY_BYTES
+
+    chunk = b"x" * (1024 * 1024)
+    chunks = MAX_BODY_BYTES // len(chunk) + 1
+    sent: list[int] = []
+
+    def stream() -> Iterator[bytes]:
+        """Yield the oversized body one megabyte at a time, counting what was sent."""
+        for _ in range(chunks):
+            sent.append(len(chunk))
+            yield chunk
+
+    response = client.post(
+        PATH,
+        content=stream(),
+        headers={
+            "X-Hub-Signature-256": "sha256=" + "0" * 64,
+            "X-GitHub-Event": "pull_request",
+            "X-GitHub-Delivery": "delivery-chunked",
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert sum(sent) > MAX_BODY_BYTES
+    assert response.status_code == 413
+    assert signature_checks == []
+    assert enqueued == []
+
+
+def test_a_body_at_the_cap_is_still_verified(
+    client: TestClient,
+    enqueued: list[tuple[str, Any]],
+    signature_checks: list[bytes],
+) -> None:
+    """A body of exactly the cap is read whole and reaches the signature check."""
+    from app.domains.integrations.endpoints.github import MAX_BODY_BYTES
+
+    body = b"x" * MAX_BODY_BYTES
+    response = client.post(
+        PATH,
+        content=body,
+        headers={
+            "X-Hub-Signature-256": "sha256=" + "0" * 64,
+            "X-GitHub-Event": "pull_request",
+            "X-GitHub-Delivery": "delivery-at-cap",
+            "Content-Type": "application/json",
+        },
+    )
+
+    assert response.status_code == 401
+    assert [len(checked) for checked in signature_checks] == [MAX_BODY_BYTES]
+    assert enqueued == []

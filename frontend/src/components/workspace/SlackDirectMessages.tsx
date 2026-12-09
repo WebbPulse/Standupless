@@ -9,7 +9,8 @@
  * accepting stays listed with the reason, so the caller can link again.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { linkSlack, unlinkSlack } from '../../api/integrations';
 import { ErrorAlert } from '../ui/alert';
 import { Button } from '../ui/button';

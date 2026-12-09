@@ -11,7 +11,8 @@
  * same answer the API gives them.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getGithubAppStatus, startGithubApp } from '../../api/admin';
 import AccountShell from '../../components/layout/AccountShell';
 import { ErrorAlert } from '../../components/ui/alert';

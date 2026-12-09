@@ -6,7 +6,7 @@
  * Enter or Space on a focused chip never reaches the list's own keys.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Link } from 'react-router-dom';
 import { cn } from '../../lib/cn';
 import type { HoverCardTriggerProps } from '../ui/hover-card';

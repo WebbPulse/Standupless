@@ -5,7 +5,8 @@
  * changes at once rather than at the next scheduled refresh.
  */
 
-import React, { useCallback, useMemo } from 'react';
+import type React from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTotpPanel, type TotpPanel } from '@webbpulse/auth/panels';
 import { qrCodeSvgPath } from '@webbpulse/qrcode';
 import { LuShieldCheck, LuSmartphone } from 'react-icons/lu';

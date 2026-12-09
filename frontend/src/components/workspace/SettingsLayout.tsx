@@ -6,7 +6,7 @@
  * of the pages under it are unchanged, since the route has no path of its own.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { SettingsLayoutContext } from '../../hooks/useSettingsLayout';
 import { useShortcut } from '../../hooks/useShortcuts';

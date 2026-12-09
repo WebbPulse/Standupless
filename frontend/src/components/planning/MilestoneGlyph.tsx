@@ -5,7 +5,8 @@
  * on the timeline.
  */
 
-import React, { useId } from 'react';
+import type React from 'react';
+import { useId } from 'react';
 import { cn } from '../../lib/cn';
 import {
   milestoneProgress,

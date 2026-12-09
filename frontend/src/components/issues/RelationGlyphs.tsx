@@ -9,7 +9,7 @@
  * background behind it shows through rather than a fixed knockout colour.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { LinkType, LinkTypeRead } from '../../types/Api';
 import { cn } from '../../lib/cn';
 

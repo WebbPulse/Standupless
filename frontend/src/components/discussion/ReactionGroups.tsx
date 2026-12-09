@@ -8,7 +8,8 @@
  * it, and clicking it toggles the reader's own reaction.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuSmilePlus } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { errorMessage } from '../../lib/errors';

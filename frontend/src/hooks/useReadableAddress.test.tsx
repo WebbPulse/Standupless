@@ -4,7 +4,7 @@
  * address bar is rewritten in place to the current name's slug.
  */
 
-import React from 'react';
+import type React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import {
   MemoryRouter,

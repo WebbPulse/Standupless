@@ -10,7 +10,8 @@
  * project's issues narrowed to that milestone.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   LuBox,
   LuCalendarCheck,

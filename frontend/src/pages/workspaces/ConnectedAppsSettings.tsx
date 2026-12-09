@@ -5,7 +5,7 @@
  * allows.
  */
 
-import React from 'react';
+import type React from 'react';
 import AppApprovalsSection from '../../components/access/AppApprovalsSection';
 import {
   MyConnectedAppsSection,

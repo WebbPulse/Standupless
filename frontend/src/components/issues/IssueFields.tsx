@@ -6,7 +6,7 @@
  * surface owns the write, which is what lets it apply the change optimistically.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useTriageOn } from '../../hooks/useTriageTeams';
 import { cn } from '../../lib/cn';
 import type { Assignable } from '../../lib/issuePeople';

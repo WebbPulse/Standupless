@@ -15,7 +15,8 @@
  * starting on one in the same category.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuArrowDown, LuArrowUp, LuEllipsis, LuPlus } from 'react-icons/lu';
 import { errorMessage } from '../../lib/errors';
 import {

@@ -8,7 +8,8 @@
  * route it does not match exactly.
  */
 
-import React, { useContext, useEffect, useRef } from 'react';
+import type React from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { SidebarDataContext } from '../../contexts/SidebarDataContextDefinition';
 import { useFeatureOn } from '../../hooks/useFeatureOn';

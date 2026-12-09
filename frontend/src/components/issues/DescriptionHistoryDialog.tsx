@@ -4,7 +4,8 @@
  * and a restore for anyone who may edit the issue.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { LuHistory } from 'react-icons/lu';

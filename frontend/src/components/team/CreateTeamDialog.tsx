@@ -23,7 +23,8 @@
  * the copy picker is disabled while a parent is picked.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { createTeam, updateTeam } from '../../api/teams';
 import { useOffline } from '../../hooks/useOffline';

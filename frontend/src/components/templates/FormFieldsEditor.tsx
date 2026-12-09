@@ -5,7 +5,7 @@
  * put a label and a priority on the issue filed from the form.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuArrowDown, LuArrowUp, LuPlus, LuTrash2, LuX } from 'react-icons/lu';
 import { PRIORITIES, PRIORITY_LABELS } from '../../lib/issueDisplay';
 import type {

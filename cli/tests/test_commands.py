@@ -993,6 +993,33 @@ class TestAuth:
         assert memory_keyring.store == {}
         assert BASE not in load_config().get("hosts", {})
 
+    def test_login_with_a_personal_key_takes_the_single_bound_workspace(
+        self, runner: CliRunner, memory_keyring: MemoryKeyring, api: respx.MockRouter
+    ) -> None:
+        """The server lists only the key's own workspace, so login needs no team probe."""
+        api.get("/api/workspaces").respond(
+            json={"workspaces": [{"id": WS, "name": "Acme", "slug": "acme", "plan": "free", "created_at": "x"}]}
+        )
+        teams = api.get(f"/api/workspaces/{WS}/teams").respond(json={"teams": []})
+        api.get("/api/users/me").respond(json={"id": "u-me", "email": "me@acme.test", "display_name": "Me"})
+        result = invoke(runner, "auth", "login", "--with-token", input="wpk_personal\n")
+        assert result.exit_code == 0, result.output
+        assert not teams.called
+        assert load_config()["hosts"][BASE] == {"workspace_id": WS, "workspace_slug": "acme", "user_id": "u-me"}
+        assert "Logged in to Acme" in result.stderr
+
+    def test_login_naming_a_workspace_outside_the_key_is_refused(
+        self, runner: CliRunner, memory_keyring: MemoryKeyring, api: respx.MockRouter
+    ) -> None:
+        """A workspace the key is not bound to is absent from the list, so login names the mismatch."""
+        api.get("/api/workspaces").respond(
+            json={"workspaces": [{"id": WS, "name": "Acme", "slug": "acme", "plan": "free", "created_at": "x"}]}
+        )
+        result = invoke(runner, "--workspace", "other", "auth", "login", "--with-token", input="wpk_personal\n")
+        assert result.exit_code == 1
+        assert "No workspace matches 'other'" in result.stderr
+        assert memory_keyring.store == {}
+
     def test_login_with_a_workspace_key_remembers_no_user(
         self, runner: CliRunner, memory_keyring: MemoryKeyring, api: respx.MockRouter
     ) -> None:

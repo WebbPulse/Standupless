@@ -24,7 +24,8 @@
  * page is the page body alone.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LuChevronLeft, LuMenu, LuPanelLeftOpen, LuX } from 'react-icons/lu';
 import { useLocation } from 'react-router-dom';
@@ -288,12 +289,15 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative flex h-full w-[min(18rem,calc(100vw-4rem))] animate-[drawer-in_180ms_ease-out] flex-col border-r border-line pb-[env(safe-area-inset-bottom)] shadow-overlay">
+          <div
+            data-testid="navigation-drawer-panel"
+            className="relative flex h-full w-[min(18rem,calc(100vw-4rem))] animate-[drawer-in_180ms_ease-out] flex-col border-r border-line bg-app pt-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] pb-[var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))] shadow-overlay"
+          >
             <Sidebar
               workspace={workspace}
               onNavigate={() => setDrawerOpen(false)}
             />
-            <div className="absolute top-2 left-full ml-2">
+            <div className="absolute top-[calc(var(--safe-area-inset-top,env(safe-area-inset-top,0px))+0.5rem)] left-full ml-2">
               <IconButton
                 label="Close navigation"
                 variant="secondary"
@@ -308,6 +312,7 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 
       <div
         data-testid="content-panel"
+        data-safe-area-bottom=""
         className={cn(
           'flex min-w-0 flex-1 overflow-hidden bg-bg lg:my-2 lg:mr-2 lg:rounded-lg lg:border lg:border-line lg:shadow-xs',
           layout.collapsed && 'lg:ml-2'

@@ -20,7 +20,8 @@
  * filter leads with My teams, which follows whoever views the list.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   LuBell,
   LuBox,

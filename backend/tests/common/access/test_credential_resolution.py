@@ -40,6 +40,7 @@ from tests.domains.helpers import (
     make_team,
     make_user,
     make_workspace,
+    unexpired_exp,
 )
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -67,10 +68,17 @@ def tenant(repositories: Any) -> str:
 
 
 def session_request(subject: str) -> Request:
-    """A request carrying a signed in caller, in the shape the adapter injects."""
+    """A request carrying a signed in caller, in the shape the adapter injects.
+
+    Args:
+        subject: The caller's user id.
+
+    Returns:
+        A request whose authorizer claims name `subject` and have not expired.
+    """
     import json
 
-    context = {"authorizer": {"jwt": {"claims": {"sub": subject}}}}
+    context = {"authorizer": {"jwt": {"claims": {"sub": subject, "exp": unexpired_exp()}}}}
     return _request({REQUEST_CONTEXT_HEADER: json.dumps(context)})
 
 
@@ -337,3 +345,89 @@ def test_a_key_carries_the_workspace_it_was_bound_to(repositories: Any, tenant: 
     secret = mint_user_key(repositories, MEMBER, API_KEY_SCOPES)
 
     assert tenant_claim_of(bearer_request(secret), repositories) == WORKSPACE
+
+
+def _mint_expiring_key(repositories: Any, expires_at: int) -> str:
+    """A per-user key for `MEMBER` that expires at `expires_at`, returning its secret.
+
+    Args:
+        repositories: The repository bundle to store the key in.
+        expires_at: The key's expiry in epoch seconds.
+
+    Returns:
+        The key's one plaintext copy.
+    """
+    from webbpulse.identity.api_keys import mint
+
+    return mint(
+        user_id=MEMBER,
+        tenant_id=WORKSPACE,
+        scopes=API_KEY_SCOPES,
+        name="An expiring key",
+        store=repositories.api_keys,
+        kind="user",
+        created_by=OWNER,
+        expires_at=expires_at,
+    ).plaintext
+
+
+def test_a_key_that_never_expires_publishes_exp_at_the_cache_horizon(repositories: Any, tenant: str) -> None:
+    """Claims for a key carry a numeric `exp`, so the package's expiry check accepts them."""
+    import time
+
+    from webbpulse.identity.claims import claims_unexpired
+
+    from app.common.api.dependencies.authz import API_KEY_CLAIMS_TTL_SECONDS, _api_key_claims
+
+    secret = mint_user_key(repositories, MEMBER, API_KEY_SCOPES)
+    before = int(time.time())
+    claims = _api_key_claims(bearer_request(secret), repositories)
+    after = int(time.time())
+
+    assert claims is not None
+    assert isinstance(claims["exp"], int)
+    assert before + API_KEY_CLAIMS_TTL_SECONDS <= claims["exp"] <= after + API_KEY_CLAIMS_TTL_SECONDS
+    assert claims_unexpired(claims)
+
+
+def test_a_key_expiring_inside_the_horizon_publishes_its_own_expiry(repositories: Any, tenant: str) -> None:
+    """Claims never outlive the key they were rendered from."""
+    import time
+
+    from app.common.api.dependencies.authz import _api_key_claims
+
+    expires_at = int(time.time()) + 60
+    claims = _api_key_claims(bearer_request(_mint_expiring_key(repositories, expires_at)), repositories)
+
+    assert claims is not None
+    assert claims["exp"] == expires_at
+
+
+def test_a_key_expiring_past_the_horizon_publishes_the_horizon(repositories: Any, tenant: str) -> None:
+    """A long-lived key's claims still expire with one cached result."""
+    import time
+
+    from app.common.api.dependencies.authz import API_KEY_CLAIMS_TTL_SECONDS, _api_key_claims
+
+    claims = _api_key_claims(bearer_request(_mint_expiring_key(repositories, int(time.time()) + 86_400)), repositories)
+
+    assert claims is not None
+    assert claims["exp"] <= int(time.time()) + API_KEY_CLAIMS_TTL_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("key_expires_at", "expected"),
+    [
+        (0, 1_800_000_300),
+        (1_800_000_060, 1_800_000_060),
+        (1_800_000_300, 1_800_000_300),
+        (1_800_086_400, 1_800_000_300),
+    ],
+)
+def test_api_key_claims_exp_is_the_earlier_of_the_key_expiry_and_the_horizon(
+    key_expires_at: int, expected: int
+) -> None:
+    """A key with no expiry gets the horizon; one with an expiry gets whichever comes first."""
+    from app.common.api.dependencies.authz import api_key_claims_exp
+
+    assert api_key_claims_exp(key_expires_at, now=1_800_000_000.7) == expected

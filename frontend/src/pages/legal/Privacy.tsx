@@ -4,7 +4,7 @@
  * why the site shows no cookie banner.
  */
 
-import React from 'react';
+import type React from 'react';
 import TextLink from '../../components/ui/link';
 import LegalPage, { ContactLink, LegalList, LegalSection } from './LegalPage';
 import { TERMS_PATH } from '../../lib/paths';
@@ -35,8 +35,8 @@ const Privacy: React.FC = () => (
         </li>
         <li>
           <strong className="text-text">Sign in with a provider:</strong> if you
-          sign in with Google or GitHub, we receive your email address and name
-          from that provider and store a link between the two accounts.
+          sign in with Google, GitHub or Apple, we receive your email address
+          and name from that provider and store a link between the two accounts.
         </li>
         <li>
           <strong className="text-text">Workspace content:</strong> the

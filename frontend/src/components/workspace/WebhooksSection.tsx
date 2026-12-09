@@ -4,7 +4,7 @@
  * badge on each row appear here and not on a team's own settings page.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useTeamsFor } from '../../hooks/useTeams';
 import type { WorkspaceRead } from '../../types/Api';
 import WebhooksPanel from '../webhooks/WebhooksPanel';

@@ -4,7 +4,7 @@
  * The rich editor draws the same chip from the same labels.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuCalendar } from 'react-icons/lu';
 import { dateChipLabel, dateChipTitle, dateToken } from '../../lib/dateChips';
 

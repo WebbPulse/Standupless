@@ -6,7 +6,8 @@
  * too, read from the pending upload store. The section's add menu offers a link or a file.
  */
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { LuLink2, LuPaperclip, LuPlus } from 'react-icons/lu';
 import {

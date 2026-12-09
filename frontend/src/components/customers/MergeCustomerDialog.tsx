@@ -4,7 +4,8 @@
  * deleted, so the dialog says so before it runs.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuBuilding2 } from 'react-icons/lu';
 import { mergeCustomer } from '../../api/customers';
 import { errorMessage } from '../../lib/errors';

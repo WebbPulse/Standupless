@@ -3,7 +3,7 @@
  * else is told who can rather than shown a read the API refuses.
  */
 
-import React from 'react';
+import type React from 'react';
 import WebhooksPanel from '../webhooks/WebhooksPanel';
 
 /** Props for TeamWebhooksSection: which team, and whether the caller may manage it. */

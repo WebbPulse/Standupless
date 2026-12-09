@@ -8,7 +8,8 @@
  * list, as on a team's documents page, J, K and Enter move through them.
  */
 
-import React, { useCallback, useState } from 'react';
+import type React from 'react';
+import { useCallback, useState } from 'react';
 import {
   LuEllipsis,
   LuFileText,

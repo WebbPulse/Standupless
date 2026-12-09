@@ -5,7 +5,8 @@
  * Opened from a parent's page, it creates a sub-initiative of that parent.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuCalendar, LuCalendarCheck } from 'react-icons/lu';
 import { createInitiative } from '../../api/initiatives';
 import { useOffline } from '../../hooks/useOffline';

@@ -6,7 +6,8 @@
  * Only an owner or an admin reaches this page, which is what the PATCH checks.
  */
 
-import React, { useEffect, useId, useRef, useState } from 'react';
+import type React from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { updateWorkspace } from '../../api/workspaces';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import {

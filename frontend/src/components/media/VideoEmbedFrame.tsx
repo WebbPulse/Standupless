@@ -6,7 +6,7 @@
  * an "Open in Figma" link under it, as Linear's does.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuExternalLink } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { VIDEO_PROVIDER_LABELS, type VideoEmbed } from '../../lib/videoEmbeds';

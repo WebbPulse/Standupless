@@ -6,7 +6,7 @@
  * focused customer.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuCheck, LuSettings } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { customerFieldLabel, customerFieldOf } from '../../lib/customerDisplay';

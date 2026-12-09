@@ -5,7 +5,7 @@
  * back to a blank draft.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuFileText } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { TEMPLATE_GROUPS } from '../../lib/issueTemplates';

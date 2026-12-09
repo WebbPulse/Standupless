@@ -4,7 +4,7 @@
  * because for them the export is the whole workspace.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { WorkspaceRead } from '../../types/Api';
 import ExportCsvButton from '../issues/export/ExportCsvButton';
 

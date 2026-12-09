@@ -16,7 +16,8 @@
  * Every claim here names something the product ships today.
  */
 
-import React, { useEffect } from 'react';
+import type React from 'react';
+import { useEffect } from 'react';
 import {
   LuArrowRight,
   LuBot,

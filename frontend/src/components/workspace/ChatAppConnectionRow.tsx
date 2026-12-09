@@ -9,7 +9,8 @@
  * to that page, since the install belongs to the whole workspace.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { errorMessage } from '../../lib/errors';
 import { fullTimestamp } from '../../lib/relativeTime';
 import { ErrorAlert } from '../ui/alert';

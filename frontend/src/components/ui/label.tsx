@@ -3,7 +3,7 @@
  * placed where its purpose is already obvious, such as a filter bar.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 
 /** Props for Label: the native label props plus whether to hide it visually. */

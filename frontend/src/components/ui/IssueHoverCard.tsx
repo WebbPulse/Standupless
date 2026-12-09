@@ -8,7 +8,8 @@
  * {@link useDelegatedIssueHoverCard}.
  */
 
-import React, { useContext, useEffect } from 'react';
+import type React from 'react';
+import { useContext, useEffect } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { LuRefreshCcw } from 'react-icons/lu';

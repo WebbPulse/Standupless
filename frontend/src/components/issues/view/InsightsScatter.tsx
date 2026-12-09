@@ -5,7 +5,8 @@
  * flattening the rest, and selecting a dot opens the issue beside the list.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import {
   PERCENTILES,
   UNSET_COLOR,

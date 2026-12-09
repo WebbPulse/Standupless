@@ -5,7 +5,7 @@
  * reads it once, shows it in plain words and strips it from the URL.
  */
 
-import React from 'react';
+import type React from 'react';
 import ReturnToast from './ReturnToast';
 import { githubOutcome } from './githubOutcomes';
 

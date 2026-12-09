@@ -9,7 +9,8 @@
  * run, and one the system paused says why.
  */
 
-import React, { useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useId, useMemo, useState } from 'react';
 import { LuPause, LuPencil, LuPlay, LuTrash2 } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

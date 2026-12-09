@@ -5,7 +5,8 @@
  * desktop app the block only says that the app notifies on its own.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { Button } from '../ui/button';
 import Checkbox from '../ui/checkbox';
 import { isDesktopShell } from '../../lib/desktop';

@@ -10,7 +10,8 @@
  * ahead.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { Link, useNavigate } from 'react-router-dom';
 import { deleteTeam, retireTeam, unretireTeam } from '../../api/teams';

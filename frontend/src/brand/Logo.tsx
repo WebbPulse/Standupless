@@ -11,7 +11,7 @@
  * distinct counterweight down to 16px.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../lib/cn';
 
 /** Props for Logo: the rendered square size, a class, and an accessible name. */

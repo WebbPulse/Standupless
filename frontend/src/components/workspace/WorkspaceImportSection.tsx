@@ -16,7 +16,8 @@
  * a cancel on a job that has not finished.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuChevronLeft, LuChevronRight, LuUpload } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

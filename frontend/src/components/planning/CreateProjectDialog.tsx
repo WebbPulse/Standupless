@@ -11,7 +11,8 @@
  * of the create, so the server fills it, dates counted from its own today.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuCalendar, LuCalendarCheck } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';

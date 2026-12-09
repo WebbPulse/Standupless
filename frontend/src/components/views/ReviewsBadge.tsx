@@ -5,7 +5,7 @@
  * them until the author asks again.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { SidebarBadgeStyle } from '../../types/Api';
 import { useReviews } from '../../hooks/useSidebarData';
 

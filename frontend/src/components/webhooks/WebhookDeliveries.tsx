@@ -8,7 +8,8 @@
  * webhook list, whose last status they also move.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuChevronDown, LuChevronRight, LuSend } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {

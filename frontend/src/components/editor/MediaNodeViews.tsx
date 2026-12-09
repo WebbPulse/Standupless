@@ -6,7 +6,7 @@
 
 import type { ReactNodeViewProps } from '@tiptap/react';
 import { NodeViewWrapper } from '@tiptap/react';
-import React from 'react';
+import type React from 'react';
 import { LuFile, LuFilm, LuImage } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { isEmbeddableSrc, isVideoSrc, type MediaKind } from '../../lib/media';

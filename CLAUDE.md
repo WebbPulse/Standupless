@@ -1,22 +1,10 @@
 # CLAUDE.md
 
-Guidance for Claude Code (claude.ai/code) working in this repository.
-
 ## Project Overview
 
-Standupless is a multi-tenant issue tracker. A workspace is the tenant, teams
-are the isolation unit inside it, and every key carries the workspace id, so
-authorization fails closed rather than relying on a filter being remembered.
-
-**Stack:** FastAPI (Python 3.13) backend, React 19 (TypeScript) frontend, deployed
-on AWS as Lambda container images behind an HTTP API with DynamoDB. Infrastructure
-is Terraform (`terraform/`), applied by the WebbPulse control plane.
-
-**Status:** day one skeleton. The identity and `workspaces` domains exist, and the
-frontend is the auth shell plus one placeholder page. Do not invent product
-features: the surface arrives with the design doc.
-
----
+A workspace is the tenant, teams are the isolation unit inside it, and every key
+carries the workspace id, so authorization fails closed rather than relying on a
+filter being remembered. Backend Lambdas are container images behind an HTTP API.
 
 ## Commands
 
@@ -44,8 +32,9 @@ uv run pyright
 uv run bandit -r app -ll
 ```
 
-Tests use moto in memory, so no service has to be running. Run pytest inside the
-`systemd-run` scope above so a runaway worker kills pytest rather than the desktop.
+Tests use moto in memory, so no service has to be running. On Linux, run pytest
+inside the `systemd-run` scope above so a runaway worker kills pytest rather than
+the desktop.
 
 Per-domain images: one `backend/Dockerfile`, one image per domain, selected by the
 `DOMAIN` build argument. The base image lives in the Artifacts account, so log in
@@ -64,8 +53,6 @@ npm ci
 npm run dev
 npm run lint && npm run type-check && npm run test:run && npm run build
 ```
-
----
 
 ## Architecture
 
@@ -110,40 +97,46 @@ Product policy lives behind the `IdentityHooks` protocol in
 `app/domains/identity/identity_hooks.py`, which owns the `users` row. Credentials,
 passkeys and OAuth links are the package's own tables.
 
----
-
 ## Conventions
 
-- No code comments. Docstrings on every module, class and function, saying why
-  rather than restating the code.
 - Fill gaps in the shared packages upstream, in `webbpulse-python`,
   `webbpulse-typescript` or `terraform-aws-platform-modules`, never with a
   product-local workaround.
 - Shared packages float to the newest release at build time. An exact pin is the
-  explicit exception and should say why.
+  explicit exception, justified in the PR body.
 - User-facing copy says "software engineer", never "developer". No em dashes and
   no tagline language.
 - Route guards: a spinner while `isLoading`, a redirect on `!isAuthenticated`, and
   guest guards also wait on `!isBusy`.
 
----
+## Deploys and e2e
 
-## Deploys
+`staging` serves `staging.standupless.dev`, `main` serves `standupless.dev`. Only
+the domains a commit affects are rebuilt. Staging e2e runs against
+`WebbPulse/standupless-staging-e2e` (repo id 1388609227): the `standupless-staging`
+App is installed there (installation 165046598), not on this repo, and team `GHS`
+in staging workspace `test` syncs with it. The repo is public, so that sync is
+GitHub to Standupless only: two-way sync is refused for public repos, and an
+existing two-way link drops to one-way when the App sees the repo public.
 
-Every commit to `staging` or `main` deploys, so treat a commit as a release.
-`staging` serves `staging.standupless.dev` and `main` serves `standupless.dev`.
-Only the domains a commit affects are rebuilt. `all-checks-passed` is the required
-check.
+## Standards
 
-## End-to-end
-
-`WebbPulse/standupless-staging-e2e` (repository id 1388609227, public) is the
-staging end-to-end test repository, part of the staging environment. It is
-declared in the WebbPulse-Platform repository factory with the topics
-`standupless`, `staging` and `e2e`, is load bearing for staging e2e and holds
-nothing durable. The staging GitHub App `standupless-staging` is installed on it
-(installation 165046598) and not on this repository, and team `GHS` in the
-staging workspace `test` syncs with it, so issue import and pull request linking
-are proven there. Because the repository is public, that sync is GitHub to
-Standupless only: two way sync is refused for public repositories, and an
-existing two way link drops to one way when the App sees the repository public.
+- Tests: `uv run pytest tests/domains/<domain>/test_x.py -k name` in `backend/`;
+  `npx vitest run src/path/to.test.tsx` in `frontend/`. CI runs only the affected
+  domains' suites.
+- Docstrings: Google style on every Python module, class and function; TSDoc on
+  every TS function and component; a `description` on every Terraform variable and
+  output.
+- Typing: pyright `standard` is the intended Python level; don't raise it, write
+  precisely typed code per the global typing standard. TS target is `strict` +
+  `noUncheckedIndexedAccess`.
+  Actual: `backend/pyrightconfig.json` and `cli/pyproject.toml` are
+  `typeCheckingMode = "standard"`; `desktop/` and `mobile/` tsconfigs are strict
+  with `noUncheckedIndexedAccess`; `frontend/` inherits
+  `@webbpulse/tsconfig/vite-app.json`.
+- Lint and format: `uv run ruff check . && uv run ruff format --check .` and
+  `uv run bandit -r app -ll` (backend ruff selects only `E`, `F`, `I`; cli adds
+  `B`, `UP`); `npm run lint` and `npm run format:check` (eslint + prettier) in
+  `frontend/`, `desktop/`, `mobile/`. Target: ruff `ALL` with deliberate excludes,
+  typescript-eslint `recommendedTypeChecked` (the expected level), plus
+  `tflint`, `shellcheck`, `actionlint`.

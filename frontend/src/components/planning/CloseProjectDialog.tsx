@@ -5,7 +5,8 @@
  * the sweep land together or not at all.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { cn } from '../../lib/cn';
 import type {
   ProjectOpenIssues,

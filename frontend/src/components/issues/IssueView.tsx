@@ -39,7 +39,8 @@
  * description, with the comment threads as endnotes.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useContext,
   useEffect,
@@ -69,6 +70,7 @@ import {
   LuPanelRight,
   LuPlus,
   LuPrinter,
+  LuShare2,
   LuSquarePen,
   LuTerminal,
   LuTrash2,
@@ -193,7 +195,9 @@ import { RelationMarkers } from './BlockedMarker';
 import { RELATION_COMMANDS } from './RelationGlyphs';
 import IssueSubscribeButton from './IssueSubscribeButton';
 import RemindMeDialog from './RemindMeDialog';
-import FavoriteButton from '../ui/FavoriteButton';
+import FavoriteButton, { FavoriteMenuItem } from '../ui/FavoriteButton';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { WIDER_THAN_PHONE } from '../planning/TimelineFrame';
 import IssueTimeline from './IssueTimeline';
 import {
   DocumentLinkContext,
@@ -296,6 +300,8 @@ export const IssueView: React.FC<IssueViewProps> = ({
 
   const workspaceId = workspace?.id ?? '';
   const [editingBody, setEditingBody] = useState(false);
+  const wide = useMediaQuery(WIDER_THAN_PHONE);
+  const [sharing, setSharing] = useState(false);
   const enabled = workspaceId !== '' && issueRef !== '';
 
   const { data, error, isLoading } = usePolledQuery(
@@ -615,7 +621,9 @@ export const IssueView: React.FC<IssueViewProps> = ({
           />
         </>
       )}
-      <span className="font-mono text-text-muted">{shownKey}</span>
+      <span className="shrink-0 font-mono whitespace-nowrap text-text-muted">
+        {shownKey}
+      </span>
       {issue !== null && <RelationMarkers issue={issue} />}
     </span>
   );
@@ -647,25 +655,34 @@ export const IssueView: React.FC<IssueViewProps> = ({
             <IssueTrailNav slug={slug} issueKey={issueRef} />
           </span>
         )}
-        {embedded && favorite}
+        {embedded && wide && favorite}
         <IssueSubscribeButton subscription={subscription} />
-        <Tooltip text={detailsPanelTitle(detailsPanel.shown)}>
-          <Button
-            aria-label={detailsPanelLabel(detailsPanel.shown)}
-            aria-pressed={detailsPanel.shown}
-            size="sm"
-            variant="ghost"
-            className="w-7 px-0 pointer-coarse:w-11"
-            onClick={detailsPanel.toggle}
-          >
-            <LuPanelRight aria-hidden="true" className="h-4 w-4" />
-          </Button>
-        </Tooltip>
+        {wide && (
+          <Tooltip text={detailsPanelTitle(detailsPanel.shown)}>
+            <Button
+              aria-label={detailsPanelLabel(detailsPanel.shown)}
+              aria-pressed={detailsPanel.shown}
+              size="sm"
+              variant="ghost"
+              className="w-7 px-0 pointer-coarse:w-11"
+              onClick={detailsPanel.toggle}
+            >
+              <LuPanelRight aria-hidden="true" className="h-4 w-4" />
+            </Button>
+          </Tooltip>
+        )}
         {canEdit && (
           <ShareButton
             workspaceId={workspaceId}
             targetType="issue"
             targetId={issue.id}
+            {...(wide
+              ? {}
+              : {
+                  open: sharing,
+                  onOpenChange: setSharing,
+                  showTrigger: false,
+                })}
           />
         )}
         <Menu
@@ -678,6 +695,40 @@ export const IssueView: React.FC<IssueViewProps> = ({
             </IconButton>
           )}
         >
+          {!wide && (
+            <>
+              {embedded && (
+                <FavoriteMenuItem
+                  workspaceId={workspaceId}
+                  kind="issue"
+                  targetId={issue.id}
+                  title={issue.title}
+                  preview={{ issue_key: issue.key }}
+                />
+              )}
+              <MenuItem onSelect={detailsPanel.toggle}>
+                <LuPanelRight aria-hidden="true" className="h-3.5 w-3.5" />
+                {detailsPanelLabel(detailsPanel.shown)}
+              </MenuItem>
+              {canEdit && (
+                <MenuItem
+                  onSelect={() => {
+                    setSharing(true);
+                  }}
+                >
+                  <LuShare2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  Share…
+                </MenuItem>
+              )}
+              {embedded && (
+                <MenuItem to={fullPath}>
+                  <LuMaximize2 aria-hidden="true" className="h-3.5 w-3.5" />
+                  Open full page
+                </MenuItem>
+              )}
+              <MenuSeparator />
+            </>
+          )}
           {canAct && (
             <>
               <MenuItem
@@ -870,20 +921,20 @@ export const IssueView: React.FC<IssueViewProps> = ({
             </>
           )}
         </Menu>
+        {embedded && wide && (
+          <Link
+            to={fullPath}
+            aria-label="Open full page"
+            title="Open full page"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-muted transition-colors duration-100 hover:bg-raised hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <LuMaximize2 aria-hidden="true" className="h-3.5 w-3.5" />
+          </Link>
+        )}
         {embedded && (
-          <>
-            <Link
-              to={fullPath}
-              aria-label="Open full page"
-              title="Open full page"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-text-muted transition-colors duration-100 hover:bg-raised hover:text-text focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <LuMaximize2 aria-hidden="true" className="h-3.5 w-3.5" />
-            </Link>
-            <IconButton label="Close" size="sm" onClick={onClose}>
-              <LuX className="h-4 w-4" />
-            </IconButton>
-          </>
+          <IconButton label="Close" size="sm" onClick={onClose}>
+            <LuX className="h-4 w-4" />
+          </IconButton>
         )}
       </div>
     );

@@ -17,7 +17,8 @@
  * and its refusal, the plan sentence included, is surfaced rather than guessed at.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   invalidateQueries,
@@ -59,6 +60,12 @@ export interface ShareButtonProps {
   targetId: string;
   /** The filter a `filter` share publishes. Ignored for every other kind. */
   snapshot?: ShareSnapshot | undefined;
+  /** Opens the popover from elsewhere, such as an overflow menu. Leave unset to let the button hold its own state. */
+  open?: boolean | undefined;
+  /** Hears the popover open and close, for a caller that controls `open`. */
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  /** False to draw no button, for a popover opened only through `open`. */
+  showTrigger?: boolean;
 }
 
 /** How often the live links are re-read while the popover is open. */
@@ -109,10 +116,14 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
   targetType,
   targetId,
   snapshot,
+  open: controlled,
+  onOpenChange: onOpenChangeProp,
+  showTrigger = true,
 }) => {
   const auth = useQueryAuth();
   const { slug } = useParams<{ slug: string }>();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlled ?? ownOpen;
   const [url, setUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -142,7 +153,8 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
   const noun = NOUN[targetType];
 
   const onOpenChange = (next: boolean): void => {
-    setOpen(next);
+    setOwnOpen(next);
+    onOpenChangeProp?.(next);
     if (!next) {
       setUrl(null);
       setCopied(false);
@@ -180,12 +192,14 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
       open={open}
       onOpenChange={onOpenChange}
       contentClassName="w-80"
-      trigger={(props) => (
-        <Button {...props} variant="secondary" size="sm">
-          <LuShare2 aria-hidden="true" className="h-3.5 w-3.5" />
-          <span className="max-sm:sr-only">Share</span>
-        </Button>
-      )}
+      trigger={(props) =>
+        showTrigger ? (
+          <Button {...props} variant="secondary" size="sm">
+            <LuShare2 aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="max-sm:sr-only">Share</span>
+          </Button>
+        ) : null
+      }
     >
       <div className="space-y-3 p-3">
         <div className="flex items-start gap-2.5">

@@ -4,7 +4,7 @@
  * date and labels.
  */
 
-import React from 'react';
+import type React from 'react';
 import type { Assignable } from '../../lib/issuePeople';
 import { personLabel } from '../../lib/issuePeople';
 import { PRIORITY_LABELS } from '../../lib/issueDisplay';

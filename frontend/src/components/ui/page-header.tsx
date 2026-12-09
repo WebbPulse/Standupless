@@ -9,7 +9,7 @@
  * line, so a long set of filters never pushes the page wider than the phone.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import { useTruncationTooltip } from './truncated-text';
 

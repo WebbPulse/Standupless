@@ -6,7 +6,7 @@
  * included, and every write also refreshes the visible list the pickers read.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

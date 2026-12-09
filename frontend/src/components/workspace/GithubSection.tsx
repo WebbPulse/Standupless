@@ -24,7 +24,8 @@
  * with none asks for neither.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   LuExternalLink,
   LuGithub,

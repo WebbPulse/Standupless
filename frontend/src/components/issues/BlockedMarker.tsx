@@ -13,7 +13,8 @@
  * through on touch screens, where there is no hover to give.
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { listLinks } from '../../api/issues';
 import { cn } from '../../lib/cn';
 import type { LinkRead, LinkTypeRead } from '../../types/Api';

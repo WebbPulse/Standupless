@@ -4,7 +4,7 @@
  * drawn here on a 14px grid, so a status reads the same in each place.
  */
 
-import React from 'react';
+import type React from 'react';
 import { cn } from '../../lib/cn';
 import {
   PIE_RADIUS,

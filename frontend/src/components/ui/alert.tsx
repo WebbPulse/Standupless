@@ -3,7 +3,7 @@
  * confirmation. Refusal copy is always the server's own sentence.
  */
 
-import React from 'react';
+import type React from 'react';
 
 /** Props for the message alerts: the sentence, or null to render nothing. */
 export interface MessageAlertProps {

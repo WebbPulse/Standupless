@@ -13,7 +13,8 @@
  * at once and saves it to the account behind.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { updatePreferences } from '../../api/notifications';
 import { useAuth } from '../../hooks/useAuth';

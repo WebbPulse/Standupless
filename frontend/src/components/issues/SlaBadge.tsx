@@ -10,7 +10,8 @@
  * tooltip says so.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import { LuClock, LuFlame, LuPause } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { fullTimestamp } from '../../lib/relativeTime';

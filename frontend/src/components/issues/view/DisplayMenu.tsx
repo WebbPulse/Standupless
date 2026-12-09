@@ -8,7 +8,7 @@
  * keep the current display as the team default every member opens with.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

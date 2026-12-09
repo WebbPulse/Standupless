@@ -6,7 +6,7 @@
  * dialog opens it from the team's sidebar menu.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   usePolledQuery,

@@ -10,7 +10,8 @@
  * a team inherits are listed beneath its own, read only.
  */
 
-import React, { useId, useState } from 'react';
+import type React from 'react';
+import { useId, useState } from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

@@ -5,7 +5,7 @@
  * that a press or a leave closes it.
  */
 
-import React from 'react';
+import type React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOLTIP_DELAY_MS } from './tooltip';

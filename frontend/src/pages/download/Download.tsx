@@ -6,7 +6,8 @@
  * release, so a new version never breaks one.
  */
 
-import React, { useEffect, useSyncExternalStore } from 'react';
+import type React from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import {
   LuDownload,
   LuExternalLink,

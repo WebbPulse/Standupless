@@ -458,22 +458,25 @@ def _handle_pull_request(
 
     tracked = _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=True)
     pr_summary = pr_status.summary(tracked)
-    promoted_holds: dict[str, bool] = {}
+    promoted_words: dict[str, str | None] = {}
     promoted_quiet: set[str] = set()
+    commit_words = linking.commit_closing_words(prefixes, commit_messages)
     if trigger == "pr_merged" and commit_messages:
         direct = linking.extract(prefixes, branch=branch, title=title, body=pr_body)
-        promoted_holds, promoted_quiet = _promoted_holds(
+        bare = {row.key for row in direct if _bare(row)}
+        promoted_words, promoted_quiet = _promoted_holds(
             repositories,
             workspace_id,
             prefixes,
             issues,
             found,
-            direct_keys={row.key for row in direct},
+            direct_keys={row.key for row in direct} - bare,
             commit_messages=commit_messages,
             repository_id=repository_id,
             repository_full_name=str(repository.get("full_name", "")),
             node_id=node_id,
         )
+        promoted_quiet -= bare
     stale = False
     for key, issue in issues.items():
         match = next(row for row in found if row.key == key)
@@ -488,12 +491,18 @@ def _handle_pull_request(
             stale = True
             continue
         settled = previous if after_merge else None
-        holds = promoted_holds.get(key, match.holds_on_merge) if settled is None else settled.holds_on_merge
-        moves = (
-            (match.moves_status and key not in promoted_quiet) or promoted_holds.get(key) is False
-            if settled is None
-            else settled.moves_status
-        )
+        if settled is not None:
+            closing_word = settled.magic_word
+            holds = settled.holds_on_merge
+            moves = settled.moves_status
+        elif key in promoted_words:
+            closing_word = promoted_words[key]
+            holds = closing_word is None
+            moves = (match.moves_status and key not in promoted_quiet) or closing_word is not None
+        else:
+            closing_word = _closing_word(match, commit_words)
+            holds = match.holds_on_merge
+            moves = match.moves_status and key not in promoted_quiet
         issue_trigger = trigger if moves else None
         newly_moving = previous is None or not previous.moves_status
         if moves and newly_moving and issue_trigger is None:
@@ -517,7 +526,7 @@ def _handle_pull_request(
                 pr_url=str(pull_request.get("html_url", "")),
                 pr_state=state,
                 author_login=author,
-                magic_word=match.magic_word if settled is None else settled.magic_word,
+                magic_word=closing_word,
                 moves_status=moves,
                 holds_on_merge=holds,
                 applied_status_id=previous.applied_status_id if previous is not None else None,
@@ -545,7 +554,7 @@ def _handle_pull_request(
                 workspace_id,
                 issue,
                 issue_trigger,
-                closes=match.magic_word is not None,
+                closes=closing_word is not None,
                 holds=bool(holds),
                 base_branch=base_branch,
                 event_at=event_at,
@@ -565,6 +574,25 @@ def _handle_pull_request(
     return True
 
 
+def _bare(row: linking.FoundKey) -> bool:
+    """Whether a pull request names this key bare: moving, but after no closing, `Refs` or related word."""
+    return row.moves_status and row.magic_word is None and not row.holds_on_merge
+
+
+def _closing_word(match: linking.FoundKey, commit_words: Mapping[tuple[str, int], str]) -> str | None:
+    """The word that lets this merge finish the key's issue, or `None` when nothing it says closes it.
+
+    The title or body's own closing word comes first. A closing word in a commit
+    counts unless the title or body holds the key with `Refs`, which outranks the
+    commits as `extract` describes.
+    """
+    if match.magic_word is not None:
+        return match.magic_word
+    if match.holds_on_merge:
+        return None
+    return commit_words.get((match.team_id, match.number))
+
+
 def _promoted_holds(
     repositories: Repositories,
     workspace_id: str,
@@ -577,22 +605,25 @@ def _promoted_holds(
     repository_id: str,
     repository_full_name: str,
     node_id: str,
-) -> tuple[dict[str, bool], set[str]]:
-    """Whether each key a merge found only in its commits holds, judged by the pull requests that shipped it.
+) -> tuple[dict[str, str | None], set[str]]:
+    """The closing word for each key a merge's commits name, judged by the pull requests that shipped it.
 
     A promotion names the work it ships through the commits it carries, and a
     squash commit's title repeats the key of a pull request that may only have said
-    `Refs`. So a commit that cites a merged pull request of this repository linking
-    the issue counts as that link closed it: a closing word or a moving key that
-    was not held. A commit citing no such link, or a link written before the hold
-    was stored, falls back to what its text says. A key held by every commit naming
-    it stays put; a key the promotion itself names in its branch, title or body is
-    left to the text, as before. Answers only for the keys it judged.
+    `Refs` or named it bare. So a commit that cites a merged pull request of this
+    repository linking the issue closes it only as that link did: with a closing
+    word. A commit citing no such link, or a link written before the hold was
+    stored, closes only when its own text says a closing word for the key. A key
+    the promotion itself names after a closing, `Refs` or related word in its
+    branch, title or body is left to the text, as before; one it names bare is
+    judged by its commits, so a release titled after the work finishes it only
+    when a pull request it ships did. Answers only for the keys it judged, `None`
+    for a key nothing closed.
 
     Also answers the keys to keep still: those whose every commit cites a shipped
     link that never moved its issue, as one that only said `Relates to`.
     """
-    holds: dict[str, bool] = {}
+    words: dict[str, str | None] = {}
     quiet: set[str] = set()
     by_ident = {(row.team_id, row.number): row for row in found}
     naming: dict[str, list[str]] = {}
@@ -603,29 +634,31 @@ def _promoted_holds(
                 naming.setdefault(match.key, []).append(message)
     for key, messages in naming.items():
         match = next(row for row in found if row.key == key)
+        ident = (match.team_id, match.number)
         merged = _merged_links_by_number(
             repositories, workspace_id, issues[key].issue_id, repository_id, repository_full_name, node_id
         )
-        judged: list[bool] = []
-        unjudged = False
+        judged = False
+        word: str | None = None
         still = True
         for message in messages:
             number = linking.cited_pull_number(message)
             link = merged.get(number) if number is not None else None
             verdict = linking.link_closes(link) if link is not None else None
             if verdict is None:
-                unjudged = True
+                word = word or linking.find_closing(message, prefixes).get(ident)
             else:
-                judged.append(verdict)
+                judged = True
+                if verdict and link is not None:
+                    word = word or link.magic_word
             if link is None or getattr(link, "magic_word", None) or getattr(link, "moves_status", True):
                 still = False
         if not judged:
             continue
-        closes = any(judged) or (unjudged and not match.holds_on_merge)
-        holds[key] = not closes
+        words[key] = word
         if still:
             quiet.add(key)
-    return holds, quiet
+    return words, quiet
 
 
 def _merged_links_by_number(
@@ -944,8 +977,11 @@ def _apply_transition(
     """Move one issue if a rule says to and nobody has moved it since.
 
     A merge without a magic word still moves the issue when a rule maps `pr_merged`
-    to a status; the magic word is what makes a merge close an issue in a team
-    whose rules say nothing, which is the design section 4 default. The rule is the
+    to a status, but only a link that `closes` may take any rule into a completed
+    status: a bare key or a `Refs` key moves the issue forward to a started status at
+    most, so the first slice of a multi-part change never finishes it. The magic
+    word is also what makes a merge close an issue in a team whose rules say
+    nothing, which is the design section 4 default. The rule is the
     one for the branch the pull request targets, so a `Fixes` merge into `staging`
     lands in that branch's status rather than closing the issue. Opening, readying
     and merging only ever move an issue forward, so a promotion naming issues already
@@ -985,6 +1021,12 @@ def _apply_transition(
     target = rule.status_id
 
     if not target or target == issue.status_id:
+        return None
+    if not closes and linking.completes(next((row for row in statuses if row.status_id == target), None)):
+        _log.info(
+            "Skipped a transition into a completed status for a link that does not close the issue.",
+            extra={"event": "integrations.transition_not_closing_skipped"},
+        )
         return None
     if holds and trigger == "pr_merged" and not _held_merge_may_take(rule, statuses):
         return None

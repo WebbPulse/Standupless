@@ -50,14 +50,8 @@
  * list's key is shared, and GitHub sync and the activity feed play no part.
  */
 
-import React, {
-  Suspense,
-  lazy,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import type React from 'react';
+import { Suspense, lazy, useContext, useEffect, useRef, useState } from 'react';
 import {
   invalidateQueries,
   useMutationWithRefetch,

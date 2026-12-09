@@ -8,7 +8,8 @@
  * member on its own.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   LuBan,
   LuCheck,

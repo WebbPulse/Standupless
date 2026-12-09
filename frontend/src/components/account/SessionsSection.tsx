@@ -8,7 +8,8 @@
  * MCP session links to Connected apps, where its grant is ended.
  */
 
-import React, { useEffect, useState } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import type { AccountSession } from '@webbpulse/auth';
 import { useSessionsPanel } from '@webbpulse/auth/panels';
 import { Link } from 'react-router-dom';

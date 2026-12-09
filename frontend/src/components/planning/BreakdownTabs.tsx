@@ -5,7 +5,8 @@
  * that filter. The cycle and project progress panels share it.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { NONE } from '../../api/issues';
 import { cn } from '../../lib/cn';
 import {

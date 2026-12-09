@@ -8,7 +8,8 @@
  * on its own. Only an owner or an admin reaches this section.
  */
 
-import React, { useEffect, useId, useState } from 'react';
+import type React from 'react';
+import { useEffect, useId, useState } from 'react';
 import { checkSlugAvailability, updateWorkspace } from '../../api/workspaces';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { errorMessage } from '../../lib/errors';

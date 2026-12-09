@@ -59,7 +59,8 @@
  * starts with the term first, and only the first few are listed.
  */
 
-import React, {
+import type React from 'react';
+import {
   useCallback,
   useDeferredValue,
   useEffect,

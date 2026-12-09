@@ -6,7 +6,8 @@
  * caller passes says which.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ProactiveStepUp, useStepUp } from '@webbpulse/auth/react';
 import { confirmationMatches } from '../../lib/deletion';
 import { errorMessage } from '../../lib/errors';

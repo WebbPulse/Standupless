@@ -8,7 +8,8 @@
  * the same card.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { useWorkspaceMembers } from '../hooks/useWorkspaceMembers';
 import { mentionDirectory, mentionMembers } from '../lib/mentions';
 import { MentionDirectoryContext } from './MentionDirectoryContextDefinition';

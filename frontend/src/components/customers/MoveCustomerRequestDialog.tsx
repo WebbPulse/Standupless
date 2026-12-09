@@ -4,7 +4,8 @@
  * customer and important flag travel with it.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { LuBox, LuSquareDot } from 'react-icons/lu';
 import { updateCustomerRequest } from '../../api/customers';
 import { useReferenceResults } from '../../hooks/useReferenceResults';

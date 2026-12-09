@@ -7,7 +7,7 @@
  * value written from either goes through the same update and undo.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuBox, LuCalendar, LuIterationCw, LuX } from 'react-icons/lu';
 import type { OrderedIssueRead } from '../../../api/issues';
 import { NONE } from '../../../api/issues';

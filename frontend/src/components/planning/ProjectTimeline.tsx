@@ -23,13 +23,8 @@
  * zoom levels.
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LuArrowLeft, LuArrowRight, LuChevronRight } from 'react-icons/lu';
 import { Link, useNavigate } from 'react-router-dom';
 import { updateProject } from '../../api/planning';

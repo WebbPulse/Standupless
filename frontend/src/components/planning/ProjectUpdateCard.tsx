@@ -21,7 +21,8 @@
  * the health on one line, then the text.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import {
   LuCopy,

@@ -8,7 +8,8 @@
  * part of it, and on that one issue otherwise.
  */
 
-import React, { useContext } from 'react';
+import type React from 'react';
+import { useContext } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import type { IconType } from 'react-icons';
 import {

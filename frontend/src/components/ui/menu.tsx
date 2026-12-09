@@ -12,7 +12,8 @@
  * widths both lists show as bottom sheets over a backdrop that closes them.
  */
 
-import React, {
+import type React from 'react';
+import {
   createContext,
   useCallback,
   useContext,

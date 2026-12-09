@@ -5,7 +5,8 @@
  * many members do, and the count also sits beside the views list's menu item.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { LuBell, LuBellOff } from 'react-icons/lu';
 import {

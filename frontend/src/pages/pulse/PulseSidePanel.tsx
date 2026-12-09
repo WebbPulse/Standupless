@@ -8,7 +8,8 @@
  * is taller than the viewport.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { HealthPill } from '../../components/planning/ProjectUpdateCard';
 import type { ProjectHealth, PulseItemRead } from '../../types/Api';

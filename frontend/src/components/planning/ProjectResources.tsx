@@ -8,7 +8,8 @@
  * fetches a link.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import {
   LuArrowDown,
   LuArrowUp,

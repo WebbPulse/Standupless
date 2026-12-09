@@ -3,7 +3,7 @@
  * include its feature: which plan does, and a link to the billing page.
  */
 
-import React from 'react';
+import type React from 'react';
 import {
   FEATURE_PLAN_NAMES,
   billingSettingsPath,

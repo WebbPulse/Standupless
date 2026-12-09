@@ -11,7 +11,7 @@
  * one-off list of those issues instead.
  */
 
-import React from 'react';
+import type React from 'react';
 import { useParams } from 'react-router-dom';
 import IssueView from '../../components/issues/IssueView';
 import PassageThreadsProvider from '../../contexts/PassageThreadsProvider';

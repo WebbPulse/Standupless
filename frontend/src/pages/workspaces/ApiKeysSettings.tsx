@@ -5,7 +5,7 @@
  * gate a second time in a place that could disagree with it.
  */
 
-import React from 'react';
+import type React from 'react';
 import ApiKeysSection from '../../components/access/ApiKeysSection';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useWorkspace } from '../../hooks/useWorkspace';

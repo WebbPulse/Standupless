@@ -8,7 +8,8 @@
  * shortcut: Move to team, the project picker and the cycle picker do the same.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { QueryKey } from '@webbpulse/api-client/react';
 import type { OrderedIssueRead } from '../api/issues';
 import { getProject } from '../api/planning';

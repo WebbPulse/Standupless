@@ -7,7 +7,7 @@
  * failed once on an idle page is probed away quietly and never shows it.
  */
 
-import React from 'react';
+import type React from 'react';
 import { LuCloudOff } from 'react-icons/lu';
 import { useOffline } from '../../hooks/useOffline';
 

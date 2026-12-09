@@ -5,7 +5,7 @@
  * statuses in team settings the same way.
  */
 
-import React from 'react';
+import type React from 'react';
 import ProjectLabelsEditor from '../planning/ProjectLabelsEditor';
 import ProjectStatusesEditor from '../planning/ProjectStatusesEditor';
 

@@ -12,7 +12,8 @@
  * a refusal.
  */
 
-import React, { useId, useMemo, useState } from 'react';
+import type React from 'react';
+import { useId, useMemo, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { Link } from 'react-router-dom';
 import { teamIcon, uploadIcon } from '../../api/icons';

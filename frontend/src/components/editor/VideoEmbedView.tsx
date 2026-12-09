@@ -7,7 +7,7 @@
 
 import type { ReactNodeViewProps } from '@tiptap/react';
 import { NodeViewWrapper } from '@tiptap/react';
-import React from 'react';
+import type React from 'react';
 import { LuEllipsis, LuExternalLink, LuLink } from 'react-icons/lu';
 import { cn } from '../../lib/cn';
 import { parseVideoEmbed } from '../../lib/videoEmbeds';

@@ -5,7 +5,7 @@
  * favorite explains itself, and an admin gets a link straight to the switch.
  */
 
-import React from 'react';
+import type React from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { canManageMembers } from '../../lib/capabilities';

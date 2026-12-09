@@ -7,7 +7,7 @@
  * them.
  */
 
-import React from 'react';
+import type React from 'react';
 import PassageThreadsProvider from '../../contexts/PassageThreadsProvider';
 import IssueView from './IssueView';
 

@@ -9,7 +9,8 @@
  * "Cancel reminder" while one is set. Clicking the banner reschedules it.
  */
 
-import React, { useState } from 'react';
+import type React from 'react';
+import { useState } from 'react';
 import { LuBellOff, LuClock } from 'react-icons/lu';
 import {
   useEntityReminder,

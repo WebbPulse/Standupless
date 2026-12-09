@@ -9,7 +9,8 @@
  * sign-in leaves its flags for the settings section to read.
  */
 
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import type React from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AuthExtrasContext } from '../../contexts/AuthContextDefinition';
 import { useAuth } from '../../hooks/useAuth';

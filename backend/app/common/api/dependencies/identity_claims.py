@@ -1,8 +1,10 @@
 """Read the authorizer's identity claims, and verify a Bearer token where there are none.
 
 Reading the claims is `webbpulse.identity.claims`, re-exported here so routes keep
-one import. What stays is the product's own fallback: a real verification against
-the identity issuer's published keys.
+one import. The package reader answers `None` for claims whose `exp` has passed, is
+missing or is not numeric, so a cached authorizer result never outlives its token and
+this product keeps no expiry check of its own. What stays is the product's own
+fallback: a real verification against the identity issuer's published keys.
 
 Claims reach a domain function only through the authorizer context, and the gateway
 publishes them only for the route keys it enforces a token on. An optional auth route
@@ -23,14 +25,11 @@ from webbpulse.identity import (
     clear_verifier_cache,
     verified_bearer_subject,
 )
-from webbpulse.identity.claims import (
-    GATE_CLAIMS_KEY,
-    identity_claims,
-    identity_subject,
-)
+from webbpulse.identity.claims import GATE_CLAIMS_KEY, AuthorizerClaims, identity_claims, identity_subject
 
 __all__ = [
     "GATE_CLAIMS_KEY",
+    "UNAUTHENTICATED_DETAIL",
     "bearer_credential",
     "clear_verifier_cache",
     "identity_claims",
@@ -41,6 +40,8 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+UNAUTHENTICATED_DETAIL = {"error_code": "NOT_AUTHENTICATED", "message": "Sign in first."}
 
 
 def verify_bearer_subject(request: Request) -> str:
@@ -106,8 +107,6 @@ def verify_mcp_bearer_claims(request: Request) -> Optional[Any]:
     except Exception:
         logger.debug("An MCP access token did not verify.", exc_info=True)
         return None
-
-    from webbpulse.identity.claims import AuthorizerClaims
 
     return AuthorizerClaims(claims)
 

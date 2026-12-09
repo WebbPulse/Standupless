@@ -32959,7 +32959,7 @@
     },
     "/api/github/webhooks": {
       "post": {
-        "description": "Verify, claim and enqueue one GitHub delivery, then answer at once.\n\nThe order is the security property. The signature is checked over the raw body\nbefore `json.loads` runs, so a forged delivery never reaches a parser. The\ndelivery id is then claimed in `idempotency`, which makes GitHub's redelivery\nof a request whose response it never saw a no-op rather than a second set of\ntransitions. A failed enqueue releases the claim, so GitHub's redelivery of the\nerror it was answered does the work rather than being dropped as a replay.",
+        "description": "Verify, claim and enqueue one GitHub delivery, then answer at once.\n\nThe order is the security property. A body over `MAX_BODY_BYTES` is refused with\n413 before the signature is computed. The signature is checked over the raw body\nbefore `json.loads` runs, so a forged delivery never reaches a parser. The\ndelivery id and the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose body is read here under the cap.\n    repositories: The repositories, for the delivery claims.\n    x_hub_signature_256: GitHub's HMAC over the body.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    413 for an oversized body, 401 for a bad signature, 200 for a delivery\n    acknowledged but not queued, or 202 once it is queued.",
         "operationId": "receive_webhook_api_github_webhooks_post",
         "parameters": [
           {
@@ -33255,7 +33255,7 @@
     },
     "/api/invites/accept": {
       "post": {
-        "description": "Turn a token into a membership, idempotently for an existing member.\n\nThe token is looked up by hash, so no route in this product ever holds a\nreadable invite token. An expired or unknown token answers the same error, so\nthe response cannot tell one from the other. The token alone is not enough:\nthe caller's verified address must be the one the invite was sent to, so a\nforwarded or leaked link cannot join anyone else at the invited role.\n\nThe membership takes its plan slot, and the invite gives back its pending one,\nin the same transaction as the two rows, so racing accepts at the last slot\nland one member and refuse the rest.",
+        "description": "Turn a token into a membership, idempotently for an existing member.\n\nThe token is looked up by hash, so no route in this product ever holds a\nreadable invite token. An expired or unknown token answers the same error, so\nthe response cannot tell one from the other. The token alone is not enough:\nthe caller's verified address must be the one the invite was sent to, so a\nforwarded or leaked link cannot join anyone else at the invited role. Only a\nsigned in person may accept: an API key or MCP token is bound to one workspace\nand is refused with a 403 `API_KEY_ACTOR_REFUSED` rather than joining another.\n\nThe membership takes its plan slot, and the invite gives back its pending one,\nin the same transaction as the two rows, so racing accepts at the last slot\nland one member and refuse the rest.\n\nArgs:\n    payload: The invite token.\n    request: The incoming request, for the audit context.\n    claims: The caller's verified claims.\n    repositories: The serving repository bundle.\n\nReturns:\n    The caller's membership in the invited workspace.\n\nRaises:\n    HTTPException: 403 for a delegated credential or another address, 401 for\n        a deleted account, 400 for an unknown or expired token.",
         "operationId": "accept_invite_api_invites_accept_post",
         "requestBody": {
           "content": {
@@ -35222,7 +35222,7 @@
     },
     "/api/workspaces": {
       "get": {
-        "description": "Every workspace the caller is a member of, with their role on each.\n\nRead through the memberships user index rather than an owner field, so a\nmember who does not own the workspace still sees it. A workspace whose\nauthentication policy refuses the caller's session is still listed, flagged,\nso the client can say why instead of failing every call inside it. A\nworkspace that suspended the caller is left out, since it grants them nothing.",
+        "description": "Every workspace the caller is a member of, with their role on each.\n\nRead through the memberships user index rather than an owner field, so a\nmember who does not own the workspace still sees it. A workspace whose\nauthentication policy refuses the caller's session is still listed, flagged,\nso the client can say why instead of failing every call inside it. A\nworkspace that suspended the caller is left out, since it grants them nothing.\nA personal API key or MCP token sees only the workspace it is bound to, so it\ncannot enumerate its owner's other workspaces.\n\nArgs:\n    claims: The caller's verified claims, from a session, an API key or an MCP token.\n    repositories: The serving repository bundle.\n\nReturns:\n    The listed workspaces, each with the caller's role and any policy refusal.",
         "operationId": "list_workspaces_api_workspaces_get",
         "responses": {
           "200": {
@@ -35257,7 +35257,7 @@
         ]
       },
       "post": {
-        "description": "Create a workspace and make the caller its first owner.\n\nThe membership is written after the workspace, because a workspace with no\nowner is recoverable while an owner row pointing at nothing is not. The\ncreation opens the new workspace's audit log with its creator as the actor,\nsince there is no earlier admin to act for. A workspace an e2e user creates is\nstamped `e2e_owned`, which is what the e2e plan limit exemption reads.",
+        "description": "Create a workspace and make the caller its first owner.\n\nThe membership is written after the workspace, because a workspace with no\nowner is recoverable while an owner row pointing at nothing is not. The\ncreation opens the new workspace's audit log with its creator as the actor,\nsince there is no earlier admin to act for. A workspace an e2e user creates is\nstamped `e2e_owned`, which is what the e2e plan limit exemption reads. Only a\nsigned in person may create one: an API key or MCP token is bound to one\nworkspace and is refused with a 403 `API_KEY_ACTOR_REFUSED`.\n\nArgs:\n    payload: The new workspace's name and slug.\n    request: The incoming request, for the audit context.\n    claims: The caller's verified claims.\n    repositories: The serving repository bundle.\n\nReturns:\n    The created workspace, with the caller as its owner.\n\nRaises:\n    HTTPException: 403 for a delegated credential, 401 for a deleted account,\n        409 when the slug is taken.",
         "operationId": "create_workspace_api_workspaces_post",
         "requestBody": {
           "content": {

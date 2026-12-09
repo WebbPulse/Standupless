@@ -7,7 +7,7 @@ no table, and the bucket's lifecycle rule on `exports/` is the one retention
 mechanism for both.
 
 The bundle is a zip of `manifest.json` plus one NDJSON file per entity, the
-format `docs/api/export.md` documents under `format_version`. The walk reads
+format the "Standupless workspace export format" Standupless document documents under `format_version`. The walk reads
 every team in a fixed order and every issue by number through the same
 key-bounded reads the CSV export uses, and every other list a page at a time,
 so a workspace of any size costs the same per row. Each entity is spooled to

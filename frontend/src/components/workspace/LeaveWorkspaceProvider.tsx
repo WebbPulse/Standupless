@@ -4,7 +4,8 @@
  * closes, can open a dialog that outlives it.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import {
   LeaveWorkspaceContext,
   type LeaveWorkspaceState,

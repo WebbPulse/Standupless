@@ -5,7 +5,8 @@
  * new attachment gains its token.
  */
 
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { getMediaTokens } from '../../api/discussion';

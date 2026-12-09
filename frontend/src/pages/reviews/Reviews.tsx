@@ -8,7 +8,8 @@
  * opens its first linked issue.
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import type React from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { LuChevronRight, LuGitPullRequest } from 'react-icons/lu';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryAuth } from '@webbpulse/auth/react';
