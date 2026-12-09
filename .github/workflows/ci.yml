@@ -610,14 +610,14 @@ jobs:
       table-bootstrap-command: >-
         docker run -d --name keycloak -p 8080:8080
         -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin
-        quay.io/keycloak/keycloak:26.0.7 start-dev &&
+        quay.io/keycloak/keycloak:26.0.7@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81 start-dev &&
         uv run --no-sync python scripts/create_local_tables.py &&
         uv run --no-sync python scripts/create_local_e2e_user.py &&
         uv run --no-sync python scripts/write_local_github_key.py &&
         uv run --no-sync python scripts/create_local_aws_resources.py &&
         timeout 240 bash -c 'until curl -sf http://localhost:8080/realms/master > /dev/null; do sleep 3; done'
       dynamodb-port: 8001
-      floci-image: floci/floci:2.2.0
+      floci-image: floci/floci:2.2.0@sha256:e97cd0c1dc2aa14e7697fb5ef5018404c4d6345169dbd276315f0bed2c7b0520
       floci-port: 4566
       floci-services: >-
         {"FLOCI_SERVICES_DYNAMODB_ENABLED": "false", "FLOCI_SERVICES_SQS_ENABLED": "false",
