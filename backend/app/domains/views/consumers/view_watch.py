@@ -200,7 +200,7 @@ def newly_entered(
         for row in sorted(rows, key=lambda item: item.created_at):
             try:
                 wanted = resolve_issue_filter(
-                    repositories, workspace_id, teams, _view_filter(view, row.user_id), check_statuses=False
+                    repositories, workspace_id, teams, _view_filter(view, row.user_id), check_names=False
                 )
             except (UnknownStatusCategory, HTTPException, TypeError, ValueError):
                 _log.info(
