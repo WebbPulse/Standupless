@@ -130,6 +130,9 @@ advances that release, so a deploy script can call `release create` for every st
 mention.
 
 Every command takes `--json` and prints the API's own JSON, for `jq` and scripts.
+`issue list` and `issue create` also print each issue's `issue_id` and `issue_key`,
+the names the MCP tools use. `issue list` leaves out issues in triage and closed
+issues unless `--all` or `--status` asks for them.
 Names are matched without regard to case: teams by key prefix or name, statuses by
 name or category (`backlog`, `unstarted`, `started`, `completed`, `cancelled`),
 labels, projects, initiatives and cycles by name, people by `me`, email or display name.

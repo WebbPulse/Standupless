@@ -107,6 +107,35 @@ def test_issue_list_cycle_current_and_project(runner: CliRunner, api: respx.Mock
     assert "status_category" not in query
 
 
+def test_issue_list_all_includes_triage(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--all` asks for triage issues too, while the default list leaves them out."""
+    route = api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": []})
+    every = invoke(runner, "issue", "list", "--all")
+    assert every.exit_code == 0, every.output
+    assert _query(route)["include_triage"] == ["true"]
+    default = invoke(runner, "issue", "list")
+    assert default.exit_code == 0, default.output
+    assert "include_triage" not in _query(route)
+
+
+def test_issue_list_all_help_names_triage(runner: CliRunner) -> None:
+    """The `--all` help says it covers triage as well as closed issues."""
+    result = invoke(runner, "issue", "list", "--help")
+    assert result.exit_code == 0, result.output
+    assert "triage" in result.stdout
+
+
+def test_issue_list_json_carries_the_mcp_field_names(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Each issue in `--json` carries `issue_id` and `issue_key` beside `id` and `key`."""
+    issue = make_issue(key="ENG-7")
+    api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": [issue]})
+    result = invoke(runner, "issue", "list", "--json")
+    assert result.exit_code == 0, result.output
+    [printed] = json.loads(result.stdout)
+    assert printed["issue_key"] == printed["key"] == "ENG-7"
+    assert printed["issue_id"] == printed["id"] == issue["id"]
+
+
 def test_issue_list_follows_cursors_up_to_the_limit(runner: CliRunner, api: respx.MockRouter) -> None:
     """Pages are followed until `--limit` issues are in hand."""
     route = api.get(f"/api/workspaces/{WS}/issues").mock(
@@ -224,7 +253,10 @@ def test_issue_create_sends_me_for_the_server_to_resolve(runner: CliRunner, api:
     result = invoke(runner, "issue", "create", "--title", "First", "-a", "me", "--json")
     assert result.exit_code == 0, result.output
     assert _json(create)["assignee_id"] == "me"
-    assert json.loads(result.stdout)["assignee_id"] == "u-me"
+    printed = json.loads(result.stdout)
+    assert printed["assignee_id"] == "u-me"
+    assert printed["issue_key"] == printed["key"] == "ENG-1"
+    assert printed["issue_id"] == printed["id"]
 
 
 FORM_TEMPLATE = {
