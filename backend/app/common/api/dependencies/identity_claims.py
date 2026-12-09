@@ -14,21 +14,22 @@ would read as anonymous.
 
 from __future__ import annotations
 
+import functools
 import logging
-from typing import Any, Optional
+from typing import Any, Final, Optional
 
 from fastapi import Request
 from webbpulse.identity import (
     JwksVerifier,
     bearer_credential,
-    cached_verifier,
-    clear_verifier_cache,
     verified_bearer_subject,
 )
+from webbpulse.identity import clear_verifier_cache as clear_package_verifier_cache
 from webbpulse.identity.claims import GATE_CLAIMS_KEY, AuthorizerClaims, identity_claims, identity_subject
 
 __all__ = [
     "GATE_CLAIMS_KEY",
+    "JWKS_FETCH_TIMEOUT_SECONDS",
     "UNAUTHENTICATED_DETAIL",
     "bearer_credential",
     "clear_verifier_cache",
@@ -42,6 +43,15 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 UNAUTHENTICATED_DETAIL = {"error_code": "NOT_AUTHENTICATED", "message": "Sign in first."}
+
+JWKS_FETCH_TIMEOUT_SECONDS: Final = 10.0
+"""How long one key set fetch waits on the issuer before the token is refused.
+
+The key set is served by the identity function, and a deploy cold starts it alongside
+every other function, so a domain function's first fetch after a deploy waits out that
+cold start, measured at four and a half seconds on staging. The package default of three
+seconds refused every such token, which read as a signed out user.
+"""
 
 
 def verify_bearer_subject(request: Request) -> str:
@@ -126,16 +136,16 @@ def _mcp_verifier() -> Optional[JwksVerifier]:
     """The shared verifier for an MCP token, its audience the MCP resource, or `None`.
 
     Separate from `_verifier` because the two check different audiences against the same
-    issuer. `cached_verifier` keeps one instance per issuer, audience and key set URI for
+    issuer. `_jwks_verifier` keeps one instance per issuer, audience and key set URI for
     the life of the execution environment.
     """
     settings = _identity_settings()
     if settings is None:
         return None
-    return cached_verifier(
+    return _jwks_verifier(
         settings.IDENTITY_ISSUER,
         settings.IDENTITY_MCP_RESOURCE_URL,
-        jwks_uri=settings.IDENTITY_JWKS_URL,
+        settings.IDENTITY_JWKS_URL,
     )
 
 
@@ -148,8 +158,45 @@ def _verifier() -> Optional[JwksVerifier]:
     settings = _identity_settings()
     if settings is None:
         return None
-    return cached_verifier(
+    return _jwks_verifier(
         settings.IDENTITY_ISSUER,
         settings.IDENTITY_AUDIENCE,
-        jwks_uri=settings.IDENTITY_JWKS_URL,
+        settings.IDENTITY_JWKS_URL,
     )
+
+
+@functools.cache
+def _jwks_verifier(issuer: str, audience: str, jwks_uri: str) -> Optional[JwksVerifier]:
+    """The process-wide verifier for this issuer, audience and key set URI, or `None`.
+
+    `webbpulse.identity.cached_verifier` without its fixed fetch timeout: this one waits
+    `JWKS_FETCH_TIMEOUT_SECONDS` on the issuer. `None` when the issuer or the audience is
+    blank, which is how a function without the identity environment reads, and when the
+    verifier cannot be built. A blank `jwks_uri` means the issuer's default.
+
+    Args:
+        issuer: The identity issuer the token's `iss` must name.
+        audience: The audience the token's `aud` must carry.
+        jwks_uri: Where the issuer publishes its key set, or blank for its default.
+
+    Returns:
+        The shared verifier, or `None` where none can be built.
+    """
+    if not issuer.strip() or not audience.strip():
+        return None
+    try:
+        return JwksVerifier(
+            issuer=issuer.strip(),
+            audience=audience.strip(),
+            jwks_uri=jwks_uri.strip() or None,
+            timeout=JWKS_FETCH_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        logger.debug("Could not build a JWKS verifier for %s.", issuer, exc_info=True)
+        return None
+
+
+def clear_verifier_cache() -> None:
+    """Drop every verifier built in this process. For tests that change the environment."""
+    clear_package_verifier_cache()
+    _jwks_verifier.cache_clear()

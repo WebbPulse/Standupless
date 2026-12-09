@@ -28,7 +28,7 @@ resource "aws_apigatewayv2_integration" "realtime" {
   integration_uri           = module.lambda_domain["integrations-realtime-consumer"].invoke_arn
   content_handling_strategy = "CONVERT_TO_TEXT"
   passthrough_behavior      = "WHEN_NO_MATCH"
-  timeout_milliseconds      = 10000
+  timeout_milliseconds      = 29000
 }
 
 resource "aws_apigatewayv2_route" "realtime" {
