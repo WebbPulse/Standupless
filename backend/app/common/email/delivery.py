@@ -13,9 +13,16 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from webbpulse.identity.email import EmailMessage, EmailSender, EmailSendFailed, SesV2EmailSender
+from webbpulse.identity.email import (
+    CappedEmailSender,
+    EmailMessage,
+    EmailSender,
+    EmailSendFailed,
+    SesV2EmailSender,
+)
 
 from app.common.core.config import settings
+from app.common.email.cap import capped
 from app.common.email.gate import RecipientBlocked, check_recipient
 
 _log = logging.getLogger(__name__)
@@ -92,7 +99,8 @@ def email_sender() -> EmailSender | None:
 
     Built on first use rather than at import, so a function with no SES grant and
     no from address never constructs a client. `None` is an ordinary state: local
-    runs and the test suite have no SES identity.
+    runs and the test suite have no SES identity. The SES sender sits behind the
+    per-recipient cap, so every send through `deliver` is counted.
     """
     global _sender, _resolved
     if _resolved:
@@ -105,10 +113,12 @@ def email_sender() -> EmailSender | None:
 
     import boto3
 
-    _sender = ReplyToSesSender(
-        boto3.client("sesv2", region_name=settings.AWS_REGION or None),
-        from_address=settings.EMAIL_FROM,
-        configuration_set=settings.SES_CONFIGURATION_SET or None,
+    _sender = capped(
+        ReplyToSesSender(
+            boto3.client("sesv2", region_name=settings.AWS_REGION or None),
+            from_address=settings.EMAIL_FROM,
+            configuration_set=settings.SES_CONFIGURATION_SET or None,
+        )
     )
     return _sender
 
@@ -126,9 +136,11 @@ def reset_email_sender(sender: EmailSender | None = None) -> None:
 def deliver(message: EmailMessage, *, event: str) -> bool:
     """Send one message, answering whether it went, and never raising.
 
-    Three outcomes are all ordinary and all logged at info: no sender configured,
-    a recipient this environment may not reach, and a provider refusal. The caller
-    has already done its real work, so none of them is an error it can act on.
+    Four outcomes are all ordinary and all logged at info: no sender configured,
+    a recipient this environment may not reach, a recipient at the send cap, and
+    a provider refusal. The caller has already done its real work, so none of them
+    is an error it can act on. The recipient gate runs first, so a send the
+    sandbox would refuse never counts against the cap.
     """
     sender = email_sender()
     if sender is None:
@@ -140,13 +152,28 @@ def deliver(message: EmailMessage, *, event: str) -> bool:
         return False
 
     try:
-        sender.send(message)
+        if not _send(sender, message):
+            _log.info("An email was not delivered.", extra={"event": event, "reason": "capped"})
+            return False
     except EmailSendFailed as exc:
         _log.info(
             "An email was not delivered.",
             extra={"event": event, "reason": "send_failed", "error_code": _error_code(exc)},
         )
         return False
+    return True
+
+
+def _send(sender: EmailSender, message: EmailMessage) -> bool:
+    """Hand one message to the sender, answering False when the send cap skipped it.
+
+    A `CappedEmailSender` reports a capped send as a result rather than raising, so
+    it is asked through `send_checked`; any other sender, a test's recorder among
+    them, sends unconditionally.
+    """
+    if isinstance(sender, CappedEmailSender):
+        return sender.send_checked(message).sent
+    sender.send(message)
     return True
 
 

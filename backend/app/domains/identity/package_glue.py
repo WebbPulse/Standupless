@@ -255,7 +255,10 @@ def build_email_sender(identity_settings: Any) -> Any:
     """The `EmailSender` for the email routes, or `None` when SES is absent.
 
     `None` is a supported state: the package then declares no email route rather
-    than several that answer 503. The client is built here, never at import.
+    than several that answer 503. The client is built here, never at import. The
+    sender sits behind the same per-recipient cap as product mail, with
+    verification and reset counted as transactional so notifications cannot use up
+    their allowance.
     """
     if not identity_settings.email_from:
         return None
@@ -263,4 +266,6 @@ def build_email_sender(identity_settings: Any) -> Any:
     import boto3
     from webbpulse.identity.email import SesV2EmailSender
 
-    return SesV2EmailSender.from_settings(identity_settings, boto3.client("sesv2"))
+    from app.common.email.cap import capped
+
+    return capped(SesV2EmailSender.from_settings(identity_settings, boto3.client("sesv2")))
