@@ -9,7 +9,7 @@ import {
   formatApiErrorMessage,
   getErrorCode,
 } from '@webbpulse/api-client';
-import { EMAIL_NOT_VERIFIED } from '../api/emailNotVerified';
+import { EMAIL_NOT_VERIFIED } from './emailNotVerified';
 
 /** The status the API answers when a workspace is invisible to the caller. */
 export const NOT_FOUND = 404;

@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react';
 import {
   emailNotVerifiedToken,
   subscribeToEmailNotVerified,
-} from '../api/emailNotVerified';
+} from '../lib/emailNotVerified';
 import { getIdentityClient } from '../api/identityClient';
 import { useAuth } from './useAuth';
 

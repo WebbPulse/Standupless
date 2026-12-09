@@ -18,7 +18,7 @@ import {
 import { appConfig } from '../config/app';
 import { getIdentityClient } from './identityClient';
 import { withAuthorizerDenialAsUnauthorized } from './authorizerDenial';
-import { withEmailNotVerifiedSignal } from './emailNotVerified';
+import { withEmailNotVerifiedSignal } from '../lib/emailNotVerified';
 import { sharedFetch } from './sharedFetch';
 
 const identityAuth = getIdentityClient();

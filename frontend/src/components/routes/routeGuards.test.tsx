@@ -14,7 +14,7 @@ import type { UserRead } from '../../types/Api';
 import {
   reportEmailNotVerified,
   resetEmailNotVerifiedForTests,
-} from '../../api/emailNotVerified';
+} from '../../lib/emailNotVerified';
 import {
   currentToasts,
   dismissAllToasts,
