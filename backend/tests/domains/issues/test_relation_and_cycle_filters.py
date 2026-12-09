@@ -2,7 +2,8 @@
 
 The unit tests pin the rules; these hold that the route resolves them against the
 real tables: the blocking count for `is_blocking`, the link index for `has_relation`, and each team's
-cycles for `current`, with an unknown cycle refused as a 400 naming it. The same
+cycles for `current`, with an unknown cycle refused as a 400 naming it, and each
+team's statuses for a status name. The same
 relative cycles name a cycle on create, update and bulk update.
 """
 
@@ -220,3 +221,20 @@ def test_a_relative_cycle_the_team_lacks_names_the_alias_and_team(client: TestCl
 
     assert response.status_code == 422
     assert response.json()["message"] == "Team ABC has no current cycle"
+
+
+def test_a_status_name_filters_as_its_id_and_an_unknown_one_is_a_400(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """The list route resolves a status name within the team and refuses one the team lacks."""
+    sign_in(client, OWNER)
+    backlog = next(row for row in repositories.team_config.list_statuses(workspace, TEAM) if row.category == "backlog")
+    create_issue(client, workspace, title="Waiting", status_id=backlog.status_id)
+
+    unknown = client.get(f"/api/workspaces/{workspace}/issues", params={"team_id": TEAM, "status_id": "Nope"})
+
+    assert _titles(client, workspace, status_id=backlog.name) == _titles(client, workspace, status_id=backlog.status_id)
+    assert "Waiting" in _titles(client, workspace, status_id=backlog.name)
+    assert unknown.status_code == 400
+    assert unknown.json()["error_code"] == "UNKNOWN_STATUS"
+    assert backlog.name in unknown.json()["message"]

@@ -236,3 +236,40 @@ def test_create_issue_ranks_same_team_duplicates_first(client: TestClient, repos
     created = _create(client, secret, title="Login redirect broken")
 
     assert [row["issue_id"] for row in created["possible_duplicates"]] == [same_team, "01JB0000000000000000000IS8"]
+
+
+def test_list_issues_takes_a_status_name_as_its_id(client: TestClient, repositories: Any, workspace: str) -> None:
+    """A status name, in any case, lists the same issues as the status id, on `status_id` and `status_id_not`."""
+    statuses = {row.category: row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM)}
+    backlog, done = statuses["backlog"], statuses["completed"]
+    secret = mint_for(repositories, MEMBER, WRITE)
+    waiting = _create(client, secret, status_id=backlog.status_id)["issue_id"]
+    _create(client, secret, status_id=done.status_id)
+
+    def listed(**arguments: Any) -> list[str]:
+        """The issue ids one filtered list answers."""
+        page = answer(tool(client, secret, "list_issues", {"team_id": TEAM, **arguments}))
+        return [row["issue_id"] for row in page["issues"]]
+
+    assert listed(status_id=backlog.status_id) == [waiting]
+    assert listed(status_id=backlog.name) == [waiting]
+    assert listed(status_id=backlog.name.upper()) == [waiting]
+    assert listed(status_id_not=[done.name], status_category_not="cancelled") == [waiting]
+
+
+def test_list_issues_refuses_an_unknown_status_naming_the_teams_statuses(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """An unknown status name or id is an error listing the statuses, never an empty page."""
+    backlog = next(row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM) if row.category == "backlog")
+    secret = mint_for(repositories, MEMBER, WRITE)
+    _create(client, secret, status_id=backlog.status_id)
+
+    by_name = refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "status_id": "Nonexistent"}))
+    by_id = refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "status_id": "01JB0000000000000000000ZZZ"}))
+    grouped = refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "groups": [{"status_id": "Nope"}]}))
+
+    assert "No such status: Nonexistent" in by_name
+    assert f"{backlog.name} ({backlog.status_id})" in by_name
+    assert "01JB0000000000000000000ZZZ" in by_id
+    assert "Nope" in grouped
