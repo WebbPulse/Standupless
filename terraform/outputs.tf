@@ -194,13 +194,19 @@ output "backend_role_policy_arns" {
 }
 
 output "backend_deploy_targets" {
-  description = "JSON of the lambda-api backend's deploy targets, function name to the aliases the deploy job moves after publishing. Set it as LAMBDA_DEPLOY_TARGETS on the GitHub Environment. Null while the domain functions are off."
-  value       = local.backend_enabled ? jsonencode(module.backend[0].deploy_targets) : null
+  description = "JSON deploy targets of the lambda-api backend per zip, function name to the aliases the deploy job moves after publishing: api for the standupless-api zip, worker for the standupless-worker zip, since one deploy run ships one zip. Null while the domain functions are off."
+  value = local.backend_enabled ? {
+    api    = jsonencode({ for name, aliases in module.backend[0].deploy_targets : name => aliases if name == module.backend[0].function_name })
+    worker = jsonencode({ for name, aliases in module.backend[0].deploy_targets : name => aliases if name != module.backend[0].function_name })
+  } : null
 }
 
 output "backend_artifact_s3_prefix" {
-  description = "Key prefix in the environment's Lambda artifact bucket that the backend's zips are uploaded under and the deploy role may read: the artifact-name the CI zip build must use."
-  value       = local.backend_artifact_prefix
+  description = "Key prefixes in the environment's Lambda artifact bucket that CI's lambda-zip job uploads the standupless-api and standupless-worker zips under, and that the deploy role may read."
+  value = {
+    api    = local.backend_artifact_prefix
+    worker = local.backend_worker_artifact_prefix
+  }
 }
 
 output "backend_deferred_functions" {

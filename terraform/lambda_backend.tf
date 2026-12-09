@@ -3,9 +3,15 @@ locals {
 
   backend_artifact_bucket = "webbpulse-lambda-artifacts-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
 
-  backend_artifact_prefix = "lambda/standupless-backend"
+  backend_artifact_prefix = "lambda/standupless-api"
 
-  backend_worker_handler = "app.common.composition.worker.handler"
+  backend_worker_artifact_prefix = "lambda/standupless-worker"
+
+  backend_worker_handler = "app.lambda_worker.handler"
+
+  backend_worker_alias_overrides = {
+    issues = "issues-rollup"
+  }
 
   backend_job_functions = ["workspaces-export-consumer", "integrations-import-consumer"]
 
@@ -22,10 +28,11 @@ locals {
     jobs   = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
   }
 
-  backend_stream_aliases = sort([
-    for name in local.backend_worker_functions.events : trimsuffix(name, "-consumer")
-    if length(local.lambda_domain_stream_sources[name]) > 0
-  ])
+  backend_worker_aliases = {
+    for worker, names in local.backend_worker_functions : worker => sort([
+      for name in names : lookup(local.backend_worker_alias_overrides, name, trimsuffix(name, "-consumer"))
+    ])
+  }
 }
 
 data "archive_file" "backend_bootstrap" {
@@ -85,7 +92,7 @@ module "backend" {
       timeout               = 150
       description           = "Standupless ${var.environment} stream, queue and scheduled consumers"
       environment_variables = local.backend_environment.events
-      extra_aliases         = local.backend_stream_aliases
+      extra_aliases         = local.backend_worker_aliases.events
     }
     jobs = {
       handler                = local.backend_worker_handler
@@ -93,6 +100,7 @@ module "backend" {
       ephemeral_storage_size = 2048
       description            = "Standupless ${var.environment} workspace export and issue import"
       environment_variables  = local.backend_environment.jobs
+      extra_aliases          = local.backend_worker_aliases.jobs
     }
   }
 
@@ -116,7 +124,16 @@ module "backend" {
 resource "aws_iam_role_policy" "backend_deploy" {
   count = local.backend_enabled ? 1 : 0
 
-  name   = "lambda-api-backend-deploy"
-  role   = module.github_actions_role.role_name
-  policy = module.backend[0].deploy_policy_json
+  name = "lambda-api-backend-deploy"
+  role = module.github_actions_role.role_name
+  policy = jsonencode(merge(jsondecode(module.backend[0].deploy_policy_json), {
+    Statement = concat(jsondecode(module.backend[0].deploy_policy_json).Statement, [
+      {
+        Sid      = "ReadWorkerArtifacts"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:GetObjectVersion"]
+        Resource = "arn:aws:s3:::${local.backend_artifact_bucket}/${local.backend_worker_artifact_prefix}/*"
+      },
+    ])
+  }))
 }
