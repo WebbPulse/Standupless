@@ -138,5 +138,5 @@ existing two-way link drops to one-way when the App sees the repo public.
   `uv run bandit -r app -ll` (backend ruff selects only `E`, `F`, `I`; cli adds
   `B`, `UP`); `npm run lint` and `npm run format:check` (eslint + prettier) in
   `frontend/`, `desktop/`, `mobile/`. Target: ruff `ALL` with deliberate excludes,
-  typescript-eslint `strict-type-checked` + `stylistic-type-checked`, plus
+  typescript-eslint `recommendedTypeChecked` (the expected level), plus
   `tflint`, `shellcheck`, `actionlint`.
