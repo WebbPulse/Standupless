@@ -3154,15 +3154,15 @@ wheels = [
 
 [[package]]
 name = "webbpulse"
-version = "0.120.0"
+version = "0.121.0"
 source = { registry = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/" }
 dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
 ]
-sdist = { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.120.0/webbpulse-0.120.0.tar.gz", hash = "sha512:c797ef8b16fd66b2aa2a0ffe83b3a622b6e187cc14597ee3401b7d279245eddbceea05b80b1c35e29b1bb99665e0f874b03613a864ec41f17025f3237e272078", size = 648595, upload-time = "2026-12-09T06:06:41.411Z" }
+sdist = { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.121.0/webbpulse-0.121.0.tar.gz", hash = "sha512:9a527f37cfb0d126fe76ada1efd803dd00e77924407f8224cbb5f016037adeade0217247752e9c9ea831b3f95c9009bb0f21515b00a19fa36ef4ff598d0dd62f", size = 656343, upload-time = "2026-12-09T06:35:54.027Z" }
 wheels = [
-    { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.120.0/webbpulse-0.120.0-py3-none-any.whl", hash = "sha512:7122bcf186442a1ca0093c2b5b79d6d7a3c97c8eabcf5f3e2b009863ea46be746d12a50874759b70cd60c72e3dca7d4d87bac93903020d869a3c0d05806f8fa4", size = 708508, upload-time = "2026-12-09T06:06:40.944Z" },
+    { url = "https://webbpulse-432410731887.d.codeartifact.us-west-2.amazonaws.com/pypi/python/simple/webbpulse/0.121.0/webbpulse-0.121.0-py3-none-any.whl", hash = "sha512:308784c6082d9b5646566956638d794839bf1ac944b03a1d88b0dde4d7b3c012f599c2b177e1425a3d8f542e464d456968d198dcbad6ee0781f96a22d5873f85", size = 716759, upload-time = "2026-12-09T06:35:53.718Z" },
 ]
 
 [package.optional-dependencies]

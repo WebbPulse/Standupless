@@ -2,16 +2,6 @@ name: Deploy Backend
 
 on:
   workflow_dispatch:
-    inputs:
-      fresh-dependencies:
-        description: >-
-          Force a fresh dependency resolution instead of keying the layer on the
-          newest published webbpulse version. The images are pushed under their
-          own tag, so this rebuilds and redeploys even on a commit that is
-          already deployed.
-        type: boolean
-        required: false
-        default: false
   push:
     branches: [main, staging]
     paths:
@@ -59,8 +49,6 @@ jobs:
          "workspaces": ["workspaces-purge-consumer", "workspaces-export-consumer"]}
       extra-full-paths: |
         .github/workflows/deploy-backend.yml
-      fresh-dependencies: ${{ inputs.fresh-dependencies == true }}
-      dependency-package: webbpulse
       codeartifact-domain: webbpulse
       codeartifact-repository: python
       additional-ecr-registries: "432410731887"
@@ -88,7 +76,6 @@ jobs:
       handler: run.sh
       import-target: app.lambda_api
       lockfile: backend/uv.lock
-      upgrade-packages: webbpulse
       seed-bootstrap-key: lambda/standupless-api/bootstrap.zip
       aws-region: us-west-2
 
@@ -108,7 +95,6 @@ jobs:
       handler: app.lambda_worker.handler
       import-target: ""
       lockfile: backend/uv.lock
-      upgrade-packages: webbpulse
       aws-region: us-west-2
 
   backend-deploy-api:
@@ -231,7 +217,7 @@ jobs:
       changed: ${{ steps.slack.outputs.changed }}
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -273,7 +259,7 @@ jobs:
       id-token: write
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -283,13 +269,14 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-west-2
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.10"
           python-version: "3.13"
 
-      - name: Install boto3
-        run: python -m pip install boto3
+      - name: Install boto3 from the backend lockfile
+        run: uv sync --project backend --locked --no-dev --no-install-project --no-install-package webbpulse
 
       - name: Apply the manifest
         env:
@@ -297,4 +284,4 @@ jobs:
           SLACK_CONFIG_ROLE_ARN: ${{ vars.SLACK_CONFIG_ROLE_ARN || 'arn:aws:iam::147741822161:role/standupless-production-slack-config' }}
         run: |
           set -euo pipefail
-          python scripts/apply_slack_manifest.py "$ENVIRONMENT" --role-arn "$SLACK_CONFIG_ROLE_ARN" --skip-unprovisioned
+          uv run --project backend --no-sync python scripts/apply_slack_manifest.py "$ENVIRONMENT" --role-arn "$SLACK_CONFIG_ROLE_ARN" --skip-unprovisioned
