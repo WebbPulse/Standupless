@@ -94,6 +94,16 @@ class AgentProfileVersionRead(TypedDict):
     version: int
 
 
+class AlertAccepted(TypedDict):
+    alert_id: str
+    dedup_key: str
+    status: Literal["triggered", "acknowledged", "resolved", "ignored"]
+
+
+class AlertError(TypedDict):
+    error: Literal["invalid_key", "key_revoked"]
+
+
 class ApiKeyCreate(TypedDict):
     expires_in_days: NotRequired[int | None]
     kind: NotRequired[Literal["user", "workspace"]]
@@ -1026,6 +1036,15 @@ class EmailIntakeWrite(TypedDict, closed=True):
     template_id: NotRequired[str | None]
 
 
+class EscalationRead(TypedDict):
+    cycle: int
+    next_escalation_at: str | None
+    policy_id: str
+    responders: list[str]
+    started_at: str
+    step_index: int
+
+
 class FavoriteFolderRead(TypedDict):
     folder_id: str
     name: str
@@ -1757,6 +1776,11 @@ class LinearTeamRead(TypedDict):
     id: str
     key: str
     name: str
+
+
+class LinkBody(TypedDict):
+    href: str
+    text: NotRequired[str]
 
 
 class LinkCreate(TypedDict):
@@ -2710,6 +2734,16 @@ class RoadmapEntryRead(TypedDict):
 class RoadmapListRead(TypedDict):
     entries: list[RoadmapEntryRead]
     next_cursor: NotRequired[str | None]
+
+
+class RouteBody(TypedDict):
+    policy_id: str
+    severities: list[Literal["critical", "error", "warning", "info"]]
+
+
+class RouteRead(TypedDict):
+    policy_id: str
+    severities: list[Literal["critical", "error", "warning", "info"]]
 
 
 class RowProblemRead(TypedDict):
@@ -4445,6 +4479,36 @@ class AgentProfileVersionListRead(TypedDict):
     versions_kept: int
 
 
+class AlertEventBody(TypedDict):
+    custom_details: NotRequired[dict[str, str | int | float | bool]]
+    dedup_key: str
+    event_action: Literal["trigger", "acknowledge", "resolve"]
+    links: NotRequired[list[LinkBody]]
+    severity: Literal["critical", "error", "warning", "info"]
+    source: str
+    summary: str
+    timestamp: NotRequired[str | None]
+
+
+class AlertRead(TypedDict):
+    acknowledged_at: str | None
+    alert_id: str
+    custom_details: dict[str, str | int | float | bool]
+    dedup_key: str
+    escalation: EscalationRead | None
+    event_count: int
+    integration_id: str
+    links: list[LinkBody]
+    resolved_at: str | None
+    severity: Literal["critical", "error", "warning", "info"]
+    source: str
+    status: Literal["triggered", "acknowledged", "resolved"]
+    summary: str
+    team_id: str
+    triggered_at: str
+    updated_at: str
+
+
 class ApiKeyListRead(TypedDict):
     api_keys: list[ApiKeyRead]
 
@@ -4847,6 +4911,45 @@ class InstallationRead(TypedDict):
     repository_count: int
     repository_selection: str
     suspended: NotRequired[bool]
+
+
+class IntegrationCreate(TypedDict):
+    default_policy_id: str
+    name: str
+    routes: NotRequired[list[RouteBody]]
+
+
+class IntegrationRead(TypedDict):
+    created_at: str
+    created_by: str
+    default_policy_id: str
+    integration_id: str
+    key_id: str
+    key_prefix: str
+    name: str
+    routes: list[RouteRead]
+    team_id: str
+    updated_at: str
+
+
+class IntegrationUpdate(TypedDict):
+    default_policy_id: NotRequired[str | None]
+    name: NotRequired[str | None]
+    routes: NotRequired[list[RouteBody] | None]
+
+
+class IntegrationWithSecret(TypedDict):
+    created_at: str
+    created_by: str
+    default_policy_id: str
+    integration_id: str
+    key_id: str
+    key_prefix: str
+    name: str
+    routes: list[RouteRead]
+    secret: str
+    team_id: str
+    updated_at: str
 
 
 class InviteListRead(TypedDict):
@@ -5716,6 +5819,10 @@ class WorkspaceListRead(TypedDict):
     workspaces: list[WorkspaceRead]
 
 
+class AlertListRead(TypedDict):
+    alerts: list[AlertRead]
+
+
 class AsanaImportPreviewRead(TypedDict):
     projects: list[AsanaProjectPreviewRead]
 
@@ -5778,6 +5885,10 @@ class InitiativeListRead(TypedDict):
 class InitiativeUpdateListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     updates: list[InitiativeUpdateRead]
+
+
+class IntegrationListRead(TypedDict):
+    integrations: list[IntegrationRead]
 
 
 class IssueConversionRead(TypedDict):

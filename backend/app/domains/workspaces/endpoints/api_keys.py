@@ -25,7 +25,7 @@ from webbpulse.identity.api_keys import ApiKeyRecord, mint
 
 from app.common import audit, plan_usage
 from app.common.api.dependencies.authz import (
-    SCIM_KEY_KIND,
+    SINGLE_PURPOSE_KEY_KINDS,
     AuthzContext,
     Capability,
     refuse_api_key_actor,
@@ -68,13 +68,18 @@ def list_api_keys(
 
     `mine` is the default rather than `workspace` so the ordinary read shows a
     person only what they are responsible for, and widening it is a deliberate
-    query parameter that an admin check then has to pass. SCIM tokens are left
-    out: they belong to the directory and are managed with single sign-on.
+    query parameter that an admin check then has to pass. SCIM tokens and alert
+    integration keys are left out: each is managed where it is used, with single
+    sign-on and with the team's alert integrations.
     """
     refuse_api_key_actor(context)
 
     rows = _newest_first(
-        [row for row in repositories.api_keys.list_for_tenant(context.workspace_id) if row.kind != SCIM_KEY_KIND]
+        [
+            row
+            for row in repositories.api_keys.list_for_tenant(context.workspace_id)
+            if row.kind not in SINGLE_PURPOSE_KEY_KINDS
+        ]
     )
 
     if scope == "workspace":
@@ -173,7 +178,7 @@ def revoke_api_key(
     refuse_api_key_actor(context)
 
     existing = repositories.api_keys.get_by_id(context.workspace_id, key_id)
-    if existing is None or existing.kind == SCIM_KEY_KIND:
+    if existing is None or existing.kind in SINGLE_PURPOSE_KEY_KINDS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
 
     owns = existing.created_by == context.user_id or existing.user_id == context.user_id

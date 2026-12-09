@@ -161,6 +161,7 @@ PUBLIC_ROUTES = {
     ("GET", "/api/scim/v2/Users/{user_id}"),
     ("PATCH", "/api/scim/v2/Users/{user_id}"),
     ("PUT", "/api/scim/v2/Users/{user_id}"),
+    ("POST", "/v1/alerts"),
 }
 """Every route that carries no caller identity dependency, and why each one may not.
 
@@ -213,6 +214,11 @@ a session. A signed, expiring token in the query is the credential: it names one
 person, one workspace and one thing to stop, and it is refused once that person's
 account is disabled or their membership is gone. `GET` only renders a confirm
 page, so a mail scanner fetching the link changes nothing.
+
+The `/v1/alerts` intake is called by monitoring tools with a team's alert
+integration key as the bearer, which the handler verifies itself so a refusal is
+the 401 `invalid_key` or 403 `key_revoked` body the sender's contract expects. The
+key is hashed at rest, names one integration on one team, and opens no other route.
 
 Anything else appearing as public is the regression this test exists to surface.
 """

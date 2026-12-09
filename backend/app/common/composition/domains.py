@@ -105,12 +105,13 @@ def _workspaces_routers() -> "Sequence[RouterSpec]":
 
 
 def _teams_routers() -> "Sequence[RouterSpec]":
-    """The teams domain: teams, members, statuses, labels, templates and recurring issues, and the workspace set.
+    """The teams domain: teams, members, statuses, labels, templates, recurring issues, on-call and alerting.
 
     Every path is nested under a workspace, so the tenant is in the path of each
     one and the authorization dependency reads it from there.
     """
     from app.domains.teams.endpoints import (
+        alert_integrations,
         escalation_policies,
         labels,
         members,
@@ -136,6 +137,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
         (recurring.router, "/workspaces", ("teams",)),
         (oncall_schedules.router, "/workspaces", ("teams",)),
         (escalation_policies.router, "/workspaces", ("teams",)),
+        (alert_integrations.router, "/workspaces", ("teams",)),
     ]
 
 
@@ -157,6 +159,13 @@ def _issues_routers() -> "Sequence[RouterSpec]":
         (activity.router, "/workspaces", ("issues",)),
         (subscribers.router, "/workspaces", ("issues",)),
     ]
+
+
+def _teams_unprefixed_routers(settings: "Any") -> "Sequence[APIRouter]":
+    """The public alert intake, `POST /v1/alerts`, a stable external path outside `/api`."""
+    from app.domains.teams.endpoints import alert_intake
+
+    return [alert_intake.router]
 
 
 def _issues_unprefixed_routers(settings: "Any") -> "Sequence[APIRouter]":
@@ -277,6 +286,8 @@ _WORKSPACES_READ_REPOSITORIES = ("users", "teams")
 _TEAMS_REPOSITORIES = (
     "teams",
     "team_config",
+    "alerts",
+    "api_keys",
     "counters",
     "memberships",
     "planning",
@@ -287,7 +298,7 @@ _TEAMS_REPOSITORIES = (
     "views",
 )
 
-_TEAMS_READ_REPOSITORIES = ("workspaces", "users", "api_keys")
+_TEAMS_READ_REPOSITORIES = ("workspaces", "users")
 
 _ISSUES_REPOSITORIES = (
     "issues",
@@ -634,6 +645,7 @@ DOMAINS = DomainRegistry(
             name="teams",
             title="Standupless teams",
             load_routers=_teams_routers,
+            load_unprefixed_routers=_teams_unprefixed_routers,
             repositories=_TEAMS_REPOSITORIES,
             read_repositories=_TEAMS_READ_REPOSITORIES,
         ),

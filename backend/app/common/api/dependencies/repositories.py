@@ -18,6 +18,7 @@ from app.common.db.dynamo.registry import ALL_REPOSITORY_NAMES, REPOSITORY_SPECS
 if TYPE_CHECKING:  # pragma: no cover
     from app.common.db.dynamo.activity import ActivityRepository
     from app.common.db.dynamo.agent_profiles import AgentProfileRepository
+    from app.common.db.dynamo.alerts import AlertRepository
     from app.common.db.dynamo.audit import AuditRepository
     from app.common.db.dynamo.comments import CommentRepository
     from app.common.db.dynamo.counters import CounterRepository
@@ -189,6 +190,7 @@ class RepositoryBundle:
         invites: "InviteRepository"
         teams: "TeamRepository"
         team_config: "TeamConfigRepository"
+        alerts: "AlertRepository"
         counters: "CounterRepository"
         issues: "IssueRepository"
         relations: "RelationRepository"

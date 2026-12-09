@@ -209,6 +209,10 @@ locals {
     "POST /api/billing/stripe/webhook" = { integration = "workspaces", authorization_type = "NONE" }
   } : {}
 
+  alert_intake_route_keys = contains(local.routed_lambda_domains, "teams") ? {
+    "POST /v1/alerts" = { integration = "teams", authorization_type = "NONE" }
+  } : {}
+
   # An identity provider provisions with a workspace SCIM token, not an identity
   # token, so the gateway leaves the route to the function, which refuses any
   # request without a live SCIM token before it reads a directory row.
@@ -280,6 +284,7 @@ locals {
     local.icon_content_route_keys,
     local.billing_webhook_route_keys,
     local.scim_route_keys,
+    local.alert_intake_route_keys,
     local.oauth_server_route_keys,
     local.sso_route_keys,
     local.apple_oauth_route_keys,

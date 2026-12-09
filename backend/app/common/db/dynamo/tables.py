@@ -179,6 +179,18 @@ The stream carries both images so the outbound webhook consumer can describe a
 label that was created, renamed or removed without reading the row back.
 """
 
+ALERTS = TableSpec(
+    suffix="alerts",
+    partition_key=KeyAttribute("workspace_id"),
+    sort_key=KeyAttribute("alert_key"),
+)
+"""Alerts sent to a team's integrations, keyed `team#<tid>#alert#<id>`.
+
+Beside each alert sits one `team#<tid>#dedup#<integration>#<digest>` row naming the
+alert its dedup key currently points at, so a repeated trigger finds the open alert
+with one read and two concurrent first triggers cannot both open one.
+"""
+
 COUNTERS = TableSpec(
     suffix="counters",
     partition_key=KeyAttribute("workspace_id"),
@@ -560,6 +572,7 @@ TABLES: tuple[TableSpec, ...] = (
     INVITES,
     TEAMS,
     TEAM_CONFIG,
+    ALERTS,
     COUNTERS,
     ISSUES,
     RELATIONS,
