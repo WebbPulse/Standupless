@@ -342,7 +342,10 @@ def test_bulk_update_issues_by_key_with_names_and_email(
         )
     )
 
-    assert [row["issue_key"] for row in result["issues"]] == ["ABC-1", "ABC-2"]
+    assert [(row["issue_key"], row["label_ids"]) for row in result["issues"]] == [
+        ("ABC-1", [kept.label_id, rows["label_id"]]),
+        ("ABC-2", [rows["label_id"]]),
+    ]
     assert result["skipped"] == []
     for issue_id in (issue.issue_id, second.issue_id):
         stored = repositories.issues.get(WORKSPACE, issue_id)

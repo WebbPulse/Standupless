@@ -203,6 +203,27 @@ def test_list_issues_names_the_parent_of_a_sub_issue_listed_apart(
     ]
 
 
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [("list_issues", {"team_id": TEAM}), ("search_issues", {"team_id": TEAM, "query": "An issue"})],
+)
+def test_listing_summaries_carry_the_label_ids(
+    client: TestClient,
+    repositories: Any,
+    issue: Issue,
+    planning: dict[str, str],
+    name: str,
+    arguments: dict[str, Any],
+) -> None:
+    """A labelled issue's summary names its labels by id, so a sweep needs no read per issue."""
+    repositories.issues.replace(issue.model_copy(update={"label_ids": [planning["label_id"]]}))
+    secret = mint_for(repositories, MEMBER, ("issues:read",))
+
+    rows = answer(tool(client, secret, name, arguments))["issues"]
+
+    assert [(row["issue_key"], row["label_ids"]) for row in rows] == [("ABC-1", [planning["label_id"]])]
+
+
 def test_list_issues_filters_by_cycle_project_label_and_status(
     client: TestClient, repositories: Any, issue: Issue, planning: dict[str, str]
 ) -> None:
