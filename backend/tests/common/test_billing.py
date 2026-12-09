@@ -101,6 +101,12 @@ def enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "BILLING_ENABLED", True)
 
 
+def test_stripe_error_is_the_sdk_base_error() -> None:
+    """The lazily imported class is the one every Stripe failure derives from."""
+    assert billing.stripe_error() is stripe.StripeError
+    assert issubclass(stripe.APIConnectionError, billing.stripe_error())
+
+
 def test_lookup_keys_cover_every_paid_plan_and_interval() -> None:
     """The four keys the Stripe account must carry."""
     assert set(billing.LOOKUP_KEYS) == {"standard_monthly", "standard_annual", "business_monthly", "business_annual"}

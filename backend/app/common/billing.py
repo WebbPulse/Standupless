@@ -19,9 +19,8 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-import stripe
 from webbpulse.integrations.stripe import (
     BillingGateway,
     EventClaimStore,
@@ -37,6 +36,9 @@ from webbpulse.integrations.stripe import (
 from app.common.api.dependencies.repositories import Repositories
 from app.common.core.config import settings
 from app.common.db.dynamo.workspaces import BillingInterval, Plan, Workspace
+
+if TYPE_CHECKING:
+    import stripe
 
 _log = logging.getLogger(__name__)
 
@@ -75,6 +77,22 @@ LOOKUP_KEYS: dict[str, tuple[Plan, BillingInterval]] = {
 
 class PriceNotFound(Exception):
     """No active Stripe price carries the lookup key a plan needs."""
+
+
+def stripe_error() -> type[stripe.StripeError]:
+    """The Stripe SDK's base error class, importing the SDK on first use.
+
+    The SDK and its HTTP client take a noticeable share of a cold start, and
+    no route needs them until it talks to Stripe, so an `except` clause names
+    this call rather than `stripe.StripeError`: Python evaluates it only once an
+    exception is already being matched.
+
+    Returns:
+        `stripe.StripeError`.
+    """
+    import stripe
+
+    return stripe.StripeError
 
 
 def billing_enabled() -> bool:
@@ -342,7 +360,7 @@ def sync_seats(repositories: Repositories, workspace_id: str, gateway: BillingGa
         if not item_id:
             return False
         stripe_gateway.set_quantity(workspace.stripe_subscription_id, item_id, seats)
-    except (stripe.StripeError, StripeNotConfigured) as error:
+    except (stripe_error(), StripeNotConfigured) as error:
         _log.warning(
             "Could not sync the seat count to Stripe.",
             extra={"workspace_id": workspace_id, "seats": seats, "error": type(error).__name__},

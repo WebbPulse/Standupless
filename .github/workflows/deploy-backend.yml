@@ -66,7 +66,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@a01e134c36e82ea338c6537fceec173edb9b6d71
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       artifact-name: standupless-api
@@ -85,7 +85,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@a01e134c36e82ea338c6537fceec173edb9b6d71
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       artifact-name: standupless-worker
@@ -103,7 +103,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@a01e134c36e82ea338c6537fceec173edb9b6d71
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       s3-bucket: ${{ needs.backend-zip-api.outputs.s3-bucket }}
@@ -119,7 +119,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@84fd30388f224ceecf8317646ce03856b98f29c2
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/lambda-api-deploy.yml@a01e134c36e82ea338c6537fceec173edb9b6d71
     with:
       environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
       s3-bucket: ${{ needs.backend-zip-worker.outputs.s3-bucket }}
