@@ -2,16 +2,6 @@ name: Deploy Backend
 
 on:
   workflow_dispatch:
-    inputs:
-      fresh-dependencies:
-        description: >-
-          Force a fresh dependency resolution instead of keying the layer on the
-          newest published webbpulse version. The images are pushed under their
-          own tag, so this rebuilds and redeploys even on a commit that is
-          already deployed.
-        type: boolean
-        required: false
-        default: false
   push:
     branches: [main, staging]
     paths:
@@ -59,8 +49,6 @@ jobs:
          "workspaces": ["workspaces-purge-consumer", "workspaces-export-consumer"]}
       extra-full-paths: |
         .github/workflows/deploy-backend.yml
-      fresh-dependencies: ${{ inputs.fresh-dependencies == true }}
-      dependency-package: webbpulse
       codeartifact-domain: webbpulse
       codeartifact-repository: python
       additional-ecr-registries: "432410731887"
@@ -88,7 +76,6 @@ jobs:
       handler: run.sh
       import-target: app.lambda_api
       lockfile: backend/uv.lock
-      upgrade-packages: webbpulse
       seed-bootstrap-key: lambda/standupless-api/bootstrap.zip
       aws-region: us-west-2
 
@@ -108,7 +95,6 @@ jobs:
       handler: app.lambda_worker.handler
       import-target: ""
       lockfile: backend/uv.lock
-      upgrade-packages: webbpulse
       aws-region: us-west-2
 
   backend-deploy-api:

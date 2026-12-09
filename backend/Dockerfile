@@ -20,8 +20,6 @@ COPY pyproject.toml uv.lock ./
 
 RUN uv sync --locked --no-dev --no-install-project --no-install-package webbpulse
 
-ARG DEPENDENCY_RESOLUTION=local
-
 RUN --mount=type=secret,id=codeartifact_token,required=true \
     set -eu; \
     UV_INDEX_CODEARTIFACT_USERNAME=aws \
