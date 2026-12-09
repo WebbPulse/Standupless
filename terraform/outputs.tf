@@ -187,3 +187,8 @@ output "slack_config_secret_arn" {
   description = "ARN of the secret holding SLACK_CONFIG_REFRESH_TOKEN, production only."
   value       = one(aws_secretsmanager_secret.slack_config[*].arn)
 }
+
+output "backend_role_policy_arns" {
+  description = "Managed policy ARNs for the lambda-api backend's two roles, keyed api and worker, then by a stable policy key. They are passed to the backend module's api_role and worker_role additional_policy_arns."
+  value       = local.backend_role_policy_arns
+}
