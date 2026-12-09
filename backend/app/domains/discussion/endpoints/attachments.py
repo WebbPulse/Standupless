@@ -318,12 +318,11 @@ def delete_attachment(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> Response:
-    """Detach one attachment, leaving its object to the bucket lifecycle rule.
+    """Detach one attachment and delete its stored object.
 
     The uploader or a team admin. The row is what makes an object visible on the
-    issue, so removing it is the whole of the delete a reader can observe, and the
-    object is collected by the bucket rather than by a delete this request has to
-    get right. The file's bytes are released from the workspace's storage at once.
+    issue, so it is removed first and the object after it. The file's bytes are
+    released from the workspace's storage at once.
     """
     delete_attachment_row(repositories, context, issue_id, attachment_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

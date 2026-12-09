@@ -400,8 +400,9 @@ def test_the_contract_fixes_the_tool_set() -> None:
         "upload_attachment",
         "create_attachment_upload",
         "commit_attachment_upload",
+        "delete_attachment",
     }
-    assert len(TOOLS) == 287
+    assert len(TOOLS) == 288
 
 
 def test_a_notification_gets_no_body(client: TestClient, workspace: str, repositories: Any) -> None:

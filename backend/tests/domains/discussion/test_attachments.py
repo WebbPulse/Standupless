@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from app.common import plan_limits
 from app.common.plan_limits import storage_limit_of
 from app.common.upload_rules import MAX_UPLOAD_BYTES
-from tests.domains.discussion.conftest import put_object
+from tests.domains.discussion.conftest import BUCKET, put_object
 from tests.domains.helpers import ADMIN, MEMBER, sign_in
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -395,6 +395,25 @@ def test_an_admin_detaches_someone_else_s_attachment(client: TestClient, workspa
         params={"issue_id": issue.issue_id},
     )
     assert response.status_code == 204, response.text
+
+
+def test_detaching_a_file_deletes_its_stored_object(
+    client: TestClient, workspace: str, issue: Any, attachments_bucket: str
+) -> None:
+    """Nothing else collects a committed object, so the delete removes it from the bucket."""
+    import boto3
+
+    sign_in(client, MEMBER)
+    created = upload(client, workspace, issue.issue_id)
+    s3 = boto3.client("s3", region_name="us-west-2")
+    assert s3.list_objects_v2(Bucket=BUCKET).get("KeyCount") == 1
+
+    response = client.delete(
+        f"/api/workspaces/{workspace}/attachments/{created['attachment_id']}", params={"issue_id": issue.issue_id}
+    )
+
+    assert response.status_code == 204
+    assert s3.list_objects_v2(Bucket=BUCKET).get("KeyCount") == 0
 
 
 def test_an_unknown_attachment_is_a_404(client: TestClient, workspace: str, issue: Any) -> None:

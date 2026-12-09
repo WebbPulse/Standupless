@@ -1,4 +1,4 @@
-"""The MCP tools that read and upload attachments, and the summaries other tools carry.
+"""The MCP tools that read, upload and delete attachments, and the summaries other tools carry.
 
 A screenshot embedded in a description or a comment is stored as a stable content
 path that only a browser holding a media token can open, so an agent reading the
@@ -18,6 +18,10 @@ call, the only way in for an agent with no network beyond its MCP connection, an
 is capped by what a Lambda request can hold. The presign and commit pair sends the
 bytes straight to S3 up to the web's own ceilings, for an agent that can make an
 HTTP request.
+
+`delete_attachment` runs the web delete route's path, `app.common.url_attachments`,
+so only the uploader or a team admin removes a file, and its stored object goes
+with the row.
 
 The web records no activity for an upload, because a pasted screenshot shows in the
 body it lands in. An agent's upload does record one, so the feed says the file came
@@ -42,7 +46,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.media_tokens import CONTENT_PATH, referenced_attachments
 from app.common.upload_rules import VIDEO_CONTENT_TYPES, normalized_content_type
-from app.common.url_attachments import TITLE_MAX
+from app.common.url_attachments import TITLE_MAX, delete_attachment
 from app.domains.integrations.mcp.toolkit import NOT_VISIBLE, Tool, ToolCall, issue_ref, object_schema, string
 from app.domains.integrations.mcp.transport import ToolContent, ToolError
 
@@ -345,6 +349,21 @@ def _commit_attachment_upload(call: ToolCall) -> Any:
     return _uploaded(call, issue, committed)
 
 
+def _delete_attachment(call: ToolCall) -> Any:
+    """Remove one attachment from a visible issue through the web delete route's path.
+
+    Args:
+        call: The tool call, naming the issue and the attachment.
+
+    Returns:
+        A compact acknowledgement naming what was deleted.
+    """
+    issue = issue_ref(call, call.require("issue_id"))
+    attachment_id = str(call.require("attachment_id"))
+    delete_attachment(call.repositories, call.context, issue.issue_id, attachment_id)
+    return {"deleted": True, "attachment_id": attachment_id, "issue_id": issue.issue_id}
+
+
 FILENAME_HELP = "The file's name, at most 200 characters"
 
 CONTENT_TYPE_HELP = (
@@ -389,8 +408,9 @@ ATTACHMENT_TOOLS: tuple[Tool, ...] = (
         description=(
             f"Upload a file of at most {MAX_INLINE_UPLOAD_BYTES} bytes to an issue, its bytes carried in this call "
             "as base64, so it needs no network beyond this connection. Any member of the issue's team may upload, "
-            f"under the web's file type rules and the workspace's storage. {EMBED_HELP} For a larger file use "
-            "create_attachment_upload."
+            f"under the web's file type rules and the workspace's storage. {EMBED_HELP} For a larger file, or any "
+            "file you can read from disk, prefer create_attachment_upload and an HTTP PUT of the file itself: "
+            "base64 transcribed into a call can be corrupted without any error."
         ),
         scopes=("issues:write",),
         schema=object_schema(
@@ -445,5 +465,24 @@ ATTACHMENT_TOOLS: tuple[Tool, ...] = (
             required=("issue_id", "upload_id", "ticket"),
         ),
         handler=_commit_attachment_upload,
+    ),
+    Tool(
+        name="delete_attachment",
+        description=(
+            "Remove a file or link attached to an issue, and delete the stored file with it, for example to "
+            "replace a wrong upload. Whoever uploaded it or an admin of the issue's team may delete it. To "
+            "replace a file, upload the right one with create_attachment_upload and an HTTP PUT of the file "
+            "itself rather than base64 in upload_attachment, then delete the old one."
+        ),
+        scopes=("issues:write",),
+        schema=object_schema(
+            {
+                "issue_id": string(ISSUE_REF),
+                "attachment_id": string("The attachment to delete, as get_issue or list_comments lists it"),
+            },
+            required=("issue_id", "attachment_id"),
+        ),
+        handler=_delete_attachment,
+        destructive=True,
     ),
 )
