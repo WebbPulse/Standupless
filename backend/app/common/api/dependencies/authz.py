@@ -27,7 +27,7 @@ from webbpulse.identity.api_keys import TENANT_CLAIM as API_KEY_TENANT_CLAIM
 from webbpulse.identity.api_keys import effective_scopes
 from webbpulse.identity.claims import email_unverified, require_verified_email
 
-from app.common.api.dependencies.identity_claims import UNAUTHENTICATED_DETAIL, ExpiredAuthorizerClaims, identity_claims
+from app.common.api.dependencies.identity_claims import UNAUTHENTICATED_DETAIL, identity_claims
 from app.common.api.dependencies.repositories import (
     RepositoryBundle,
     RepositoryNotInBundle,
@@ -418,9 +418,38 @@ def _api_key_claims(request: Request, repositories: RepositoryBundle | None = No
             **claims_for_key(record).raw,
             CREATOR_CLAIM: record.created_by or "",
             ISSUED_AT_CLAIM: epoch_of(record.created_at),
+            "exp": api_key_claims_exp(record.expires_at),
             **_key_teams_claim(record.metadata),
         }
     )
+
+
+API_KEY_CLAIMS_TTL_SECONDS = 300
+"""How long claims rendered for a verified API key may be trusted, in seconds.
+
+The same horizon as the gateway's cached `api_key` authorizer result, so claims for a key
+are never trusted longer than a cached admission of that key would be.
+"""
+
+
+def api_key_claims_exp(key_expires_at: int, *, now: float | None = None) -> int:
+    """The `exp` to publish on claims for a verified API key.
+
+    Every principal's claims carry a numeric `exp`, because the package refuses claims
+    without one. A key's claims expire at the cache horizon, `now` plus
+    `API_KEY_CLAIMS_TTL_SECONDS`, or at the key's own expiry when that comes first, so a
+    revocation or an expiry is never masked for longer than one cached result.
+
+    Args:
+        key_expires_at: The key's stored expiry in epoch seconds, or 0 for a key that
+            never expires.
+        now: The current epoch seconds. Defaults to `time.time()`.
+
+    Returns:
+        The expiry in whole epoch seconds.
+    """
+    horizon = int(time.time() if now is None else now) + API_KEY_CLAIMS_TTL_SECONDS
+    return min(horizon, key_expires_at) if key_expires_at > 0 else horizon
 
 
 KEY_TEAMS_CLAIM = "api_key_team_ids"
@@ -486,8 +515,8 @@ def _bearer_claims(request: Request, repositories: RepositoryBundle | None = Non
     against the issuer's published keys. The token is last because it is the only one that
     can reach the network, and the first two answer without one. An MCP token whose address
     is unconfirmed resolves to `None`, because every caller here treats that as a refusal.
-    Expired authorizer claims are `None` too, without trying the other two, because the
-    bearer they came from is the same expired token.
+    Expired authorizer claims read as none at all, so the bearer they came from is tried
+    as a key and then as an MCP token, and an expired token fails both.
 
     Args:
         request: The incoming request.
@@ -496,10 +525,7 @@ def _bearer_claims(request: Request, repositories: RepositoryBundle | None = Non
     Returns:
         The caller's claims, or `None` for any refusal.
     """
-    try:
-        claims = identity_claims(request)
-    except ExpiredAuthorizerClaims:
-        return None
+    claims = identity_claims(request)
     if claims is not None:
         require_verified_email(request, claims, allowed_routes=UNVERIFIED_ALLOWED_ROUTES)
         return claims

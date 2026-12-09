@@ -184,14 +184,11 @@ def _resolve_subject(request: Request) -> RateLimitSubject | None:
     """
     from webbpulse.identity.api_keys import TENANT_CLAIM
 
-    from app.common.api.dependencies.identity_claims import ExpiredAuthorizerClaims, identity_claims
+    from app.common.api.dependencies.identity_claims import identity_claims
     from app.common.api.dependencies.repositories import repositories_for
 
     repositories = repositories_for(request)
-    try:
-        claims = identity_claims(request)
-    except ExpiredAuthorizerClaims:
-        return None
+    claims = identity_claims(request)
     if claims is not None:
         subject = _str(claims.get("sub"))
         if not subject:

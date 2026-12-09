@@ -239,12 +239,21 @@ def _instrument(app: FastAPI, domains: "Sequence[composition.Domain]" = ()) -> N
 
     Last rather than through `build_domain_app(instrument=True)`, so the server span
     wraps the rate limiter rather than sitting underneath it.
+
+    `instrument_fastapi` installs the end-of-request flush of spans and metrics only when
+    tracing is on, so `install_telemetry_flush` follows it for a function exporting
+    metrics alone. It wraps the app once, so after `instrument_fastapi` has it is a no-op.
+
+    Args:
+        app: The finished application.
+        domains: The domains it serves, unused.
     """
     del domains
 
-    from webbpulse.otel import instrument_fastapi
+    from webbpulse.otel import install_telemetry_flush, instrument_fastapi
 
     instrument_fastapi(app)
+    install_telemetry_flush(app)
 
 
 def build_domain_app(
