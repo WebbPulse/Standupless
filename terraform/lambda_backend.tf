@@ -120,20 +120,3 @@ module "backend" {
 
   tags = { Name = "${local.prefix}-backend" }
 }
-
-resource "aws_iam_role_policy" "backend_deploy" {
-  count = local.backend_enabled ? 1 : 0
-
-  name = "lambda-api-backend-deploy"
-  role = module.github_actions_role.role_name
-  policy = jsonencode(merge(jsondecode(module.backend[0].deploy_policy_json), {
-    Statement = concat(jsondecode(module.backend[0].deploy_policy_json).Statement, [
-      {
-        Sid      = "ReadWorkerArtifacts"
-        Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:GetObjectVersion"]
-        Resource = "arn:aws:s3:::${local.backend_artifact_bucket}/${local.backend_worker_artifact_prefix}/*"
-      },
-    ])
-  }))
-}
