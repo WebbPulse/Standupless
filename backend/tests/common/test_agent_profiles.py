@@ -14,6 +14,7 @@ import pytest
 from webbpulse.audit import AuditActor
 
 from app.common import agent_profiles
+from tests.legacy_sealing import LegacyEnvelope
 
 USER = "01JB0000000000000000000USR"
 
@@ -235,3 +236,22 @@ def test_account_deletion_removes_every_profile(repositories: Any) -> None:
 
     assert repositories.agent_profiles.list_heads(USER) == []
     assert agent_profiles.list_activity(repositories, USER).events == []
+
+
+def test_a_version_sealed_by_the_old_builder_still_restores(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    files = [home(".claude/CLAUDE.md", "# Rules\nkept from before the envelope\n")]
+    legacy = LegacyEnvelope(agent_profiles.KEY_INFO, agent_profiles.SEAL_PURPOSE)
+    with monkeypatch.context() as patched:
+        patched.setattr(agent_profiles, "_envelope", lambda: legacy)
+        save(repositories, files)
+
+    stored = repositories.agent_profiles.get_version(USER, "laptop", 1)
+    assert stored.scheme == "secret-hkdf-v1"
+    snapshot = agent_profiles.read_profile(repositories, USER, "laptop", None, ACTOR)
+    assert [item.content for item in snapshot.files] == ["# Rules\nkept from before the envelope\n"]
+
+
+def test_a_new_version_is_sealed_in_the_purpose_scheme(repositories: Any) -> None:
+    save(repositories, [home(".claude/CLAUDE.md", "# Rules\n")])
+
+    assert repositories.agent_profiles.get_version(USER, "laptop", 1).scheme == "purpose-hkdf-v1"

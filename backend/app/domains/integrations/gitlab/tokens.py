@@ -1,9 +1,9 @@
 """Sealing and opening a GitLab access token, and the webhook secret's digest.
 
-The access token is sealed with the same envelope as a Slack bot token,
-`SecretMasterKeyCipher` keyed from the environment's `WEBHOOK_SIGNING_KEY` in the
-app secret, expanded under an HKDF info string of its own so a GitLab token and
-any other sealed value never share a key. Each token is bound to its workspace
+The access token is sealed with the same envelope as a Slack bot token, a
+`PurposeEnvelope` keyed from the environment's `WEBHOOK_SIGNING_KEY` in the app
+secret, derived for a purpose of its own so a GitLab token and any other sealed
+value never share a key. Each token is bound to its workspace
 and connection, so a ciphertext copied onto another row does not open. The
 plaintext lives only in memory while a request uses it.
 
@@ -19,11 +19,13 @@ import hmac
 import secrets
 from typing import TypedDict
 
-from webbpulse.identity.crypto import SealedSecret, SecretMasterKeyCipher
-from webbpulse.security import expand_key
+from webbpulse.identity.crypto import PurposeEnvelope, SealedSecret
 
 from app.common.core.config import settings
 from app.common.db.dynamo.gitlab import GitlabConnection
+from app.common.secret_envelopes import master_key_envelope
+
+PURPOSE = "gitlab-access-token"
 
 KEY_INFO = b"standupless.gitlab-access-token.v1"
 
@@ -42,12 +44,12 @@ def configured() -> bool:
     return bool(settings.WEBHOOK_SIGNING_KEY)
 
 
-def _cipher() -> SecretMasterKeyCipher:
-    """The cipher for access tokens, keyed from the environment master key."""
+def _envelope() -> PurposeEnvelope:
+    """The envelope for access tokens, keyed from the environment master key."""
     master = settings.WEBHOOK_SIGNING_KEY
     if not master:
         raise TokenKeyMissing("GitLab is not configured in this environment.")
-    return SecretMasterKeyCipher(expand_key(hashlib.sha256(master.encode()).digest(), KEY_INFO, 32))
+    return master_key_envelope(master, PURPOSE, legacy_key_info=KEY_INFO, legacy_purpose=SEAL_PURPOSE)
 
 
 def _context(workspace_id: str, connection_id: str) -> str:
@@ -66,7 +68,7 @@ class SealedFields(TypedDict):
 
 def sealed_fields(workspace_id: str, connection_id: str, token: str) -> SealedFields:
     """The connection attributes that store one sealed access token."""
-    sealed = _cipher().seal(token.encode(), user_id=_context(workspace_id, connection_id), purpose=SEAL_PURPOSE)
+    sealed = _envelope().seal(token.encode(), context=_context(workspace_id, connection_id))
     return SealedFields(
         token_ciphertext=sealed.ciphertext,
         token_nonce=sealed.nonce,
@@ -83,9 +85,7 @@ def open_token(connection: GitlabConnection) -> str:
         wrapped_key=connection.token_salt,
         scheme=connection.token_scheme,
     )
-    plaintext = _cipher().open(
-        sealed, user_id=_context(connection.workspace_id, connection.connection_id), purpose=SEAL_PURPOSE
-    )
+    plaintext = _envelope().open(sealed, context=_context(connection.workspace_id, connection.connection_id))
     return plaintext.decode()
 
 
