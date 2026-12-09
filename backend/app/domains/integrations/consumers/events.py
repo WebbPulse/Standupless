@@ -432,12 +432,16 @@ def _handle_pull_request(
     state = linking.pr_state(state=str(pull_request.get("state", "")), merged=merged, draft=draft)
     trigger = linking.trigger_for(action, merged=merged, draft=draft)
 
-    commit_messages: list[str] = []
-    if trigger == "pr_merged" and _has_merge_rules(repositories, workspace_id, prefixes):
-        commit_messages = _merged_commit_messages(body, pull_request, repository_id)
-    found = linking.extract(prefixes, branch=branch, title=title, body=pr_body, commit_messages=commit_messages)
     node_id = str(pull_request.get("node_id", "")) or f"{repository_id}#{pull_request.get('number', '')}"
     pr_updated_ms = source_millis(_pull_request_time(pull_request, event_at))
+    commit_messages: list[str] = []
+    if trigger == "pr_merged" and _has_merge_rules(repositories, workspace_id, prefixes):
+        try:
+            commit_messages = _merged_commit_messages(body, pull_request, repository_id)
+        except Exception:
+            _settle_merge(repositories, workspace_id, body, node_id, pr_updated_ms, state)
+            raise
+    found = linking.extract(prefixes, branch=branch, title=title, body=pr_body, commit_messages=commit_messages)
     if not found:
         _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=False)
         pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, [])
@@ -572,6 +576,53 @@ def _handle_pull_request(
     pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, link_ids)
     refresh_for_pr(repositories, workspace_id, node_id)
     return True
+
+
+def _settle_merge(
+    repositories: Repositories,
+    workspace_id: str,
+    body: Mapping[str, Any],
+    node_id: str,
+    pr_updated_ms: int,
+    state: str,
+) -> int:
+    """Record a merge on the links a pull request already has, before a failed read sends its delivery back.
+
+    A merge reads its commits from GitHub before it links anything, and a rate limit
+    or an outage there raises so the record is retried. Without this the links keep
+    their open state through every retry, and for good once the record is given up
+    on. Only the state and its stamp move: `put_link` orders the write as any
+    delivery's, so a replay is a no-op, and the retry still decides the closing
+    word, the transition and the write-back.
+
+    Args:
+        repositories: The repositories, for the link and state rows.
+        workspace_id: The workspace the delivery resolved to.
+        body: The `pull_request` delivery.
+        node_id: The pull request's node id, which keys its links.
+        pr_updated_ms: The pull request's own `updated_at` in epoch milliseconds.
+        state: The link state the delivery reports.
+
+    Returns:
+        How many links were moved.
+    """
+    if state != "merged":
+        return 0
+    moved = 0
+    for link in repositories.github.list_links_for_pr(workspace_id, node_id):
+        if link.detached or link.pr_state == "merged":
+            continue
+        settled = link.model_copy(update={"pr_state": state, "pr_updated_ms": pr_updated_ms, "updated_at": utc_now()})
+        if repositories.github.put_link(settled):
+            moved += 1
+    if moved:
+        _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=False)
+        refresh_for_pr(repositories, workspace_id, node_id)
+    _log.warning(
+        "Recorded a merge whose commits could not be read; the delivery will be retried.",
+        extra={"event": "integrations.merge_settled_before_retry", "links": moved},
+    )
+    return moved
 
 
 def _bare(row: linking.FoundKey) -> bool:
