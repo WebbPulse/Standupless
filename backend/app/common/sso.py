@@ -75,6 +75,19 @@ def domain_is_verified(domain: str, token: str) -> bool:
     return bool(is_domain_verified(domain, token, prefix=SSO_VERIFICATION_PREFIX))
 
 
+def sso_master_key_configured() -> bool:
+    """Whether configuration names a source for the single sign-on master key.
+
+    Reads only the environment and settings, never the secret itself, so deciding
+    whether single sign-on mounts costs no Secrets Manager read.
+
+    Returns:
+        True when `IDENTITY_TOTP_MASTER_KEY` or an `APP_SECRETS_ARN` is set.
+    """
+    arn = os.environ.get("APP_SECRETS_ARN", "") or settings.APP_SECRETS_ARN
+    return bool(os.environ.get("IDENTITY_TOTP_MASTER_KEY", "") or arn)
+
+
 def sso_cipher() -> "TotpCipher":
     """The cipher a connection's client secret is sealed and opened with.
 
