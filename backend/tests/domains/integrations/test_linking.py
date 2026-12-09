@@ -552,7 +552,7 @@ def test_a_commit_names_the_pull_request_it_came_from(message: str, number: int 
     ("magic_word", "moves_status", "holds_on_merge", "closes"),
     [
         ("fixes", True, True, True),
-        (None, True, False, True),
+        (None, True, False, False),
         (None, True, True, False),
         (None, False, False, False),
         (None, True, None, None),
@@ -561,7 +561,7 @@ def test_a_commit_names_the_pull_request_it_came_from(message: str, number: int 
 def test_a_merged_link_says_whether_it_closed_its_issue(
     magic_word: str | None, moves_status: bool, holds_on_merge: bool | None, closes: bool | None
 ) -> None:
-    """A closing word closes, a held key does not, and a row from before the hold cannot say."""
+    """Only a closing word closes; a bare or held key does not, and a row from before the hold cannot say."""
     link = SimpleNamespace(magic_word=magic_word, moves_status=moves_status, holds_on_merge=holds_on_merge)
 
     assert linking.link_closes(link) == closes

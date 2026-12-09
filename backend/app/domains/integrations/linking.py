@@ -14,6 +14,11 @@ commit's body mentions in passing still links the pull request to the issue, and
 moves nothing. A key named after a contributing word such as `Refs` or `Updates`
 moves as the pull request opens but never on its merge, which only a closing word
 may trigger. A key named after `Relates to` or `Related to` only links.
+
+Only a closing word finishes an issue. A bare key, in a branch, a title or a
+commit's subject, moves its issue forward through the team's rules but never into
+a completed status, because every pull request of a multi-part change carries the
+key and only the one that says `Fixes` ends the work.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from typing import Any, Mapping, Sequence
 from app.common.issue_key_search import FoundKey as FoundKey
 from app.common.issue_key_search import commit_subject as commit_subject
 from app.common.issue_key_search import extract as extract
+from app.common.issue_key_search import find_closing as find_closing
 from app.common.issue_key_search import find_keys as find_keys
 
 _PULL_CITATION = re.compile(r"^Merge pull request #(\d+)\b|\(#(\d+)\)\s*$")
@@ -51,17 +57,35 @@ def cited_pull_number(message: str) -> int | None:
 def link_closes(link: Any) -> bool | None:
     """Whether a merged pull request's link closed its issue, or `None` when the row cannot say.
 
-    A closing word closes. Otherwise a key that moved the issue closes through the
-    team's merge rules unless the pull request named it after `Refs`, which is how
-    partial work says it does not finish the issue. A row written before the hold
-    was stored carries no answer, so the caller falls back to the commit text.
+    Only a closing word closes. A bare key or one named after `Refs` links the
+    pull request without finishing the issue, since every slice of a multi-part
+    change carries the key. A row written before the hold was stored and with no
+    closing word carries no answer, so the caller falls back to the commit text.
     """
     if getattr(link, "magic_word", None):
         return True
-    holds = getattr(link, "holds_on_merge", None)
-    if holds is None:
+    if getattr(link, "holds_on_merge", None) is None:
         return None
-    return bool(getattr(link, "moves_status", True)) and not holds
+    return False
+
+
+def commit_closing_words(prefixes: Mapping[str, Any], commit_messages: Sequence[str]) -> dict[tuple[str, int], str]:
+    """The closing word each issue gets from these commits, the first commit to close it winning.
+
+    Keyed by `(team_id, number)` as `find_closing` is. A closing word in a commit
+    finishes its key unless the pull request's own title or body holds it with
+    `Refs`, which the caller reads from the key's `holds_on_merge`.
+    """
+    words: dict[tuple[str, int], str] = {}
+    for message in commit_messages:
+        for ident, word in find_closing(message, prefixes).items():
+            words.setdefault(ident, word)
+    return words
+
+
+def completes(status: Any | None) -> bool:
+    """Whether moving into `status` completes the issue, which only a closing word may do."""
+    return status is not None and status.category == "completed"
 
 
 def trigger_for(action: str, *, merged: bool, draft: bool) -> str | None:

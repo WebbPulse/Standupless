@@ -219,7 +219,7 @@ def test_a_configured_rule_replaces_the_defaults(
 
     events.handle_record(
         repositories,
-        sqs_record(pull_request_event(action="closed", merged=True, state="closed", title="ABC-1 a change")),
+        sqs_record(pull_request_event(action="closed", merged=True, state="closed", title="Fixes ABC-1")),
     )
     after_merge = repositories.issues.get(WORKSPACE, issue.issue_id)
     assert after_merge is not None
@@ -894,10 +894,49 @@ def test_a_merge_into_main_moves_the_issue_to_done(
     enqueued: list[tuple[str, Any]],
     github_env: None,
 ) -> None:
-    """A rule for `main` closes on a merge into it."""
-    events.handle_record(repositories, sqs_record(merged_event("ABC-1 a change", base="main")))
+    """A rule for `main` closes a merge into it that says `Fixes`."""
+    events.handle_record(repositories, sqs_record(merged_event("ABC-1 a change", base="main", body="Fixes ABC-1")))
 
     assert status_of(repositories, issue.issue_id) == preset["Done"]
+    assert stored_link(repositories, issue)["applied_status_id"] == preset["Done"]
+
+
+def test_a_bare_key_merge_into_main_does_not_complete_the_issue(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """STUP-787 (a): `ABC-1: partial` with no closing word links the pull request and leaves the issue open."""
+    place(repositories, issue, preset["In Review"])
+
+    events.handle_record(repositories, sqs_record(merged_event("ABC-1: partial", base="main")))
+
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+    link = stored_link(repositories, issue)
+    assert link["pr_state"] == "merged"
+    assert link.get("magic_word") is None
+    assert link.get("applied_status_id") is None
+
+
+def test_a_bare_key_merge_still_takes_a_rule_into_a_started_status(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A rule for any branch into a started status still moves a bare key forward on merge."""
+    add_rule(repositories, "pr_merged", preset["On Staging"], "release/*")
+    place(repositories, issue, preset["In Review"])
+
+    events.handle_record(repositories, sqs_record(merged_event("ABC-1 a change", base="release/1")))
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
 
 
 def test_a_merge_into_an_unnamed_branch_moves_nothing(
@@ -946,7 +985,7 @@ def test_a_promotion_moves_every_issue_its_commits_name_to_done(
     """Keys only in the commit messages, well past one page of them, still move on a merge into main."""
     second = seed_issue(repositories, workspace, TEAM, "01JB0000000000000000000IS7", "ABC", 2)
     pr_commits.messages = [f"chore: routine change {index}" for index in range(260)]
-    pr_commits.messages[3] = "ABC-1 First change (#10)"
+    pr_commits.messages[3] = "ABC-1 First change (#10)\n\nFixes ABC-1"
     pr_commits.messages[255] = "Fix the thing\n\nFixes ABC-2"
 
     events.handle_record(
@@ -981,9 +1020,9 @@ def test_an_unreadable_commit_list_still_applies_the_title(
 
     pr_commits.error = GitHubNotFound("gone")
 
-    events.handle_record(repositories, sqs_record(merged_event("ABC-1 a change", base="main")))
+    events.handle_record(repositories, sqs_record(merged_event("ABC-1 a change", base="staging")))
 
-    assert status_of(repositories, issue.issue_id) == preset["Done"]
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
 
 
 def test_a_rate_limited_commit_list_retries_the_record(
@@ -1876,7 +1915,14 @@ def merge_into_staging(repositories: Any, *, number: int, title: str, body: str,
     )
 
 
-def merge_promotion(repositories: Any, pr_commits: PullRequestCommits, messages: list[str]) -> None:
+def merge_promotion(
+    repositories: Any,
+    pr_commits: PullRequestCommits,
+    messages: list[str],
+    *,
+    title: str = "Promote staging to main",
+    body: str = "Release of the day.",
+) -> None:
     """Merge a promotion into main whose commits are the given squash commit messages."""
     pr_commits.messages = messages
     events.handle_record(
@@ -1886,8 +1932,8 @@ def merge_promotion(repositories: Any, pr_commits: PullRequestCommits, messages:
                 action="closed",
                 merged=True,
                 state="closed",
-                title="Promote staging to main",
-                body="Release of the day.",
+                title=title,
+                body=body,
                 branch="promote/2026-10-23-release",
                 base="main",
                 number=90,
@@ -1959,7 +2005,7 @@ def test_a_promotion_closes_an_issue_its_shipped_pull_request_fixed(
     assert status_of(repositories, issue.issue_id) == preset["Done"]
 
 
-def test_a_promotion_closes_an_issue_a_branch_rule_moved_without_refs(
+def test_a_promotion_leaves_on_staging_an_issue_its_shipped_pull_request_named_bare(
     repositories: Any,
     installed: str,
     issue: Any,
@@ -1968,12 +2014,67 @@ def test_a_promotion_closes_an_issue_a_branch_rule_moved_without_refs(
     enqueued: list[tuple[str, Any]],
     github_env: None,
 ) -> None:
-    """A title key with no `Refs` moves through the team's merge rules all the way to Done."""
+    """A title key with no closing word reaches On Staging, and the promotion shipping it stops there."""
     merge_into_staging(repositories, number=10, title="ABC-1 a change", body="", branch="abc-1-change")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
 
     merge_promotion(repositories, pr_commits, ["ABC-1 a change (#10)"])
 
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+
+def test_a_release_naming_the_key_bare_does_not_complete_a_partly_shipped_issue(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """STUP-787 (b): `ABC-1 1/n` into staging, then a release titled after ABC-1, leaves it On Staging."""
+    place(repositories, issue, preset["In Review"])
+    merge_into_staging(repositories, number=10, title="ABC-1 1/n: first slice", body="", branch="abc-1-first")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+    merge_promotion(
+        repositories,
+        pr_commits,
+        ["ABC-1: Grant the deploy role (#10)"],
+        title="Promote staging to main: ABC-1 deploy role grants",
+        body="Release: #10 (ABC-1 1/n)",
+    )
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    links = repositories.github.list_links_for_issue(WORKSPACE, issue.issue_id).items
+    assert {link["pr_number"]: link.get("magic_word") for link in links} == {10: None, 90: None}
+
+
+def test_a_release_naming_the_key_completes_an_issue_its_shipped_pull_request_fixed(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """STUP-787 (c): `Fixes ABC-1` in a staging pull request, then a release, moves the issue to Done."""
+    place(repositories, issue, preset["In Review"])
+    merge_into_staging(repositories, number=10, title="ABC-1: last slice", body="Fixes ABC-1", branch="abc-1-last")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+    merge_promotion(
+        repositories,
+        pr_commits,
+        ["ABC-1: last slice (#10)"],
+        title="Promote staging to main: ABC-1 last slice",
+        body="Release: #10",
+    )
+
     assert status_of(repositories, issue.issue_id) == preset["Done"]
+    links = repositories.github.list_links_for_issue(WORKSPACE, issue.issue_id).items
+    assert {link["pr_number"]: link["magic_word"] for link in links} == {10: "fixes", 90: "fixes"}
 
 
 def test_a_promotion_closes_an_issue_when_any_shipped_pull_request_fixed_it(
@@ -1994,7 +2095,11 @@ def test_a_promotion_closes_an_issue_when_any_shipped_pull_request_fixed_it(
     assert status_of(repositories, issue.issue_id) == preset["Done"]
 
 
-def test_a_promotion_still_closes_a_key_from_a_commit_no_pull_request_links(
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [("ABC-1 pushed before the App (#3)", "On Staging"), ("ABC-1 pushed before the App (#3)\n\nFixes ABC-1", "Done")],
+)
+def test_a_promotion_reads_a_commit_no_pull_request_links_for_a_closing_word(
     repositories: Any,
     installed: str,
     issue: Any,
@@ -2002,11 +2107,15 @@ def test_a_promotion_still_closes_a_key_from_a_commit_no_pull_request_links(
     pr_commits: PullRequestCommits,
     enqueued: list[tuple[str, Any]],
     github_env: None,
+    message: str,
+    expected: str,
 ) -> None:
-    """A commit citing a pull request the App never linked falls back to what its text says."""
-    merge_promotion(repositories, pr_commits, ["ABC-1 pushed before the App (#3)"])
+    """A commit citing a pull request the App never linked falls back to its text, which closes only with `Fixes`."""
+    place(repositories, issue, preset["On Staging"])
 
-    assert status_of(repositories, issue.issue_id) == preset["Done"]
+    merge_promotion(repositories, pr_commits, [message])
+
+    assert status_of(repositories, issue.issue_id) == preset[expected]
 
 
 def test_a_merge_into_main_leaves_an_issue_the_pull_request_only_mentions(
