@@ -109,7 +109,7 @@ from app.domains.integrations.mcp.toolkit import (
     resolve_user,
     string,
     string_list,
-    summary_json,
+    summaries_json,
     team_id_ref,
 )
 from app.domains.integrations.mcp.transport import ToolError
@@ -492,7 +492,7 @@ def _add_issues_to_cycle(call: ToolCall) -> Any:
     stored, skipped = _bulk_cycle(call, issues, cycle_id)
     return {
         "cycle_id": cycle_id,
-        "issues": [summary_json(call.repositories.teams, issue) for issue in stored],
+        "issues": summaries_json(call, stored),
         "skipped": skipped,
     }
 
@@ -514,7 +514,7 @@ def _remove_issues_from_cycle(call: ToolCall) -> Any:
     stored, skipped = _bulk_cycle(call, inside, None) if inside else ([], [])
     return {
         "cycle_id": cycle_id,
-        "issues": [summary_json(call.repositories.teams, issue) for issue in stored],
+        "issues": summaries_json(call, stored),
         "not_in_cycle": unchanged,
         "skipped": skipped,
     }
@@ -661,10 +661,11 @@ def _convert_issue_to_project(call: ToolCall) -> Any:
     """Turn an issue into a project on its team through the route's own path."""
     issue = issue_ref(call, call.require("issue_id"))
     project, closed, moved = convert_to_project(call.repositories, call.context, issue)
+    closed_summary, *moved_summaries = summaries_json(call, [closed, *moved])
     return {
         "project": _project_json(project, status_names(call)),
-        "issue": summary_json(call.repositories.teams, closed),
-        "moved_issues": [summary_json(call.repositories.teams, child) for child in moved],
+        "issue": closed_summary,
+        "moved_issues": moved_summaries,
     }
 
 
@@ -825,7 +826,7 @@ def _convert_milestone_to_project(call: ToolCall) -> Any:
     return {
         "project": _project_json(project, status_names(call)),
         "milestone_id": milestone_id,
-        "moved_issues": [summary_json(call.repositories.teams, issue) for issue in moved],
+        "moved_issues": summaries_json(call, moved),
     }
 
 

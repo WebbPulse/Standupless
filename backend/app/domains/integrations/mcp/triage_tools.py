@@ -31,7 +31,7 @@ from app.domains.integrations.mcp.toolkit import (
     project_id_ref,
     string,
     string_list,
-    summary_json,
+    summaries_json,
     team_id_ref,
     team_ref,
     user_ref,
@@ -130,7 +130,7 @@ def _list_triage(call: ToolCall) -> Any:
         cursor=call.optional("cursor"),
         limit=limit(call.optional("limit")),
     )
-    return {"issues": [summary_json(call.repositories.teams, issue) for issue in rows], "next_cursor": next_cursor}
+    return {"issues": summaries_json(call, rows), "next_cursor": next_cursor}
 
 
 def _triage_summary(call: ToolCall) -> Any:

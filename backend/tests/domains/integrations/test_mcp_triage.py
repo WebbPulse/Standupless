@@ -371,3 +371,20 @@ def test_list_triage_issues_filters_by_requester(client: TestClient, repositorie
     assert "must be a string" in refusal(
         tool(client, owner, "list_triage_issues", {"team_id": "ABC", "requester_source": 3})
     )
+
+
+def test_the_inbox_names_the_parent_of_a_sub_issue_waiting_there(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """A sub-issue filed into triage lists its parent's key and title beside its parent_id."""
+    add_team_member(repositories, WORKSPACE, TEAM, OWNER, "admin")
+    owner = mint_for(repositories, OWNER, SCOPES)
+    answer(tool(client, owner, "update_team_triage_settings", {"team_id": "ABC", "enabled": True}))
+    parent = _file(client, owner, "The parent", status_id="Todo")
+    child = _file(client, owner, "The child", parent_id=parent["issue_key"], status_id="triage")
+
+    listed = answer(tool(client, owner, "list_triage_issues", {"team_id": "ABC"}))
+
+    assert [(row["issue_id"], row["parent_key"], row["parent_title"]) for row in listed["issues"]] == [
+        (child["issue_id"], parent["issue_key"], "The parent")
+    ]

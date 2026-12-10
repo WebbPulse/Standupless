@@ -10,7 +10,7 @@ errors, so the mapping is what lets a tool reuse them without catching each one.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -25,6 +25,7 @@ from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.teams import Team, TeamRepository
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
+from app.common.issue_parents import parents_of
 from app.common.issue_privacy import can_see_issue
 from app.common.issue_rules import TRIAGE_STATUS_NAME, load_visible_issue, shown_status_id
 from app.common.issue_rules import not_found as issue_not_found
@@ -602,6 +603,26 @@ def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = 
         "completed_at": issue.completed_at.isoformat() if issue.completed_at else None,
         "cancelled_at": issue.cancelled_at.isoformat() if issue.cancelled_at else None,
     }
+
+
+def summaries_json(call: ToolCall, rows: Iterable[Issue]) -> list[dict[str, Any]]:
+    """Several issues as a listing renders them, each sub-issue naming its parent.
+
+    The parents are loaded with one batch read for the whole response, reusing any
+    already among the rows, so a sub-issue names its parent's key and title in every
+    tool that answers summaries without a read per row.
+
+    Args:
+        call: The tool call whose repositories and workspace the rows belong to.
+        rows: The issues to render, in the order the answer lists them.
+
+    Returns:
+        One summary per row, in the same order.
+    """
+    page = list(rows)
+    teams = call.repositories.teams
+    parents = parents_of(call.repositories.issues, teams, call.context.workspace_id, page)
+    return [summary_json(teams, row, parents.get(row.parent_id or "")) for row in page]
 
 
 PLAN_REFUSAL_CODES: frozenset[str] = frozenset({PLAN_FEATURE_UNAVAILABLE, PLAN_LIMIT_REACHED, FEATURE_DISABLED})
