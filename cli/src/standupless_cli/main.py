@@ -449,6 +449,7 @@ def _issue_filters(
     include_closed: bool,
     estimate: list[str] | None = None,
     estimate_not: list[str] | None = None,
+    delegate: str | None = None,
 ) -> dict[str, Any]:
     """The issue list query params for the shared filter options of `issue list` and `issue export`."""
     params: dict[str, Any] = {}
@@ -456,6 +457,8 @@ def _issue_filters(
         params["team_id"] = teams[0]["id"]
     if assignee:
         params["assignee_id"] = [context.user_filter(assignee)]
+    if delegate:
+        params["delegate_id"] = [context.user_filter(delegate)]
     if creator:
         params["creator_id"] = [context.user_filter(creator)]
     if status:
@@ -491,6 +494,9 @@ def issue_list(
         str | None, typer.Option("--assignee", "-a", help="`me`, `none`, an email, a name or a user id.")
     ] = None,
     creator: Annotated[str | None, typer.Option("--creator", help="`me`, an email, a name or a user id.")] = None,
+    delegate: Annotated[
+        str | None, typer.Option("--delegate", help="Who the issue is delegated to: `me`, `none`, an email or an id.")
+    ] = None,
     status: Annotated[
         list[str] | None, typer.Option("--status", "-s", help="Status name or category; repeat for several.")
     ] = None,
@@ -536,6 +542,7 @@ def issue_list(
         estimate_not=estimate_not,
         search=search,
         include_closed=include_all,
+        delegate=delegate,
     )
     if include_all:
         params["include_triage"] = True
@@ -814,6 +821,10 @@ def issue_edit(
     assignee: Annotated[
         str | None, typer.Option("--assignee", "-a", help="`me`, `none`, an email, a name or an id.")
     ] = None,
+    delegate: Annotated[
+        str | None,
+        typer.Option("--delegate", help="Delegate the issue, keeping its assignee: `me`, `none`, an email or an id."),
+    ] = None,
     status: Annotated[str | None, typer.Option("--status", "-s", help="Status name or category, or triage.")] = None,
     add_label: Annotated[list[str] | None, typer.Option("--add-label", help="Label to add; repeatable.")] = None,
     remove_label: Annotated[
@@ -839,6 +850,8 @@ def issue_edit(
         patch["body"] = text
     if assignee is not None:
         patch["assignee_id"] = _assignee_id(context, assignee)
+    if delegate is not None:
+        patch["delegate_id"] = _assignee_id(context, delegate)
     if status is not None:
         patch["status_id"] = context.status_id(team_id, status)
     if add_label or remove_label:

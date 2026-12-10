@@ -314,6 +314,8 @@ class IssueFilter:
     status_categories_not: FilterValues = field(default_factory=frozenset)
     assignee_ids: FilterValues = field(default_factory=frozenset)
     assignee_ids_not: FilterValues = field(default_factory=frozenset)
+    delegate_ids: FilterValues = field(default_factory=frozenset)
+    delegate_ids_not: FilterValues = field(default_factory=frozenset)
     creator_ids: FilterValues = field(default_factory=frozenset)
     creator_ids_not: FilterValues = field(default_factory=frozenset)
     label_ids: FilterValues = field(default_factory=frozenset)
@@ -472,8 +474,15 @@ class IssueFilter:
 
     @property
     def people_values(self) -> frozenset[str]:
-        """Every assignee or creator value, here or in a group, other than the viewer, to check against the members."""
-        named = self.assignee_ids | self.assignee_ids_not | self.creator_ids | self.creator_ids_not
+        """Every assignee, delegate or creator value, here or in a group, other than the viewer, to check."""
+        named = (
+            self.assignee_ids
+            | self.assignee_ids_not
+            | self.delegate_ids
+            | self.delegate_ids_not
+            | self.creator_ids
+            | self.creator_ids_not
+        )
         own = {value for value in named if value is not None and value != self.viewer_id}
         for group in self.groups:
             own |= group.people_values
@@ -583,6 +592,8 @@ class IssueFilter:
             yield _included(self.status_categories, self.status_categories_not, category)
         if self.assignee_ids or self.assignee_ids_not:
             yield _included(self.assignee_ids, self.assignee_ids_not, issue.assignee_id)
+        if self.delegate_ids or self.delegate_ids_not:
+            yield _included(self.delegate_ids, self.delegate_ids_not, issue.delegate_id)
         if self.creator_ids or self.creator_ids_not:
             yield _included(self.creator_ids, self.creator_ids_not, issue.created_by)
         if self.label_ids or self.label_ids_not:
@@ -860,6 +871,8 @@ def build_issue_filter(
     status_category_not: Iterable[str] | str | None = None,
     assignee_id: Iterable[str] | str | None = None,
     assignee_id_not: Iterable[str] | str | None = None,
+    delegate_id: Iterable[str] | str | None = None,
+    delegate_id_not: Iterable[str] | str | None = None,
     creator_id: Iterable[str] | str | None = None,
     creator_id_not: Iterable[str] | str | None = None,
     label_id: Iterable[str] | str | None = None,
@@ -970,6 +983,8 @@ def build_issue_filter(
         status_categories_not=_categories(status_category_not, name="status_category_not"),
         assignee_ids=_values(assignee_id, me=user_id),
         assignee_ids_not=_values(assignee_id_not, me=user_id),
+        delegate_ids=_values(delegate_id, me=user_id),
+        delegate_ids_not=_values(delegate_id_not, me=user_id),
         creator_ids=_values(creator_id, me=user_id, nullable=False),
         creator_ids_not=_values(creator_id_not, me=user_id, nullable=False),
         label_ids=_values(label_id),

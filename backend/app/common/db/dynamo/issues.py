@@ -297,6 +297,7 @@ class Issue(BaseModel):
     status_id: str
     priority: str = "none"
     assignee_id: str | None = None
+    delegate_id: str | None = None
     label_ids: list[str] = Field(default_factory=list)
     estimate: str | None = None
     start_date: str | None = None

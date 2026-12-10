@@ -1614,6 +1614,7 @@ class IssueUpdate(TypedDict):
     base_body_version: NotRequired[str | None]
     body: NotRequired[str | None]
     cycle_id: NotRequired[str | None]
+    delegate_id: NotRequired[str | None]
     due_date: NotRequired[str | None]
     estimate: NotRequired[str | None]
     label_ids: NotRequired[list[str] | None]
@@ -4354,6 +4355,7 @@ class AppCommonApiSchemasIssuesIssueRead(TypedDict):
     created_by: str
     cycle_added_at: NotRequired[str | None]
     cycle_id: NotRequired[str | None]
+    delegate_id: NotRequired[str | None]
     deleted_at: NotRequired[str | None]
     deleted_by: NotRequired[str | None]
     due_date: NotRequired[str | None]

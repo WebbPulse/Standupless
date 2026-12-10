@@ -39,6 +39,7 @@ ISSUE_FIELDS: dict[str, str] = {
     "status_id": "statusId",
     "priority": "priority",
     "assignee_id": "assigneeId",
+    "delegate_id": "delegateId",
     "label_ids": "labelIds",
     "estimate": "estimate",
     "start_date": "startDate",

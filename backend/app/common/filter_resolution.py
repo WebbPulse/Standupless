@@ -314,6 +314,7 @@ class Catalogs:
         if self.people is not None:
             people = self.people
             pairs += [(people, wanted.assignee_ids), (people, wanted.assignee_ids_not)]
+            pairs += [(people, wanted.delegate_ids), (people, wanted.delegate_ids_not)]
             pairs += [(people, wanted.creator_ids), (people, wanted.creator_ids_not)]
         return pairs
 
@@ -355,6 +356,8 @@ class Catalogs:
                 wanted,
                 assignee_ids=people.resolve(wanted.assignee_ids, expand=False),
                 assignee_ids_not=people.resolve(wanted.assignee_ids_not, expand=False),
+                delegate_ids=people.resolve(wanted.delegate_ids, expand=False),
+                delegate_ids_not=people.resolve(wanted.delegate_ids_not, expand=False),
                 creator_ids=people.resolve(wanted.creator_ids, expand=False),
                 creator_ids_not=people.resolve(wanted.creator_ids_not, expand=False),
             )

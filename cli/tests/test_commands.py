@@ -341,6 +341,26 @@ def test_issue_edit_patches_only_what_was_given(runner: CliRunner, api: respx.Mo
     assert _json(route) == {"label_ids": ["lb-ui"], "assignee_id": None, "due_date": None}
 
 
+def test_issue_edit_delegates_and_takes_the_delegation_back(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--delegate` patches only the delegate, and `none` clears it, leaving the assignee alone."""
+    api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())
+    route = api.patch(f"/api/workspaces/{WS}/issues/is-12").respond(json=make_issue())
+    result = invoke(runner, "issue", "edit", "ENG-12", "--delegate", "me")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"delegate_id": "me"}
+    result = invoke(runner, "issue", "edit", "ENG-12", "--delegate", "none")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"delegate_id": None}
+
+
+def test_issue_list_filters_on_delegate(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--delegate` becomes the API's `delegate_id` filter."""
+    route = api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": []})
+    result = invoke(runner, "issue", "list", "--delegate", "me")
+    assert result.exit_code == 0, result.output
+    assert _query(route)["delegate_id"] == ["me"]
+
+
 def test_issue_edit_with_nothing_to_change_fails(runner: CliRunner, api: respx.MockRouter) -> None:
     """An edit with no options is a usage error, not an empty patch."""
     api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())
