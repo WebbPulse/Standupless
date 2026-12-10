@@ -156,6 +156,27 @@ class AgentUpdate(TypedDict):
     name: NotRequired[str | None]
 
 
+class AgentWebhookRead(TypedDict):
+    agent_id: str
+    consecutive_failures: NotRequired[int]
+    created_at: str
+    created_by: str
+    disabled_at: NotRequired[str | None]
+    disabled_reason: NotRequired[str | None]
+    enabled: bool
+    last_delivery_at: NotRequired[str | None]
+    last_status: NotRequired[int | None]
+    secret: NotRequired[str | None]
+    secret_hint: str
+    updated_at: str
+    url: str
+
+
+class AgentWebhookWrite(TypedDict, closed=True):
+    enabled: NotRequired[bool | None]
+    url: NotRequired[str | None]
+
+
 class AlertAccepted(TypedDict):
     alert_id: str
     dedup_key: str

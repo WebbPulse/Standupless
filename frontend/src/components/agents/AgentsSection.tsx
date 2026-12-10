@@ -39,6 +39,7 @@ import { Textarea } from '../ui/input';
 import Label from '../ui/label';
 import Spinner from '../ui/spinner';
 import AgentKeysPanel from './AgentKeysPanel';
+import AgentWebhookPanel from './AgentWebhookPanel';
 
 /** Props for AgentsSection: the workspace whose agents are shown. */
 export interface AgentsSectionProps {
@@ -172,6 +173,7 @@ interface AgentDetailsProps {
 const AgentDetails: React.FC<AgentDetailsProps> = ({ workspaceId, agent }) => (
   <div className="space-y-6 border-t border-line px-3 py-4">
     <AgentKeysPanel workspaceId={workspaceId} agent={agent} />
+    <AgentWebhookPanel workspaceId={workspaceId} agent={agent} />
   </div>
 );
 
@@ -340,12 +342,12 @@ export const AgentsSection: React.FC<AgentsSectionProps> = ({ workspace }) => {
                       variant="secondary"
                       size="sm"
                       aria-expanded={open}
-                      aria-label={`${open ? 'Hide' : 'Manage'} keys for ${agent.name}`}
+                      aria-label={`${open ? 'Hide' : 'Manage'} settings for ${agent.name}`}
                       onClick={() => {
                         setOpenId(open ? null : agent.id);
                       }}
                     >
-                      {open ? 'Hide keys' : 'Keys'}
+                      {open ? 'Hide settings' : 'Settings'}
                     </Button>
                     <Button
                       variant="ghost"

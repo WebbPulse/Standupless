@@ -279,7 +279,7 @@ locals {
       ] : item if local.github_queues_enabled && length(setintersection(names, ["integrations", "integrations-events-consumer", "integrations-dispatch-consumer", "integrations-stream-consumer"])) > 0],
       [for item in [
         one(module.webhook_dispatch_queue[*].queue_arn),
-      ] : item if local.github_queues_enabled && length(setintersection(names, ["views-notify-consumer", "issues", "planning"])) > 0],
+      ] : item if local.github_queues_enabled && length(setintersection(names, ["views-notify-consumer", "discussion", "issues", "planning"])) > 0],
       [for stage in local.backend_team_purge_queue_stages[role] : module.team_purge_queue[stage].queue_arn],
       [for item in [
         one(module.workspace_export_queue[*].queue_arn),

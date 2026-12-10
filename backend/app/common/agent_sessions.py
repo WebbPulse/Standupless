@@ -27,6 +27,7 @@ from typing import Any, Optional
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import encode_start_key
 
+from app.common import agent_session_events
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import decode_offset_cursor, encode_offset_cursor, resume_key
@@ -238,6 +239,7 @@ def open_session(
     issue = _load_issue_for(repositories, context, issue_id)
     target = _target_agent(repositories, context, issue, agent_id)
     root_id: Optional[str] = None
+    source: Optional[Comment] = None
     if source_comment_id is not None:
         source = repositories.comments.get(context.workspace_id, issue_id, source_comment_id)
         if source is None:
@@ -250,7 +252,10 @@ def open_session(
         creator_id=context.user_id,
         source_comment_id=root_id,
     )
-    return _claim_session(repositories, candidate)
+    opened = _claim_session(repositories, candidate)
+    if opened.created:
+        agent_session_events.emit_created(repositories, context, opened.session, issue, source)
+    return opened
 
 
 def _claim_session(repositories: Repositories, candidate: AgentSession) -> OpenedSession:
@@ -550,6 +555,7 @@ def append_activity(
     )
     if after is None:
         after = repositories.agent_sessions.get_session(context.workspace_id, session_id) or before
+    agent_session_events.emit_prompted(repositories, context, after, activity)
     return AppendedActivity(before=before, after=after, activity=activity)
 
 

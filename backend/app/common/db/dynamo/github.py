@@ -564,11 +564,16 @@ class WebhookEndpoint(BaseModel):
     `secret_hash` verifies a secret rather than reproducing one. The signing key is
     derived per endpoint from the environment's master key, so no customer secret
     is ever at rest in this table and losing the table loses no credential.
+
+    `agent_id` marks the one endpoint an agent's session events go to. Such an
+    endpoint has no resource types, so no workspace event matches it, and it is
+    left out of the workspace's webhook list and plan count.
     """
 
     workspace_id: str
     github_key: str
     webhook_id: str
+    agent_id: str | None = None
     url: str
     label: str = ""
     team_id: str | None = None
@@ -1251,14 +1256,14 @@ class GithubRepository:
         return endpoint
 
     def list_endpoints(self, workspace_id: str, *, limit: int = 100, consistent: bool = True) -> list[WebhookEndpoint]:
-        """Every outbound endpoint of one workspace, oldest first.
+        """Every outbound endpoint of one workspace, oldest first, leaving out agents' endpoints.
 
         Strongly consistent by default, so a list right after a create or delete shows
         it. The stream consumer reads eventually consistently at half the cost, since
         it already runs seconds behind the write it is reacting to.
         """
         items = self._query(workspace_id, WEBHOOK_PREFIX, limit, consistent=consistent)
-        rows = [WebhookEndpoint.model_validate(dict(item)) for item in items]
+        rows = [WebhookEndpoint.model_validate(dict(item)) for item in items if item.get("agent_id") is None]
         return sorted(rows, key=lambda row: row.webhook_id)
 
     def update_endpoint(self, workspace_id: str, webhook_id: str, **attributes: Any) -> WebhookEndpoint | None:
@@ -1292,10 +1297,11 @@ class GithubRepository:
         )
 
     def count_endpoints(self, workspace_id: str, *, limit: int = 10_000) -> int:
-        """How many outbound endpoints this workspace holds, read strongly consistently for plan usage."""
+        """How many outbound endpoints this workspace holds, agents' left out, read consistently for plan usage."""
         if not workspace_id:
             return 0
-        return len(self._query(workspace_id, WEBHOOK_PREFIX, limit, consistent=True))
+        items = self._query(workspace_id, WEBHOOK_PREFIX, limit, consistent=True)
+        return sum(1 for item in items if item.get("agent_id") is None)
 
     def clear_endpoint_fields(self, workspace_id: str, webhook_id: str, *names: str) -> WebhookEndpoint | None:
         """Remove optional attributes from one endpoint, or `None` when it does not exist."""

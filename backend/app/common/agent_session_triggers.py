@@ -176,9 +176,10 @@ def _reach_mentioned(
         comment: The comment.
         agent_ids: The agents it mentions.
     """
-    root_id = comment.parent_comment_id or comment.comment_id
     for agent_id in agent_ids:
-        opened = open_triggered_session(repositories, context, comment.issue_id, agent_id, source_comment_id=root_id)
+        opened = open_triggered_session(
+            repositories, context, comment.issue_id, agent_id, source_comment_id=comment.comment_id
+        )
         if opened is not None and not opened.created:
             prompt_session(repositories, context, opened.session, comment)
 
