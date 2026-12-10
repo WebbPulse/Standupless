@@ -182,6 +182,7 @@ locals {
             }
           },
         ] : item if length(setintersection(names, keys(local.icon_object_prefixes))) > 0],
+        [for item in local.escalation_schedule_statements : item if length(setintersection(names, local.escalation_schedule_users)) > 0],
         [for item in [
           {
             Sid      = "ServeEveryIconObject"
