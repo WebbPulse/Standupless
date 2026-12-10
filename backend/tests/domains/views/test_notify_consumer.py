@@ -60,9 +60,10 @@ def _record(
     new: "dict[str, Any] | None" = None,
     old: "dict[str, Any] | None" = None,
     event_id: str = "1",
+    sequence_number: str = "100",
 ) -> "dict[str, Any]":
     """One stream record shaped the way Lambda delivers it."""
-    dynamodb: "dict[str, Any]" = {}
+    dynamodb: "dict[str, Any]" = {"SequenceNumber": sequence_number}
     if new is not None:
         dynamodb["NewImage"] = new
     if old is not None:
@@ -616,13 +617,14 @@ def test_a_failing_record_comes_back_as_a_batch_item_failure(
                         "MODIFY",
                         new=_image(workspace_id=workspace, issue_id="01JBX", assignee_id=MEMBER),
                         event_id="bad-1",
+                        sequence_number="4100000000000000000001",
                     )
                 ]
             },
         )
 
     assert response.status_code == 200
-    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "bad-1"}]}
+    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "4100000000000000000001"}]}
 
 
 def test_a_notification_carries_the_source_of_the_change(
