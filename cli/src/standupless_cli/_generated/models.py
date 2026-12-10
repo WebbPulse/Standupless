@@ -45,6 +45,12 @@ ActivityRead = TypedDict(
 )
 
 
+class AgentCreate(TypedDict):
+    description: NotRequired[str]
+    full_name: NotRequired[str]
+    name: str
+
+
 class AgentProfileEventRead(TypedDict):
     audit_id: str
     created_at: str
@@ -92,6 +98,23 @@ class AgentProfileVersionRead(TypedDict):
     source: str
     total_bytes: int
     version: int
+
+
+class AgentRead(TypedDict):
+    avatar_url: NotRequired[str | None]
+    created_at: str
+    description: NotRequired[str]
+    full_name: NotRequired[str]
+    id: str
+    joined_at: str
+    name: str
+    status: NotRequired[Literal["active", "suspended"]]
+
+
+class AgentUpdate(TypedDict):
+    description: NotRequired[str | None]
+    full_name: NotRequired[str | None]
+    name: NotRequired[str | None]
 
 
 class AlertAccepted(TypedDict):
@@ -4351,7 +4374,7 @@ class WorkspaceRead(TypedDict):
     project_update_interval_days: NotRequired[int]
     purge_after: NotRequired[str | None]
     retired_slugs: NotRequired[list[str]]
-    role: NotRequired[Literal["owner", "admin", "member", "guest"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "app"] | None]
     slug: str
     team_creation_permission: NotRequired[Literal["admins", "members"]]
     third_party_app_approvals: NotRequired[bool]
@@ -4461,6 +4484,10 @@ class AccountDeletionPlanRead(TypedDict):
 class ActivityListRead(TypedDict):
     activity: list[ActivityRead]
     next_cursor: NotRequired[str | None]
+
+
+class AgentListRead(TypedDict):
+    agents: list[AgentRead]
 
 
 class AgentProfileActivityRead(TypedDict):
@@ -5179,7 +5206,7 @@ class MemberProfileRead(TypedDict):
     display_name: str
     full_name: NotRequired[str]
     joined_at: str
-    role: Literal["owner", "admin", "member", "guest"]
+    role: Literal["owner", "admin", "member", "guest", "app"]
     team_ids: NotRequired[list[str]]
     timezone: NotRequired[str | None]
     user_id: str
@@ -5195,7 +5222,7 @@ class MemberRead(TypedDict):
     joined_at: str
     last_active_at: NotRequired[str | None]
     previous_handles: NotRequired[list[str]]
-    role: Literal["owner", "admin", "member", "guest"]
+    role: Literal["owner", "admin", "member", "guest", "app"]
     status: NotRequired[Literal["active", "suspended", "invited"]]
     suspended_at: NotRequired[str | None]
     suspended_by: NotRequired[str | None]

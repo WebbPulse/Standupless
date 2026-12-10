@@ -36,7 +36,7 @@ from app.common.api.schemas.workspaces import (
 )
 from app.common.billing import sync_seats
 from app.common.db.dynamo.invites import Invite, default_expiry, hash_token, new_invite_id, new_invite_token
-from app.common.db.dynamo.memberships import Membership
+from app.common.db.dynamo.memberships import APP_ROLE, Membership
 from app.common.db.dynamo.workspaces import (
     PERMISSION_FIELDS,
     SLUG_CHANGE_LIMIT,
@@ -82,12 +82,23 @@ SLUG_CHANGE_LIMITED = {
     "message": f"The workspace URL can change {SLUG_CHANGE_LIMIT} times a day. Try again tomorrow.",
 }
 
+AGENT_MANAGED = {
+    "error_code": "AGENT_MANAGED",
+    "message": "This member is an agent. Change or remove it through the workspace's agents.",
+}
+
 DEFAULT_MEMBER_STATUSES: frozenset[str] = frozenset({"active", "suspended"})
 
 
 def _not_found() -> HTTPException:
     """The 404 every missing workspace, member or invite answers."""
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
+
+
+def _refuse_agent(membership: Membership) -> None:
+    """Refuse a role change or removal of an agent, whose role and plan slot only the agents routes move."""
+    if membership.role == APP_ROLE:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AGENT_MANAGED)
 
 
 def read_workspace(repositories: Repositories, context: AuthzContext) -> WorkspaceRead:
@@ -248,7 +259,8 @@ def update_member_role(
     """Change a member's workspace role.
 
     Only an owner may grant or remove ownership, and the last owner cannot be
-    demoted, which is the same invariant that stops them being removed. Making a
+    demoted, which is the same invariant that stops them being removed. An agent's
+    role is fixed, so changing it is a 409 pointing at the agents routes. Making a
     member a guest respects the plan's guest allowance, which the seat they give
     up no longer earns, and moves the guest count in the same transaction.
     `sync` false leaves the seat sync to a bulk caller, which runs it once.
@@ -256,6 +268,7 @@ def update_member_role(
     existing = repositories.memberships.get(context.workspace_id, user_id)
     if existing is None:
         raise _not_found()
+    _refuse_agent(existing)
 
     touches_ownership = payload.role == "owner" or existing.role == "owner"
     if touches_ownership and context.role != "owner":
@@ -292,7 +305,8 @@ def remove_member(repositories: Repositories, context: AuthzContext, user_id: st
     admin, and removing an owner needs an owner, the same rule a role change
     follows. The last owner can do neither. The team rows go with the workspace
     row, so a later invite, even as a guest, never restores a private team or a
-    team admin role. The member's plan slot is freed with the workspace row.
+    team admin role. The member's plan slot is freed with the workspace row. An
+    agent is removed through the agents routes instead, which free its agent slot.
     """
     removing_self = user_id == context.user_id
     if not removing_self and not context.is_workspace_admin:
@@ -301,6 +315,7 @@ def remove_member(repositories: Repositories, context: AuthzContext, user_id: st
     existing = repositories.memberships.get(context.workspace_id, user_id)
     if existing is None:
         raise _not_found()
+    _refuse_agent(existing)
 
     if existing.role == "owner" and not removing_self and context.role != "owner":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_ONLY)

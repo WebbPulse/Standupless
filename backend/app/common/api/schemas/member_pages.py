@@ -15,7 +15,7 @@ from webbpulse.http import cursor_page
 
 from app.common.api.schemas.issues import ActivityRead
 from app.common.api.schemas.member_status import UserStatusRead
-from app.common.api.schemas.workspaces import WorkspaceRoleField
+from app.common.api.schemas.workspaces import MemberRoleField
 
 MemberActivityType = Literal["issue_change", "comment"]
 """Whether one entry of a member's feed is a change to an issue or a comment on one."""
@@ -36,7 +36,7 @@ class MemberProfileRead(BaseModel):
     display_name: str
     full_name: str = ""
     avatar_url: Optional[str] = None
-    role: WorkspaceRoleField
+    role: MemberRoleField
     joined_at: datetime
     team_ids: list[str] = Field(default_factory=list)
     user_status: Optional[UserStatusRead] = None

@@ -95,6 +95,11 @@ ActivityFilterField = Literal["all", "comments"]
 ACTIVITY_FILTERS: tuple[str, ...] = ("all", "comments")
 """Whether an issue's activity shows every change or only its comments."""
 
+UserKind = Literal["user", "app"]
+"""Whether an account is a person's, or an agent's that a workspace admin created and that never signs in."""
+
+APP_KIND: UserKind = "app"
+
 SidebarItemField = Literal[
     "home",
     "inbox",
@@ -209,10 +214,17 @@ class User(BaseModel):
     route created, under the package's reserved `E2E_USER_ATTRIBUTE`. Only that
     route's `create_user` call sets it, so neither self sign-up nor any profile route
     can write it. Read it with `webbpulse.identity.is_e2e_user`.
+
+    `kind` is `app` for an agent, an account a workspace admin created that acts
+    through credentials and never signs in; its `email` is a synthesized
+    `.invalid` address that nothing mails. `description` says what the agent does,
+    and is empty on a person's account.
     """
 
     id: str = Field(default_factory=new_user_id)
     email: str
+    kind: UserKind = "user"
+    description: str = ""
     display_name: str = ""
     full_name: str = ""
     previous_handles: list[str] = Field(default_factory=list)
@@ -254,6 +266,11 @@ class User(BaseModel):
     purge_after: Optional[datetime] = None
     purging_at: Optional[datetime] = None
     purge_workspace_ids: list[str] = Field(default_factory=list)
+
+    @property
+    def is_app(self) -> bool:
+        """Whether this account is an agent's rather than a person's."""
+        return self.kind == APP_KIND
 
     @property
     def is_purging(self) -> bool:
@@ -357,6 +374,14 @@ class UserRepository:
         """Write a new user row, keyed by id and indexed by lowercased address."""
         self._repository.put(_as_item(user))
         return user
+
+    def create_action(self, user: User) -> dict[str, Any]:
+        """A transaction Put for a new user row, failing its condition when the id is taken.
+
+        Used where an account has to land with the membership it holds, so a
+        partial write cannot leave an agent that belongs to no workspace.
+        """
+        return self._repository.put_action(_as_item(user), condition=Attr("id").not_exists())
 
     def update(self, user_id: str, **attributes: Any) -> User:
         """Apply `attributes` to one user row and return the stored result.

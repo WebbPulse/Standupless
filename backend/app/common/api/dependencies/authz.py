@@ -184,14 +184,14 @@ class Capability(str, Enum):
 
 
 WORKSPACE_CAPABILITIES: dict[Capability, tuple[str, ...]] = {
-    Capability.WORKSPACE_READ: ("owner", "admin", "member", "guest"),
+    Capability.WORKSPACE_READ: ("owner", "admin", "member", "guest", "app"),
     Capability.WORKSPACE_ADMIN: ("owner", "admin"),
     Capability.WORKSPACE_OWNER: ("owner",),
     Capability.TEAM_CREATE: ("owner", "admin", "member"),
     Capability.INVITE_CREATE: ("owner", "admin", "member"),
     Capability.INVITE_REVOKE: ("owner", "admin", "member"),
-    Capability.TEAM_READ: ("owner", "admin", "member", "guest"),
-    Capability.TEAM_ADMIN: ("owner", "admin", "member", "guest"),
+    Capability.TEAM_READ: ("owner", "admin", "member", "guest", "app"),
+    Capability.TEAM_ADMIN: ("owner", "admin", "member", "guest", "app"),
     Capability.TEAM_DELETE: ("owner", "admin"),
 }
 """Which workspace roles may even attempt a capability.
@@ -202,6 +202,10 @@ promote them; `_check_team` makes that second decision. `TEAM_CREATE` and
 setting, in `_check_permission_setting`. `INVITE_REVOKE` admits `member` so they
 can take back an invite they sent; `workspace_members.revoke_invite` holds them to
 their own.
+
+An agent holds `app`: it reads the workspace and reaches teams the way a member
+does, and a team membership can make it a team admin, but it never creates teams,
+invites people or administers the workspace.
 """
 
 PERMISSION_SETTINGS: dict[Capability, str] = {
@@ -225,7 +229,7 @@ ADMINS_ONLY_DETAIL = {
 TEAM_SCOPED = frozenset({Capability.TEAM_READ, Capability.TEAM_ADMIN, Capability.TEAM_DELETE})
 """Capabilities that need a team in the path and a guest's membership read."""
 
-IMPLIED_TEAM_ROLE: dict[str, str] = {"owner": "admin", "admin": "admin", "member": "member"}
+IMPLIED_TEAM_ROLE: dict[str, str] = {"owner": "admin", "admin": "admin", "member": "member", "app": "member"}
 """The team role a workspace role carries without an explicit team membership.
 
 The contract states this mapping for the `role` field on a `Team` response.

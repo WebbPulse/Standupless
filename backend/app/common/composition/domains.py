@@ -66,6 +66,7 @@ def _workspaces_routers() -> "Sequence[RouterSpec]":
     the workspace, and which the gateway leaves to that token rather than a session.
     """
     from app.domains.workspaces.endpoints import (
+        agents,
         api_keys,
         approved_domains,
         audit,
@@ -96,6 +97,7 @@ def _workspaces_routers() -> "Sequence[RouterSpec]":
         (workspaces.invites_router, "/invites", ("workspaces",)),
         (invite_links.link_router, "/invites", ("workspaces",)),
         (api_keys.router, "/workspaces", ("workspaces",)),
+        (agents.router, "/workspaces", ("workspaces",)),
         (exports.router, "/workspaces", ("workspaces",)),
         (security.router, "/workspaces", ("workspaces",)),
         (audit.router, "/workspaces", ("workspaces",)),
@@ -279,9 +281,15 @@ _WORKSPACES_REPOSITORIES = (
     "idempotency",
     "audit",
     "custom_emoji",
+    "users",
 )
+"""What the workspaces image writes.
 
-_WORKSPACES_READ_REPOSITORIES = ("users", "teams")
+`users` is written only by the agents routes, which create an agent's account row
+alongside its membership and keep its name, description and avatar.
+"""
+
+_WORKSPACES_READ_REPOSITORIES = ("teams",)
 
 _TEAMS_REPOSITORIES = (
     "teams",
