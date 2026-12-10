@@ -3315,6 +3315,36 @@
     "auth": "workspace:read",
     "domain": "workspaces",
     "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agents"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "DELETE",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "workspaces",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "PATCH",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "workspaces",
+    "method": "GET",
     "path": "/api/workspaces/{workspace_id}/api-keys"
   },
   {

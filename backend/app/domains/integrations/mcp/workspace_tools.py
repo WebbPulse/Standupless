@@ -1,4 +1,4 @@
-"""The MCP tools for workspace settings, members and invites.
+"""The MCP tools for workspace settings, members, agents and invites.
 
 Each tool checks the capability its workspaces route requires, through
 `check_capability`, and then runs the same `app.common.workspace_members` function
@@ -11,8 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.common import approved_domains, team_writes, workspace_members
+from app.common import agents, approved_domains, team_writes, workspace_members
 from app.common.api.dependencies.authz import Capability, check_capability
+from app.common.api.schemas.agents import AgentRead
 from app.common.api.schemas.teams import WorkspaceDisplayDefaultsRead, WorkspaceDisplayDefaultsUpdate
 from app.common.api.schemas.workspaces import (
     InviteCreate,
@@ -179,6 +180,19 @@ def _reactivate_member(call: ToolCall) -> Any:
     return workspace_members.reactivate_member(call.repositories, call.context, user_id).model_dump(mode="json")
 
 
+def _list_agents(call: ToolCall) -> Any:
+    """Every agent of the workspace, as the agents list route answers."""
+    check_capability(call.repositories, call.context, Capability.WORKSPACE_READ)
+    return agents.list_agents(call.repositories, call.context.workspace_id).model_dump(mode="json")
+
+
+def _get_agent(call: ToolCall) -> Any:
+    """One agent of the workspace, or the not found a person's or another workspace's id answers."""
+    check_capability(call.repositories, call.context, Capability.WORKSPACE_READ)
+    membership, user = agents.find_agent(call.repositories, call.context.workspace_id, call.require("agent_id"))
+    return AgentRead.from_rows(membership, user).model_dump(mode="json")
+
+
 def _list_invites(call: ToolCall) -> Any:
     """Every outstanding invite, without any token."""
     check_capability(call.repositories, call.context, Capability.WORKSPACE_ADMIN)
@@ -317,6 +331,22 @@ WORKSPACE_TOOLS: tuple[Tool, ...] = (
         scopes=("members:read",),
         schema=object_schema({"status": one_or_many("active, suspended or invited; one or a list")}),
         handler=_list_members,
+    ),
+    Tool(
+        name="list_agents",
+        description="The workspace's agents: accounts for automation that act as themselves, take no seat and "
+        "are created by a workspace admin. Each has its id, handle (name), display name, description and "
+        "status. Agents also appear in list_workspace_members with the role app.",
+        scopes=("members:read",),
+        schema=object_schema({}),
+        handler=_list_agents,
+    ),
+    Tool(
+        name="get_agent",
+        description="One agent of the workspace by its id. A person's id is not found.",
+        scopes=("members:read",),
+        schema=object_schema({"agent_id": string("The agent's user id")}, required=("agent_id",)),
+        handler=_get_agent,
     ),
     Tool(
         name="update_member_role",

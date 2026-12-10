@@ -32,6 +32,9 @@ from app.common.project_cadence import DEFAULT_INTERVAL_DAYS, check_interval
 
 WorkspaceRoleField = Literal["owner", "admin", "member", "guest"]
 
+MemberRoleField = Literal["owner", "admin", "member", "guest", "app"]
+"""A role as a response renders it: an assignable role, or `app`, which only an agent holds."""
+
 InvitableRoleField = Literal["admin", "member", "guest"]
 
 BranchFormatField = Literal["key_title", "user_key_title", "key"]
@@ -221,7 +224,7 @@ class WorkspaceRead(BaseModel):
     created_at: datetime
     icon_url: Optional[str] = None
     accent_color: Optional[str] = None
-    role: Optional[WorkspaceRoleField] = None
+    role: Optional[MemberRoleField] = None
     deletion_scheduled_at: Optional[datetime] = None
     deletion_scheduled_by: Optional[str] = None
     purge_after: Optional[datetime] = None
@@ -324,7 +327,7 @@ class MemberRead(BaseModel):
     when they have none, it has ended, or the caller is a guest outside their teams.
     `last_active_at` is when the member last made an authenticated request here, to
     within a quarter hour, answered only to a workspace admin and null otherwise or
-    when they were never seen.
+    when they were never seen. An agent answers with the role `app`.
     """
 
     user_id: str
@@ -333,7 +336,7 @@ class MemberRead(BaseModel):
     full_name: str = ""
     previous_handles: list[str] = Field(default_factory=list)
     avatar_url: Optional[str] = None
-    role: WorkspaceRoleField
+    role: MemberRoleField
     joined_at: datetime
     status: MemberStatusField = "active"
     suspended_at: Optional[datetime] = None
