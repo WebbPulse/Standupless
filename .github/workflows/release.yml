@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full staging sha to release. Empty releases the newest one whose e2e (staging) passed.
+        type: string
+        required: false
+        default: ""
+      title:
+        description: "Release pull request title, such as `STUP-123: Release 2026-12-09`. Empty uses `Release <date> at <sha7>`."
+        type: string
+        required: false
+        default: ""
+      supersede:
+        description: Close an open release/* pull request for an older commit and replace it.
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Cut the release
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    uses: WebbPulse/.github/.github/workflows/release-branch.yml@9bb78135b70adf7610efe4d296d791d7422a4338 # v3.49.0
+    with:
+      sha: ${{ inputs.sha }}
+      title: ${{ inputs.title }}
+      supersede: ${{ inputs.supersede }}
+      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
