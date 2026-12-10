@@ -103,6 +103,11 @@ locals {
           }
         }
       },
+      {
+        sid       = "ReadGateAuthorizerPackage"
+        actions   = ["lambda:GetFunction"]
+        resources = [one(module.staging_access_gate[*].authorizer_function_arn)]
+      },
     ] : statement if local.staging_gate_enabled
   ]
 
