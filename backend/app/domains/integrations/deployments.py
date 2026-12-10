@@ -51,7 +51,7 @@ from app.common import issue_keys, releases
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.releases import ReleaseBackfill, ReleaseBackfillRead
 from app.common.core.config import settings
-from app.common.db.dynamo.github import RELEASE_SOURCE_DEPLOYMENTS, IssueLink
+from app.common.db.dynamo.github import RELEASE_SOURCE_DEPLOYMENTS, CompareResult, GithubRepository, IssueLink
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.releases import PipelineStage, Release
 from app.common.issue_key_search import commit_subject
@@ -112,12 +112,31 @@ def _readable(read: Callable[[], _T], fallback: _T, what: str) -> _T:
         return fallback
 
 
+@dataclass(frozen=True)
+class CompareCache:
+    """Where compares of fixed commits are remembered across deliveries: one workspace's GitHub rows.
+
+    A compare of two fixed commits never changes, so every delivery and every
+    redelivery about the same range reads it from here rather than from GitHub,
+    which is what kept a redriven queue from spending the installation's budget
+    on the same range dozens of times.
+    """
+
+    store: GithubRepository
+    workspace_id: str
+
+
 @dataclass
 class _GitHub:
-    """The GitHub reads of one repository for one deployment, sharing one installation token."""
+    """The GitHub reads of one repository for one deployment, sharing one installation token.
+
+    With `compare_cache` set, compares are read from it first and kept there after
+    GitHub answers them.
+    """
 
     installation_id: str
     repository_id: str
+    compare_cache: CompareCache | None = None
     _token: str | None = None
     _pulls: dict[str, Any] = field(default_factory=dict)
     _pulls_by_number: dict[int, Any] = field(default_factory=dict)
@@ -150,11 +169,44 @@ class _GitHub:
         def read() -> list[tuple[str, str]]:
             """The range from GitHub, or the head commit alone with no start."""
             if previous_sha and previous_sha != sha:
-                return github_issues.compare_commits(self.token(), self.repository_id, previous_sha, sha)
+                return self._compared_commits(previous_sha, sha)
             return [github_issues.commit(self.token(), self.repository_id, sha)]
 
         pairs = _readable(read, [(sha, "")], "commits")
         return self._with_pull_text(pairs)
+
+    def _remembered(self, base_sha: str, head_sha: str) -> CompareResult | None:
+        """The compare the cache keeps for a range, or `None` without a cache or a row."""
+        cache = self.compare_cache
+        if cache is None:
+            return None
+        return cache.store.get_compare(cache.workspace_id, self.repository_id, base_sha, head_sha)
+
+    def _compared_commits(self, base_sha: str, head_sha: str) -> list[tuple[str, str]]:
+        """A range's commits from the cache, else from GitHub, kept in the cache once read."""
+        from app.domains.integrations import github_issues
+
+        remembered = self._remembered(base_sha, head_sha)
+        if remembered is not None and remembered.commits is not None:
+            return list(remembered.commits)
+        pairs = github_issues.compare_commits(self.token(), self.repository_id, base_sha, head_sha)
+        cache = self.compare_cache
+        if cache is not None:
+            cache.store.remember_compare_commits(cache.workspace_id, self.repository_id, base_sha, head_sha, pairs)
+        return pairs
+
+    def _compared_status(self, base_sha: str, head_sha: str) -> str | None:
+        """How a head stands to a base from the cache, else from GitHub, kept in the cache once read."""
+        from app.domains.integrations import github_deployments
+
+        remembered = self._remembered(base_sha, head_sha)
+        if remembered is not None and remembered.status is not None:
+            return remembered.status
+        status = github_deployments.compare_status(self.token(), self.repository_id, base_sha, head_sha)
+        cache = self.compare_cache
+        if cache is not None and status is not None:
+            cache.store.remember_compare_status(cache.workspace_id, self.repository_id, base_sha, head_sha, status)
+        return status
 
     def _with_pull_text(self, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """Each commit's message, with its pull request's title and branch added to the subject line.
@@ -215,15 +267,9 @@ class _GitHub:
 
     def standing(self, previous_sha: str, sha: str) -> str | None:
         """How the deployed commit stands to the stage's head, read once per pair, or `None` when unreadable."""
-        from app.domains.integrations import github_deployments
-
         key = (previous_sha, sha)
         if key not in self._statuses:
-            self._statuses[key] = _readable(
-                lambda: github_deployments.compare_status(self.token(), self.repository_id, previous_sha, sha),
-                None,
-                "compare",
-            )
+            self._statuses[key] = _readable(lambda: self._compared_status(previous_sha, sha), None, "compare")
         return self._statuses[key]
 
     def merged_pull(self, sha: str) -> Any:
@@ -414,7 +460,7 @@ def handle_deployment_status(
     ref = deployment.get("ref") if isinstance(deployment.get("ref"), str) else None
     full_name = str(repository.get("full_name") or stored.full_name)
     url = _environment_url(status)
-    github = _GitHub(installation_id, repository_id)
+    github = _GitHub(installation_id, repository_id, CompareCache(repositories.github, workspace_id))
     ranges: dict[str | None, list[tuple[str, str]]] = {}
     seeded: list[str | None] = []
     finished: bool | None = None

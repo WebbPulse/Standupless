@@ -18,6 +18,7 @@ partition.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any, Literal, Mapping, Sequence
 
@@ -157,6 +158,11 @@ def reviewer_key(github_user_id: str, repository_id: str, number: int) -> str:
     return f"{reviewer_prefix(github_user_id)}{repository_id}#{number}"
 
 
+def compare_key(repository_id: str, base_sha: str, head_sha: str) -> str:
+    """The sort key of one remembered compare between two commits of a repository."""
+    return f"{COMPARE_PREFIX}{repository_id}#{base_sha.lower()}...{head_sha.lower()}"
+
+
 def webhook_key(webhook_id: str) -> str:
     """The sort key of one outbound webhook endpoint."""
     return f"webhook#{webhook_id}"
@@ -198,6 +204,14 @@ DISPATCH_SLOTS_KEY = "dispatch#slots"
 
 DISPATCH_SLOTS_RETENTION_SECONDS = 24 * 3600
 """How long an idle workspace's slot row lives before the table's TTL removes it."""
+
+COMPARE_PREFIX = "compare#"
+
+COMPARE_RETENTION_SECONDS = 14 * 24 * 3600
+"""How long a remembered compare lives, as long as the github-events DLQ keeps a delivery to replay."""
+
+COMPARE_COMMITS_BYTES_MAX = 300_000
+"""The largest commit list a compare row keeps, well inside DynamoDB's 400 KB item limit."""
 
 SYNC_PREFIXES: tuple[str, ...] = (
     TEAM_SYNC_PREFIX,
@@ -525,6 +539,23 @@ class HeadShaPointer(BaseModel):
     repository_id: str
     head_sha: str
     pr_number: int
+
+
+class CompareResult(BaseModel):
+    """What GitHub answered for a compare of two fixed commits, which never changes.
+
+    `status` is how the head stands to the base, `commits` the sha and message of
+    every commit in the range. Either is `None` until it has been read, and a
+    commit list too large for one row is never kept.
+    """
+
+    workspace_id: str
+    github_key: str
+    repository_id: str = ""
+    base_sha: str = ""
+    head_sha: str = ""
+    status: str | None = None
+    commits: list[tuple[str, str]] | None = None
 
 
 class WebhookEndpoint(BaseModel):
@@ -1089,6 +1120,47 @@ class GithubRepository:
         )
         expires_at = int(utc_now().timestamp()) + HEAD_SHA_RETENTION_SECONDS
         self._repository.put(as_item(pointer, expires_at=expires_at))
+
+    def get_compare(self, workspace_id: str, repository_id: str, base_sha: str, head_sha: str) -> CompareResult | None:
+        """The remembered compare of two commits, or `None` when none was kept."""
+        if not workspace_id or not repository_id:
+            return None
+        item = self._repository.get(
+            {"workspace_id": workspace_id, "github_key": compare_key(repository_id, base_sha, head_sha)}
+        )
+        return CompareResult.model_validate(dict(item)) if item is not None else None
+
+    def remember_compare_status(
+        self, workspace_id: str, repository_id: str, base_sha: str, head_sha: str, status: str | None
+    ) -> None:
+        """Keep how a head stands to a base, leaving any commit list already kept in place."""
+        self._remember_compare(workspace_id, repository_id, base_sha, head_sha, {"status": status})
+
+    def remember_compare_commits(
+        self, workspace_id: str, repository_id: str, base_sha: str, head_sha: str, commits: Sequence[tuple[str, str]]
+    ) -> bool:
+        """Keep a range's commits, answering whether they fit in one row and were kept."""
+        rows = [[sha, message] for sha, message in commits]
+        if len(json.dumps(rows).encode()) > COMPARE_COMMITS_BYTES_MAX:
+            return False
+        self._remember_compare(workspace_id, repository_id, base_sha, head_sha, {"commits": rows})
+        return True
+
+    def _remember_compare(
+        self, workspace_id: str, repository_id: str, base_sha: str, head_sha: str, attributes: Mapping[str, Any]
+    ) -> None:
+        """Set some of one compare row's answers, renewing its expiry."""
+        self._repository.set_attributes(
+            {"workspace_id": workspace_id, "github_key": compare_key(repository_id, base_sha, head_sha)},
+            {
+                "repository_id": repository_id,
+                "base_sha": base_sha.lower(),
+                "head_sha": head_sha.lower(),
+                "expires_at": int(utc_now().timestamp()) + COMPARE_RETENTION_SECONDS,
+                **attributes,
+            },
+            return_values="NONE",
+        )
 
     def pr_numbers_for_head_sha(self, workspace_id: str, repository_id: str, head_sha: str) -> list[int]:
         """The numbers of the tracked pull requests in one repository that this commit has headed."""
