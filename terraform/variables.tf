@@ -324,3 +324,9 @@ variable "slack_config_trusted_role_arns" {
     error_message = "Every slack_config_trusted_role_arns entry must be an IAM role ARN."
   }
 }
+
+variable "stripe_billing_managed" {
+  description = "Whether Terraform manages the Stripe products, prices, webhook endpoint and customer portal configuration through the shared stripe-billing module, importing the objects STUP-35 made by hand on the first run. The Stripe provider reads its restricted Terraform key from the <prefix>/stripe-terraform secret, so turn this on only after an operator has put that key there."
+  type        = bool
+  default     = false
+}
