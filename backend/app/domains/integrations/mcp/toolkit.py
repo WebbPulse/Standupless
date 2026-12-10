@@ -572,7 +572,9 @@ def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = 
     """One issue as a listing renders it, under its team's current key and the synthetic triage status in triage.
 
     Given its `parent`, a sub-issue also names the parent's key and title, so a
-    listing that leaves the parent out still says whose step the row is.
+    listing that leaves the parent out still says whose step the row is. Its
+    `label_ids` ride along by id, as `get_issue` names them, so a label sweep can
+    audit a page or confirm a bulk write without a read per issue.
     """
     issue = current(teams, issue)
     named = parent if parent is not None and parent.issue_id == issue.parent_id else None
@@ -586,6 +588,7 @@ def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = 
         "priority": issue.priority,
         "estimate": issue.estimate,
         "assignee_id": issue.assignee_id,
+        "label_ids": list(issue.label_ids),
         "parent_id": issue.parent_id,
         "parent_key": named.key if named is not None else None,
         "parent_title": named.title if named is not None else None,
