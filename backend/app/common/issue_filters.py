@@ -453,6 +453,33 @@ class IssueFilter:
         return own or any(group.needs_statuses for group in self.groups)
 
     @property
+    def needs_labels(self) -> bool:
+        """Whether a label value must be checked or resolved against the teams' labels."""
+        own = bool((self.label_ids | self.label_ids_not | self.label_ids_all) - {None})
+        return own or any(group.needs_labels for group in self.groups)
+
+    @property
+    def needs_projects(self) -> bool:
+        """Whether a project value must be checked or resolved against the teams' projects."""
+        own = bool((self.project_ids | self.project_ids_not) - {None})
+        return own or any(group.needs_projects for group in self.groups)
+
+    @property
+    def needs_milestones(self) -> bool:
+        """Whether a milestone value must be checked or resolved against the milestones of the teams' projects."""
+        own = bool((self.project_milestone_ids | self.project_milestone_ids_not) - {None})
+        return own or any(group.needs_milestones for group in self.groups)
+
+    @property
+    def people_values(self) -> frozenset[str]:
+        """Every assignee or creator value, here or in a group, other than the viewer, to check against the members."""
+        named = self.assignee_ids | self.assignee_ids_not | self.creator_ids | self.creator_ids_not
+        own = {value for value in named if value is not None and value != self.viewer_id}
+        for group in self.groups:
+            own |= group.people_values
+        return frozenset(own)
+
+    @property
     def needs_cycle_starts(self) -> bool:
         """Whether an "Added to cycle" phase must be judged against each cycle's start, which costs a cycles read."""
         own = bool(self.cycle_added or self.cycle_added_not)
