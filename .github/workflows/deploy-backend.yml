@@ -197,10 +197,13 @@ jobs:
             fi
             LIVE_VERSION=$(aws lambda get-alias --function-name "$FUNCTION" --name "$ALIAS" --query FunctionVersion --output text)
             LIVE_HASH=$(aws lambda get-function-configuration --function-name "$FUNCTION" --qualifier "$LIVE_VERSION" --query CodeSha256 --output text)
-            if [ "$LIVE_VERSION" != "$PUBLISHED_VERSION" ] || [ "$LIVE_HASH" != "$EXPECTED_HASH" ]; then
-              echo "::error::${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION} (CodeSha256 ${LIVE_HASH}); expected version ${PUBLISHED_VERSION} with ${EXPECTED_HASH}."
+            if [ "$LIVE_HASH" != "$EXPECTED_HASH" ]; then
+              echo "::error::${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION} (CodeSha256 ${LIVE_HASH}); expected the built zip ${EXPECTED_HASH}, published by this run as version ${PUBLISHED_VERSION}."
               FAILED=1
               continue
+            fi
+            if [ "$LIVE_VERSION" != "$PUBLISHED_VERSION" ]; then
+              echo "::notice::${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION}, not version ${PUBLISHED_VERSION} from this run, but its code is the same built zip; a later deploy republished it."
             fi
             echo "${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION} with the built zip."
             echo "- \`${FUNCTION}:${ALIAS}\` → version ${LIVE_VERSION}, CodeSha256 matches the built zip" >> "$GITHUB_STEP_SUMMARY"
