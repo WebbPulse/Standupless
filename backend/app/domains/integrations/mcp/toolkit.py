@@ -618,6 +618,7 @@ SUMMARY_FIELDS: tuple[str, ...] = (
     "estimate",
     "assignee_id",
     "label_ids",
+    "delegate_id",
     "parent_id",
     "parent_key",
     "parent_title",
