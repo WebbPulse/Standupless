@@ -52,6 +52,10 @@ import { appendActivity, listActivity } from '../../api/issues';
 import { updatePreferences } from '../../api/notifications';
 import { useAuth } from '../../hooks/useAuth';
 import { useMentionAgents } from '../../contexts/MentionMembersContextDefinition';
+import {
+  useIssueAgentSessions,
+  useWorkspaceAgents,
+} from '../../hooks/useAgentSessions';
 import { usePassageThreads } from '../../contexts/PassageThreadsContextDefinition';
 import { useCursorPages, type CursorPage } from '../../hooks/useCursorPages';
 import { useLinkedComment } from '../../hooks/useLinkedComment';
@@ -64,6 +68,7 @@ import {
   type ActivityIcon,
   type ActivityPart,
 } from '../../lib/activityDisplay';
+import { withSessions } from '../../lib/agentSessionDisplay';
 import { errorMessage } from '../../lib/errors';
 import { viaLabel } from '../../lib/changeSource';
 import {
@@ -93,6 +98,7 @@ import type {
   ActivityRead,
   CommentRead,
 } from '../../types/Api';
+import AgentSessionCard from '../agents/AgentSessionCard';
 import CommentCard from '../discussion/CommentCard';
 import CommentComposer from '../discussion/CommentComposer';
 import PrintEndnotes from '../print/PrintEndnotes';
@@ -601,6 +607,13 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
     [commentsOnly, activity.rows, comments.rows, context, expanded]
   );
 
+  const sessions = useIssueAgentSessions(workspaceId, issueId, enabled).data;
+  const sessionAgents = useWorkspaceAgents(
+    workspaceId,
+    enabled && sessions.length > 0
+  ).data;
+  const rows = useMemo(() => withSessions(items, sessions), [items, sessions]);
+
   const older = commentsOnly
     ? {
         hasMore: comments.hasMore,
@@ -680,7 +693,7 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
               </div>
             ))}
           </div>
-        ) : commentsOnly && items.length === 0 && !older.hasMore ? (
+        ) : commentsOnly && rows.length === 0 && !older.hasMore ? (
           <p className="py-2 text-xs text-text-faint">No comments yet</p>
         ) : (
           <ol aria-label="Timeline" className="relative space-y-1">
@@ -701,7 +714,22 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
                 </button>
               </li>
             )}
-            {items.map((item) => {
+            {rows.map((item) => {
+              if (item.type === 'session') {
+                return (
+                  <li key={item.id} className="relative z-10 py-2">
+                    <AgentSessionCard
+                      workspaceId={workspaceId}
+                      session={item.session}
+                      agent={sessionAgents.find(
+                        (agent) => agent.id === item.session.agent_id
+                      )}
+                      people={context.people}
+                      canComment={canComment}
+                    />
+                  </li>
+                );
+              }
               if (item.type === 'event') {
                 return (
                   <EventRow

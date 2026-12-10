@@ -52,6 +52,7 @@ import type {
 } from '../../types/Api';
 import { IconButton } from '../ui/button';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';
+import DelegatePicker from '../agents/DelegatePicker';
 import CustomerRequestsSection from '../customers/CustomerRequestsSection';
 import GithubIssueSection from './GithubIssueSection';
 import GithubLinksSection from './GithubLinksSection';
@@ -373,6 +374,14 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
             }}
           />
         </PlanningRowLink>
+        <DelegatePicker
+          workspaceId={workspaceId}
+          disabled={disabled}
+          value={issue.delegate_id ?? null}
+          onChange={(delegateId) => {
+            onUpdate({ delegate_id: delegateId });
+          }}
+        />
         <IssueTeamRow team={team} canMove={canAct} onMove={onMove} />
         {showEstimate && (
           <EstimatePicker
