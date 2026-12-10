@@ -432,6 +432,21 @@ def test_keys_come_from_pull_request_titles_and_branches(repositories: Any, inst
     assert release.issue_ids == [issue.issue_id]
 
 
+def test_a_zero_padded_key_in_the_subject_does_not_stand_in_for_the_pull_request(
+    repositories: Any, installed: str, github: FakeGitHub
+) -> None:
+    """`ABC-01` in a squash subject names no issue, so the pull request's own branch is read for its key."""
+    seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS1", "ABC", 1)
+    issue = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS2", "ABC", 2)
+    github.messages = {FIRST: "ABC-01 fix login (#12)"}
+    github.pulls = {12: PullRef(number=12, title="Fix login", head_ref="abc-2-fix-login", url=None)}
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(FIRST))
+
+    [release] = _releases(repositories)
+    assert release.issue_ids == [issue.issue_id]
+
+
 def test_a_first_deployment_seeds_its_range_from_the_last_success(
     repositories: Any, installed: str, github: FakeGitHub
 ) -> None:
