@@ -14,14 +14,16 @@ The private `webbpulse` package is published only to org CodeArtifact, so any
 shell that installs needs a token:
 
 ```bash
-export UV_INDEX_CODEARTIFACT_USERNAME=aws
-export UV_INDEX_CODEARTIFACT_PASSWORD="$(aws codeartifact get-authorization-token \
+UV_INDEX_CODEARTIFACT_USERNAME=aws \
+UV_INDEX_CODEARTIFACT_PASSWORD="$(aws codeartifact get-authorization-token \
   --domain webbpulse --domain-owner 432410731887 --region us-west-2 \
-  --query authorizationToken --output text)"
+  --query authorizationToken --output text)" \
+  uv sync
 ```
 
+Fetch the token inside the command that uses it. Never `export` it or hold it in a shell variable: it outlives the command and can leak into a transcript.
+
 ```bash
-uv sync
 docker compose up -d
 DYNAMODB_ENDPOINT_URL=http://localhost:8001 uv run python scripts/create_local_tables.py
 uv run uvicorn app.common.composition.app:app --reload
