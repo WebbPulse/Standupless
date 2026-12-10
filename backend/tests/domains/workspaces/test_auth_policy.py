@@ -286,6 +286,49 @@ def test_a_step_up_needs_a_real_second_factor(amr: list[str], stepped_up: bool) 
     assert is_stepped_up(amr, int(time.time())) is stepped_up
 
 
+def test_a_hardware_key_is_a_second_factor() -> None:
+    from app.common.api.dependencies.authz import has_two_factor, is_stepped_up
+
+    now = time.time()
+    assert is_stepped_up(["pwd", "hwk", "mfa"], int(now), now=now) is True
+    assert has_two_factor({"sub": MEMBER, "amr": ["pwd", "hwk", "mfa"]}) is True
+
+
+def test_a_step_up_expires_after_the_window() -> None:
+    from app.common.api.dependencies.authz import STEP_UP_WINDOW_SECONDS, is_stepped_up
+
+    now = 1_800_000_000.0
+    assert is_stepped_up(["pwd", "otp"], int(now) - STEP_UP_WINDOW_SECONDS, now=now) is True
+    assert is_stepped_up(["pwd", "otp"], int(now) - STEP_UP_WINDOW_SECONDS - 1, now=now) is False
+    assert is_stepped_up(["pwd", "otp"], 0, now=now) is False
+
+
+@pytest.mark.parametrize(
+    ("claims", "auth_time"),
+    [
+        ({"auth_time": True}, 0),
+        ({"auth_time": "1800000000"}, 1_800_000_000),
+        ({"auth_time": 1_800_000_000.5}, 1_800_000_000),
+        ({"auth_time": "soon"}, 0),
+        ({}, 0),
+        (None, 0),
+    ],
+)
+def test_the_sign_in_time_reads_only_numbers(claims: Any, auth_time: int) -> None:
+    from app.common.api.dependencies.authz import auth_time_of
+
+    assert auth_time_of(claims) == auth_time
+
+
+def test_the_step_up_helpers_stay_importable_from_authz() -> None:
+    from webbpulse import identity
+
+    from app.common.api.dependencies import authz
+
+    assert authz.SECOND_FACTOR_METHODS is identity.SECOND_FACTOR_METHODS
+    assert authz.amr_of({"amr": "[pwd otp]"}) == ("pwd", "otp")
+
+
 def _subject(amr: tuple[str, ...] = ()) -> Any:
     from webbpulse.identity import AuthorizationSubject
 

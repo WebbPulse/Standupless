@@ -31,15 +31,9 @@
  * the document, one per thread like an issue.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
-import {
-  Suspense,
-  lazy,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   invalidateQueries,
   useMutationWithRefetch,
@@ -77,7 +71,9 @@ import { COMMENT_ISSUE_KEYS } from '../issues/view/propertyKeys';
 import Button, { IconButton } from '../ui/button';
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 
-const RichMarkdownEditor = lazy(() => import('../editor/RichMarkdownEditor'));
+const RichMarkdownEditor = lazyWithRecovery(
+  () => import('../editor/RichMarkdownEditor')
+);
 
 /** Props for CommentComposer. */
 export interface CommentComposerProps {

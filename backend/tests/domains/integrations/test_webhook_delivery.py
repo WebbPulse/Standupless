@@ -369,6 +369,21 @@ def test_an_update_carries_updated_from_for_changed_public_fields(repositories: 
     assert event.team_ids == (TEAM,)
 
 
+def test_a_delegation_carries_delegate_id_and_its_previous_value(repositories: Any, workspace: str) -> None:
+    """Delegating an issue is news: `delegateId` is in `data`, and `updatedFrom` holds the one it replaced."""
+    old = issue_image()
+    delegated = issue_image(delegate_id=OWNER)
+
+    delegation = payloads.describe(repositories, payloads.ISSUE, "MODIFY", delegated, old)
+    taken_back = payloads.describe(repositories, payloads.ISSUE, "MODIFY", old, delegated)
+
+    assert delegation is not None and taken_back is not None
+    assert delegation.data["delegateId"] == OWNER
+    assert delegation.updated_from == {"delegateId": None}
+    assert taken_back.data["delegateId"] is None
+    assert taken_back.updated_from == {"delegateId": OWNER}
+
+
 def test_an_archive_and_a_restore_carry_archived_at(repositories: Any, workspace: str) -> None:
     """Archiving is a public change, so a receiver hears of it and of the restore."""
     old = issue_image()

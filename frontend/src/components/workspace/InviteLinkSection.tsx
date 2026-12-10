@@ -25,6 +25,7 @@ import type { WorkspaceRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Badge from '../ui/badge';
 import Button from '../ui/button';
+import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 
 /** Props for InviteLinkSection: the workspace whose link is managed. */
@@ -49,7 +50,6 @@ export const InviteLinkSection: React.FC<InviteLinkSectionProps> = ({
   const auth = useQueryAuth();
   const queryKey = inviteLinkKey(workspace.id);
   const [token, setToken] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   const { data, error, isLoading } = usePolledQuery(
@@ -77,7 +77,6 @@ export const InviteLinkSection: React.FC<InviteLinkSectionProps> = ({
     void reset()
       .then((result) => {
         setToken(result.token);
-        setCopied(false);
       })
       .catch(() => undefined);
   };
@@ -87,16 +86,6 @@ export const InviteLinkSection: React.FC<InviteLinkSectionProps> = ({
     void disable()
       .then(() => {
         setToken(null);
-      })
-      .catch(() => undefined);
-  };
-
-  const onCopy = (): void => {
-    if (token === null) return;
-    void globalThis.navigator.clipboard
-      ?.writeText(workspaceJoinLink(token))
-      .then(() => {
-        setCopied(true);
       })
       .catch(() => undefined);
   };
@@ -137,32 +126,15 @@ export const InviteLinkSection: React.FC<InviteLinkSectionProps> = ({
       ) : (
         <>
           {token !== null && (
-            <div
-              role="status"
-              className="space-y-3 rounded-md border border-success/30 bg-success-soft p-3"
-            >
-              <p className="text-sm text-text">
-                This link is shown once, so copy it now. Reset it later to get a
-                new one.
-              </p>
-              <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-                {workspaceJoinLink(token)}
-              </code>
-              <div className="flex gap-1.5">
-                <Button variant="primary" size="sm" onClick={onCopy}>
-                  {copied ? 'Copied' : 'Copy link'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setToken(null);
-                  }}
-                >
-                  Dismiss
-                </Button>
-              </div>
-            </div>
+            <OneTimeSecretNotice
+              message="This link is shown once, so copy it now. Reset it later to get a new one."
+              values={[
+                { value: workspaceJoinLink(token), copyLabel: 'Copy link' },
+              ]}
+              onDismiss={() => {
+                setToken(null);
+              }}
+            />
           )}
 
           {enabled && token === null && (

@@ -46,9 +46,11 @@ def key_pattern(prefix: str) -> re.Pattern[str]:
     """The pattern matching one team's keys, case insensitively.
 
     Bounded on both sides so `ABC-12` in `XABC-123` is not a match, and the prefix
-    is escaped because it comes from stored data rather than from this module.
+    is escaped because it comes from stored data rather than from this module. The
+    number is matched only as issued, with no leading zero, so a branch such as
+    `tw/abc-0122-x` names no issue rather than ABC-122.
     """
-    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(prefix)}-(\d+)(?![0-9])", re.IGNORECASE)
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(prefix)}-([1-9]\d*)(?![0-9])", re.IGNORECASE)
 
 
 def _team_prefixes(prefixes: Prefixes) -> list[tuple[str, str, str]]:

@@ -11,8 +11,9 @@ by `site_url`, so a pasted URL can never point the importer at another host.
 
 Jira answers an exhausted rate limit with HTTP 429 and a `Retry-After` header in
 seconds. `JiraClient` waits that long, bounded by `MAX_WAIT_SECONDS`, and retries
-a few times, so a large project imports at Jira's pace instead of failing. A 5xx
-answer and a dropped connection are retried the same way. Issue searches page by
+a few times through the shared `send_with_retry`, so a large project imports at
+Jira's pace instead of failing. A 5xx answer and a dropped connection are retried
+the same way. Issue searches page by
 issue id, `id > <last id>` in id order, so a step that runs again reads the same
 page and no page token can expire between steps.
 """
@@ -27,6 +28,7 @@ from typing import Any, Callable, Mapping, Optional
 from urllib.parse import urlsplit
 
 import httpx
+from webbpulse.http import RetryPolicy, send_with_retry
 
 TIMEOUT_SECONDS = 20.0
 
@@ -37,7 +39,15 @@ MAX_WAIT_SECONDS = 60.0
 """The longest one rate limit or retry pause lasts, so a step always ends inside its invocation."""
 
 BACKOFF_SECONDS = 2.0
-"""The first pause after a 5xx or a dropped connection, doubled on each retry."""
+"""The first pause after a 5xx, a 429 without `Retry-After` or a dropped connection, doubled on each retry."""
+
+RETRY_POLICY = RetryPolicy(
+    max_attempts=MAX_ATTEMPTS,
+    base_delay=BACKOFF_SECONDS,
+    max_delay=MAX_WAIT_SECONDS,
+    retry_statuses=frozenset({429, *range(500, 600)}),
+)
+"""Rate limits and server errors are retried; every other answer settles the call at once."""
 
 PAGE_LIMIT = 100
 """The most records Jira answers per list call."""
@@ -155,34 +165,22 @@ class JiraClient:
 
     def _send(self, method: str, path: str, params: Mapping[str, Any], body: Optional[dict[str, Any]] = None) -> Any:
         """Send one call and answer its JSON body, waiting out rate limits and transient failures."""
-        attempt = 0
-        while True:
-            attempt += 1
+        query = {key: value for key, value in params.items() if value is not None}
+        headers = {"Authorization": self._authorization(), "Accept": "application/json"}
+        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
             try:
-                with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
-                    response = client.request(
-                        method,
-                        f"{self.url}{path}",
-                        params={key: value for key, value in params.items() if value is not None},
-                        json=body,
-                        headers={"Authorization": self._authorization(), "Accept": "application/json"},
-                    )
+                response = send_with_retry(
+                    lambda: client.request(method, f"{self.url}{path}", params=query, json=body, headers=headers),
+                    policy=RETRY_POLICY,
+                    sleep=self.sleep,
+                )
             except httpx.HTTPError:
-                if attempt >= MAX_ATTEMPTS:
-                    raise JiraError("unreachable") from None
-                self.sleep(min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS))
-                continue
-            if response.status_code == 429:
-                if attempt >= MAX_ATTEMPTS:
-                    raise JiraRateLimited("rate_limited", status_code=429)
-                self.sleep(_retry_after(response))
-                continue
-            if response.status_code >= 500:
-                if attempt >= MAX_ATTEMPTS:
-                    raise JiraError("unavailable", status_code=response.status_code)
-                self.sleep(min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS))
-                continue
-            return _body(response)
+                raise JiraError("unreachable") from None
+        if response.status_code == 429:
+            raise JiraRateLimited("rate_limited", status_code=429)
+        if response.status_code >= 500:
+            raise JiraError("unavailable", status_code=response.status_code)
+        return _body(response)
 
     def get(self, path: str, **params: Any) -> Any:
         """One GET's JSON body."""
@@ -223,15 +221,6 @@ class JiraClient:
             if not page or last is True or (isinstance(total, int) and start >= total):
                 break
         return records
-
-
-def _retry_after(response: httpx.Response) -> float:
-    """How long a rate limited answer asks to wait, held between one second and `MAX_WAIT_SECONDS`."""
-    try:
-        wait = float(response.headers.get("Retry-After") or BACKOFF_SECONDS)
-    except ValueError:
-        wait = BACKOFF_SECONDS
-    return min(max(wait, 1.0), MAX_WAIT_SECONDS)
 
 
 def _body(response: httpx.Response) -> Any:

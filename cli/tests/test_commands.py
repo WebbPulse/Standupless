@@ -107,6 +107,35 @@ def test_issue_list_cycle_current_and_project(runner: CliRunner, api: respx.Mock
     assert "status_category" not in query
 
 
+def test_issue_list_all_includes_triage(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--all` asks for triage issues too, while the default list leaves them out."""
+    route = api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": []})
+    every = invoke(runner, "issue", "list", "--all")
+    assert every.exit_code == 0, every.output
+    assert _query(route)["include_triage"] == ["true"]
+    default = invoke(runner, "issue", "list")
+    assert default.exit_code == 0, default.output
+    assert "include_triage" not in _query(route)
+
+
+def test_issue_list_all_help_names_triage(runner: CliRunner) -> None:
+    """The `--all` help says it covers triage as well as closed issues."""
+    result = invoke(runner, "issue", "list", "--help")
+    assert result.exit_code == 0, result.output
+    assert "triage" in result.stdout
+
+
+def test_issue_list_json_carries_the_mcp_field_names(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Each issue in `--json` carries `issue_id` and `issue_key` beside `id` and `key`."""
+    issue = make_issue(key="ENG-7")
+    api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": [issue]})
+    result = invoke(runner, "issue", "list", "--json")
+    assert result.exit_code == 0, result.output
+    [printed] = json.loads(result.stdout)
+    assert printed["issue_key"] == printed["key"] == "ENG-7"
+    assert printed["issue_id"] == printed["id"] == issue["id"]
+
+
 def test_issue_list_follows_cursors_up_to_the_limit(runner: CliRunner, api: respx.MockRouter) -> None:
     """Pages are followed until `--limit` issues are in hand."""
     route = api.get(f"/api/workspaces/{WS}/issues").mock(
@@ -224,7 +253,10 @@ def test_issue_create_sends_me_for_the_server_to_resolve(runner: CliRunner, api:
     result = invoke(runner, "issue", "create", "--title", "First", "-a", "me", "--json")
     assert result.exit_code == 0, result.output
     assert _json(create)["assignee_id"] == "me"
-    assert json.loads(result.stdout)["assignee_id"] == "u-me"
+    printed = json.loads(result.stdout)
+    assert printed["assignee_id"] == "u-me"
+    assert printed["issue_key"] == printed["key"] == "ENG-1"
+    assert printed["issue_id"] == printed["id"]
 
 
 FORM_TEMPLATE = {
@@ -307,6 +339,26 @@ def test_issue_edit_patches_only_what_was_given(runner: CliRunner, api: respx.Mo
     )
     assert result.exit_code == 0, result.output
     assert _json(route) == {"label_ids": ["lb-ui"], "assignee_id": None, "due_date": None}
+
+
+def test_issue_edit_delegates_and_takes_the_delegation_back(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--delegate` patches only the delegate, and `none` clears it, leaving the assignee alone."""
+    api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())
+    route = api.patch(f"/api/workspaces/{WS}/issues/is-12").respond(json=make_issue())
+    result = invoke(runner, "issue", "edit", "ENG-12", "--delegate", "me")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"delegate_id": "me"}
+    result = invoke(runner, "issue", "edit", "ENG-12", "--delegate", "none")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"delegate_id": None}
+
+
+def test_issue_list_filters_on_delegate(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--delegate` becomes the API's `delegate_id` filter."""
+    route = api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": []})
+    result = invoke(runner, "issue", "list", "--delegate", "me")
+    assert result.exit_code == 0, result.output
+    assert _query(route)["delegate_id"] == ["me"]
 
 
 def test_issue_edit_with_nothing_to_change_fails(runner: CliRunner, api: respx.MockRouter) -> None:
@@ -1220,7 +1272,32 @@ def test_issue_export_joins_every_page(runner: CliRunner, api: respx.MockRouter,
     assert first["team_id"] == ["team-1"]
     assert "status_category" not in first
     assert "cursor" not in first
+    assert first["include_triage"] == ["true"]
     assert _query(route)["cursor"] == ["c1"]
+
+
+def test_issue_export_open_leaves_triage_out(runner: CliRunner, api: respx.MockRouter) -> None:
+    """--open asks for open categories only and never for triage issues."""
+    route = api.get(f"/api/workspaces/{WS}/issues/export").respond(
+        json={"csv": "ID\r\n", "rows": 0, "next_cursor": None}
+    )
+    result = invoke(runner, "issue", "export", "-t", "eng", "--open")
+    assert result.exit_code == 0, result.output
+    query = _query(route)
+    assert query["status_category"] == ["backlog", "unstarted", "started"]
+    assert "include_triage" not in query
+
+
+def test_issue_export_status_triage_names_only_triage(runner: CliRunner, api: respx.MockRouter) -> None:
+    """--status triage sends the synthetic triage status, which the route reads as triage issues only."""
+    route = api.get(f"/api/workspaces/{WS}/issues/export").respond(
+        json={"csv": "ID\r\n", "rows": 0, "next_cursor": None}
+    )
+    result = invoke(runner, "issue", "export", "-t", "eng", "--status", "triage")
+    assert result.exit_code == 0, result.output
+    query = _query(route)
+    assert query["status_id"] == ["triage"]
+    assert "status_category" not in query
 
 
 def test_issue_export_starts_from_a_saved_view(runner: CliRunner, api: respx.MockRouter) -> None:
@@ -1250,7 +1327,29 @@ def test_issue_export_starts_from_a_saved_view(runner: CliRunner, api: respx.Moc
     assert query["label_id"] == ["lb-bug"]
     assert query["include_archived"] == ["true"]
     assert query["status_category"] == ["backlog", "unstarted", "started"]
+    assert "include_triage" not in query
     assert "q" not in query
+
+
+def test_issue_export_keeps_a_saved_views_triage_setting(runner: CliRunner, api: respx.MockRouter) -> None:
+    """--view exports what the view shows: triage only when the view itself asks for it."""
+    api.get(f"/api/workspaces/{WS}/views").respond(
+        json={
+            "views": [
+                {"view_id": "vw-1", "name": "Plain", "team_id": "team-1", "filter": {"priority": ["urgent"]}},
+                {"view_id": "vw-2", "name": "Inbox", "team_id": "team-1", "filter": {"include_triage": True}},
+            ]
+        }
+    )
+    route = api.get(f"/api/workspaces/{WS}/issues/export").respond(
+        json={"csv": "ID\r\n", "rows": 0, "next_cursor": None}
+    )
+    plain = invoke(runner, "issue", "export", "--view", "plain")
+    assert plain.exit_code == 0, plain.output
+    assert "include_triage" not in _query(route)
+    inbox = invoke(runner, "issue", "export", "--view", "inbox")
+    assert inbox.exit_code == 0, inbox.output
+    assert _query(route)["include_triage"] == ["true"]
 
 
 def test_issue_export_names_an_unknown_view(runner: CliRunner, api: respx.MockRouter) -> None:

@@ -3,7 +3,9 @@
  * refuses a call with `STEP_UP_REQUIRED`. It offers every way the account can
  * prove a recent sign-in: a passkey, the password, or an authenticator or
  * recovery code, plus signing in again through a connected provider for an
- * account that has none of those. A successful proof replays the parked call.
+ * account that has none of those. Inside the desktop and mobile apps, which
+ * cannot finish a provider sign-in, that last option sends the person to the
+ * system browser instead. A successful proof replays the parked call.
  * Too many wrong codes or passwords lock the form for as long as the server
  * asks, and the dialog says how long and holds Verify until then.
  */
@@ -29,6 +31,11 @@ export interface StepUpDialogProps {
   /** What is being confirmed, finishing "Confirm it is you to ...". */
   action: string;
   reauth: ReauthLink[];
+  /**
+   * Opens the system browser in place of the provider links, for the apps.
+   * When given, the links are not shown.
+   */
+  onContinueInBrowser?: (() => void) | undefined;
 }
 
 /** Which secret the form is asking for. */
@@ -39,6 +46,7 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
   gate,
   action,
   reauth,
+  onContinueInBrowser,
 }) => {
   const [secret, setSecret] = useState<Secret>('password');
   const [value, setValue] = useState('');
@@ -122,7 +130,24 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
               : 'Use your password instead'}
           </button>
         </div>
-        {reauth.length > 0 && (
+        {onContinueInBrowser !== undefined && (
+          <div className="space-y-2 border-t border-line pt-3">
+            <p className="text-xs text-text-muted">
+              No password or code? Signing in again with a connected account
+              happens in your browser.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              onClick={onContinueInBrowser}
+              disabled={gate.pending}
+            >
+              Continue in browser
+            </Button>
+          </div>
+        )}
+        {onContinueInBrowser === undefined && reauth.length > 0 && (
           <div className="space-y-1 border-t border-line pt-3">
             <p className="text-xs text-text-muted">
               No password or code? Sign in again, then come back here.

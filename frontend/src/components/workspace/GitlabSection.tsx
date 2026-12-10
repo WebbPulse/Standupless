@@ -41,6 +41,7 @@ import Field from '../ui/field';
 import { Menu, MenuItem, MenuSeparator } from '../ui/menu';
 import RelativeTime from '../ui/relative-time';
 import { SelectField } from '../ui/select';
+import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 
 /** Props for GitlabSection: the workspace whose GitLab connections are shown. */
@@ -162,65 +163,25 @@ const ConnectDialog: React.FC<{
 const RevealedSecret: React.FC<{
   connection: GitlabConnectionCreated;
   onDismiss: () => void;
-}> = ({ connection, onDismiss }) => {
-  const [copied, setCopied] = useState<'url' | 'secret' | null>(null);
-
-  const copy = (what: 'url' | 'secret', text: string): void => {
-    void globalThis.navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        setCopied(what);
-      })
-      .catch(() => undefined);
-  };
-
-  return (
-    <div
-      role="status"
-      className="space-y-3 rounded-md border border-success/30 bg-success-soft p-3"
-    >
-      <p className="text-sm text-text">
-        In GitLab, open {connection.scope_path}, go to Settings, then Webhooks,
-        and add a webhook with this URL and secret token, with merge request
-        events checked. The secret is shown once, so copy it now.
-      </p>
-      <div className="space-y-1">
-        <p className="text-xs font-medium text-text-muted">URL</p>
-        <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-          {connection.webhook_url}
-        </code>
-      </div>
-      <div className="space-y-1">
-        <p className="text-xs font-medium text-text-muted">Secret token</p>
-        <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-          {connection.webhook_secret}
-        </code>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        <Button
-          size="sm"
-          onClick={() => {
-            copy('url', connection.webhook_url);
-          }}
-        >
-          {copied === 'url' ? 'Copied' : 'Copy URL'}
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => {
-            copy('secret', connection.webhook_secret);
-          }}
-        >
-          {copied === 'secret' ? 'Copied' : 'Copy secret'}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onDismiss}>
-          Dismiss
-        </Button>
-      </div>
-    </div>
-  );
-};
+}> = ({ connection, onDismiss }) => (
+  <OneTimeSecretNotice
+    message={`In GitLab, open ${connection.scope_path}, go to Settings, then Webhooks, and add a webhook with this URL and secret token, with merge request events checked. The secret is shown once, so copy it now.`}
+    values={[
+      {
+        caption: 'URL',
+        value: connection.webhook_url,
+        copyLabel: 'Copy URL',
+        variant: 'secondary',
+      },
+      {
+        caption: 'Secret token',
+        value: connection.webhook_secret,
+        copyLabel: 'Copy secret',
+      },
+    ]}
+    onDismiss={onDismiss}
+  />
+);
 
 /** Lists, connects, rotates and removes the workspace's GitLab connections. */
 export const GitlabSection: React.FC<GitlabSectionProps> = ({

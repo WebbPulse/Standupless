@@ -1,19 +1,17 @@
-/**
- * The bucket issue attachments are uploaded to and downloaded from.
- *
- * Private with every public access block on, which the module does by default.
- * Nothing is ever served from this origin: the browser reaches an object only
- * through a presigned URL the discussion function mints per request, so a bucket
- * that is readable by nobody is the whole access model rather than a hardening
- * step on top of one.
- *
- * SSE-S3 rather than a customer managed key. A KMS key bills every GET and PUT,
- * and an attachment bucket is read far more often than state is; the objects are
- * already reachable only through a short-lived signature.
- */
+# The bucket issue attachments are uploaded to and downloaded from.
+#
+# Private with every public access block on, which the module does by default.
+# Nothing is ever served from this origin: the browser reaches an object only
+# through a presigned URL the discussion function mints per request, so a bucket
+# that is readable by nobody is the whole access model rather than a hardening
+# step on top of one.
+#
+# SSE-S3 rather than a customer managed key. A KMS key bills every GET and PUT,
+# and an attachment bucket is read far more often than state is; the objects are
+# already reachable only through a short-lived signature.
 module "attachments_bucket" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/s3-bucket"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   bucket = "${local.prefix}-attachments-${data.aws_caller_identity.current.account_id}"
 

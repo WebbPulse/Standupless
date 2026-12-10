@@ -203,6 +203,40 @@ def test_list_issues_names_the_parent_of_a_sub_issue_listed_apart(
     ]
 
 
+def test_search_issues_names_the_parent_of_a_sub_issue(client: TestClient, repositories: Any, issue: Issue) -> None:
+    """A sub-issue a search finds carries its parent's key and title, even when the parent does not match."""
+    child = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS3", "ABC", 2)
+    repositories.issues.replace(child.model_copy(update={"parent_id": issue.issue_id, "title": "A findable step"}))
+    secret = mint_for(repositories, MEMBER, ("issues:read",))
+
+    rows = answer(tool(client, secret, "search_issues", {"team_id": TEAM, "query": "findable"}))["issues"]
+
+    assert [(row["issue_key"], row["parent_id"], row["parent_key"], row["parent_title"]) for row in rows] == [
+        ("ABC-2", issue.issue_id, "ABC-1", "An issue")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [("list_issues", {"team_id": TEAM}), ("search_issues", {"team_id": TEAM, "query": "An issue"})],
+)
+def test_listing_summaries_carry_the_label_ids(
+    client: TestClient,
+    repositories: Any,
+    issue: Issue,
+    planning: dict[str, str],
+    name: str,
+    arguments: dict[str, Any],
+) -> None:
+    """A labelled issue's summary names its labels by id, so a sweep needs no read per issue."""
+    repositories.issues.replace(issue.model_copy(update={"label_ids": [planning["label_id"]]}))
+    secret = mint_for(repositories, MEMBER, ("issues:read",))
+
+    rows = answer(tool(client, secret, name, arguments))["issues"]
+
+    assert [(row["issue_key"], row["label_ids"]) for row in rows] == [("ABC-1", [planning["label_id"]])]
+
+
 def test_list_issues_filters_by_cycle_project_label_and_status(
     client: TestClient, repositories: Any, issue: Issue, planning: dict[str, str]
 ) -> None:

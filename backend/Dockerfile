@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
 ARG BASE_IMAGE=432410731887.dkr.ecr.us-west-2.amazonaws.com/webbpulse/python-lambda-base@sha256:2f63e34806cc118d8fd4bab8e40905d67d8458f863ee30840a784cfa20926809
 
@@ -20,16 +20,11 @@ COPY pyproject.toml uv.lock ./
 
 RUN uv sync --locked --no-dev --no-install-project --no-install-package webbpulse
 
-ARG DEPENDENCY_RESOLUTION=local
-
 RUN --mount=type=secret,id=codeartifact_token,required=true \
     set -eu; \
     UV_INDEX_CODEARTIFACT_USERNAME=aws \
     UV_INDEX_CODEARTIFACT_PASSWORD="$(cat /run/secrets/codeartifact_token)" \
-    uv lock --upgrade-package webbpulse; \
-    UV_INDEX_CODEARTIFACT_USERNAME=aws \
-    UV_INDEX_CODEARTIFACT_PASSWORD="$(cat /run/secrets/codeartifact_token)" \
-    uv sync --frozen --no-dev --no-install-project; \
+    uv sync --locked --no-dev --no-install-project; \
     /opt/venv/bin/python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))"
 
 RUN find /opt/venv -type d -name "__pycache__" -prune -exec rm -rf {} + \

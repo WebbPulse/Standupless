@@ -16,8 +16,10 @@ import Button from '../../components/ui/button';
 import TextLink from '../../components/ui/link';
 import Spinner from '../../components/ui/spinner';
 import PendingVerification from '../../components/auth/PendingVerification';
+import ProfileUnavailable from '../../components/auth/ProfileUnavailable';
 import { useAuth } from '../../hooks/useAuth';
-import { errorMessage } from '../../lib/errors';
+import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
+import { errorMessage, isEmailNotVerified } from '../../lib/errors';
 import type { InviteLinkPreview } from '../../types/Api';
 
 /** The fallback wording for a link that opens no workspace. */
@@ -28,8 +30,8 @@ const DEAD_LINK =
 const JoinWorkspace: React.FC = () => {
   const [params] = useSearchParams();
   const location = useLocation();
-  const { isAuthenticated, isLoading, user } = useAuth();
-  const unverified = user?.email_verified === false;
+  const { isAuthenticated, isLoading } = useAuth();
+  const gate = useEmailVerificationGate();
   const token = params.get('token');
   const [preview, setPreview] = useState<InviteLinkPreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -38,19 +40,22 @@ const JoinWorkspace: React.FC = () => {
   const [joined, setJoined] = useState(false);
 
   useEffect(() => {
-    if (isLoading || !isAuthenticated || unverified || token === null) return;
+    if (isLoading || !isAuthenticated || gate !== 'clear' || token === null) {
+      return;
+    }
     let cancelled = false;
     previewInviteLink(token)
       .then((result) => {
         if (!cancelled) setPreview(result);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setLoadError(errorMessage(error, DEAD_LINK));
+        if (cancelled || isEmailNotVerified(error)) return;
+        setLoadError(errorMessage(error, DEAD_LINK));
       });
     return () => {
       cancelled = true;
     };
-  }, [isLoading, isAuthenticated, unverified, token]);
+  }, [isLoading, isAuthenticated, gate, token]);
 
   if (token === null) {
     return (
@@ -101,7 +106,11 @@ const JoinWorkspace: React.FC = () => {
     );
   }
 
-  if (unverified) {
+  if (gate === 'unresolved') {
+    return <ProfileUnavailable />;
+  }
+
+  if (gate === 'pending') {
     return <PendingVerification />;
   }
 
@@ -113,6 +122,7 @@ const JoinWorkspace: React.FC = () => {
         setJoined(true);
       })
       .catch((error: unknown) => {
+        if (isEmailNotVerified(error)) return;
         setJoinError(
           errorMessage(error, 'Could not join the workspace. Try again.')
         );

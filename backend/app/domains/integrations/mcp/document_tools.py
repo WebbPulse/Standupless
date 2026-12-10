@@ -28,14 +28,19 @@ from app.common.documents import (
     restore_document_version,
     update_document,
 )
+from app.common.text_edits import edited_body
 from app.domains.integrations.mcp.toolkit import (
+    EDITS_PROPERTY,
+    INCLUDE_BODY_PROPERTY,
     Tool,
     ToolCall,
+    edits_argument,
     initiative_id_ref,
     object_schema,
     project_id_ref,
     string,
     team_id_ref,
+    wants_body,
 )
 from app.domains.integrations.mcp.transport import ToolError
 
@@ -78,14 +83,25 @@ def _summary_json(document: DocumentSummaryRead) -> dict[str, Any]:
     }
 
 
-def _document_json(document: DocumentRead) -> dict[str, Any]:
-    """One document with its Markdown and the issues it mentions."""
-    return {
+def _document_json(document: DocumentRead, *, include_body: bool = True) -> dict[str, Any]:
+    """One document with its Markdown and the issues it mentions.
+
+    Args:
+        document: The document to answer.
+        include_body: Whether to carry the body text; a write tool leaves it out unless asked.
+
+    Returns:
+        The document's tool shape.
+    """
+    answer: dict[str, Any] = {
         **_summary_json(document),
         "body": document.body,
         "body_version": document.body_version,
         "mentions": [mention.model_dump() for mention in document.mentions],
     }
+    if not include_body:
+        del answer["body"]
+    return answer
 
 
 def _named_parent(call: ToolCall) -> tuple[str, str] | None:
@@ -136,7 +152,8 @@ def _update_document(call: ToolCall) -> Any:
     """Rename, rewrite, restyle or move a document.
 
     `base_body_version` guards a new body against overwriting a body someone
-    else changed since it was read.
+    else changed since it was read. `edits` rewrites the body in place of
+    `body`, guarded on the body it was applied to.
     """
     fields: dict[str, Any] = {}
     for name in ("title", "body", "base_body_version"):
@@ -147,9 +164,14 @@ def _update_document(call: ToolCall) -> Any:
     parent = _named_parent(call)
     if parent is not None:
         fields["parent_kind"], fields["parent_id"] = parent
-    payload = DocumentPatch.model_validate(fields)
     document_id = str(call.require("document_id"))
-    return _document_json(update_document(call.repositories, call.context, document_id, payload))
+    edits = edits_argument(call)
+    if edits is not None:
+        current = get_document(call.repositories, call.context, document_id).body
+        fields["body"], fields["base_body_version"] = edited_body(current, edits, call.optional("base_body_version"))
+    payload = DocumentPatch.model_validate(fields)
+    updated = update_document(call.repositories, call.context, document_id, payload)
+    return _document_json(updated, include_body=wants_body(call))
 
 
 def _delete_document(call: ToolCall) -> Any:
@@ -227,10 +249,12 @@ DOCUMENT_TOOLS: tuple[Tool, ...] = (
                 "document_id": string("The document id"),
                 "title": string("The new title"),
                 "body": string("The new body, in Markdown"),
+                "edits": EDITS_PROPERTY,
                 "base_body_version": string(
-                    "The body_version the new body was written against; when the body changed since, the update "
-                    "is refused with the current body and version instead of overwriting it"
+                    "The body_version the new body or edits were written against; when the body changed since, "
+                    "the update is refused with the current body and version instead of overwriting it"
                 ),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "icon": ICON_PROPERTY,
                 **MOVE_PROPERTIES,
             },

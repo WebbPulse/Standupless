@@ -58,7 +58,9 @@ def test_update_issue_without_a_version_writes_as_before(client: TestClient, rep
     secret = mint_for(repositories, MEMBER, ("issues:read", "issues:write"))
     answer(tool(client, secret, "update_issue", {"issue_id": issue.issue_id, "body": "Theirs"}))
 
-    mine = answer(tool(client, secret, "update_issue", {"issue_id": issue.issue_id, "body": "Mine"}))
+    mine = answer(
+        tool(client, secret, "update_issue", {"issue_id": issue.issue_id, "body": "Mine", "include_body": True})
+    )
 
     assert mine["body"] == "Mine"
 
@@ -88,7 +90,9 @@ def test_update_document_refuses_a_stale_body_and_answers_the_current_one(
             {"document_id": document_id, "body": "Mine", "base_body_version": created["body_version"]},
         )
     )
-    blind = answer(tool(client, secret, "update_document", {"document_id": document_id, "body": "Mine"}))
+    blind = answer(
+        tool(client, secret, "update_document", {"document_id": document_id, "body": "Mine", "include_body": True})
+    )
 
     assert BODY_CHANGED in text
     assert body_version("Theirs") in text and "Theirs" in text

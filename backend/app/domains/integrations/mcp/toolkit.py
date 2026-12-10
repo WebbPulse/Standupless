@@ -10,7 +10,7 @@ errors, so the mapping is what lets a tool reuse them without catching each one.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -25,6 +25,7 @@ from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.teams import Team, TeamRepository
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
+from app.common.issue_parents import parents_of
 from app.common.issue_privacy import can_see_issue
 from app.common.issue_rules import TRIAGE_STATUS_NAME, load_visible_issue, shown_status_id
 from app.common.issue_rules import not_found as issue_not_found
@@ -35,6 +36,7 @@ from app.common.sla import sla_status
 from app.common.sla_clock import calendar_of
 from app.common.team_refs import TEAM_NOT_FOUND_CODE, find_team, team_not_found_message
 from app.common.team_retirement import refuse_if_retired
+from app.common.text_edits import TEXT_EDITS, TextEdit
 from app.common.workspace_features import FEATURE_DISABLED
 from app.domains.integrations.mcp.arguments import client_schema, with_alternatives
 from app.domains.integrations.mcp.transport import ToolError
@@ -441,16 +443,89 @@ def priority_hints(issue: Issue) -> list[str]:
     return [PRIORITY_HINT] if issue.priority == "none" else []
 
 
-def issue_json(teams: TeamRepository, issue: Issue, *, status_name: str = "") -> dict[str, Any]:
+INCLUDE_BODY_PROPERTY: dict[str, Any] = {
+    "type": "boolean",
+    "description": "Also answer the body as stored; left out, the answer carries its body_version but not the text",
+}
+"""The opt-in a write tool takes to echo the body it wrote, which it otherwise leaves out to spare context."""
+
+
+EDITS_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "description": (
+        "Instead of body: replacements applied in order to the current body, all or none. Each old_text must "
+        "occur exactly once in the body as it stands when that edit runs, or nothing is written"
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "old_text": {"type": "string", "description": "Text that occurs exactly once in the body"},
+            "new_text": {"type": "string", "description": "The text to put in its place; empty deletes old_text"},
+        },
+        "required": ["old_text", "new_text"],
+        "additionalProperties": False,
+    },
+    "minItems": 1,
+}
+"""The `edits` argument the body-writing update tools take in place of a full `body`."""
+
+
+def edits_argument(call: ToolCall) -> Optional[list[TextEdit]]:
+    """The `edits` a call sent, validated, or None when it sent none.
+
+    Args:
+        call: The update call.
+
+    Returns:
+        The replacements in order, or None when the call names no `edits`.
+
+    Raises:
+        ToolError: When the call names both `body` and `edits`.
+        ValidationError: When an edit is not an `{old_text, new_text}` pair.
+    """
+    raw = call.optional("edits")
+    if raw is None:
+        return None
+    if call.optional("body") is not None:
+        raise ToolError("give body or edits, not both")
+    return TEXT_EDITS.validate_python(raw)
+
+
+def wants_body(call: ToolCall) -> bool:
+    """Whether a write call asked for the stored body back with `include_body`.
+
+    Args:
+        call: The tool call being answered.
+
+    Returns:
+        True only when the caller sent `include_body: true`.
+    """
+    return call.optional("include_body") is True
+
+
+def issue_json(
+    teams: TeamRepository, issue: Issue, *, status_name: str = "", include_body: bool = True
+) -> dict[str, Any]:
     """One issue as a tool answers it, under its team's current key.
 
     Ids are included here, unlike in the public share shapes, because the caller is
     inside the workspace and needs them to make the next call. What bounds this
     credential is its scopes and its membership, not the ids it can see. An issue
     waiting in triage reports the synthetic triage status, as every client shows it.
+    A write tool leaves the body out unless asked, keeping `body_version` so the
+    caller can still guard its next save.
+
+    Args:
+        teams: The team repository, to read the team's current key.
+        issue: The issue to answer.
+        status_name: The display name of the issue's status.
+        include_body: Whether to carry the body text.
+
+    Returns:
+        The issue's tool shape.
     """
     issue = current(teams, issue)
-    return {
+    answer: dict[str, Any] = {
         "issue_id": issue.issue_id,
         "issue_key": issue.key,
         "team_id": issue.team_id,
@@ -461,6 +536,7 @@ def issue_json(teams: TeamRepository, issue: Issue, *, status_name: str = "") ->
         "status": TRIAGE_STATUS_NAME if issue.in_triage else status_name,
         "priority": issue.priority,
         "assignee_id": issue.assignee_id,
+        "delegate_id": issue.delegate_id,
         "label_ids": list(issue.label_ids),
         "estimate": issue.estimate,
         "start_date": issue.start_date,
@@ -489,13 +565,18 @@ def issue_json(teams: TeamRepository, issue: Issue, *, status_name: str = "") ->
         "cycle_added_at": issue.cycle_added_at.isoformat() if issue.cycle_id and issue.cycle_added_at else None,
         "external_ref": issue.external_ref,
     }
+    if not include_body:
+        del answer["body"]
+    return answer
 
 
 def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = None) -> dict[str, Any]:
     """One issue as a listing renders it, under its team's current key and the synthetic triage status in triage.
 
     Given its `parent`, a sub-issue also names the parent's key and title, so a
-    listing that leaves the parent out still says whose step the row is.
+    listing that leaves the parent out still says whose step the row is. Its
+    `label_ids` ride along by id, as `get_issue` names them, so a label sweep can
+    audit a page or confirm a bulk write without a read per issue.
     """
     issue = current(teams, issue)
     named = parent if parent is not None and parent.issue_id == issue.parent_id else None
@@ -509,6 +590,8 @@ def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = 
         "priority": issue.priority,
         "estimate": issue.estimate,
         "assignee_id": issue.assignee_id,
+        "label_ids": list(issue.label_ids),
+        "delegate_id": issue.delegate_id,
         "parent_id": issue.parent_id,
         "parent_key": named.key if named is not None else None,
         "parent_title": named.title if named is not None else None,
@@ -522,6 +605,113 @@ def summary_json(teams: TeamRepository, issue: Issue, parent: Optional[Issue] = 
         "completed_at": issue.completed_at.isoformat() if issue.completed_at else None,
         "cancelled_at": issue.cancelled_at.isoformat() if issue.cancelled_at else None,
     }
+
+
+SUMMARY_FIELDS: tuple[str, ...] = (
+    "issue_id",
+    "issue_key",
+    "team_id",
+    "title",
+    "status_id",
+    "in_triage",
+    "priority",
+    "estimate",
+    "assignee_id",
+    "label_ids",
+    "delegate_id",
+    "parent_id",
+    "parent_key",
+    "parent_title",
+    "cycle_id",
+    "project_id",
+    "updated_at",
+    "archived_at",
+    "sla_breaches_at",
+    "sla_status",
+    "started_at",
+    "completed_at",
+    "cancelled_at",
+)
+"""Every field an issue summary carries, in the order `summary_json` writes them."""
+
+SUMMARY_KEPT_FIELDS: tuple[str, ...] = ("issue_id", "issue_key")
+"""The fields a projected summary keeps whatever `fields` names, so each row stays addressable."""
+
+SUMMARY_FIELDS_PROPERTY: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "string", "enum": list(SUMMARY_FIELDS)},
+    "minItems": 1,
+    "description": (
+        "Answer only these summary fields for each issue, plus issue_id and issue_key, which are always kept; "
+        "left out, every field is answered"
+    ),
+}
+"""The opt-in a summary-listing tool takes to answer a compact row per issue, sparing a large sweep's context."""
+
+
+def summary_fields(call: ToolCall) -> Optional[tuple[str, ...]]:
+    """The summary fields a call asked for with `fields`, validated, or None when it named none.
+
+    Args:
+        call: The tool call being answered.
+
+    Returns:
+        The fields to keep, issue_id and issue_key and then the named ones, or None
+        when the call sent no `fields`.
+
+    Raises:
+        ToolError: When `fields` is not a non-empty list of names, or names a field
+            a summary does not carry; the message lists the valid names.
+    """
+    raw = call.optional("fields")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw or not all(isinstance(name, str) for name in raw):
+        raise ToolError(f"fields must be a non-empty list of summary field names: {', '.join(SUMMARY_FIELDS)}")
+    named: list[str] = [name for name in raw if isinstance(name, str)]
+    unknown = [name for name in named if name not in SUMMARY_FIELDS]
+    if unknown:
+        raise ToolError(f"Unknown summary fields: {', '.join(unknown)}. Valid fields: {', '.join(SUMMARY_FIELDS)}")
+    return tuple(dict.fromkeys((*SUMMARY_KEPT_FIELDS, *named)))
+
+
+def project_summary(summary: dict[str, Any], fields: Optional[tuple[str, ...]]) -> dict[str, Any]:
+    """One summary narrowed to the requested fields, or whole when none were requested.
+
+    Args:
+        summary: A summary as `summary_json` renders it.
+        fields: The fields to keep, as `summary_fields` answers them, or None for all.
+
+    Returns:
+        The summary holding only `fields`, or the summary unchanged.
+    """
+    if fields is None:
+        return summary
+    return {name: summary[name] for name in fields}
+
+
+def summaries_json(
+    call: ToolCall, rows: Iterable[Issue], fields: Optional[tuple[str, ...]] = None
+) -> list[dict[str, Any]]:
+    """Several issues as a listing renders them, each sub-issue naming its parent.
+
+    The parents are loaded with one batch read for the whole response, reusing any
+    already among the rows, so a sub-issue names its parent's key and title in every
+    tool that answers summaries without a read per row.
+
+    Args:
+        call: The tool call whose repositories and workspace the rows belong to.
+        rows: The issues to render, in the order the answer lists them.
+        fields: The fields each summary keeps, as `summary_fields` answers them, or
+            None for every field.
+
+    Returns:
+        One summary per row, in the same order.
+    """
+    page = list(rows)
+    teams = call.repositories.teams
+    parents = parents_of(call.repositories.issues, teams, call.context.workspace_id, page)
+    return [project_summary(summary_json(teams, row, parents.get(row.parent_id or "")), fields) for row in page]
 
 
 PLAN_REFUSAL_CODES: frozenset[str] = frozenset({PLAN_FEATURE_UNAVAILABLE, PLAN_LIMIT_REACHED, FEATURE_DISABLED})

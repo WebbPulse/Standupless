@@ -52,10 +52,10 @@
  * inline at once from its local bytes.
  */
 
+import { lazyWithRecovery } from '@webbpulse/app-shell';
 import type React from 'react';
 import {
   Suspense,
-  lazy,
   useCallback,
   useContext,
   useEffect,
@@ -188,7 +188,9 @@ import {
   previewPriority,
 } from '../../lib/formMapping';
 
-const RichMarkdownEditor = lazy(() => import('../editor/RichMarkdownEditor'));
+const RichMarkdownEditor = lazyWithRecovery(
+  () => import('../editor/RichMarkdownEditor')
+);
 
 /** The words an empty description shows. */
 const BODY_PLACEHOLDER = 'Add description...';

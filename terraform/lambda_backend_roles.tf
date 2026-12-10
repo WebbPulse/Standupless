@@ -259,6 +259,14 @@ locals {
             Resource = local.backend_send_queue_arns[role]
           },
         ] : item if length(local.backend_send_queue_arns[role]) > 0],
+        [for item in [
+          {
+            Sid      = "HoldBackRateLimitedGitHubEvents"
+            Effect   = "Allow"
+            Action   = ["sqs:ChangeMessageVisibility"]
+            Resource = [one(module.github_events_queue[*].queue_arn)]
+          },
+        ] : item if local.github_queues_enabled && contains(names, "integrations-events-consumer")],
       )
     })
   }

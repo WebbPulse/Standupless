@@ -6,6 +6,11 @@
  * refusal waits behind the verify prompt and replays once the person has
  * proven it is them. The provider callback lands back here, where its flag
  * becomes a toast.
+ *
+ * The desktop and mobile apps cannot finish a provider sign-in: the provider
+ * pages need the system browser, which holds neither the session nor the
+ * binding cookie. So inside an app, Connect and signing in again through a
+ * provider are replaced by a hand-off to this page in the system browser.
  */
 
 import type React from 'react';
@@ -35,6 +40,7 @@ import {
 import { dateLabel } from '../../lib/accessDisplay';
 import { SECURITY_PATH, accountLabel } from '../../lib/connectedAccounts';
 import { errorMessage } from '../../lib/errors';
+import { isAppShell, openInSystemBrowser } from '../../lib/shell';
 import { showErrorToast, showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
@@ -59,15 +65,21 @@ interface ProviderRowProps {
   provider: OAuthProviderInfo;
   link: OAuthLink | undefined;
   busy: boolean;
+  /** Whether Connect is offered; false inside the apps. */
+  canConnect: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
 }
 
-/** One row: the mark, the provider and its account, and the one action. */
+/**
+ * One row: the mark, the provider and its account, and the one action, which
+ * is Connect only where a link can finish.
+ */
 const ProviderRow: React.FC<ProviderRowProps> = ({
   provider,
   link,
   busy,
+  canConnect,
   onConnect,
   onDisconnect,
 }) => (
@@ -95,15 +107,17 @@ const ProviderRow: React.FC<ProviderRowProps> = ({
       </p>
     </div>
     {link === undefined ? (
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={onConnect}
-        disabled={busy}
-        aria-label={`Connect ${provider.displayName}`}
-      >
-        Connect
-      </Button>
+      canConnect && (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onConnect}
+          disabled={busy}
+          aria-label={`Connect ${provider.displayName}`}
+        >
+          Connect
+        </Button>
+      )
     ) : (
       <Button
         variant="ghost"
@@ -202,6 +216,7 @@ const ConnectedAccountsList: React.FC<{ client: IdentityClient }> = ({
 }) => {
   const providers = useOAuthProviders({ identityOrigin: identityOrigin() });
   const gate = useStepUp();
+  const inApp = isAppShell();
   const [action, setAction] = useState('');
   const [confirming, setConfirming] = useState<OAuthProviderInfo | null>(null);
   useCallbackToast();
@@ -249,13 +264,15 @@ const ConnectedAccountsList: React.FC<{ client: IdentityClient }> = ({
 
   const confirmingLink =
     confirming === null ? undefined : linkFor(confirming.id);
-  const reauth = (links ?? [])
-    .map((row) => providers.find((p) => p.id === row.provider))
-    .filter((p): p is OAuthProviderInfo => p !== undefined)
-    .map((p) => ({
-      label: `Sign in again with ${p.displayName}`,
-      href: client.oauthStartUrl(p.id, { returnTo: SECURITY_PATH }),
-    }));
+  const reauth = inApp
+    ? []
+    : (links ?? [])
+        .map((row) => providers.find((p) => p.id === row.provider))
+        .filter((p): p is OAuthProviderInfo => p !== undefined)
+        .map((p) => ({
+          label: `Sign in again with ${p.displayName}`,
+          href: client.oauthStartUrl(p.id, { returnTo: SECURITY_PATH }),
+        }));
 
   return (
     <section className="space-y-4" aria-labelledby="connected-accounts-title">
@@ -272,6 +289,22 @@ const ConnectedAccountsList: React.FC<{ client: IdentityClient }> = ({
 
       {panel.loading && <Spinner label="Loading connected accounts" />}
 
+      {inApp && !panel.loading && !panel.unavailable && links !== null && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2">
+          <p className="text-sm text-text-muted">
+            Connecting an account happens in your browser.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => openInSystemBrowser(SECURITY_PATH)}
+            data-testid="connected-accounts-open-browser"
+          >
+            Open in browser
+          </Button>
+        </div>
+      )}
+
       {!panel.loading && !panel.unavailable && links !== null && (
         <ul className="divide-y divide-line rounded-md border border-line">
           {providers.map((provider) => (
@@ -280,6 +313,7 @@ const ConnectedAccountsList: React.FC<{ client: IdentityClient }> = ({
               provider={provider}
               link={linkFor(provider.id)}
               busy={panel.busy}
+              canConnect={!inApp}
               onConnect={() => {
                 setAction(`connect ${provider.displayName}`);
                 panel
@@ -330,7 +364,14 @@ const ConnectedAccountsList: React.FC<{ client: IdentityClient }> = ({
             );
         }}
       />
-      <StepUpDialog gate={gate} action={action} reauth={reauth} />
+      <StepUpDialog
+        gate={gate}
+        action={action}
+        reauth={reauth}
+        onContinueInBrowser={
+          inApp ? () => openInSystemBrowser(SECURITY_PATH) : undefined
+        }
+      />
     </section>
   );
 };

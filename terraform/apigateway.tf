@@ -209,6 +209,10 @@ locals {
     "POST /api/billing/stripe/webhook" = { integration = "workspaces", authorization_type = "NONE" }
   } : {}
 
+  alert_intake_route_keys = contains(local.routed_lambda_domains, "teams") ? {
+    "POST /v1/alerts" = { integration = "teams", authorization_type = "NONE" }
+  } : {}
+
   # An identity provider provisions with a workspace SCIM token, not an identity
   # token, so the gateway leaves the route to the function, which refuses any
   # request without a live SCIM token before it reads a directory row.
@@ -280,33 +284,52 @@ locals {
     local.icon_content_route_keys,
     local.billing_webhook_route_keys,
     local.scim_route_keys,
+    local.alert_intake_route_keys,
     local.oauth_server_route_keys,
     local.sso_route_keys,
     local.apple_oauth_route_keys,
     local.mcp_route_keys,
     local.email_unsubscribe_route_keys,
   )
+
+  backend_integration_names = local.backend_enabled ? ["backend"] : []
+
+  backend_routed_domains = local.backend_enabled ? ["planning"] : []
+
+  api_route_keys = {
+    for key, route in local.lambda_domain_route_keys : key => merge(route, {
+      integration = contains(local.backend_routed_domains, route.integration) ? "backend" : route.integration
+    })
+  }
 }
 
 module "api" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
 
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name        = "${local.prefix}-api"
   description = "Standupless ${var.environment} API (Lambda proxy)"
 
-  integrations = {
-    for name in local.routed_lambda_domains : name => {
-      lambda_function_name = module.lambda_domain[name].function_name
-      lambda_invoke_arn    = module.lambda_domain[name].invoke_arn
-      timeout_milliseconds = 29000
-    }
-  }
+  integrations = merge(
+    {
+      for name in local.routed_lambda_domains : name => {
+        lambda_function_name = module.lambda_domain[name].function_name
+        lambda_invoke_arn    = module.lambda_domain[name].invoke_arn
+        timeout_milliseconds = 29000
+      }
+    },
+    {
+      for name in local.backend_integration_names : name => merge(
+        module.backend[0].http_api_integration,
+        { timeout_milliseconds = 29000 },
+      )
+    },
+  )
 
   default_integration = null
 
-  routes = local.lambda_domain_route_keys
+  routes = local.api_route_keys
 
   throttling_burst_limit    = var.api_throttle_burst_limit
   throttling_rate_limit     = var.api_throttle_rate_limit

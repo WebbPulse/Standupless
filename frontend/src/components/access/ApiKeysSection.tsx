@@ -5,10 +5,14 @@
  * back from the mint and from nothing else, the stored row holds only its hash,
  * and there is no support path that can recover it, so it is held in state and
  * shown until dismissed with copy that says plainly it will not be shown again.
+ * It is drawn outside the live region that announces the mint, so assistive
+ * tech and agents reading status regions never receive it.
  *
  * The `workspace` listing and the workspace key kind are offered only to an
  * admin, because the server refuses both to anyone else and an empty panel
- * behind a refused read is worse than a control that was never there.
+ * behind a refused read is worse than a control that was never there. A
+ * workspace key is not one of "My keys", so minting one switches the list to
+ * every key in the workspace, where the new key and its Revoke button show.
  *
  * A key may be restricted to chosen teams. Leaving every team unchecked keeps
  * the "All teams" default, which is what a key minted before restrictions
@@ -61,6 +65,7 @@ import Badge from '../ui/badge';
 import Button from '../ui/button';
 import Checkbox from '../ui/checkbox';
 import Field from '../ui/field';
+import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 import { SelectField } from '../ui/select';
 
@@ -110,7 +115,6 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
   const [expiry, setExpiry] = useState('');
   const [expiryError, setExpiryError] = useState<string | null>(null);
   const [minted, setMinted] = useState<ApiKeyCreatedRead | null>(null);
-  const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const queryKey = apiKeysKey(workspace.id, scope);
@@ -177,23 +181,12 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
     })
       .then((result) => {
         setMinted(result);
-        setCopied(false);
+        if (result.kind === 'workspace') setScope('workspace');
         setName('');
         setScopes(['issues:read']);
         setExpiry('');
         setKind('user');
         setTeamIds([]);
-      })
-      .catch(() => undefined);
-  };
-
-  const onCopy = (): void => {
-    const secret = minted?.secret;
-    if (secret === undefined) return;
-    void globalThis.navigator.clipboard
-      ?.writeText(secret)
-      .then(() => {
-        setCopied(true);
       })
       .catch(() => undefined);
   };
@@ -282,33 +275,13 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
       )}
 
       {minted !== null && (
-        <div
-          role="status"
-          className="space-y-3 rounded-md border border-success/30 bg-success-soft p-3"
-        >
-          <p className="text-sm text-text">
-            This is the only time the key for {minted.name} is shown. Copy it
-            now. It is stored as a hash, so nothing can read it again and a lost
-            key has to be revoked and minted afresh.
-          </p>
-          <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-            {minted.secret}
-          </code>
-          <div className="flex gap-1.5">
-            <Button variant="primary" size="sm" onClick={onCopy}>
-              {copied ? 'Copied' : 'Copy key'}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setMinted(null);
-              }}
-            >
-              Dismiss
-            </Button>
-          </div>
-        </div>
+        <OneTimeSecretNotice
+          message={`This is the only time the key for ${minted.name} is shown. Copy it now. It is stored as a hash, so nothing can read it again and a lost key has to be revoked and minted afresh.`}
+          values={[{ value: minted.secret, copyLabel: 'Copy key' }]}
+          onDismiss={() => {
+            setMinted(null);
+          }}
+        />
       )}
 
       {isLoading ? (

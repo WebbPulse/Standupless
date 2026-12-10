@@ -1,7 +1,8 @@
 /**
- * The privacy policy, the terms and the refund policy render in the public
- * shell with their effective date and contact address, link to each other, and
- * are reachable from the footer on every public page.
+ * The privacy policy, the terms and the refund policy render through the
+ * shared legal frame in the public shell, with their effective date, anchored
+ * sections and contact address, link to each other, and are reachable from the
+ * footer on every public page.
  */
 
 import { render, screen, within } from '@testing-library/react';
@@ -50,9 +51,11 @@ describe('Privacy', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Privacy Policy' })
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(`Effective ${LEGAL_EFFECTIVE_DATE}`)
-    ).toBeInTheDocument();
+    const effective = screen.getByText(LEGAL_EFFECTIVE_DATE);
+    expect(effective.tagName).toBe('TIME');
+    expect(effective.parentElement).toHaveTextContent(
+      `Effective ${LEGAL_EFFECTIVE_DATE}`
+    );
     for (const link of screen.getAllByRole('link', {
       name: LEGAL_CONTACT_EMAIL,
     })) {
@@ -75,6 +78,17 @@ describe('Privacy', () => {
     expect(
       screen.getByRole('link', { name: 'Terms of Service' })
     ).toHaveAttribute('href', '/terms');
+  });
+
+  it('anchors each section on its heading so a link can jump to it', () => {
+    renderPage(<Privacy />);
+
+    expect(
+      screen.getByRole('region', { name: '5. Cookies and browser storage' })
+    ).toHaveAttribute('id', '5-cookies-and-browser-storage');
+    expect(
+      screen.getByRole('region', { name: '1. Who runs Standupless' })
+    ).toHaveAttribute('id', '1-who-runs-standupless');
   });
 
   it('carries the legal links in the public footer', () => {
@@ -162,5 +176,15 @@ describe('Refunds', () => {
       screen.getByRole('heading', { name: '3. No refunds' })
     ).toBeInTheDocument();
     expect(document.title).toBe('Cancellation and Refund Policy | Standupless');
+  });
+
+  it('puts the previous document title back when it unmounts', () => {
+    document.title = 'Before';
+    const { unmount } = renderPage(<Refunds />);
+    expect(document.title).toBe('Cancellation and Refund Policy | Standupless');
+
+    unmount();
+
+    expect(document.title).toBe('Before');
   });
 });

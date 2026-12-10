@@ -8,8 +8,9 @@
 import { INLINE_VIDEO_TYPES, MAX_VIDEO_BYTES, mediaKindOf } from './media';
 
 /**
- * The content types the presign route accepts. `image/svg+xml` is absent on
- * purpose, because an SVG served from the bucket origin is a script.
+ * The content types the web editor offers to upload. The presign route also
+ * accepts `image/svg+xml` for agents and serves it only as a download; the
+ * editor does not offer it.
  */
 export const UPLOAD_CONTENT_TYPES: string[] = [
   'image/png',

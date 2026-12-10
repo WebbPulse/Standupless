@@ -17,6 +17,7 @@ import type {
   GitlabConnectionsRead,
 } from '../../types/Api';
 import GitlabSection from './GitlabSection';
+import { liveRegionContent } from '../../test/liveRegions';
 
 const listGitlabConnections = vi.fn<() => Promise<GitlabConnectionsRead>>();
 const createGitlabConnection =
@@ -154,6 +155,7 @@ describe('the GitLab connections', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'The secret is shown once'
     );
+    expect(liveRegionContent()).not.toContain('glsec_created');
 
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText('glsec_created')).not.toBeInTheDocument();

@@ -11,6 +11,12 @@ It is also where an issue key stands in for an issue id. A tool whose schema tak
 `issue_id` takes `issue_key` too, and `target_issue_id` takes `target_issue_key`,
 so an agent holding the key a person wrote need not look up the id first. The
 alternative is folded into the canonical name here, so no handler reads it.
+
+A well-known synonym is folded the same way: `description` for `body`, `id` for
+`issue_id`, `team_key` for `team_id`. Only a name in `SYNONYMS`, or one that adds or
+drops `_id`, is folded, and only when it points at exactly one declared argument
+the call did not also name. A guess from spelling alone stays a hint and the call
+is refused, so nothing an agent sends is silently dropped or misread.
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "name": ("title",),
     "summary": ("title",),
     "relation": ("type",),
+    "relation_type": ("type",),
     "kind": ("type",),
     "related_issue_id": ("target_issue_id",),
     "related_issue_key": ("target_issue_key",),
@@ -44,6 +51,8 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "target_key": ("target_issue_key",),
     "key": ("issue_key",),
     "id": ("issue_id",),
+    "identifier": ("issue_id",),
+    "status": ("status_id",),
     "assignee": ("assignee_id",),
     "assignee_email": ("assignee_id",),
     "labels": ("label_ids",),
@@ -105,6 +114,52 @@ def suggestion(name: str, known: Mapping[str, Any]) -> str | None:
     return close[0] if close else None
 
 
+def accepted_synonym(name: str, known: Mapping[str, Any]) -> str | None:
+    """The one declared argument an unknown one stands for, or `None` when it is unsure.
+
+    A name in `SYNONYMS` stands for its declared candidate; any other name for the
+    declared argument it becomes with `_id` added or dropped. Either way it must
+    point at exactly one, and a spelling guess never counts.
+    """
+    folded = name.strip().lower()
+    if folded in SYNONYMS:
+        candidates = {candidate for candidate in SYNONYMS[folded] if candidate in known}
+    else:
+        stems = (f"{folded}_id", folded.removesuffix("_id"))
+        candidates = {candidate for candidate in stems if candidate != folded and candidate in known}
+    return candidates.pop() if len(candidates) == 1 else None
+
+
+def _fold_synonyms(known: Mapping[str, Any], arguments: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The arguments with each accepted synonym renamed to its canonical argument.
+
+    Returns the renamed arguments and the conflicts found: a synonym sent beside the
+    argument it stands for, or two synonyms for the same one. A conflicting synonym
+    is dropped, so the refusal names it once, as a conflict.
+    """
+    renamed: dict[str, list[str]] = {}
+    for name in arguments:
+        if name in known:
+            continue
+        canonical = accepted_synonym(name, known)
+        if canonical is not None:
+            renamed.setdefault(canonical, []).append(name)
+
+    folded = dict(arguments)
+    conflicts: list[str] = []
+    for canonical, names in renamed.items():
+        if canonical in arguments:
+            conflicts.extend(f"name either {name} or {canonical}, not both" for name in names)
+        elif len(names) > 1:
+            conflicts.append(f"name only one of {', '.join(names)}, which all mean {canonical}")
+        else:
+            folded[canonical] = folded.pop(names[0])
+            continue
+        for name in names:
+            folded.pop(name)
+    return folded, conflicts
+
+
 def _missing(arguments: Mapping[str, Any], name: str) -> bool:
     """Whether an argument is absent, null or a blank string."""
     value = arguments.get(name)
@@ -112,14 +167,25 @@ def _missing(arguments: Mapping[str, Any], name: str) -> bool:
 
 
 def check_arguments(tool_name: str, schema: Mapping[str, Any], arguments: Mapping[str, Any]) -> dict[str, Any]:
-    """The call's arguments, checked against the tool's schema and keys folded into ids.
+    """The call's arguments, checked against the tool's schema, with synonyms and keys folded.
 
-    Raises one `ToolError` listing every unknown argument, with the declared one it
-    most likely meant, and every missing required argument, with its key
-    alternative where it has one, followed by the arguments the tool takes.
+    Args:
+        tool_name: The tool being called, named in the refusal.
+        schema: The tool's input schema.
+        arguments: The arguments the caller sent.
+
+    Returns:
+        The arguments under their canonical names: accepted synonyms renamed and
+        issue keys folded into the id arguments.
+
+    Raises:
+        ToolError: One refusal listing every synonym that conflicts, every unknown
+            argument with the declared one it most likely meant, and every missing
+            required argument with its key alternative where it has one, followed
+            by the arguments the tool takes.
     """
     known: Mapping[str, Any] = schema.get("properties") or {}
-    problems: list[str] = []
+    arguments, problems = _fold_synonyms(known, arguments)
 
     for name in arguments:
         if name in known:

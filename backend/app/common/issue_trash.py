@@ -15,6 +15,7 @@ the integrations image, which must not import another domain's code.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Literal
 
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import ConditionFailed
@@ -45,36 +46,87 @@ TRASH_RETENTION = timedelta(days=TRASH_RETENTION_DAYS)
 """How long a deleted issue stays restorable before the sweep purges it."""
 
 
-def forbidden() -> HTTPException:
-    """The 403 a caller who may see the issue but not delete or restore it gets."""
+TrashRefusal = Literal["NOT_CREATOR", "HAS_SUB_ISSUES", "NOT_TEAM_MEMBER"]
+"""The rule that kept a caller from deleting or restoring an issue, as the 403 names it."""
+
+TRASH_REFUSAL_MESSAGES: dict[TrashRefusal, str] = {
+    "NOT_CREATOR": "Only a team admin or the issue's creator can delete or restore it.",
+    "HAS_SUB_ISSUES": "Only a team admin can delete or restore an issue that has sub-issues.",
+    "NOT_TEAM_MEMBER": "Only a member of the issue's team can delete or restore it.",
+}
+"""The sentence each refusal carries beside its machine-readable reason."""
+
+
+def forbidden(reason: TrashRefusal) -> HTTPException:
+    """The 403 a caller who may see the issue but not delete or restore it gets.
+
+    Args:
+        reason: The rule that refused the caller, carried as `details.reason` in the body.
+
+    Returns:
+        The exception to raise.
+    """
     return HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail={"error_code": "FORBIDDEN", "message": "Not allowed"},
+        detail={
+            "error_code": "FORBIDDEN",
+            "message": TRASH_REFUSAL_MESSAGES[reason],
+            "details": {"reason": reason},
+        },
     )
 
 
-def may_trash(repositories: Repositories, context: AuthzContext, issue: Issue) -> bool:
-    """Whether this caller may delete or restore this issue.
+def trash_refusal(repositories: Repositories, context: AuthzContext, issue: Issue) -> TrashRefusal | None:
+    """The rule that keeps this caller from deleting or restoring this issue, or `None` when it may.
 
     A team admin always may. Anyone else may only for an issue they created that
     has no live sub-issues, so an ordinary member cannot hide someone else's tree.
+    A workspace key acts as the workspace's service principal, which is what it
+    stamps as `created_by`, so an issue a workspace key filed counts as its own.
     A retired team is read-only, so its 409 reaches the caller for everyone.
+
+    Args:
+        repositories: The serving repository bundle.
+        context: The caller's resolved authorization.
+        issue: The issue to delete or restore.
+
+    Returns:
+        The refusing rule, or `None` when the caller may proceed.
+
+    Raises:
+        HTTPException: 404 when the team is not visible, or 409 when it is retired.
     """
     try:
         require_team_admin(repositories, context, issue.team_id)
-        return True
+        return None
     except HTTPException as exc:
         if exc.status_code in (status.HTTP_404_NOT_FOUND, status.HTTP_409_CONFLICT):
             raise
     if issue.created_by != context.user_id:
-        return False
+        return "NOT_CREATOR"
     if repositories.issues.has_children(context.workspace_id, issue.issue_id):
-        return False
+        return "HAS_SUB_ISSUES"
     try:
         require_team_member(repositories, context, issue.team_id)
     except HTTPException:
-        return False
-    return True
+        return "NOT_TEAM_MEMBER"
+    return None
+
+
+def require_may_trash(repositories: Repositories, context: AuthzContext, issue: Issue) -> None:
+    """Hold that this caller may delete or restore this issue, or raise the 403 naming the rule.
+
+    Args:
+        repositories: The serving repository bundle.
+        context: The caller's resolved authorization.
+        issue: The issue to delete or restore.
+
+    Raises:
+        HTTPException: 403 naming the refusing rule, 404 for an invisible team, 409 for a retired one.
+    """
+    refusal = trash_refusal(repositories, context, issue)
+    if refusal is not None:
+        raise forbidden(refusal)
 
 
 def delete_issue(repositories: Repositories, context: AuthzContext, issue: Issue) -> Issue:
@@ -83,8 +135,7 @@ def delete_issue(repositories: Repositories, context: AuthzContext, issue: Issue
     Records a `deleted` history row, a tombstone so cached lists drop the issue,
     and recounts the issues it blocked or was blocked by, which no longer count it.
     """
-    if not may_trash(repositories, context, issue):
-        raise forbidden()
+    require_may_trash(repositories, context, issue)
     try:
         stored = repositories.issues.soft_delete(issue, context.user_id, utc_now())
     except ConditionFailed as exc:
@@ -111,8 +162,7 @@ def restore_issue(repositories: Repositories, context: AuthzContext, issue: Issu
     """
     if issue.deleted_at is None:
         return issue
-    if not may_trash(repositories, context, issue):
-        raise forbidden()
+    require_may_trash(repositories, context, issue)
     repaired = repair_for_restore(repositories, issue)
     try:
         stored = repositories.issues.restore(repaired, context.user_id, utc_now(), source=context.source)

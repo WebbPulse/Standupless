@@ -1,20 +1,18 @@
-/**
- * The bucket SES writes each inbound intake message to, raw.
- *
- * A message is only a hand-off: the consumer reads it, files the issue, copies any
- * attachment into the attachments bucket and deletes the object. The expiry is the
- * backstop for a message the consumer never finished, so a sender's mail is kept
- * for days rather than indefinitely. Versioning is suspended because there is
- * nothing to roll back to, and a noncurrent version would outlive the delete.
- *
- * SSE-S3, for the reason the attachments bucket gives. SES encrypts with the
- * bucket default when the S3 action names no KMS key.
- */
+# The bucket SES writes each inbound intake message to, raw.
+#
+# A message is only a hand-off: the consumer reads it, files the issue, copies any
+# attachment into the attachments bucket and deletes the object. The expiry is the
+# backstop for a message the consumer never finished, so a sender's mail is kept
+# for days rather than indefinitely. Versioning is suspended because there is
+# nothing to roll back to, and a noncurrent version would outlive the delete.
+#
+# SSE-S3, for the reason the attachments bucket gives. SES encrypts with the
+# bucket default when the S3 action names no KMS key.
 module "email_intake_bucket" {
   count = local.email_intake_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/s3-bucket"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   bucket = "${local.prefix}-email-intake-${data.aws_caller_identity.current.account_id}"
 

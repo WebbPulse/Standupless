@@ -5,29 +5,30 @@ channel. It is checked against a fixed allowlist of provider hosts and paths, wh
 is also what keeps a typed URL from pointing this product at anything else, and it
 is stored only as an AES-GCM envelope.
 
-The envelope is the one the TOTP seeds use, `SecretMasterKeyCipher`, keyed by a
-master derived with HKDF from the environment's `WEBHOOK_SIGNING_KEY` under an info
-string of its own, so this needs no new key in the app secret and the two uses can
-never yield the same key. Each URL is bound to its workspace and destination id, so
-a ciphertext copied onto another row does not open.
+The envelope is a `PurposeEnvelope` keyed from the environment's
+`WEBHOOK_SIGNING_KEY` and derived for a purpose of its own, so this needs no new key
+in the app secret and no other sealed value can ever share its key. Each URL is
+bound to its workspace and destination id, so a ciphertext copied onto another row
+does not open.
 
 No message here ever repeats the URL, because an error string can reach a log line.
 """
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from webbpulse.identity.crypto import SealedSecret, SecretMasterKeyCipher
-from webbpulse.security import expand_key
+from webbpulse.identity.crypto import PurposeEnvelope, SealedSecret
 
 from app.common.core.config import settings
 from app.common.db.dynamo.channels import ChannelDestination, ChannelProvider
+from app.common.secret_envelopes import master_key_envelope
+
+PURPOSE = "channel-webhook-url"
 
 KEY_INFO = b"standupless.channel-url.v1"
-"""The HKDF info the channel URL master is expanded under, distinct from every signing key."""
+"""The HKDF info the legacy channel URL master was expanded under, read for URLs sealed before the envelope."""
 
 SEAL_PURPOSE = "channel_webhook_url"
 
@@ -96,12 +97,12 @@ def mask(url: str) -> str:
     return f"{parts.hostname}/…{parts.path.rstrip('/')[-HINT_CHARS:]}"
 
 
-def _cipher() -> SecretMasterKeyCipher:
-    """The cipher for channel URLs, keyed from the environment master key."""
+def _envelope() -> PurposeEnvelope:
+    """The envelope for channel URLs, keyed from the environment master key."""
     master = settings.WEBHOOK_SIGNING_KEY
     if not master:
         raise ChannelKeyMissing("Channel notifications are not configured in this environment.")
-    return SecretMasterKeyCipher(expand_key(hashlib.sha256(master.encode()).digest(), KEY_INFO, 32))
+    return master_key_envelope(master, PURPOSE, legacy_key_info=KEY_INFO, legacy_purpose=SEAL_PURPOSE)
 
 
 def _context(workspace_id: str, channel_id: str) -> str:
@@ -111,7 +112,7 @@ def _context(workspace_id: str, channel_id: str) -> str:
 
 def seal(workspace_id: str, channel_id: str, url: str) -> SealedSecret:
     """Encrypt one URL for one destination."""
-    return _cipher().seal(url.encode(), user_id=_context(workspace_id, channel_id), purpose=SEAL_PURPOSE)
+    return _envelope().seal(url.encode(), context=_context(workspace_id, channel_id))
 
 
 def sealed_fields(workspace_id: str, channel_id: str, url: str) -> dict[str, str]:
@@ -134,7 +135,5 @@ def open_url(destination: ChannelDestination) -> str:
         wrapped_key=destination.url_salt,
         scheme=destination.url_scheme,
     )
-    plaintext = _cipher().open(
-        sealed, user_id=_context(destination.workspace_id, destination.channel_id), purpose=SEAL_PURPOSE
-    )
+    plaintext = _envelope().open(sealed, context=_context(destination.workspace_id, destination.channel_id))
     return plaintext.decode()

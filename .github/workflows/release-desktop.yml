@@ -22,9 +22,10 @@ jobs:
   check:
     name: Check the tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -72,7 +73,7 @@ jobs:
         shell: bash
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -188,11 +189,13 @@ jobs:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
       group: release-desktop-channel
       cancel-in-progress: false
+      queue: max
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
@@ -263,7 +266,8 @@ jobs:
 
           mkdir -p fixed
           copy_fixed() {
-            local matches=( assets/$1 )
+            local matches
+            mapfile -t matches < <(compgen -G "assets/$1" || true)
             if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ]; then
               echo "::error::expected one installer matching $1, found ${#matches[@]}"
               exit 1

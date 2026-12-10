@@ -153,20 +153,26 @@ def test_parent_none_lists_top_level_issues(client: TestClient, workspace: str, 
 
 
 def test_project_and_cycle_none_list_the_unattached(client: TestClient, workspace: str, statuses: Any) -> None:
-    """With nothing attached, `none` matches every issue and an id matches none."""
+    """With nothing attached, `none` matches every issue and an id of no project is refused, not empty."""
     sign_in(client, OWNER)
     created = create_issue(client, workspace)
 
     base = f"/api/workspaces/{workspace}/issues"
     assert _ids(client.get(base, params={"project_id": "none", "cycle_id": "none"}).json()) == {created["id"]}
-    assert _ids(client.get(base, params={"project_id": "01JB00000000000000000PROJ"}).json()) == set()
+    assert (
+        client.get(base, params={"project_id": "01JB00000000000000000PROJ"}).json()["error_code"] == "UNKNOWN_PROJECT"
+    )
     assert _ids(client.get(base, params={"cycle_id_not": "none"}).json()) == set()
 
 
 def test_a_guest_filtering_by_status_never_sees_the_other_team(
     client: TestClient, workspace: str, statuses: Any, repositories: Any
 ) -> None:
-    """A filter narrows what the caller may see; it never widens it."""
+    """A filter narrows what the caller may see; it never widens it.
+
+    The other team's status is one the guest's teams lack, so it is refused as
+    unknown, the same answer any made up id gets, rather than listing its issues.
+    """
     other = {row.category: row for row in repositories.team_config.list_statuses(workspace, OTHER_TEAM)}
     sign_in(client, OWNER)
     create_issue(client, workspace, team_id=OTHER_TEAM, status_id=other["backlog"].status_id)
@@ -176,10 +182,12 @@ def test_a_guest_filtering_by_status_never_sees_the_other_team(
     listed = client.get(
         f"/api/workspaces/{workspace}/issues",
         params=[("status_category", "backlog"), ("status_id", other["backlog"].status_id)],
-    ).json()
+    )
     unfiltered = client.get(f"/api/workspaces/{workspace}/issues", params={"status_category": "backlog"}).json()
 
-    assert _ids(listed) == set()
+    assert listed.status_code == 400
+    assert listed.json()["error_code"] == "UNKNOWN_STATUS"
+    assert "issues" not in listed.json()
     assert _ids(unfiltered) == {visible["id"]}
 
 
@@ -236,3 +244,117 @@ def test_a_cursor_is_bound_to_its_filter(client: TestClient, workspace: str, sta
 
     assert len(carried.json()["issues"]) == 3
     assert len(resumed.json()["issues"]) == 1
+
+
+def _project(repositories: Any, workspace: str, name: str, milestone: str) -> "tuple[str, str]":
+    """Seed one project on `TEAM` with one milestone and answer both ids."""
+    from app.common.db.dynamo.planning import Project, ProjectMilestone, milestone_key, project_key
+
+    project = Project(workspace_id=workspace, planning_key="", team_ids=[TEAM], name=name, created_by=OWNER)
+    project.planning_key = project_key(project.project_id)
+    repositories.planning.create_project(project)
+    row = ProjectMilestone(
+        workspace_id=workspace,
+        planning_key="",
+        project_id=project.project_id,
+        name=milestone,
+        sort_order="V",
+        created_by=OWNER,
+    )
+    row.planning_key = milestone_key(project.project_id, row.milestone_id)
+    repositories.planning.create_milestone(row)
+    return project.project_id, row.milestone_id
+
+
+def test_label_project_milestone_and_person_names_list_as_their_ids(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A name, in any case, or a member's email lists the same issues as the id it names."""
+    from tests.domains.helpers import make_user
+
+    make_user(repositories, MEMBER, "member@example.com", "Mel Member")
+    label = _label(repositories, workspace, "Bug")
+    project, milestone = _project(repositories, workspace, "Launch", "Beta")
+    sign_in(client, OWNER)
+    placed = create_issue(
+        client, workspace, label_ids=[label], project_id=project, project_milestone_id=milestone, assignee_id=MEMBER
+    )
+    create_issue(client, workspace)
+
+    def listed(name: str, value: str) -> "set[str]":
+        """The ids the list answers for one filter value."""
+        response = client.get(f"/api/workspaces/{workspace}/issues", params=[(name, value)])
+        assert response.status_code == 200, response.text
+        return _ids(response.json())
+
+    for name, by_id, by_name in (
+        ("label_id", label, "bug"),
+        ("project_id", project, "LAUNCH"),
+        ("project_milestone_id", milestone, "beta"),
+        ("assignee_id", MEMBER, "Member@Example.com"),
+        ("assignee_id", MEMBER, "mel member"),
+    ):
+        assert listed(name, by_id) == {placed["id"]}
+        assert listed(name, by_name) == {placed["id"]}
+
+
+def test_a_label_group_matches_the_labels_in_it(client: TestClient, workspace: str, repositories: Any) -> None:
+    """Filtering on a label group, by id or name, lists the issues carrying any of its labels."""
+    from app.common.api.schemas.teams import LabelCreate
+    from app.common.labels import create_label
+
+    group = create_label(repositories, workspace, TEAM, LabelCreate(name="Area", color="#ff0000", is_group=True))
+    child = create_label(
+        repositories, workspace, TEAM, LabelCreate(name="Frontend", color="#ff0000", parent_id=group.label_id)
+    )
+    sign_in(client, OWNER)
+    tagged = create_issue(client, workspace, label_ids=[child.label_id])
+    plain = create_issue(client, workspace)
+
+    by_id = client.get(f"/api/workspaces/{workspace}/issues", params={"label_id": group.label_id}).json()
+    by_name = client.get(f"/api/workspaces/{workspace}/issues", params={"label_id": "area"}).json()
+    without = client.get(f"/api/workspaces/{workspace}/issues", params={"label_id_not": "Area"}).json()
+
+    assert _ids(by_id) == {tagged["id"]}
+    assert _ids(by_name) == {tagged["id"]}
+    assert _ids(without) == {plain["id"]}
+
+
+def test_unknown_label_project_milestone_and_person_are_refused_with_the_choices(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """An unknown value is a 400 naming it and listing the choices, never an empty list."""
+    label = _label(repositories, workspace, "Bug")
+    project, milestone = _project(repositories, workspace, "Launch", "Beta")
+    sign_in(client, OWNER)
+    create_issue(client, workspace)
+
+    cases = (
+        ("label_id", "Feature", "UNKNOWN_LABEL", f"Bug ({label})"),
+        ("label_id_all", "01JB0000000000000000000ZZZ", "UNKNOWN_LABEL", f"Bug ({label})"),
+        ("project_id", "Relaunch", "UNKNOWN_PROJECT", f"Launch ({project})"),
+        ("project_milestone_id", "Gamma", "UNKNOWN_MILESTONE", f"Beta in Launch ({milestone})"),
+        ("creator_id", "nobody@example.com", "UNKNOWN_USER", MEMBER),
+    )
+    for name, value, code, choice in cases:
+        response = client.get(f"/api/workspaces/{workspace}/issues", params={name: value})
+        body = response.json()
+        assert response.status_code == 400, (name, response.text)
+        assert body["error_code"] == code
+        assert value in body["message"] and choice in body["message"]
+        assert "issues" not in body
+
+
+def test_an_ambiguous_project_name_is_refused_naming_each(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A name two projects share names neither, so the refusal lists both ids."""
+    first, _ = _project(repositories, workspace, "Launch", "Beta")
+    second, _ = _project(repositories, workspace, "launch", "Beta")
+    sign_in(client, OWNER)
+
+    response = client.get(f"/api/workspaces/{workspace}/issues", params={"project_id": "Launch"})
+
+    assert response.status_code == 400
+    assert "names more than one project" in response.json()["message"]
+    assert first in response.json()["message"] and second in response.json()["message"]

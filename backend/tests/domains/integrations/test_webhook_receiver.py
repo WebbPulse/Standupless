@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -97,8 +98,49 @@ def test_a_forged_signature_is_rejected(client: TestClient, enqueued: list[tuple
     )
 
     assert response.status_code == 401
-    assert response.json()["error_code"] == "INVALID_SIGNATURE"
+    assert response.json()["error_code"] == "GITHUB_WEBHOOK_REFUSED"
     assert enqueued == []
+
+
+def test_the_signature_gate_refuses_a_bad_signature_and_passes_a_good_one(
+    client: TestClient,
+    enqueued: list[tuple[str, Any]],
+) -> None:
+    """`GitHubSignatureMiddleware` answers a bad signature itself and lets a good one reach the receiver."""
+    body = delivery(pull_request_payload())
+    headers = {"X-GitHub-Event": "pull_request", "Content-Type": "application/json"}
+
+    refused = client.post(
+        PATH,
+        content=body,
+        headers={**headers, "X-Hub-Signature-256": signature(body + b" "), "X-GitHub-Delivery": "delivery-bad"},
+    )
+    accepted = client.post(
+        PATH,
+        content=body,
+        headers={**headers, "X-Hub-Signature-256": signature(body), "X-GitHub-Delivery": "delivery-good"},
+    )
+
+    assert refused.status_code == 401
+    assert refused.json()["error_code"] == "GITHUB_WEBHOOK_REFUSED"
+    assert accepted.status_code == 202
+    assert len(enqueued) == 1
+
+
+def test_the_signature_gate_wraps_only_an_application_serving_integrations() -> None:
+    """The gate is added where the receiver is served and nowhere else."""
+    from webbpulse.http import GitHubSignatureMiddleware
+
+    from app.common.composition.domains import DOMAINS
+    from app.common.composition.wiring import build_domain_app
+
+    def gated(domain: str) -> bool:
+        """Whether the application built for `domain` carries the signature gate."""
+        app = build_domain_app(DOMAINS[domain])
+        return any(middleware.cls is GitHubSignatureMiddleware for middleware in app.user_middleware)
+
+    assert gated("integrations")
+    assert not gated("admin")
 
 
 def test_a_missing_signature_header_is_rejected(client: TestClient, enqueued: list[tuple[str, Any]]) -> None:
@@ -450,18 +492,18 @@ def test_a_replay_under_a_fresh_delivery_id_short_circuits(client: TestClient, e
 
 @pytest.fixture
 def signature_checks(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
-    """Record every body the receiver computes a signature over."""
-    import app.domains.integrations.endpoints.github as github_endpoint
+    """Record every body the signature gate computes a signature over."""
+    import webbpulse.http.webhook_signature as webhook_signature
 
     checked: list[bytes] = []
-    verify = github_endpoint.verify_hmac_signature
+    verify = webhook_signature.verify_hmac_signature
 
     def recording(body: bytes, header_value: str | None, secret: str | bytes) -> None:
-        """Record the body, then verify it as the receiver would."""
+        """Record the body, then verify it as the gate would."""
         checked.append(body)
         verify(body, header_value, secret)
 
-    monkeypatch.setattr(github_endpoint, "verify_hmac_signature", recording)
+    monkeypatch.setattr(webhook_signature, "verify_hmac_signature", recording)
     return checked
 
 
@@ -471,7 +513,7 @@ def test_an_oversized_declared_body_is_refused_before_the_signature(
     signature_checks: list[bytes],
 ) -> None:
     """A Content-Length over the cap is answered 413 without the signature being computed."""
-    from app.domains.integrations.endpoints.github import MAX_BODY_BYTES
+    from app.domains.integrations.webhook_intake import MAX_BODY_BYTES
 
     body = b"x" * (MAX_BODY_BYTES + 1)
     response = client.post(
@@ -486,7 +528,7 @@ def test_an_oversized_declared_body_is_refused_before_the_signature(
     )
 
     assert response.status_code == 413
-    assert response.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+    assert response.json()["error_code"] == "GITHUB_WEBHOOK_REFUSED"
     assert signature_checks == []
     assert enqueued == []
 
@@ -497,7 +539,7 @@ def test_an_oversized_body_without_a_length_is_refused_while_streaming(
     signature_checks: list[bytes],
 ) -> None:
     """A chunked body with no Content-Length is cut off at the cap and answered 413 unverified."""
-    from app.domains.integrations.endpoints.github import MAX_BODY_BYTES
+    from app.domains.integrations.webhook_intake import MAX_BODY_BYTES
 
     chunk = b"x" * (1024 * 1024)
     chunks = MAX_BODY_BYTES // len(chunk) + 1
@@ -532,7 +574,7 @@ def test_a_body_at_the_cap_is_still_verified(
     signature_checks: list[bytes],
 ) -> None:
     """A body of exactly the cap is read whole and reaches the signature check."""
-    from app.domains.integrations.endpoints.github import MAX_BODY_BYTES
+    from app.domains.integrations.webhook_intake import MAX_BODY_BYTES
 
     body = b"x" * MAX_BODY_BYTES
     response = client.post(
@@ -549,3 +591,91 @@ def test_a_body_at_the_cap_is_still_verified(
     assert response.status_code == 401
     assert [len(checked) for checked in signature_checks] == [MAX_BODY_BYTES]
     assert enqueued == []
+
+
+def _iso(age: timedelta) -> str:
+    """An ISO 8601 time `age` before now, as GitHub writes payload times."""
+    return (datetime.now(UTC) - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _post_signed(client: TestClient, event: str, payload: Any, delivery_id: str) -> Any:
+    """Post one correctly signed delivery."""
+    body = delivery(payload)
+    return client.post(
+        PATH,
+        content=body,
+        headers={
+            "X-Hub-Signature-256": signature(body),
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": delivery_id,
+            "Content-Type": "application/json",
+        },
+    )
+
+
+def test_a_signed_pull_request_older_than_the_redelivery_window_is_stale(
+    client: TestClient, enqueued: list[tuple[str, Any]]
+) -> None:
+    """A captured body replayed after its claims expired is answered 200 stale and not queued."""
+    payload = pull_request_payload()
+    payload["pull_request"]["updated_at"] = _iso(timedelta(days=3, hours=1))
+
+    response = _post_signed(client, "pull_request", payload, "delivery-stale-pr")
+
+    assert response.status_code == 200
+    assert response.json() == {"accepted": False, "reason": "stale"}
+    assert enqueued == []
+
+
+def test_a_signed_push_older_than_the_window_is_stale_by_its_epoch_time(
+    client: TestClient, enqueued: list[tuple[str, Any]]
+) -> None:
+    """A push carries `repository.pushed_at` as epoch seconds, and an old one is refused."""
+    pushed_at = int((datetime.now(UTC) - timedelta(days=4)).timestamp())
+    payload = {
+        "ref": "refs/heads/main",
+        "installation": {"id": int(INSTALLATION_ID)},
+        "repository": {"id": int(REPOSITORY_ID), "full_name": REPOSITORY_FULL_NAME, "pushed_at": pushed_at},
+        "commits": [],
+    }
+
+    response = _post_signed(client, "push", payload, "delivery-stale-push")
+
+    assert response.json() == {"accepted": False, "reason": "stale"}
+    assert enqueued == []
+
+
+def test_a_fresh_signed_pull_request_is_queued(client: TestClient, enqueued: list[tuple[str, Any]]) -> None:
+    """A delivery whose event time is inside the window goes through."""
+    payload = pull_request_payload()
+    payload["pull_request"]["updated_at"] = _iso(timedelta(days=2, hours=23))
+
+    response = _post_signed(client, "pull_request", payload, "delivery-fresh-pr")
+
+    assert response.status_code == 202
+    assert len(enqueued) == 1
+
+
+def test_a_ping_is_still_acknowledged(client: TestClient, enqueued: list[tuple[str, Any]]) -> None:
+    """A ping carries no event time and is answered as before, never as stale."""
+    response = _post_signed(client, "ping", {"zen": "Keep it logically awesome.", "hook_id": 1}, "delivery-ping")
+
+    assert response.status_code == 200
+    assert response.json() == {"accepted": False, "reason": "ignored"}
+
+
+def test_an_action_that_keeps_an_old_time_is_left_to_the_claims(
+    client: TestClient, enqueued: list[tuple[str, Any]]
+) -> None:
+    """A deleted issue carries its last edit time, so it is queued rather than refused as stale."""
+    payload = {
+        "action": "deleted",
+        "installation": {"id": int(INSTALLATION_ID)},
+        "repository": {"id": int(REPOSITORY_ID), "full_name": REPOSITORY_FULL_NAME},
+        "issue": {"number": 3, "updated_at": _iso(timedelta(days=30))},
+    }
+
+    response = _post_signed(client, "issues", payload, "delivery-deleted-issue")
+
+    assert response.status_code == 202
+    assert len(enqueued) == 1

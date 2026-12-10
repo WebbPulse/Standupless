@@ -35,7 +35,7 @@ const PendingVerification: React.FC = () => {
 
   useEmailVerificationWatch({
     client,
-    enabled: user?.email_verified === false,
+    enabled: user !== null,
     isVerified: async () => {
       const { data } = await apiClient.get<UserRead>(CURRENT_USER_PATH);
       return data.email_verified;

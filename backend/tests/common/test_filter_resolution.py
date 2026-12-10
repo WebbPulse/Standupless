@@ -15,8 +15,17 @@ from fastapi import HTTPException
 
 from app.common.cycle_schedule import relative_cycle
 from app.common.db.dynamo.planning import Cycle, cycle_key
-from app.common.filter_resolution import NO_CYCLE_MATCH, NO_TEAM_MATCH, _resolve_cycles, _resolve_teams
+from app.common.db.dynamo.team_config import Status
+from app.common.filter_resolution import (
+    NO_CYCLE_MATCH,
+    NO_TEAM_MATCH,
+    _resolve_cycles,
+    _resolve_statuses,
+    _resolve_teams,
+    _unresolved_status,
+)
 from app.common.issue_filters import MY_TEAMS, build_issue_filter
+from app.common.issue_rules import TRIAGE_STATUS_ID
 
 TODAY = date(2026, 3, 10)
 
@@ -103,3 +112,32 @@ def test_my_teams_is_not_a_named_team() -> None:
     assert wanted.named_team_ids == frozenset({"T1"})
     assert wanted.needs_memberships
     assert wanted.viewer_id == "u1"
+
+
+def _status(status_id: str, name: str, *, team: str = "T1") -> Status:
+    """One in-memory status of a team."""
+    return Status(
+        workspace_id="ws",
+        config_key=f"{team}#{status_id}",
+        team_id=team,
+        status_id=status_id,
+        name=name,
+        category="backlog",
+    )
+
+
+STATUSES = [_status("S1", "Backlog"), _status("S2", "In Review"), _status("S3", "In Review", team="T2")]
+
+
+def test_a_status_name_resolves_to_its_id_in_any_case() -> None:
+    """A name, an id and `triage` in any case each become the id the issues carry."""
+    resolved = _resolve_statuses(frozenset({"backlog", "S2", "Triage"}), STATUSES)
+
+    assert resolved == frozenset({"S1", "S2", TRIAGE_STATUS_ID})
+
+
+def test_an_unknown_or_shared_status_name_is_unresolved() -> None:
+    """A name no status carries, or two teams carry under different ids, names no one status."""
+    assert _unresolved_status(frozenset({"S1", "Nope"}), STATUSES) == "Nope"
+    assert _unresolved_status(frozenset({"in review"}), STATUSES) == "in review"
+    assert _unresolved_status(frozenset({"Backlog", "S3"}), STATUSES) is None

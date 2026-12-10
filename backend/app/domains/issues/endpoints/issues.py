@@ -82,6 +82,8 @@ def list_issues(
     status_category_not: Values = None,
     assignee_id: Values = None,
     assignee_id_not: Values = None,
+    delegate_id: Values = None,
+    delegate_id_not: Values = None,
     creator_id: Values = None,
     creator_id_not: Values = None,
     subscriber_id: Values = None,
@@ -238,6 +240,8 @@ def list_issues(
             status_category_not=status_category_not,
             assignee_id=assignee_id,
             assignee_id_not=assignee_id_not,
+            delegate_id=delegate_id,
+            delegate_id_not=delegate_id_not,
             creator_id=creator_id,
             creator_id_not=creator_id_not,
             label_id=label_id,
@@ -607,7 +611,11 @@ def delete_issue(
 
     A team admin may always delete. Anyone else may delete only an issue they
     created and only while it has no sub-issues, so an ordinary member cannot hide
-    someone else's tree. Its children, links and history wait for a restore.
+    someone else's tree. An issue a workspace key filed counts as that key's own.
+    Its children, links and history wait for a restore.
+
+    A refused caller gets a 403 whose `details.reason` names the rule: `NOT_CREATOR`,
+    `HAS_SUB_ISSUES` or `NOT_TEAM_MEMBER`.
     """
     issue = load_visible_issue(repositories, context, issue_id)
     trash_issue_row(repositories, context, issue)
@@ -622,8 +630,8 @@ def restore_issue(
 ) -> IssueRead:
     """Bring a deleted issue back from the trash with its sub-issues, links, labels and comments.
 
-    Allowed for the same people who may delete it. Idempotent: restoring a live
-    issue answers with it unchanged.
+    Allowed for the same people who may delete it, and refused with the same
+    `details.reason`. Idempotent: restoring a live issue answers with it unchanged.
     """
     issue = load_visible_issue(repositories, context, issue_id, include_deleted=True)
     return IssueRead.from_row(current(repositories.teams, restore_issue_row(repositories, context, issue)))

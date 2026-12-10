@@ -2,11 +2,13 @@
 
 `router` sits under `/workspaces` and is authorized like every other workspace
 admin route. `public_router` carries its own `/api` and no session, because
-GitLab cannot present one. Its one route is addressed to one connection, and it
-compares the `X-Gitlab-Token` GitLab echoes against that connection's secret
-digest before the body is parsed, so a forged delivery never reaches a parser.
+GitLab cannot present one. Its one route is addressed to one connection. It holds
+the body to `MAX_BODY_BYTES` before anything else, then compares the
+`X-Gitlab-Token` GitLab echoes against that connection's secret digest before the
+body is parsed, so a forged delivery never reaches a parser.
 
-The receiver never calls GitLab. It claims the delivery's id, enqueues the body on
+The receiver never calls GitLab. It claims the delivery's id and its body digest,
+so a captured body replayed under a fresh id does no work twice, enqueues the body on
 the queue GitHub deliveries travel and answers, so GitLab's own timeout cannot
 make it redeliver work that is already running.
 """
@@ -36,6 +38,14 @@ from app.domains.integrations.schemas.gitlab import (
     GitlabConnectionWrite,
 )
 from app.domains.integrations.service import conflict, not_configured, not_found, unprocessable
+from app.domains.integrations.webhook_intake import (
+    MAX_BODY_BYTES,
+    body_digest,
+    claim_delivery,
+    read_body,
+    release_delivery,
+    too_large,
+)
 
 router = APIRouter()
 
@@ -43,9 +53,15 @@ public_router = APIRouter(prefix="/api", tags=["integrations"])
 
 _log = logging.getLogger(__name__)
 
-PLATFORM_SCOPE = "_platform"
-
 DELIVERY_SCOPE = "gitlab-delivery"
+
+BODY_SCOPE = "gitlab-delivery-body"
+"""The claim namespace for a delivery's body digest.
+
+`X-Gitlab-Event-UUID` is not covered by the token, so a replay of a captured body
+under a fresh id would pass a claim on the id alone. The digest is keyed by the
+connection too, so the same event reaching two connections is still queued for each.
+"""
 
 DELIVERY_TTL_SECONDS = 86400.0
 
@@ -62,6 +78,23 @@ ConnectionId = Annotated[str, Path(min_length=1, max_length=64)]
 def webhook_url(workspace_id: str, connection_id: str) -> str:
     """The address GitLab sends one connection's merge request events to."""
     return f"{settings.api_base_url}/api/gitlab/webhooks/{workspace_id}/{connection_id}"
+
+
+def _connection_scoped(connection_id: str, delivery: str) -> str:
+    """The key a delivery id is claimed under, scoped to the connection it reached.
+
+    GitLab can send one `X-Gitlab-Event-UUID` to a group hook and a project hook
+    that belong to different connections, so a global claim would drop the second.
+    An absent id stays absent, so the body digest alone is claimed.
+
+    Args:
+        connection_id: The connection the delivery is addressed to.
+        delivery: GitLab's id for the delivery, or `""`.
+
+    Returns:
+        `"<connection_id>:<delivery>"`, or `""` when there is no id.
+    """
+    return f"{connection_id}:{delivery}" if delivery else ""
 
 
 def _read(connection: GitlabConnection) -> GitlabConnectionRead:
@@ -252,12 +285,30 @@ async def receive_gitlab_webhook(
 ) -> Response:
     """Check, claim and enqueue one GitLab delivery, then answer at once.
 
-    The order is the security property. The token is compared before the body is
-    read, an unknown connection is answered exactly as a wrong token is so the
-    route confirms nothing, and only a merge request event is claimed. A failed
-    enqueue releases the claim, so GitLab's retry does the work rather than being
-    dropped as a replay.
+    The order is the security property. A body over `MAX_BODY_BYTES` is refused with
+    413 before the token is compared, the token is compared before the body is
+    parsed, an unknown connection is answered exactly as a wrong token is so the
+    route confirms nothing, and only a merge request event is claimed, by its id and
+    by its body digest, both scoped to the connection. A failed enqueue releases both claims, so GitLab's retry does
+    the work rather than being dropped as a replay.
+
+    Args:
+        request: The incoming request, whose body is read here under the cap.
+        repositories: The repositories, for the connection and the delivery claims.
+        workspace_id: The workspace the connection belongs to.
+        connection_id: The connection the delivery is addressed to.
+        x_gitlab_token: The webhook secret GitLab echoes.
+        x_gitlab_event: The hook name GitLab delivered.
+        x_gitlab_event_uuid: GitLab's id for the delivery.
+
+    Returns:
+        413 for an oversized body, 401 for a wrong token or unknown connection, 200
+        for a delivery acknowledged but not queued, or 202 once it is queued.
     """
+    body = await read_body(request, MAX_BODY_BYTES)
+    if body is None:
+        return too_large("gitlab")
+
     connection = repositories.github.gitlab.get(workspace_id, connection_id)
     if connection is None or not tokens.secret_matches(connection, x_gitlab_token):
         _log.warning(
@@ -273,14 +324,21 @@ async def receive_gitlab_webhook(
         return _answer({"accepted": False, "reason": "ignored"}, status.HTTP_200_OK)
 
     delivery = (x_gitlab_event_uuid or "")[:128]
-    if delivery and not repositories.idempotency.claim(
-        PLATFORM_SCOPE, DELIVERY_SCOPE, delivery, ttl_seconds=DELIVERY_TTL_SECONDS
+    claimed_delivery = _connection_scoped(connection_id, delivery)
+    digest = f"{connection_id}:{body_digest(body)}"
+    if not claim_delivery(
+        repositories,
+        delivery_scope=DELIVERY_SCOPE,
+        body_scope=BODY_SCOPE,
+        delivery=claimed_delivery,
+        digest=digest,
+        delivery_ttl_seconds=DELIVERY_TTL_SECONDS,
     ):
         _log.info("Dropped a replayed GitLab delivery.", extra={"event": "integrations.gitlab.delivery_replayed"})
         return _answer({"accepted": False, "reason": "duplicate"}, status.HTTP_200_OK)
 
     try:
-        payload: Any = json.loads(await request.body())
+        payload: Any = json.loads(body)
     except ValueError:
         return _answer({"accepted": False, "reason": "unparseable"}, status.HTTP_200_OK)
     if not isinstance(payload, dict) or payload.get("object_kind") != "merge_request":
@@ -302,7 +360,12 @@ async def receive_gitlab_webhook(
             ),
         )
     except Exception:
-        if delivery:
-            repositories.idempotency.release(PLATFORM_SCOPE, DELIVERY_SCOPE, delivery)
+        release_delivery(
+            repositories,
+            delivery_scope=DELIVERY_SCOPE,
+            body_scope=BODY_SCOPE,
+            delivery=claimed_delivery,
+            digest=digest,
+        )
         raise
     return _answer({"accepted": True}, status.HTTP_202_ACCEPTED)

@@ -310,13 +310,38 @@ def test_a_cycles_read_key_cannot_read_projects(client: TestClient, repositories
     assert refused.json()["error_code"] == "INSUFFICIENT_SCOPE"
 
 
-def test_a_key_cannot_delete_an_issue(client: TestClient, repositories: Any, workspace: str) -> None:
-    """Deleting is outside every scope, per the contract's no-destruction rule."""
+def test_an_issues_write_key_trashes_its_minter_s_issue(client: TestClient, repositories: Any, workspace: str) -> None:
+    """A delete only moves the issue to the restorable trash, so `issues:write` reaches it like a restore."""
+    issue_id = seed_issue(client, workspace)
+    secret = mint(repositories, MEMBER, ("issues:read", "issues:write"))
+    present(client, secret)
+
+    response = client.delete(f"/api/workspaces/{workspace}/issues/{issue_id}")
+
+    assert response.status_code == 204, response.text
+
+
+def test_a_key_without_issues_write_cannot_trash_an_issue(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """The trash is still a write, so a read-only key is refused by its scope."""
+    issue_id = seed_issue(client, workspace)
+    secret = mint(repositories, MEMBER, ("issues:read",))
+    present(client, secret)
+
+    response = client.delete(f"/api/workspaces/{workspace}/issues/{issue_id}")
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error_code"] == "INSUFFICIENT_SCOPE"
+
+
+def test_a_key_cannot_purge_an_issue(client: TestClient, repositories: Any, workspace: str) -> None:
+    """Purging is irreversible, so it stays outside every scope, per the contract's no-destruction rule."""
     issue_id = seed_issue(client, workspace)
     secret = mint(repositories, MEMBER, API_KEY_SCOPES)
     present(client, secret)
 
-    response = client.delete(f"/api/workspaces/{workspace}/issues/{issue_id}")
+    response = client.delete(f"/api/workspaces/{workspace}/issues/{issue_id}/permanent")
 
     assert response.status_code == 403, response.text
     assert response.json()["error_code"] == "INSUFFICIENT_SCOPE"

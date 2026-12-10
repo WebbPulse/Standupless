@@ -21,6 +21,7 @@ from app.common.body_versions import body_version
 from app.common.change_source import ChangeSource
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.db.dynamo.activity import Activity, DescriptionVersion
+from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.issues import Issue, IssueRequester, PullRequestSummary
 from app.common.db.dynamo.relations import Relation
 from app.common.db.dynamo.team_config import SlaCalendar
@@ -31,7 +32,7 @@ PriorityField = Literal["none", "urgent", "high", "medium", "low"]
 
 LinkTypeField = Literal["blocks", "blocked_by", "relates_to", "duplicate_of"]
 
-ActorKindField = Literal["user", "system", "github"]
+ActorKindField = Literal["user", "system", "github", "app"]
 
 SlaStatusField = Literal["none", "on_track", "at_risk", "breached"]
 
@@ -258,6 +259,10 @@ class IssueUpdate(BaseModel):
     status_id: Optional[str] = None
     priority: Optional[PriorityField] = None
     assignee_id: Optional[str] = None
+    delegate_id: Optional[str] = Field(
+        default=None,
+        description="Who works the issue on the assignee's behalf, or null to take the delegation back.",
+    )
     label_ids: Optional[list[str]] = None
     estimate: Optional[str] = None
     start_date: Optional[str] = None
@@ -418,6 +423,9 @@ class IssueRead(BaseModel):
     status_id: str
     priority: PriorityField
     assignee_id: Optional[str] = None
+    delegate_id: Optional[str] = Field(
+        default=None, description="Who works the issue on the assignee's behalf; the assignee stays accountable."
+    )
     label_ids: list[str] = Field(default_factory=list)
     estimate: Optional[str] = None
     start_date: Optional[str] = None
@@ -503,6 +511,7 @@ class IssueRead(BaseModel):
             status_id=issue.status_id,
             priority=issue.priority,  # pyright: ignore[reportArgumentType]
             assignee_id=issue.assignee_id,
+            delegate_id=issue.delegate_id,
             label_ids=list(issue.label_ids),
             estimate=issue.estimate,
             start_date=issue.start_date,
@@ -815,12 +824,17 @@ class ActivityRead(BaseModel):
 
     @classmethod
     def from_row(cls, activity: Activity) -> "ActivityRead":
-        """Build the response shape from a stored activity row."""
+        """Build the response shape from a stored activity row.
+
+        A row written with a workspace API key is stored as a user change by the
+        key's `svc#` principal, and reads back as `app` so a client can tell it from
+        a person without resolving the id.
+        """
         return cls(
             activity_id=activity.activity_id,
             issue_id=activity.issue_id,
             actor_id=activity.actor_id,
-            actor_kind=activity.actor_kind,  # pyright: ignore[reportArgumentType]
+            actor_kind="app" if is_service_subject(activity.actor_id) else activity.actor_kind,  # pyright: ignore[reportArgumentType]
             kind=activity.kind,  # pyright: ignore[reportArgumentType]
             field=activity.field,
             **{"from": activity.from_value},

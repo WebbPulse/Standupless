@@ -15,7 +15,7 @@ ActivityRead = TypedDict(
     {
         "activity_id": str,
         "actor_id": str,
-        "actor_kind": Literal["user", "system", "github"],
+        "actor_kind": Literal["user", "system", "github", "app"],
         "created_at": str,
         "field": NotRequired[str | None],
         "from": NotRequired[Any],
@@ -92,6 +92,16 @@ class AgentProfileVersionRead(TypedDict):
     source: str
     total_bytes: int
     version: int
+
+
+class AlertAccepted(TypedDict):
+    alert_id: str
+    dedup_key: str
+    status: Literal["triggered", "acknowledged", "resolved", "ignored"]
+
+
+class AlertError(TypedDict):
+    error: Literal["invalid_key", "key_revoked"]
 
 
 class ApiKeyCreate(TypedDict):
@@ -288,6 +298,7 @@ class AuthorRead(TypedDict):
     avatar_url: NotRequired[str | None]
     display_name: NotRequired[str]
     email: NotRequired[str]
+    kind: NotRequired[Literal["user", "app"]]
     user_id: str
 
 
@@ -1025,6 +1036,15 @@ class EmailIntakeWrite(TypedDict, closed=True):
     template_id: NotRequired[str | None]
 
 
+class EscalationRead(TypedDict):
+    cycle: int
+    next_escalation_at: str | None
+    policy_id: str
+    responders: list[str]
+    started_at: str
+    step_index: int
+
+
 class FavoriteFolderRead(TypedDict):
     folder_id: str
     name: str
@@ -1613,6 +1633,7 @@ class IssueUpdate(TypedDict):
     base_body_version: NotRequired[str | None]
     body: NotRequired[str | None]
     cycle_id: NotRequired[str | None]
+    delegate_id: NotRequired[str | None]
     due_date: NotRequired[str | None]
     estimate: NotRequired[str | None]
     label_ids: NotRequired[list[str] | None]
@@ -1756,6 +1777,11 @@ class LinearTeamRead(TypedDict):
     id: str
     key: str
     name: str
+
+
+class LinkBody(TypedDict):
+    href: str
+    text: NotRequired[str]
 
 
 class LinkCreate(TypedDict):
@@ -1909,6 +1935,31 @@ class NotificationRead(TypedDict):
     workspace_id: str
 
 
+class OnCallRead(TypedDict):
+    at: str
+    layer_id: NotRequired[str | None]
+    override_id: NotRequired[str | None]
+    schedule_id: str
+    source: NotRequired[Literal["override", "layer"] | None]
+    user_id: NotRequired[str | None]
+
+
+class OverrideCreate(TypedDict):
+    ends_at: str
+    starts_at: str
+    user_id: str
+
+
+class OverrideRead(TypedDict):
+    created_at: str
+    created_by: str
+    ends_at: str
+    id: str
+    schedule_id: str
+    starts_at: str
+    user_id: str
+
+
 class OverrideUpdate(TypedDict):
     hidden: NotRequired[bool | None]
     name: NotRequired[str | None]
@@ -1926,6 +1977,16 @@ class ParentAutoCloseSettingsUpdate(TypedDict):
     close_sub_issues: NotRequired[bool | None]
 
 
+class ParticipantBody(TypedDict):
+    id: str
+    kind: NotRequired[Literal["user"]]
+
+
+class ParticipantRead(TypedDict):
+    id: str
+    kind: Literal["user"]
+
+
 class PipelineStageRead(TypedDict):
     github_environments: list[str]
     name: str
@@ -1940,6 +2001,19 @@ class PipelineStageWrite(TypedDict):
     publish_github_release: NotRequired[bool]
     stage_id: NotRequired[str | None]
     status_id: NotRequired[str | None]
+
+
+class PositionRead(TypedDict):
+    acknowledged_at: NotRequired[str | None]
+    at: str
+    cycle: int
+    exhausted: bool
+    next_escalation_at: NotRequired[str | None]
+    policy_id: str
+    responders: list[str]
+    started_at: str
+    step_index: int
+    step_started_at: str
 
 
 class ProgressRead(TypedDict):
@@ -2590,6 +2664,18 @@ class RepositoryReleaseSourceWrite(TypedDict):
     tag_pattern: NotRequired[str | None]
 
 
+class RestrictionBody(TypedDict):
+    end: NotRequired[str]
+    start: NotRequired[str]
+    weekdays: NotRequired[list[int]]
+
+
+class RestrictionRead(TypedDict):
+    end: str
+    start: str
+    weekdays: list[int]
+
+
 class ReviewCountsRead(TypedDict):
     approved: NotRequired[int]
     changes_requested: NotRequired[int]
@@ -2649,6 +2735,16 @@ class RoadmapEntryRead(TypedDict):
 class RoadmapListRead(TypedDict):
     entries: list[RoadmapEntryRead]
     next_cursor: NotRequired[str | None]
+
+
+class RouteBody(TypedDict):
+    policy_id: str
+    severities: list[Literal["critical", "error", "warning", "info"]]
+
+
+class RouteRead(TypedDict):
+    policy_id: str
+    severities: list[Literal["critical", "error", "warning", "info"]]
 
 
 class RowProblemRead(TypedDict):
@@ -3280,6 +3376,16 @@ class SubscriberRead(TypedDict):
 class SubscribersRead(TypedDict):
     subscribed: bool
     subscribers: list[SubscriberRead]
+
+
+class TargetBody(TypedDict):
+    id: str
+    kind: Literal["schedule", "user"]
+
+
+class TargetRead(TypedDict):
+    id: str
+    kind: Literal["schedule", "user"]
 
 
 class TeamCreate(TypedDict):
@@ -4283,6 +4389,7 @@ class AppCommonApiSchemasIssuesIssueRead(TypedDict):
     created_by: str
     cycle_added_at: NotRequired[str | None]
     cycle_id: NotRequired[str | None]
+    delegate_id: NotRequired[str | None]
     deleted_at: NotRequired[str | None]
     deleted_by: NotRequired[str | None]
     due_date: NotRequired[str | None]
@@ -4372,6 +4479,36 @@ class AgentProfileVersionListRead(TypedDict):
     name: str
     versions: list[AgentProfileVersionRead]
     versions_kept: int
+
+
+class AlertEventBody(TypedDict):
+    custom_details: NotRequired[dict[str, str | int | float | bool]]
+    dedup_key: str
+    event_action: Literal["trigger", "acknowledge", "resolve"]
+    links: NotRequired[list[LinkBody]]
+    severity: Literal["critical", "error", "warning", "info"]
+    source: str
+    summary: str
+    timestamp: NotRequired[str | None]
+
+
+class AlertRead(TypedDict):
+    acknowledged_at: str | None
+    alert_id: str
+    custom_details: dict[str, str | int | float | bool]
+    dedup_key: str
+    escalation: EscalationRead | None
+    event_count: int
+    integration_id: str
+    links: list[LinkBody]
+    resolved_at: str | None
+    severity: Literal["critical", "error", "warning", "info"]
+    source: str
+    status: Literal["triggered", "acknowledged", "resolved"]
+    summary: str
+    team_id: str
+    triggered_at: str
+    updated_at: str
 
 
 class ApiKeyListRead(TypedDict):
@@ -4778,6 +4915,45 @@ class InstallationRead(TypedDict):
     suspended: NotRequired[bool]
 
 
+class IntegrationCreate(TypedDict):
+    default_policy_id: str
+    name: str
+    routes: NotRequired[list[RouteBody]]
+
+
+class IntegrationRead(TypedDict):
+    created_at: str
+    created_by: str
+    default_policy_id: str
+    integration_id: str
+    key_id: str
+    key_prefix: str
+    name: str
+    routes: list[RouteRead]
+    team_id: str
+    updated_at: str
+
+
+class IntegrationUpdate(TypedDict):
+    default_policy_id: NotRequired[str | None]
+    name: NotRequired[str | None]
+    routes: NotRequired[list[RouteBody] | None]
+
+
+class IntegrationWithSecret(TypedDict):
+    created_at: str
+    created_by: str
+    default_policy_id: str
+    integration_id: str
+    key_id: str
+    key_prefix: str
+    name: str
+    routes: list[RouteRead]
+    secret: str
+    team_id: str
+    updated_at: str
+
+
 class InviteListRead(TypedDict):
     invites: list[InviteRead]
 
@@ -4941,6 +5117,26 @@ class LabelMergeRead(TypedDict):
     views_updated: NotRequired[int]
 
 
+class LayerBody(TypedDict):
+    handoff_time: NotRequired[str]
+    layer_id: NotRequired[str | None]
+    name: NotRequired[str]
+    participants: list[ParticipantBody]
+    restriction: NotRequired[RestrictionBody | None]
+    rotation_days: NotRequired[int]
+    starts_on: str
+
+
+class LayerRead(TypedDict):
+    handoff_time: str
+    layer_id: str
+    name: str
+    participants: list[ParticipantRead]
+    restriction: NotRequired[RestrictionRead | None]
+    rotation_days: int
+    starts_on: str
+
+
 class LinearImportPreviewRead(TypedDict):
     teams: list[LinearPreviewTeamRead]
 
@@ -5010,6 +5206,10 @@ class MemberRead(TypedDict):
 class MilestoneListRead(TypedDict):
     milestones: list[MilestoneRead]
     next_cursor: NotRequired[str | None]
+
+
+class OverrideListRead(TypedDict):
+    overrides: list[OverrideRead]
 
 
 class ProjectActivityListRead(TypedDict):
@@ -5234,6 +5434,32 @@ class RepositoryRead(TypedDict):
     team_id: NotRequired[str | None]
 
 
+class ScheduleCreate(TypedDict):
+    description: NotRequired[str]
+    layers: NotRequired[list[LayerBody]]
+    name: str
+    timezone: NotRequired[str]
+
+
+class ScheduleRead(TypedDict):
+    created_at: str
+    created_by: str
+    description: str
+    id: str
+    layers: list[LayerRead]
+    name: str
+    team_id: str
+    timezone: str
+    updated_at: str
+
+
+class ScheduleUpdate(TypedDict):
+    description: NotRequired[str | None]
+    layers: NotRequired[list[LayerBody] | None]
+    name: NotRequired[str | None]
+    timezone: NotRequired[str | None]
+
+
 class ScimSettingsRead(TypedDict):
     base_url: str
     tokens: list[ScimTokenRead]
@@ -5320,6 +5546,16 @@ class StandupPerson(TypedDict):
 
 class StatusListRead(TypedDict):
     statuses: list[StatusRead]
+
+
+class StepBody(TypedDict):
+    delay_minutes: NotRequired[int]
+    targets: list[TargetBody]
+
+
+class StepRead(TypedDict):
+    delay_minutes: int
+    targets: list[TargetRead]
 
 
 class TeamListRead(TypedDict):
@@ -5585,6 +5821,10 @@ class WorkspaceListRead(TypedDict):
     workspaces: list[WorkspaceRead]
 
 
+class AlertListRead(TypedDict):
+    alerts: list[AlertRead]
+
+
 class AsanaImportPreviewRead(TypedDict):
     projects: list[AsanaProjectPreviewRead]
 
@@ -5649,6 +5889,10 @@ class InitiativeUpdateListRead(TypedDict):
     updates: list[InitiativeUpdateRead]
 
 
+class IntegrationListRead(TypedDict):
+    integrations: list[IntegrationRead]
+
+
 class IssueConversionRead(TypedDict):
     issue: AppCommonApiSchemasIssuesIssueRead
     moved_issue_ids: NotRequired[list[str]]
@@ -5694,6 +5938,32 @@ class MilestoneConversionRead(TypedDict):
     project: ProjectRead
 
 
+class PolicyCreate(TypedDict):
+    description: NotRequired[str]
+    name: str
+    repeat: NotRequired[int]
+    steps: list[StepBody]
+
+
+class PolicyRead(TypedDict):
+    created_at: str
+    created_by: str
+    description: str
+    id: str
+    name: str
+    repeat: int
+    steps: list[StepRead]
+    team_id: str
+    updated_at: str
+
+
+class PolicyUpdate(TypedDict):
+    description: NotRequired[str | None]
+    name: NotRequired[str | None]
+    repeat: NotRequired[int | None]
+    steps: NotRequired[list[StepBody] | None]
+
+
 class ProjectListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     projects: list[ProjectRead]
@@ -5711,6 +5981,10 @@ class ProjectUpdateListRead(TypedDict):
 class ReleaseListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     releases: list[ReleaseRead]
+
+
+class ScheduleListRead(TypedDict):
+    schedules: list[ScheduleRead]
 
 
 class ShortcutImportPreviewRead(TypedDict):
@@ -5746,3 +6020,7 @@ class MemberBulkRead(TypedDict):
     results: list[MemberBulkResult]
     skipped: NotRequired[int]
     unchanged: NotRequired[int]
+
+
+class PolicyListRead(TypedDict):
+    escalation_policies: list[PolicyRead]

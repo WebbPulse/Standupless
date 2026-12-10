@@ -121,33 +121,15 @@ locals {
     "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${name}"
   ] : []
 
-  lambda_zip_deploy_policy_statements = [
-    for statement in [
-      {
-        sid = "LambdaZipDeploy"
-        actions = [
-          "lambda:GetFunction",
-          "lambda:GetFunctionConfiguration",
-          "lambda:UpdateFunctionCode",
-          "lambda:PublishVersion",
-          "lambda:GetAlias",
-          "lambda:UpdateAlias",
-        ]
-        resources = flatten([for arn in local.lambda_zip_deploy_function_arns : [arn, "${arn}:*"]])
-      },
-    ] : statement if local.backend_enabled
-  ]
-
   deploy_artifact_policy_statements = concat(
     local.codeartifact_read_policy_statements,
     local.lambda_artifact_policy_statements,
-    local.lambda_zip_deploy_policy_statements,
   )
 }
 
 module "github_actions_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "~> 2.51"
+  version = "2.56.0"
 
   role_name = "${local.prefix}-github-actions-deploy"
   subjects  = ["repo:WebbPulse@185014056/Standupless@1375434030:environment:${var.environment}"]
@@ -177,6 +159,10 @@ module "github_actions_role" {
     function_arns = local.lambda_domain_function_arns
   } : null
 
+  lambda_zip_deploy = local.backend_enabled ? {
+    function_arns = local.lambda_zip_deploy_function_arns
+  } : null
+
   ecr_push = {
     repository_arns      = module.registry.repository_arns_list
     pull_repository_arns = [local.shared_base_image_repository_arn]
@@ -190,7 +176,7 @@ module "github_actions_role" {
 
 module "github_actions_ci_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   role_name        = "${local.prefix}-github-actions-ci"
   role_description = "Read only CodeArtifact access for pull request CI in WebbPulse/Standupless. Deploy permissions live on the separate github-actions-deploy role."

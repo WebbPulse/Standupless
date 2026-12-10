@@ -14,8 +14,10 @@ import { ErrorAlert } from '../../components/ui/alert';
 import TextLink from '../../components/ui/link';
 import Spinner from '../../components/ui/spinner';
 import PendingVerification from '../../components/auth/PendingVerification';
+import ProfileUnavailable from '../../components/auth/ProfileUnavailable';
 import { useAuth } from '../../hooks/useAuth';
-import { errorMessage } from '../../lib/errors';
+import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
+import { errorMessage, isEmailNotVerified } from '../../lib/errors';
 import type { WorkspaceRead } from '../../types/Api';
 
 /** What the redemption is doing right now. */
@@ -28,8 +30,8 @@ type AcceptState = 'accepting' | 'accepted' | 'failed';
 const AcceptInvite: React.FC = () => {
   const [params] = useSearchParams();
   const location = useLocation();
-  const { isAuthenticated, isLoading, user } = useAuth();
-  const unverified = user?.email_verified === false;
+  const { isAuthenticated, isLoading } = useAuth();
+  const gate = useEmailVerificationGate();
   const token = params.get('token');
   const attempted = useRef(false);
   const [state, setState] = useState<AcceptState>('accepting');
@@ -37,7 +39,11 @@ const AcceptInvite: React.FC = () => {
   const [workspace, setWorkspace] = useState<WorkspaceRead | null>(null);
 
   useEffect(() => {
-    if (isLoading || !isAuthenticated || unverified || token === null) return;
+    if (isLoading || !isAuthenticated || token === null) return;
+    if (gate !== 'clear') {
+      attempted.current = false;
+      return;
+    }
     if (attempted.current) return;
     attempted.current = true;
 
@@ -56,7 +62,7 @@ const AcceptInvite: React.FC = () => {
         setState('accepted');
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || isEmailNotVerified(error)) return;
         setMessage(
           errorMessage(
             error,
@@ -69,7 +75,7 @@ const AcceptInvite: React.FC = () => {
     return () => {
       controller.abort();
     };
-  }, [isLoading, isAuthenticated, unverified, token]);
+  }, [isLoading, isAuthenticated, gate, token]);
 
   if (token === null) {
     return (
@@ -99,7 +105,11 @@ const AcceptInvite: React.FC = () => {
     );
   }
 
-  if (unverified) {
+  if (gate === 'unresolved') {
+    return <ProfileUnavailable />;
+  }
+
+  if (gate === 'pending') {
     return <PendingVerification />;
   }
 

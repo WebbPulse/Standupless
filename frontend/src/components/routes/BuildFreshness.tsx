@@ -16,7 +16,7 @@ import {
   isNewerBuildLive,
   runningBuildId,
 } from '../../lib/buildFreshness';
-import { reloadOnceForChunkError } from '../../lib/chunkReload';
+import { reloadOnceForChunkError } from '@webbpulse/app-shell';
 
 /** Props for BuildFreshness: seams for tests. */
 export interface BuildFreshnessProps {

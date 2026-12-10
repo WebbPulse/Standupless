@@ -6,7 +6,7 @@ module "github_events_queue" {
   count = local.github_queues_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name = "${local.prefix}-github-events"
 
@@ -24,7 +24,7 @@ module "webhook_dispatch_queue" {
   count = local.github_queues_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name = "${local.prefix}-webhook-dispatch"
 
@@ -60,6 +60,25 @@ resource "aws_iam_role_policy" "integrations_queues" {
           module.github_events_queue[0].queue_arn,
           module.webhook_dispatch_queue[0].queue_arn,
         ]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "github_events_rate_limit_hold" {
+  count = local.github_queues_enabled ? 1 : 0
+
+  name = "integrations-events-consumer-rate-limit-hold"
+  role = module.lambda_domain["integrations-events-consumer"].role_id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "HoldBackRateLimitedGitHubEvents"
+        Effect   = "Allow"
+        Action   = ["sqs:ChangeMessageVisibility"]
+        Resource = [module.github_events_queue[0].queue_arn]
       },
     ]
   })
@@ -133,7 +152,7 @@ module "team_purge_queue" {
   for_each = local.team_purge_enabled ? toset(local.team_purge_stages) : toset([])
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name = "${local.prefix}-team-purge-${each.key}"
 
@@ -233,7 +252,7 @@ module "workspace_export_queue" {
   count = local.workspace_export_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name = "${local.prefix}-workspace-export"
 
@@ -274,7 +293,7 @@ module "issue_import_queue" {
   count = local.issue_import_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name = "${local.prefix}-issue-import"
 
@@ -311,19 +330,17 @@ locals {
   email_intake_enabled = local.domain_functions_enabled && local.custom_domain && var.email_intake_enabled
 }
 
-/**
- * The queue S3 notifies when SES stores an inbound message.
- *
- * One message per stored object. The consumer is idempotent on the Message-ID, so
- * a redelivery after a timeout files nothing twice, and a message that keeps
- * failing parks in the dead-letter queue while its raw object ages out of the
- * bucket on the bucket's own expiry.
- */
+# The queue S3 notifies when SES stores an inbound message.
+#
+# One message per stored object. The consumer is idempotent on the Message-ID, so
+# a redelivery after a timeout files nothing twice, and a message that keeps
+# failing parks in the dead-letter queue while its raw object ages out of the
+# bucket on the bucket's own expiry.
 module "email_intake_queue" {
   count = local.email_intake_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "~> 2.45"
+  version = "2.56.0"
 
   name = "${local.prefix}-email-intake"
 

@@ -19,8 +19,9 @@ import SsoReturnHandler from './components/auth/SsoReturnHandler';
 import DesktopShellBridge from './components/desktop/DesktopShellBridge';
 import MobileShellBridge from './components/mobile/MobileShellBridge';
 import { AuthProvider } from './contexts/AuthContext';
-import { installChunkRecovery } from './lib/chunkReload';
+import { installChunkRecovery } from '@webbpulse/app-shell';
 import { installPrintExpansion } from './lib/print';
+import { installTheme } from './lib/theme';
 import './index.css';
 import './styles/print.css';
 
@@ -30,6 +31,8 @@ if (rootElement === null) {
 }
 
 installPrintExpansion();
+
+installTheme();
 
 installChunkRecovery();
 

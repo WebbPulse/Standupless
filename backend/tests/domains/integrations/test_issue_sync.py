@@ -8,6 +8,7 @@ routing a deployed function runs. Every GitHub call is patched at
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
@@ -1103,6 +1104,30 @@ def test_a_rate_limit_raises_the_shared_error_for_the_queue_to_retry() -> None:
 
     assert raised.value.retry_after == 30
     assert raised.value.status_code == 403
+
+
+def test_a_spent_primary_budget_waits_until_its_reset() -> None:
+    """With no `Retry-After`, a spent budget asks the caller to wait until `X-RateLimit-Reset`."""
+    reset = int(time.time()) + 120
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(403, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(reset)})
+    )
+    with httpx.Client(transport=transport) as http, pytest.raises(github_issues.GitHubRateLimited) as raised:
+        github_issues.update_issue("ghs_test", REPOSITORY_ID, 12, {"title": "x"}, client=http)
+
+    assert raised.value.retry_after is not None
+    assert 100 < raised.value.retry_after <= 120
+
+
+def test_a_secondary_limit_without_headers_is_a_rate_limit_that_waits_a_minute() -> None:
+    """A 403 whose body names the secondary limit is no permission refusal, and waits GitHub's minute."""
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(403, json={"message": "You have exceeded a secondary rate limit."})
+    )
+    with httpx.Client(transport=transport) as http, pytest.raises(github_issues.GitHubRateLimited) as raised:
+        github_issues.update_issue("ghs_test", REPOSITORY_ID, 12, {"title": "x"}, client=http)
+
+    assert raised.value.retry_after == github_issues.SECONDARY_RATE_LIMIT_SECONDS
 
 
 def test_an_issue_patch_sends_the_installation_token() -> None:

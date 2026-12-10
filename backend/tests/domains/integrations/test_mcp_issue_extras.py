@@ -342,7 +342,10 @@ def test_bulk_update_issues_by_key_with_names_and_email(
         )
     )
 
-    assert [row["issue_key"] for row in result["issues"]] == ["ABC-1", "ABC-2"]
+    assert [(row["issue_key"], row["label_ids"]) for row in result["issues"]] == [
+        ("ABC-1", [kept.label_id, rows["label_id"]]),
+        ("ABC-2", [rows["label_id"]]),
+    ]
     assert result["skipped"] == []
     for issue_id in (issue.issue_id, second.issue_id):
         stored = repositories.issues.get(WORKSPACE, issue_id)
@@ -363,15 +366,58 @@ def test_bulk_update_issues_nests_under_a_parent_by_key_and_detaches_with_null(
     seed_issue(repositories, WORKSPACE, TEAM, THIRD, "ABC", 3)
     secret = mint_for(repositories, MEMBER, WRITE)
 
-    answer(tool(client, secret, "bulk_update_issues", {"issue_ids": ["ABC-1", "ABC-2"], "parent_id": "ABC-3"}))
+    nested = answer(tool(client, secret, "bulk_update_issues", {"issue_ids": ["ABC-1", "ABC-2"], "parent_id": "ABC-3"}))
 
     for issue_id in (issue.issue_id, second.issue_id):
         assert repositories.issues.get(WORKSPACE, issue_id).parent_id == THIRD
+    assert [(row["issue_key"], row["parent_key"], row["parent_title"]) for row in nested["issues"]] == [
+        ("ABC-1", "ABC-3", "An issue"),
+        ("ABC-2", "ABC-3", "An issue"),
+    ]
 
     answer(tool(client, secret, "bulk_update_issues", {"issue_ids": ["ABC-1", "ABC-2"], "parent_id": None}))
 
     for issue_id in (issue.issue_id, second.issue_id):
         assert repositories.issues.get(WORKSPACE, issue_id).parent_id is None
+
+
+def test_bulk_update_issues_reads_every_parent_in_one_batch(
+    client: TestClient, repositories: Any, issue: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fifty sub-issues under two parents cost one batch read of the parents, not one per row."""
+    first_parent = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IP1", "ABC", 101)
+    second_parent = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IP2", "ABC", 102)
+    children = [
+        seed_issue(repositories, WORKSPACE, TEAM, f"01JB00000000000000000IC{number:03d}", "ABC", 200 + number)
+        for number in range(BULK_MAX_ISSUES)
+    ]
+    for number, child in enumerate(children):
+        parent = first_parent if number % 2 == 0 else second_parent
+        repositories.issues.replace(child.model_copy(update={"parent_id": parent.issue_id}))
+    batches: list[list[str]] = []
+    get_many = repositories.issues.get_many
+
+    def counted(workspace_id: str, issue_ids: list[str]) -> dict[str, Issue]:
+        """Record one batch read and answer it from the real repository."""
+        batches.append(list(issue_ids))
+        return get_many(workspace_id, issue_ids)
+
+    monkeypatch.setattr(repositories.issues, "get_many", counted)
+    secret = mint_for(repositories, MEMBER, WRITE)
+
+    result = answer(
+        tool(
+            client,
+            secret,
+            "bulk_update_issues",
+            {"issue_ids": [child.issue_id for child in children], "priority": "low"},
+        )
+    )
+
+    parents = {first_parent.issue_id, second_parent.issue_id}
+    assert len(result["issues"]) == BULK_MAX_ISSUES
+    assert {row["parent_key"] for row in result["issues"]} == {"ABC-101", "ABC-102"}
+    assert len([batch for batch in batches if parents & set(batch)]) == 1
 
 
 def test_bulk_update_issues_clears_with_null_and_archives(

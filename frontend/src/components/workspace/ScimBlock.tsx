@@ -29,6 +29,7 @@ import Button from '../ui/button';
 import Input from '../ui/input';
 import Label from '../ui/label';
 import RelativeTime from '../ui/relative-time';
+import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 
 /** Props for ScimBlock: the workspace whose directory provisioning is shown. */
@@ -88,7 +89,6 @@ export const ScimBlock: React.FC<ScimBlockProps> = ({
   const [name, setName] = useState('');
   const [minted, setMinted] = useState<ScimTokenCreated | null>(null);
   const urlCopy = useCopy();
-  const secretCopy = useCopy();
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getScimSettings(workspaceId, signal),
     { intervalMs: POLL_MS, queryKey, auth }
@@ -185,38 +185,13 @@ export const ScimBlock: React.FC<ScimBlockProps> = ({
             </Button>
           </div>
           {minted !== null && (
-            <div
-              role="status"
-              className="space-y-3 rounded-md border border-success/30 bg-success-soft p-3"
-            >
-              <p className="text-sm text-text">
-                This is the only time the token for {minted.name} is shown. Copy
-                it into your identity provider now.
-              </p>
-              <code className="block overflow-x-auto rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-text">
-                {minted.secret}
-              </code>
-              <div className="flex gap-1.5">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    secretCopy.copy(minted.secret);
-                  }}
-                >
-                  {secretCopy.copied ? 'Copied' : 'Copy token'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setMinted(null);
-                  }}
-                >
-                  Dismiss
-                </Button>
-              </div>
-            </div>
+            <OneTimeSecretNotice
+              message={`This is the only time the token for ${minted.name} is shown. Copy it into your identity provider now.`}
+              values={[{ value: minted.secret, copyLabel: 'Copy token' }]}
+              onDismiss={() => {
+                setMinted(null);
+              }}
+            />
           )}
           <ul
             aria-label="SCIM tokens"

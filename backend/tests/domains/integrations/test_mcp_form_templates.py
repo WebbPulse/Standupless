@@ -56,7 +56,12 @@ def test_create_issue_holds_and_renders_form_answers(client: TestClient, workspa
             client,
             secret,
             "create_issue",
-            {"team_id": TEAM, "template_id": "request", "form_answers": {"summary": "Refund", "area": "Billing"}},
+            {
+                "team_id": TEAM,
+                "template_id": "request",
+                "form_answers": {"summary": "Refund", "area": "Billing"},
+                "include_body": True,
+            },
         )
     )
     missing = refusal(tool(client, secret, "create_issue", {"team_id": TEAM, "template_id": "request"}))

@@ -314,6 +314,8 @@ class IssueFilter:
     status_categories_not: FilterValues = field(default_factory=frozenset)
     assignee_ids: FilterValues = field(default_factory=frozenset)
     assignee_ids_not: FilterValues = field(default_factory=frozenset)
+    delegate_ids: FilterValues = field(default_factory=frozenset)
+    delegate_ids_not: FilterValues = field(default_factory=frozenset)
     creator_ids: FilterValues = field(default_factory=frozenset)
     creator_ids_not: FilterValues = field(default_factory=frozenset)
     label_ids: FilterValues = field(default_factory=frozenset)
@@ -447,6 +449,46 @@ class IssueFilter:
         return own or any(group.needs_cycles for group in self.groups)
 
     @property
+    def needs_statuses(self) -> bool:
+        """Whether a status value other than triage must be checked or resolved against the teams' statuses."""
+        own = bool((self.status_ids | self.status_ids_not) - {TRIAGE_STATUS_ID, None})
+        return own or any(group.needs_statuses for group in self.groups)
+
+    @property
+    def needs_labels(self) -> bool:
+        """Whether a label value must be checked or resolved against the teams' labels."""
+        own = bool((self.label_ids | self.label_ids_not | self.label_ids_all) - {None})
+        return own or any(group.needs_labels for group in self.groups)
+
+    @property
+    def needs_projects(self) -> bool:
+        """Whether a project value must be checked or resolved against the teams' projects."""
+        own = bool((self.project_ids | self.project_ids_not) - {None})
+        return own or any(group.needs_projects for group in self.groups)
+
+    @property
+    def needs_milestones(self) -> bool:
+        """Whether a milestone value must be checked or resolved against the milestones of the teams' projects."""
+        own = bool((self.project_milestone_ids | self.project_milestone_ids_not) - {None})
+        return own or any(group.needs_milestones for group in self.groups)
+
+    @property
+    def people_values(self) -> frozenset[str]:
+        """Every assignee, delegate or creator value, here or in a group, other than the viewer, to check."""
+        named = (
+            self.assignee_ids
+            | self.assignee_ids_not
+            | self.delegate_ids
+            | self.delegate_ids_not
+            | self.creator_ids
+            | self.creator_ids_not
+        )
+        own = {value for value in named if value is not None and value != self.viewer_id}
+        for group in self.groups:
+            own |= group.people_values
+        return frozenset(own)
+
+    @property
     def needs_cycle_starts(self) -> bool:
         """Whether an "Added to cycle" phase must be judged against each cycle's start, which costs a cycles read."""
         own = bool(self.cycle_added or self.cycle_added_not)
@@ -475,7 +517,7 @@ class IssueFilter:
     def fingerprint(self) -> str:
         """A short stable digest of the filter, for binding a cursor to it.
 
-        An offset cursor is only meaningful against the set it was cut from, so a
+        A cursor's place is only meaningful against the set it was cut from, so a
         cursor carried over to a different filter must decode as a fresh start.
         """
         encoded = json.dumps(self._canonical(), sort_keys=True).encode("utf-8")
@@ -550,6 +592,8 @@ class IssueFilter:
             yield _included(self.status_categories, self.status_categories_not, category)
         if self.assignee_ids or self.assignee_ids_not:
             yield _included(self.assignee_ids, self.assignee_ids_not, issue.assignee_id)
+        if self.delegate_ids or self.delegate_ids_not:
+            yield _included(self.delegate_ids, self.delegate_ids_not, issue.delegate_id)
         if self.creator_ids or self.creator_ids_not:
             yield _included(self.creator_ids, self.creator_ids_not, issue.created_by)
         if self.label_ids or self.label_ids_not:
@@ -827,6 +871,8 @@ def build_issue_filter(
     status_category_not: Iterable[str] | str | None = None,
     assignee_id: Iterable[str] | str | None = None,
     assignee_id_not: Iterable[str] | str | None = None,
+    delegate_id: Iterable[str] | str | None = None,
+    delegate_id_not: Iterable[str] | str | None = None,
     creator_id: Iterable[str] | str | None = None,
     creator_id_not: Iterable[str] | str | None = None,
     label_id: Iterable[str] | str | None = None,
@@ -937,6 +983,8 @@ def build_issue_filter(
         status_categories_not=_categories(status_category_not, name="status_category_not"),
         assignee_ids=_values(assignee_id, me=user_id),
         assignee_ids_not=_values(assignee_id_not, me=user_id),
+        delegate_ids=_values(delegate_id, me=user_id),
+        delegate_ids_not=_values(delegate_id_not, me=user_id),
         creator_ids=_values(creator_id, me=user_id, nullable=False),
         creator_ids_not=_values(creator_id_not, me=user_id, nullable=False),
         label_ids=_values(label_id),

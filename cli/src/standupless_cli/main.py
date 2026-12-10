@@ -449,6 +449,7 @@ def _issue_filters(
     include_closed: bool,
     estimate: list[str] | None = None,
     estimate_not: list[str] | None = None,
+    delegate: str | None = None,
 ) -> dict[str, Any]:
     """The issue list query params for the shared filter options of `issue list` and `issue export`."""
     params: dict[str, Any] = {}
@@ -456,6 +457,8 @@ def _issue_filters(
         params["team_id"] = teams[0]["id"]
     if assignee:
         params["assignee_id"] = [context.user_filter(assignee)]
+    if delegate:
+        params["delegate_id"] = [context.user_filter(delegate)]
     if creator:
         params["creator_id"] = [context.user_filter(creator)]
     if status:
@@ -491,6 +494,9 @@ def issue_list(
         str | None, typer.Option("--assignee", "-a", help="`me`, `none`, an email, a name or a user id.")
     ] = None,
     creator: Annotated[str | None, typer.Option("--creator", help="`me`, an email, a name or a user id.")] = None,
+    delegate: Annotated[
+        str | None, typer.Option("--delegate", help="Who the issue is delegated to: `me`, `none`, an email or an id.")
+    ] = None,
     status: Annotated[
         list[str] | None, typer.Option("--status", "-s", help="Status name or category; repeat for several.")
     ] = None,
@@ -505,7 +511,9 @@ def issue_list(
         list[str] | None, typer.Option("--estimate-not", help="Leave out this estimate, `none` for unestimated.")
     ] = None,
     search: Annotated[str | None, typer.Option("--search", "-q", help="Match text in the key or title.")] = None,
-    include_closed: Annotated[bool, typer.Option("--all", help="Include completed and cancelled issues.")] = False,
+    include_all: Annotated[
+        bool, typer.Option("--all", help="Include issues in triage and completed and cancelled issues.")
+    ] = False,
     sort: Annotated[
         str,
         typer.Option(
@@ -516,7 +524,7 @@ def issue_list(
     limit: Annotated[int, typer.Option("--limit", "-L", min=1, help="Most issues to fetch.")] = 50,
     as_json: JsonFlag = False,
 ) -> None:
-    """List issues. Without --status or --all, only open issues are shown."""
+    """List issues. Without --status or --all, only open issues out of triage are shown."""
     context = _state(ctx).context()
     teams = context.scoped_teams(team)
     params = _issue_filters(
@@ -533,12 +541,15 @@ def issue_list(
         estimate=estimate,
         estimate_not=estimate_not,
         search=search,
-        include_closed=include_closed,
+        include_closed=include_all,
+        delegate=delegate,
     )
+    if include_all:
+        params["include_triage"] = True
     params["sort"] = sort
     issues = context.client.list_issues(context.workspace_id, params, limit=limit)
     if as_json:
-        output.print_json(issues)
+        output.print_json([output.issue_json(issue) for issue in issues])
         return
     statuses: dict[str, str] = {}
     for team_id in {issue["team_id"] for issue in issues}:
@@ -579,10 +590,12 @@ def issue_export(
     archived: Annotated[bool, typer.Option("--archived", help="Include archived issues.")] = False,
     out: Annotated[Path | None, typer.Option("--output", "-o", help="Write the CSV here instead of stdout.")] = None,
 ) -> None:
-    """Export issues as CSV, every status unless --open or --status narrows it.
+    """Export issues as CSV, every status and triage unless --open or --status narrows it.
 
     Without --team or --view the export spans every team you can see. --view starts
-    from the saved view's own filters, and any other option given narrows them further.
+    from the saved view's own filters, its triage setting included, and any other
+    option given narrows them further. --status triage exports only the issues
+    waiting in triage, and --open leaves them out.
     """
     context = _state(ctx).context()
     params: dict[str, Any] = {}
@@ -612,6 +625,10 @@ def issue_export(
     )
     if archived:
         params["include_archived"] = True
+    if open_only:
+        params.pop("include_triage", None)
+    elif not view:
+        params["include_triage"] = True
     pages = context.client.export_issues(context.workspace_id, params)
     if out is None:
         for page in pages:
@@ -782,7 +799,7 @@ def issue_create(
     )
     created = context.client.create_issue(context.workspace_id, cast(IssueCreate, payload))
     if as_json:
-        output.print_json(created)
+        output.print_json(output.issue_json(created))
     else:
         output.success(f"Created {created['key']}: {created['title']}")
         typer.echo(context.issue_url(created["key"]))
@@ -803,6 +820,10 @@ def issue_edit(
     ] = None,
     assignee: Annotated[
         str | None, typer.Option("--assignee", "-a", help="`me`, `none`, an email, a name or an id.")
+    ] = None,
+    delegate: Annotated[
+        str | None,
+        typer.Option("--delegate", help="Delegate the issue, keeping its assignee: `me`, `none`, an email or an id."),
     ] = None,
     status: Annotated[str | None, typer.Option("--status", "-s", help="Status name or category, or triage.")] = None,
     add_label: Annotated[list[str] | None, typer.Option("--add-label", help="Label to add; repeatable.")] = None,
@@ -829,6 +850,8 @@ def issue_edit(
         patch["body"] = text
     if assignee is not None:
         patch["assignee_id"] = _assignee_id(context, assignee)
+    if delegate is not None:
+        patch["delegate_id"] = _assignee_id(context, delegate)
     if status is not None:
         patch["status_id"] = context.status_id(team_id, status)
     if add_label or remove_label:

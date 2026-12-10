@@ -14,6 +14,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import InviteLinkSection from './InviteLinkSection';
+import { liveRegionContent } from '../../test/liveRegions';
 
 const getInviteLink = vi.fn<() => Promise<InviteLinkRead>>();
 const resetInviteLink = vi.fn<() => Promise<InviteLinkCreated>>();
@@ -82,6 +83,8 @@ describe('InviteLinkSection', () => {
     );
     expect(resetInviteLink).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/join\?token=tok-new/)).toBeInTheDocument();
+    expect(liveRegionContent()).toContain('This link is shown once');
+    expect(liveRegionContent()).not.toContain('tok-new');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/tok-new/)).not.toBeInTheDocument();
     expect(

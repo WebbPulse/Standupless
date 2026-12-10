@@ -133,6 +133,24 @@ def test_every_branch_format_links_and_moves(branch: str) -> None:
     assert found[0].moves_status is True
 
 
+@pytest.mark.parametrize("branch", ["tw/abc-012-x", "abc-012-x", "tw/abc-0122-01-webhook"])
+def test_a_zero_padded_branch_number_links_no_issue(branch: str) -> None:
+    """A number written with a leading zero is not the issued key, so `tw/abc-012-x` does not link ABC-12."""
+    assert linking.extract(PREFIXES, branch=branch, title="A change") == []
+
+
+def test_an_unpadded_branch_number_still_links() -> None:
+    """`tw/abc-12-x` still names ABC-12 once padded numbers are refused."""
+    found = linking.extract(PREFIXES, branch="tw/abc-12-x", title="A change")
+
+    assert [(row.key, row.moves_status) for row in found] == [("ABC-12", True)]
+
+
+def test_a_zero_padded_title_key_links_no_issue() -> None:
+    """A title `ABC-012: ...` does not link ABC-12, and neither does a body that fixes it."""
+    assert linking.extract(PREFIXES, branch="work", title="ABC-012: a change", body="Fixes ABC-012") == []
+
+
 def test_a_user_prefixed_branch_links_its_issue() -> None:
     """`user/stup-1-x`, the handle and slash Linear can put first, still links STUP-1."""
     found = linking.extract({"p-stup": "STUP"}, branch="user/stup-1-x")

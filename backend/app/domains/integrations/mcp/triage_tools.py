@@ -17,6 +17,7 @@ from app.common.db.dynamo.team_config import TriageSettings
 from app.common.triage_rules import rule_warnings
 from app.domains.integrations.mcp.team_tools import TEAM_ARGUMENT, admin_team, boolean, given_arguments
 from app.domains.integrations.mcp.toolkit import (
+    INCLUDE_BODY_PROPERTY,
     Tool,
     ToolCall,
     enum,
@@ -30,10 +31,11 @@ from app.domains.integrations.mcp.toolkit import (
     project_id_ref,
     string,
     string_list,
-    summary_json,
+    summaries_json,
     team_id_ref,
     team_ref,
     user_ref,
+    wants_body,
 )
 from app.domains.integrations.mcp.transport import ToolError
 
@@ -81,9 +83,22 @@ def _rule_argument(call: ToolCall, value: Any) -> dict[str, Any]:
 
 
 def _answer(call: ToolCall, issue: Any) -> dict[str, Any]:
-    """One worked issue under its current key, with its status name."""
+    """One worked issue under its current key, with its status name, and its body only when asked.
+
+    Args:
+        call: The triage call being answered.
+        issue: The issue it worked.
+
+    Returns:
+        The issue's tool shape.
+    """
     row = call.repositories.team_config.get_status(call.context.workspace_id, issue.team_id, issue.status_id)
-    return issue_json(call.repositories.teams, issue, status_name=row.name if row is not None else "")
+    return issue_json(
+        call.repositories.teams,
+        issue,
+        status_name=row.name if row is not None else "",
+        include_body=wants_body(call),
+    )
 
 
 def _text_argument(call: ToolCall, name: str) -> Any:
@@ -115,7 +130,7 @@ def _list_triage(call: ToolCall) -> Any:
         cursor=call.optional("cursor"),
         limit=limit(call.optional("limit")),
     )
-    return {"issues": [summary_json(call.repositories.teams, issue) for issue in rows], "next_cursor": next_cursor}
+    return {"issues": summaries_json(call, rows), "next_cursor": next_cursor}
 
 
 def _triage_summary(call: ToolCall) -> Any:
@@ -243,6 +258,7 @@ TRIAGE_TOOLS: tuple[Tool, ...] = (
                 "reason": string("decline: why, kept in the issue's history"),
                 "duplicate_of_id": string("duplicate: the issue this one duplicates, id or key"),
                 "until": nullable("snooze: when the issue returns to the inbox, or null to bring it back now"),
+                "include_body": INCLUDE_BODY_PROPERTY,
             },
             required=("issue_id", "action"),
         ),

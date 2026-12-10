@@ -57,7 +57,6 @@ from app.common.issue_filters import UnknownStatusCategory, build_issue_filter, 
 from app.common.issue_keys import current
 from app.common.issue_links import create_link, delete_link, list_links
 from app.common.issue_move import move_issue
-from app.common.issue_parents import parents_of
 from app.common.issue_privacy import can_see_issue, issue_reader
 from app.common.issue_rules import TRIAGE_STATUS_ID, TRIAGE_STATUS_NAME, require_team_reader, visible_team_ids
 from app.common.issue_subscribers import list_subscribers, subscribe, unsubscribe
@@ -75,15 +74,20 @@ from app.common.issue_writes import (
     walk_page,
 )
 from app.common.similar_issues import find_similar
+from app.common.text_edits import edited_body
 from app.common.thread_resolution import resolve_thread, unresolve_thread
 from app.domains.integrations import pr_status, thread_sync
 from app.domains.integrations.mcp.attachment_tools import embedded_attachments
 from app.domains.integrations.mcp.team_tools import boolean
 from app.domains.integrations.mcp.template_tools import template_ref
 from app.domains.integrations.mcp.toolkit import (
+    EDITS_PROPERTY,
+    INCLUDE_BODY_PROPERTY,
     PRIORITIES,
+    SUMMARY_FIELDS_PROPERTY,
     Tool,
     ToolCall,
+    edits_argument,
     enum,
     filter_values,
     issue_by_key,
@@ -99,9 +103,11 @@ from app.domains.integrations.mcp.toolkit import (
     resolve_user,
     string,
     string_list,
-    summary_json,
+    summaries_json,
+    summary_fields,
     team_id_ref,
     user_ref,
+    wants_body,
 )
 from app.domains.integrations.mcp.transport import ToolError
 from app.domains.integrations.service import link_reads
@@ -143,6 +149,7 @@ BULK_CLEARABLE: tuple[str, ...] = (
 NULLABLE_FIELDS: tuple[str, ...] = (
     "body",
     "assignee_id",
+    "delegate_id",
     "estimate",
     "start_date",
     "due_date",
@@ -169,9 +176,18 @@ def _status_name(call: ToolCall, issue: Issue) -> str:
     return row.name if row is not None else ""
 
 
-def _answer(call: ToolCall, issue: Issue) -> dict[str, Any]:
-    """One written or read issue as the tools answer it, under its current key."""
-    return issue_json(call.repositories.teams, issue, status_name=_status_name(call, issue))
+def _answer(call: ToolCall, issue: Issue, *, include_body: bool = True) -> dict[str, Any]:
+    """One written or read issue as the tools answer it, under its current key.
+
+    Args:
+        call: The tool call being answered.
+        issue: The issue to answer.
+        include_body: Whether to carry the body text.
+
+    Returns:
+        The issue's tool shape.
+    """
+    return issue_json(call.repositories.teams, issue, status_name=_status_name(call, issue), include_body=include_body)
 
 
 FILTER_ARGUMENTS: tuple[str, ...] = (
@@ -181,6 +197,8 @@ FILTER_ARGUMENTS: tuple[str, ...] = (
     "status_category_not",
     "assignee_id",
     "assignee_id_not",
+    "delegate_id",
+    "delegate_id_not",
     "label_id",
     "label_id_not",
     "priority",
@@ -366,6 +384,10 @@ def _filter_properties(*, with_assignee: bool = True) -> dict[str, Any]:
             ),
         },
     }
+    properties["delegate_id"] = one_or_many(
+        "Delegated to any of these people or agents; 'me' is the caller, 'none' is undelegated"
+    )
+    properties["delegate_id_not"] = one_or_many("Delegated to none of these")
     if with_assignee:
         properties["assignee_id"] = one_or_many("Any of these assignees; 'me' is the caller, 'none' is unassigned")
         properties["assignee_id_not"] = one_or_many("None of these assignees")
@@ -456,7 +478,9 @@ def _page(call: ToolCall, **overrides: Any) -> dict[str, Any]:
     """One page of the issue list, through the same fan-out the HTTP list runs, each sub-issue naming its parent.
 
     "Subscribed by me" reads the caller's own subscription index, as the HTTP list does.
+    `fields` narrows each summary, and an unknown name is refused before any read.
     """
+    fields = summary_fields(call)
     subscribed = subscribed_by_caller(call.optional("subscriber_id"), call.optional("match"), call.context.user_id)
     if subscribed:
         overrides = {**overrides, "subscriber_id": None}
@@ -474,11 +498,7 @@ def _page(call: ToolCall, **overrides: Any) -> dict[str, Any]:
         reverse=_reverse(call),
         subscribed=subscribed,
     )
-    parents = parents_of(call.repositories.issues, call.repositories.teams, call.context.workspace_id, rows)
-    return {
-        "issues": [summary_json(call.repositories.teams, row, parents.get(row.parent_id or "")) for row in rows],
-        "next_cursor": next_cursor,
-    }
+    return {"issues": summaries_json(call, rows, fields), "next_cursor": next_cursor}
 
 
 def _list_issues(call: ToolCall) -> Any:
@@ -549,8 +569,10 @@ def _search_issues(call: ToolCall) -> Any:
     only each body's opening. Each team is walked through every page up to the list's
     scan budget, and when the budget stops the walk `next_cursor` resumes it.
     Archived issues are found too unless `include_archived` is false, as the app's
-    search finds them, and so are issues awaiting triage.
+    search finds them, and so are issues awaiting triage. `fields` narrows each
+    summary, and an unknown name is refused before the walk.
     """
+    fields = summary_fields(call)
     query = str(call.optional("query", "") or "").strip().lower()
     terms = _query_terms(query)
     team_id = call.optional("team_id")
@@ -613,7 +635,7 @@ def _search_issues(call: ToolCall) -> Any:
         descending=descending(sort) != reverse,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
     )
-    return {"issues": [summary_json(call.repositories.teams, issue) for issue in found], "next_cursor": next_cursor}
+    return {"issues": summaries_json(call, found, fields), "next_cursor": next_cursor}
 
 
 PULL_REQUEST_LIMIT = 50
@@ -711,7 +733,7 @@ def _create_issue(call: ToolCall) -> Any:
         payload["label_ids"] = _label_refs(call, str(payload["team_id"]), payload["label_ids"])
     created, sub_issues = create_issue_tree(call.repositories, call.context, IssueCreate.model_validate(payload))
     return {
-        **_answer(call, created),
+        **_answer(call, created, include_body=wants_body(call)),
         "sub_issues": [{"issue_id": row.issue_id, "issue_key": row.key, "title": row.title} for row in sub_issues],
         "possible_duplicates": _safe_duplicates(call, created),
         "hints": priority_hints(created),
@@ -737,7 +759,8 @@ def _update_issue(call: ToolCall) -> Any:
     Only the arguments present are written. A null clears the fields that can be
     unset, such as the parent, cycle, project or assignee, and is ignored on the
     ones that cannot. `base_body_version` guards a new body against overwriting
-    a description someone else changed since it was read.
+    a description someone else changed since it was read. `edits` rewrites the
+    description in place of `body`, guarded on the description it was applied to.
     """
     issue = issue_ref(call, call.require("issue_id"))
     patch: dict[str, Any] = {}
@@ -749,6 +772,8 @@ def _update_issue(call: ToolCall) -> Any:
             patch[name] = call.arguments[name]
     if "assignee_id" in patch:
         patch["assignee_id"] = resolve_user(call, patch["assignee_id"])
+    if "delegate_id" in patch:
+        patch["delegate_id"] = resolve_user(call, patch["delegate_id"])
     if "parent_id" in patch:
         patch["parent_id"] = issue_id_ref(call, patch["parent_id"])
     if patch.get("status_id"):
@@ -757,8 +782,12 @@ def _update_issue(call: ToolCall) -> Any:
         patch["label_ids"] = _label_refs(call, issue.team_id, patch["label_ids"])
     if call.optional("base_body_version") is not None:
         patch["base_body_version"] = call.arguments["base_body_version"]
+    edits = edits_argument(call)
+    if edits is not None:
+        patch["body"], patch["base_body_version"] = edited_body(issue.body, edits, call.optional("base_body_version"))
     attributes = IssueUpdate.model_validate(patch).model_dump(exclude_unset=True)
-    return _answer(call, update_issue(call.repositories, call.context, issue, attributes))
+    updated = update_issue(call.repositories, call.context, issue, attributes)
+    return _answer(call, updated, include_body=wants_body(call))
 
 
 def _assign_issue(call: ToolCall) -> Any:
@@ -810,9 +839,17 @@ def _list_deleted_issues(call: ToolCall) -> Any:
     return {"issues": [_answer(call, row) for row in rows], "retention_days": TRASH_RETENTION_DAYS}
 
 
-def _comment_json(comment: Comment) -> dict[str, Any]:
-    """One comment as the tools answer it."""
-    return {
+def _comment_json(comment: Comment, *, include_body: bool = True) -> dict[str, Any]:
+    """One comment as the tools answer it.
+
+    Args:
+        comment: The comment to answer.
+        include_body: Whether to carry the body text; a write tool leaves it out unless asked.
+
+    Returns:
+        The comment's tool shape.
+    """
+    answer: dict[str, Any] = {
         "comment_id": comment.comment_id,
         "issue_id": None if comment.document_id else comment.issue_id,
         "document_id": comment.document_id,
@@ -827,6 +864,9 @@ def _comment_json(comment: Comment) -> dict[str, Any]:
         "resolution": comment.resolution.model_dump(mode="json") if comment.resolution else None,
         "anchor": comment.anchor.model_dump(mode="json") if comment.anchor else None,
     }
+    if not include_body:
+        del answer["body"]
+    return answer
 
 
 def _sync_root(call: ToolCall, issue: Issue, comment_id: str) -> Comment:
@@ -872,7 +912,7 @@ def _add_comment(call: ToolCall) -> Any:
     )
     if sync and not parent:
         created = _sync_root(call, issue, created.comment_id)
-    return _comment_json(created)
+    return _comment_json(created, include_body=wants_body(call))
 
 
 def _sync_comment_thread(call: ToolCall) -> Any:
@@ -965,7 +1005,7 @@ def _add_document_comment(call: ToolCall) -> Any:
         parent_comment_id=str(parent) if parent else None,
         anchor=anchor,
     )
-    return _comment_json(created)
+    return _comment_json(created, include_body=wants_body(call))
 
 
 def _list_document_comments(call: ToolCall) -> Any:
@@ -1309,7 +1349,15 @@ def _bulk_update_issues(call: ToolCall) -> Any:
     call with nothing changed. `only_if_estimate` writes only the issues still
     holding that estimate and lists the rest under `skipped`, so an agent
     backfilling estimates never overwrites a value a peer set meanwhile.
+
+    `fields` narrows each written issue's summary and `summary_only` answers just
+    the count written; either is checked before anything is written, and the two
+    cannot be combined.
     """
+    fields = summary_fields(call)
+    summary_only = call.optional("summary_only") is True
+    if summary_only and fields is not None:
+        raise ToolError("give fields or summary_only, not both")
     issue_ids = _bulk_selection(call)
     patch: dict[str, Any] = {}
     for name in ("status_id", "priority", "archived", "add_label_ids", "remove_label_ids"):
@@ -1330,7 +1378,9 @@ def _bulk_update_issues(call: ToolCall) -> Any:
         body["only_if_estimate"] = str(call.arguments["only_if_estimate"])
     payload = IssueBulkUpdate.model_validate(body)
     stored, skipped = bulk_update_issues(call.repositories, call.context, payload)
-    return {"issues": [summary_json(call.repositories.teams, row) for row in stored], "skipped": skipped}
+    if summary_only:
+        return {"updated": len(stored), "skipped": skipped}
+    return {"issues": summaries_json(call, stored, fields), "skipped": skipped}
 
 
 ISSUE_REF = "The issue's id, or its key such as ABC-123"
@@ -1342,7 +1392,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             "One page of issues this credential can see, with the issue list filters, a sort and a cursor. "
             "Every filter takes one value or a list, ORed, and filters are ANDed unless match is any; "
             "groups nest conditions two levels deep with their own match. Answers issue summaries, each with "
-            "started_at, completed_at and cancelled_at as ISO 8601 UTC or null, and next_cursor."
+            "started_at, completed_at and cancelled_at as ISO 8601 UTC or null, and next_cursor. "
+            "fields narrows each summary to the named fields for a compact page."
         ),
         scopes=("issues:read",),
         schema=object_schema(
@@ -1356,6 +1407,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 },
                 "sort": enum(SORTS, SORT_HELP),
                 "reverse": {"type": "boolean", "description": REVERSE_HELP},
+                "fields": SUMMARY_FIELDS_PROPERTY,
                 **page_properties(),
             }
         ),
@@ -1416,7 +1468,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             "with the issue list filters. "
             "Answers summaries with the closest matches first and then the most recently updated, "
             "or in the order of an explicit sort or reverse, "
-            "and a next_cursor while more issues remain to search."
+            "and a next_cursor while more issues remain to search. "
+            "fields narrows each summary to the named fields for a compact page."
         ),
         scopes=("issues:read",),
         schema=object_schema(
@@ -1426,6 +1479,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "include_archived": {"type": "boolean", "description": "Include archived issues, default true"},
                 "sort": enum(SORTS, SORT_HELP),
                 "reverse": {"type": "boolean", "description": REVERSE_HELP},
+                "fields": SUMMARY_FIELDS_PROPERTY,
                 **page_properties(),
             }
         ),
@@ -1483,6 +1537,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "project_id": string("A project the team is on"),
                 "project_milestone_id": string("A milestone of that project"),
                 "template_id": string("A template the team offers, by id or name, filling the fields not passed"),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "form_answers": {
                     "type": "object",
                     "description": (
@@ -1511,16 +1566,22 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "issue_id": string(ISSUE_REF),
                 "title": string("A new title"),
                 "body": nullable("A new body, in Markdown"),
+                "edits": EDITS_PROPERTY,
                 "base_body_version": string(
-                    "The body_version the new body was written against; when the description changed since, "
-                    "the update is refused with the current body and version instead of overwriting it"
+                    "The body_version the new body or edits were written against; when the description changed "
+                    "since, the update is refused with the current body and version instead of overwriting it"
                 ),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "status_id": string(
                     "A new status of the same team, by id or name; 'triage' sends it to triage, "
                     "and a real status accepts an issue waiting there"
                 ),
                 "priority": enum(PRIORITIES, "A new priority"),
                 "assignee_id": nullable("A new assignee, 'me' for the caller, or null to unassign"),
+                "delegate_id": nullable(
+                    "Who works the issue on the assignee's behalf, 'me' for the caller, or null to take it back; "
+                    "the assignee is unchanged"
+                ),
                 "label_ids": string_list("The full new label set, by id or name"),
                 "estimate": nullable("A new estimate in the team's scale, or null"),
                 "start_date": nullable("A new start date, YYYY-MM-DD, or null"),
@@ -1687,6 +1748,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "issue_id": string(ISSUE_REF),
                 "document_id": string("A document to comment on, instead of an issue"),
                 "body": string("The comment body, in Markdown; @mentions notify"),
+                "include_body": INCLUDE_BODY_PROPERTY,
                 "parent_comment_id": string("A top level comment on the same issue or document to reply to"),
                 "quote": string(
                     "Pin a new thread to this passage of the issue description or the document, copied as "
@@ -1856,7 +1918,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             f"Apply one change to up to {BULK_MAX_ISSUES} issues at once: status, assignee, priority, labels added "
             "or removed, project, milestone, cycle, estimate, parent issue, or archived. All or nothing: one refused "
             "issue changes none. Status, label, cycle, project and milestone accept names when the issues share a "
-            "team. Answers the written issues and the ids skipped."
+            "team. Answers the written issues and the ids skipped; fields narrows each written issue's summary, and "
+            "summary_only answers only the count updated and the ids skipped."
         ),
         scopes=("issues:write",),
         schema=object_schema(
@@ -1887,6 +1950,11 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                     "Write only issues whose estimate is this now, 'none' for unestimated; the rest come back "
                     "under skipped"
                 ),
+                "fields": SUMMARY_FIELDS_PROPERTY,
+                "summary_only": {
+                    "type": "boolean",
+                    "description": "Answer only {updated, skipped}, the count written and the ids skipped, not fields",
+                },
             },
             required=("issue_ids",),
         ),

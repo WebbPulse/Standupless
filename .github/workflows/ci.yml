@@ -15,6 +15,7 @@ jobs:
   changes:
     name: Detect changed components
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
@@ -62,6 +63,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -101,7 +103,6 @@ jobs:
       working-directory: backend
       install-command: >-
         uv lock --check &&
-        uv lock --upgrade-package webbpulse &&
         uv sync --locked &&
         uv run --no-sync python -c
         'import importlib.metadata as m; print("webbpulse", m.version("webbpulse"))'
@@ -148,7 +149,7 @@ jobs:
           - function: worker
             handler: app.lambda_worker.handler
             import-target: ""
-    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@0a260cc14a6671aca67235fcc9a0461c1f4f7db5
+    uses: WebbPulse/WebbPulse-Artifacts/.github/workflows/python-lambda-zip.yml@a01e134c36e82ea338c6537fceec173edb9b6d71
     with:
       environment: ""
       artifact-name: standupless-${{ matrix.function }}
@@ -158,7 +159,6 @@ jobs:
       handler: ${{ matrix.handler }}
       import-target: ${{ matrix.import-target }}
       lockfile: backend/uv.lock
-      upgrade-packages: webbpulse
       upload: false
       aws-region: us-west-2
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
@@ -175,8 +175,7 @@ jobs:
     with:
       node-version: "22"
       working-directory: frontend
-      install-command: |
-        npm ci && npm update $(node -p "const p=require('./package.json');Object.keys({...p.dependencies,...p.devDependencies}).filter(n=>n.startsWith('@webbpulse/')).join(' ')") && { npm ls --depth=0 2>/dev/null | grep @webbpulse || true; }
+      install-command: npm ci
       lint-command: npm run lint
       format-check-command: npm run format:check
       typecheck-command: npm run type-check
@@ -219,6 +218,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -340,6 +340,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -486,6 +487,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend_paths == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -497,16 +499,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.10"
           python-version: "3.13"
 
-      - name: Install pytest
-        run: python -m pip install "pytest>=9.1.1"
-
       - name: Check every frontend path against the route contract
-        run: python -m pytest tests/common/test_frontend_paths.py --noconftest -p no:cacheprovider -o addopts= -q
+        run: uv run --locked --only-group dev python -m pytest tests/common/test_frontend_paths.py --noconftest -p no:cacheprovider -o addopts= -q
 
   e2e-local:
     name: E2E on a local stack
@@ -521,7 +521,6 @@ jobs:
       working-directory: backend
       install-command: >-
         uv lock --check &&
-        uv lock --upgrade-package webbpulse &&
         uv sync --locked --group e2e &&
         uv run --no-sync python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))"
       pytest-args: "-o addopts="
@@ -611,14 +610,14 @@ jobs:
       table-bootstrap-command: >-
         docker run -d --name keycloak -p 8080:8080
         -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin
-        quay.io/keycloak/keycloak:26.0.7 start-dev &&
+        quay.io/keycloak/keycloak:26.0.7@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81 start-dev &&
         uv run --no-sync python scripts/create_local_tables.py &&
         uv run --no-sync python scripts/create_local_e2e_user.py &&
         uv run --no-sync python scripts/write_local_github_key.py &&
         uv run --no-sync python scripts/create_local_aws_resources.py &&
         timeout 240 bash -c 'until curl -sf http://localhost:8080/realms/master > /dev/null; do sleep 3; done'
       dynamodb-port: 8001
-      floci-image: floci/floci:2.2.0
+      floci-image: floci/floci:2.2.0@sha256:e97cd0c1dc2aa14e7697fb5ef5018404c4d6345169dbd276315f0bed2c7b0520
       floci-port: 4566
       floci-services: >-
         {"FLOCI_SERVICES_DYNAMODB_ENABLED": "false", "FLOCI_SERVICES_SQS_ENABLED": "false",
@@ -633,9 +632,39 @@ jobs:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
+  workflow-lint:
+    name: Workflow lint
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
+
+  dependency-pins:
+    name: Dependency pins
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
+
+  terraform-lint:
+    name: Terraform lint
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/terraform-lint.yml@f43ba9f19d6693154f810cb346980757f6b6d2b5 # v3.46.0
+    with:
+      working-directories: terraform
+      tooling-ref: f43ba9f19d6693154f810cb346980757f6b6d2b5
+
+  standards:
+    name: Standards
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/standards.yml@f1abd15f83d8ebc0137a58f0c103283cd3ceb67c # v3.51.0
+    with:
+      tooling-ref: f1abd15f83d8ebc0137a58f0c103283cd3ceb67c
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs:
       - changes
       - affected
@@ -649,6 +678,10 @@ jobs:
       - mobile-android
       - frontend-paths
       - e2e-local
+      - workflow-lint
+      - dependency-pins
+      - terraform-lint
+      - standards
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was skipped

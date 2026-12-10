@@ -236,3 +236,110 @@ def test_create_issue_ranks_same_team_duplicates_first(client: TestClient, repos
     created = _create(client, secret, title="Login redirect broken")
 
     assert [row["issue_id"] for row in created["possible_duplicates"]] == [same_team, "01JB0000000000000000000IS8"]
+
+
+def test_list_issues_takes_a_status_name_as_its_id(client: TestClient, repositories: Any, workspace: str) -> None:
+    """A status name, in any case, lists the same issues as the status id, on `status_id` and `status_id_not`."""
+    statuses = {row.category: row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM)}
+    backlog, done = statuses["backlog"], statuses["completed"]
+    secret = mint_for(repositories, MEMBER, WRITE)
+    waiting = _create(client, secret, status_id=backlog.status_id)["issue_id"]
+    _create(client, secret, status_id=done.status_id)
+
+    def listed(**arguments: Any) -> list[str]:
+        """The issue ids one filtered list answers."""
+        page = answer(tool(client, secret, "list_issues", {"team_id": TEAM, **arguments}))
+        return [row["issue_id"] for row in page["issues"]]
+
+    assert listed(status_id=backlog.status_id) == [waiting]
+    assert listed(status_id=backlog.name) == [waiting]
+    assert listed(status_id=backlog.name.upper()) == [waiting]
+    assert listed(status_id_not=[done.name], status_category_not="cancelled") == [waiting]
+
+
+def test_list_issues_refuses_an_unknown_status_naming_the_teams_statuses(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """An unknown status name or id is an error listing the statuses, never an empty page."""
+    backlog = next(row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM) if row.category == "backlog")
+    secret = mint_for(repositories, MEMBER, WRITE)
+    _create(client, secret, status_id=backlog.status_id)
+
+    by_name = refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "status_id": "Nonexistent"}))
+    by_id = refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "status_id": "01JB0000000000000000000ZZZ"}))
+    grouped = refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "groups": [{"status_id": "Nope"}]}))
+
+    assert "No such status: Nonexistent" in by_name
+    assert f"{backlog.name} ({backlog.status_id})" in by_name
+    assert "01JB0000000000000000000ZZZ" in by_id
+    assert "Nope" in grouped
+
+
+def _listed(client: TestClient, secret: str, **arguments: Any) -> list[str]:
+    """The issue ids one `list_issues` call on `TEAM` answers."""
+    page = answer(tool(client, secret, "list_issues", {"team_id": TEAM, **arguments}))
+    return [row["issue_id"] for row in page["issues"]]
+
+
+def test_list_issues_takes_label_project_and_milestone_names(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """A label, project and milestone name, in any case, list the same issues as their ids."""
+    rows = seed_planning(repositories, WORKSPACE, TEAM, "Home")
+    secret = mint_for(repositories, MEMBER, WRITE)
+    placed = _create(
+        client,
+        secret,
+        label_ids=[rows["label_id"]],
+        project_id=rows["project_id"],
+        project_milestone_id=rows["milestone_id"],
+    )["issue_id"]
+    _create(client, secret)
+
+    assert _listed(client, secret, label_id=rows["label_id"]) == [placed]
+    assert _listed(client, secret, label_id="home LABEL") == [placed]
+    assert _listed(client, secret, project_id=rows["project_id"]) == [placed]
+    assert _listed(client, secret, project_id="Home Project") == [placed]
+    assert _listed(client, secret, project_milestone_id=rows["milestone_id"]) == [placed]
+    assert _listed(client, secret, project_milestone_id="home milestone") == [placed]
+    assert placed not in _listed(client, secret, label_id_not=["Home label"])
+    assert _listed(client, secret, groups=[{"project_id": "Home project"}]) == [placed]
+
+
+def test_list_issues_takes_people_by_email_and_name(client: TestClient, repositories: Any, workspace: str) -> None:
+    """An assignee or creator given by id, email or display name lists the same issues."""
+    secret = mint_for(repositories, MEMBER, WRITE)
+    assigned = _create(client, secret, assignee_id=MEMBER)["issue_id"]
+    _create(client, secret)
+
+    assert _listed(client, secret, assignee_id=MEMBER) == [assigned]
+    assert _listed(client, secret, assignee_id="Member@Example.com") == [assigned]
+    assert _listed(client, secret, assignee_id="mel member") == [assigned]
+    assert assigned in _listed(client, secret, creator_id="member@example.com")
+    assert _listed(client, secret, creator_id="Olive Owner") == []
+
+
+def test_list_issues_refuses_unknown_label_project_milestone_and_person(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """An unknown value of each filter is an error listing the choices, never an empty page."""
+    seed_planning(repositories, WORKSPACE, TEAM, "Home")
+    secret = mint_for(repositories, MEMBER, WRITE)
+    _create(client, secret)
+
+    def refused(**arguments: Any) -> str:
+        """The refusal text one filtered `list_issues` call answers."""
+        return refusal(tool(client, secret, "list_issues", {"team_id": TEAM, **arguments}))
+
+    label = refused(label_id="Bug")
+    project = refused(project_id="Nope project")
+    milestone = refused(project_milestone_id="01JB0000000000000000000ZZZ")
+    person = refused(assignee_id="nobody@example.com")
+    grouped = refused(groups=[{"label_id_all": ["Missing"]}])
+
+    assert "No such label for label_id: Bug" in label
+    assert "Home label" in label
+    assert "Nope project" in project and "Home project" in project
+    assert "01JB0000000000000000000ZZZ" in milestone and "Home milestone in Home project" in milestone
+    assert "nobody@example.com" in person and "Mel Member <member@example.com>" in person
+    assert "Missing" in grouped

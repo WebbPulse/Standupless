@@ -14,14 +14,18 @@ followed or read as an answer, because its body is not the resource asked for, a
 reading it as one is how a comment that was never posted got saved as posted.
 
 Rate limits are surfaced rather than slept through. A 429, or a 403 that says the
-primary or secondary limit is spent, raises `GitHubRateLimited`, the consumer lets
-it propagate, and the queue's visibility timeout is the back off: holding a Lambda
-open until GitHub's reset would spend the function's whole timeout doing nothing.
+primary or secondary limit is spent, raises `GitHubRateLimited` carrying how long
+GitHub asked for: its `Retry-After`, else the time to `X-RateLimit-Reset` when the
+primary budget is spent, else the minute GitHub's documentation asks for after a
+secondary limit. The events consumer hides the message for that long rather than
+holding a Lambda open until the reset, which would spend the function's whole
+timeout doing nothing.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
@@ -99,22 +103,56 @@ def installation_token(installation_id: str) -> str:
         return client.installation_token(installation_id)
 
 
+SECONDARY_RATE_LIMIT_SECONDS = 60.0
+"""How long to wait after a rate limit that names no delay, the minute GitHub's documentation asks for."""
+
+
 def _rate_limited(response: httpx.Response) -> bool:
     """Whether a refusal is a rate limit rather than a permission problem."""
     if response.status_code == 429:
         return True
     if response.status_code != 403:
         return False
-    return response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers
+    if response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers:
+        return True
+    return _secondary_limit(response)
 
 
-def _retry_after(response: httpx.Response) -> float | None:
-    """How many seconds GitHub asked for, when it said."""
-    raw = response.headers.get("retry-after")
+def _secondary_limit(response: httpx.Response) -> bool:
+    """Whether a refusal's body says a secondary rate limit was hit, which may carry no header at all."""
     try:
-        return float(raw) if raw is not None else None
+        body = response.json()
+    except ValueError:
+        return False
+    message = body.get("message") if isinstance(body, Mapping) else None
+    return isinstance(message, str) and "secondary rate limit" in message.lower()
+
+
+def _seconds(raw: str | None) -> float | None:
+    """A header's non-negative number, or `None` when it is absent or unreadable."""
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
     except ValueError:
         return None
+    return value if value >= 0 else None
+
+
+def _retry_after(response: httpx.Response) -> float:
+    """How many seconds to wait before calling again, in the order GitHub documents its signals.
+
+    `Retry-After` wins when it is readable. With the primary budget spent the wait
+    runs to `X-RateLimit-Reset`, at least a second. Anything else waits
+    `SECONDARY_RATE_LIMIT_SECONDS`.
+    """
+    asked = _seconds(response.headers.get("retry-after"))
+    if asked is not None:
+        return asked
+    reset = _seconds(response.headers.get("x-ratelimit-reset"))
+    if response.headers.get("x-ratelimit-remaining") == "0" and reset is not None:
+        return max(reset - time.time(), 1.0)
+    return SECONDARY_RATE_LIMIT_SECONDS
 
 
 def _error_for(response: httpx.Response, method: str, path: str) -> GitHubError:

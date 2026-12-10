@@ -33,7 +33,7 @@ def _record(
     event_name: str, new: "dict[str, Any] | None" = None, old: "dict[str, Any] | None" = None
 ) -> "dict[str, Any]":
     """One stream record shaped the way Lambda delivers it."""
-    dynamodb: "dict[str, Any]" = {}
+    dynamodb: "dict[str, Any]" = {"SequenceNumber": "100"}
     if new is not None:
         dynamodb["NewImage"] = new
     if old is not None:
@@ -217,11 +217,14 @@ def test_a_failing_record_comes_back_as_a_batch_item_failure(
                     {
                         "eventID": "bad-1",
                         "eventName": "INSERT",
-                        "dynamodb": {"NewImage": _string_image(workspace_id=workspace, parent_id="P", status_id="S")},
+                        "dynamodb": {
+                            "SequenceNumber": "4100000000000000000001",
+                            "NewImage": _string_image(workspace_id=workspace, parent_id="P", status_id="S"),
+                        },
                     }
                 ]
             },
         )
 
     assert response.status_code == 200
-    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "bad-1"}]}
+    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "4100000000000000000001"}]}

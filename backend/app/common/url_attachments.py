@@ -10,12 +10,14 @@ on a write path is a request the caller controls the destination of.
 
 from __future__ import annotations
 
+import logging
 from urllib.parse import urlparse
 
 from webbpulse.dynamodb import ConditionFailed
 
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
+from app.common.core.config import settings
 from app.common.db.dynamo.attachments import Attachment, build_attachment, stored_bytes
 from app.common.discussion_rules import (
     conflict,
@@ -31,6 +33,8 @@ TITLE_MAX = 200
 URL_MAX = 2048
 
 LINK_LIST_MAX = 1000
+
+_log = logging.getLogger(__name__)
 
 
 def check_https_url(value: str) -> str:
@@ -167,20 +171,55 @@ def delete_attachment(
     *,
     links_only: bool = False,
 ) -> None:
-    """Detach one attachment, releasing a file's bytes from the workspace's storage at once.
+    """Detach one attachment, deleting a file's stored object and releasing its bytes from storage.
 
     The uploader or a team admin. With `links_only`, a file attachment answers a
     404, so a caller managing links cannot remove an uploaded file by its id. The
-    row is what makes an object visible on the issue, so removing it is the whole
-    of the delete a reader can observe; a file's object is collected by the bucket
-    lifecycle rule.
+    row is what makes an object visible on the issue, so it goes first; the object
+    is then deleted, because no lifecycle rule tells a committed object from an
+    abandoned one and nothing else would ever collect it.
+
+    Args:
+        repositories: The bound repositories.
+        context: The caller, whose visibility and role decide the delete.
+        issue_id: The issue the attachment hangs off.
+        attachment_id: The attachment to remove.
+        links_only: Refuse a file attachment as not found.
+
+    Raises:
+        HTTPException: 404 for an attachment the caller cannot see, 403 for one they
+            neither uploaded nor administer.
     """
     attachment = _load_owned(repositories, context, issue_id, attachment_id)
     if links_only and attachment.kind != "url":
         raise not_found()
     removed = repositories.attachments.delete(context.workspace_id, issue_id, attachment_id)
-    if removed is not None:
-        repositories.attachments.add_storage(context.workspace_id, -stored_bytes([removed]))
+    if removed is None:
+        return
+    repositories.attachments.add_storage(context.workspace_id, -stored_bytes([removed]))
+    if removed.kind == "file" and removed.s3_key:
+        _delete_object(removed.s3_key)
+
+
+def _delete_object(key: str) -> None:
+    """Delete one attachment object, logging rather than raising when the bucket refuses.
+
+    The row is already gone, so the attachment is removed whatever happens here; a
+    failure leaves an unreachable object, which is what every delete left before.
+
+    Args:
+        key: The object's key in the attachments bucket.
+    """
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    bucket = settings.ATTACHMENTS_BUCKET.strip()
+    if not bucket:
+        return
+    try:
+        boto3.client("s3", region_name=settings.AWS_REGION or None).delete_object(Bucket=bucket, Key=key)
+    except (BotoCoreError, ClientError):
+        _log.warning("An attachment object was not deleted.", extra={"event": "attachments.object_delete_failed"})
 
 
 __all__ = [

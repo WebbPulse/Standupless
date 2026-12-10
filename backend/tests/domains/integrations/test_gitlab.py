@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
 from typing import Any, Mapping
 
 import pytest
@@ -216,6 +217,128 @@ def test_the_receiver_checks_the_secret_and_queues_a_merge_request_once(
 
     replay = _deliver(client, connection_id, secret)
     assert replay.status_code == 200 and replay.json()["reason"] == "duplicate"
+    assert len(enqueued) == 1
+
+
+def test_an_oversized_body_is_refused_before_the_token_is_checked(
+    client: TestClient,
+    workspace: str,
+    gitlab: FakeGitlab,
+    enqueued: list[tuple[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A declared or streamed body over the cap is 413 without the token being compared."""
+    from app.domains.integrations.webhook_intake import MAX_BODY_BYTES
+
+    created = _connect(client).json()
+    connection_id, secret = created["connection_id"], created["webhook_secret"]
+    checks: list[str | None] = []
+    real = tokens.secret_matches
+
+    def recording(connection: GitlabConnection, presented: str | None) -> bool:
+        """Record each comparison, then make it."""
+        checks.append(presented)
+        return real(connection, presented)
+
+    monkeypatch.setattr(tokens, "secret_matches", recording)
+    url = f"/api/gitlab/webhooks/{WORKSPACE}/{connection_id}"
+    headers = {"X-Gitlab-Token": secret, "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Event-UUID": "uuid-big"}
+
+    declared = client.post(url, content=b"x" * (MAX_BODY_BYTES + 1), headers=headers)
+
+    chunk = b"x" * (1024 * 1024)
+
+    def stream() -> Iterator[bytes]:
+        """Yield the oversized body one megabyte at a time, with no declared length."""
+        for _ in range(MAX_BODY_BYTES // len(chunk) + 1):
+            yield chunk
+
+    streamed = client.post(url, content=stream(), headers={**headers, "X-Gitlab-Token": "wrong"})
+
+    assert declared.status_code == 413 and declared.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+    assert streamed.status_code == 413
+    assert checks == []
+    assert enqueued == []
+
+
+def test_a_replay_under_a_fresh_delivery_id_is_not_queued(
+    client: TestClient, workspace: str, gitlab: FakeGitlab, enqueued: list[tuple[str, Any]]
+) -> None:
+    """The same body under a new `X-Gitlab-Event-UUID` loses on its digest and is not queued again."""
+    created = _connect(client).json()
+    connection_id, secret = created["connection_id"], created["webhook_secret"]
+
+    assert _deliver(client, connection_id, secret, uuid="uuid-original").status_code == 202
+    replay = _deliver(client, connection_id, secret, uuid="uuid-forged")
+
+    assert replay.status_code == 200 and replay.json()["reason"] == "duplicate"
+    assert len(enqueued) == 1
+
+
+def test_the_same_event_reaching_two_connections_is_queued_for_each(
+    client: TestClient, workspace: str, gitlab: FakeGitlab, enqueued: list[tuple[str, Any]]
+) -> None:
+    """The body digest is claimed per connection, so a group hook and a project hook both deliver."""
+    first = _connect(client).json()
+    gitlab.record = {**gitlab.record, "id": 5678, "full_path": "acme/web", "full_name": "Web"}
+    second = _connect(client, scope_kind="project", scope_path="acme/web").json()
+
+    assert _deliver(client, first["connection_id"], first["webhook_secret"], uuid="uuid-a").status_code == 202
+    assert _deliver(client, second["connection_id"], second["webhook_secret"], uuid="uuid-b").status_code == 202
+    assert len(enqueued) == 2
+
+
+def _two_connections(client: TestClient, gitlab: FakeGitlab) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Connect a group and a project beneath it, as two hooks that can share an event."""
+    first = _connect(client).json()
+    gitlab.record = {**gitlab.record, "id": 5678, "full_path": "acme/web", "full_name": "Web"}
+    second = _connect(client, scope_kind="project", scope_path="acme/web").json()
+    return first, second
+
+
+def test_one_event_uuid_reaching_two_connections_is_queued_for_each(
+    client: TestClient, workspace: str, gitlab: FakeGitlab, enqueued: list[tuple[str, Any]]
+) -> None:
+    """The delivery id is claimed per connection, so a shared `X-Gitlab-Event-UUID` reaches both hooks."""
+    first, second = _two_connections(client, gitlab)
+
+    assert _deliver(client, first["connection_id"], first["webhook_secret"], uuid="uuid-shared").status_code == 202
+    assert _deliver(client, second["connection_id"], second["webhook_secret"], uuid="uuid-shared").status_code == 202
+
+    assert [envelope.payload["connection_id"] for _, envelope in enqueued] == [
+        first["connection_id"],
+        second["connection_id"],
+    ]
+    assert {envelope.payload["delivery"] for _, envelope in enqueued} == {"uuid-shared"}
+    replay = _deliver(client, second["connection_id"], second["webhook_secret"], uuid="uuid-shared")
+    assert replay.status_code == 200 and replay.json()["reason"] == "duplicate"
+    assert len(enqueued) == 2
+
+
+def test_a_failed_enqueue_releases_the_connection_scoped_claim(
+    client: TestClient,
+    workspace: str,
+    gitlab: FakeGitlab,
+    enqueued: list[tuple[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A delivery the queue refused is accepted when GitLab retries it under the same id."""
+    from app.domains.integrations.endpoints import gitlab as receiver
+
+    created = _connect(client).json()
+    connection_id, secret = created["connection_id"], created["webhook_secret"]
+    real = receiver.webbpulse_events.enqueue
+
+    def refusing(*args: Any, **kwargs: Any) -> None:
+        """Fail the way an unavailable queue does."""
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr(receiver.webbpulse_events, "enqueue", refusing)
+    with pytest.raises(RuntimeError):
+        _deliver(client, connection_id, secret, uuid="uuid-retry")
+    monkeypatch.setattr(receiver.webbpulse_events, "enqueue", real)
+
+    assert _deliver(client, connection_id, secret, uuid="uuid-retry").status_code == 202
     assert len(enqueued) == 1
 
 

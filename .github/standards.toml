@@ -1,0 +1,63 @@
+[[allow]]
+rule = "floor"
+path = ".github/standards.toml"
+contains = "[presets] python"
+ticket = "STUP-944"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "backend/pyproject.toml"
+ticket = "STUP-944"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "backend/pyrightconfig.json"
+ticket = "STUP-944"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "cli/pyproject.toml"
+ticket = "STUP-944"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "desktop/eslint.config.mjs"
+ticket = "STUP-945"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "desktop/tsconfig.json"
+ticket = "STUP-945"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "desktop/package.json"
+contains = "--max-warnings 0"
+ticket = "STUP-945"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "mobile/tsconfig.json"
+ticket = "STUP-946"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "frontend/eslint.config.js"
+contains = "react-x/"
+ticket = "STUP-947"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "frontend/package.json"
+contains = "--max-warnings 0"
+ticket = "STUP-792"
+expires = 2027-03-08
