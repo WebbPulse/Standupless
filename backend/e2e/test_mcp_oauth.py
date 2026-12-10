@@ -346,6 +346,11 @@ EXPECTED_TOOLS = frozenset(
         "upload_attachment",
         "create_attachment_upload",
         "commit_attachment_upload",
+        "list_agent_sessions",
+        "get_agent_session",
+        "create_agent_session",
+        "append_agent_activity",
+        "update_agent_session",
     }
 )
 """The MCP tool set, named here so a silent addition fails.
@@ -368,6 +373,8 @@ EXPECTED_SCOPES = frozenset(
         "issues:read",
         "issues:write",
         "comments:write",
+        "agent_sessions:read",
+        "agent_sessions:write",
         "teams:read",
         "teams:write",
         "members:read",
