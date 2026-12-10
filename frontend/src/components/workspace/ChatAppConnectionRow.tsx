@@ -4,8 +4,9 @@
  * and when.
  *
  * On the workspace integrations page a workspace admin connects it from here,
- * which sends them to the service and back to the same page, or disconnects it
- * behind a confirm. A team's settings show the same row read only, with a link
+ * which sends them to the service and back to the same page, reconnects a
+ * connected App through the same install to grant it new permissions while its
+ * channels stay bound, or disconnects it behind a confirm. A team's settings show the same row read only, with a link
  * to that page, since the install belongs to the whole workspace.
  */
 
@@ -22,7 +23,7 @@ import RelativeTime from '../ui/relative-time';
 
 /** What a workspace admin can do to the connection on the integrations page. */
 export interface ChatAppActions {
-  /** Answers the address to send the admin to for the install. */
+  /** Answers the address to send the admin to for the install or a reinstall over the connection. */
   installUrl: () => Promise<{ url: string }>;
   /** Removes the App from the workspace. */
   disconnect: () => Promise<void>;
@@ -76,7 +77,7 @@ const ConnectedLine: React.FC<{
   </p>
 );
 
-/** Whether the workspace installed a chat App, with the admin's connect or disconnect. */
+/** Whether the workspace installed a chat App, with the admin's connect, reconnect or disconnect. */
 export const ChatAppConnectionRow: React.FC<ChatAppConnectionRowProps> = ({
   service,
   installed,
@@ -171,15 +172,20 @@ export const ChatAppConnectionRow: React.FC<ChatAppConnectionRowProps> = ({
         </div>
         {actions !== undefined &&
           (installed ? (
-            <Button
-              size="sm"
-              onClick={() => {
-                setDisconnectError(null);
-                setConfirming(true);
-              }}
-            >
-              Disconnect
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button size="sm" disabled={opening} onClick={onInstall}>
+                {opening ? `Opening ${service}` : `Reconnect ${service}`}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setDisconnectError(null);
+                  setConfirming(true);
+                }}
+              >
+                Disconnect
+              </Button>
+            </div>
           ) : (
             <Button
               size="sm"
