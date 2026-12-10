@@ -28,6 +28,8 @@ TERRAFORM = Path(__file__).resolve().parents[2].parent / "terraform" / "apigatew
 
 CONTRACT = Path(__file__).with_name("route_contract.json")
 
+OPENAPI = Path(__file__).resolve().parents[2] / "openapi.json"
+
 PUBLIC = "public"
 
 INTERNAL = "internal"
@@ -286,6 +288,54 @@ def test_the_gateway_agrees_with_the_routes_authorization_class(method: str, pat
     assert enforced, (
         f"{method} {path} is served as {auth} but its gateway route key carries no identity "
         "requirement, so the access gate does not enforce a token on it."
+    )
+
+
+def _openapi_operations() -> "list[tuple[str, str, bool]]":
+    """Every operation in the committed OpenAPI document, with whether it declares `security`.
+
+    A non-empty `security` list is exactly what the shared e2e suite reads as "the
+    gateway's identity authorizer guards this operation".
+    """
+    document = json.loads(OPENAPI.read_text())
+    return [
+        (method.upper(), path, bool(operation.get("security")))
+        for path, item in document["paths"].items()
+        for method, operation in item.items()
+    ]
+
+
+@pytest.mark.parametrize(("method", "path", "declared"), _openapi_operations(), ids=lambda value: str(value))
+def test_the_openapi_security_agrees_with_the_gateway(method: str, path: str, declared: bool) -> None:
+    """An operation declares `security` exactly when its gateway route key enforces identity.
+
+    This is the production e2e check `test_authorizer_matches_the_operation`, read
+    from source. Staging cannot run that check, because the access gate holds every
+    route's only authorizer slot there, so without this test a disagreement first
+    shows up in the production suite after release, as `POST /v1/alerts` did.
+    `/api/auth` is skipped because its optional identity routes legitimately pair an
+    open operation with an identity authorizer.
+    """
+    if path.startswith("/api/auth"):
+        pytest.skip("the identity prefix carries optional identity routes")
+    source = _terraform_source()
+    prefixes = _generated_prefixes(source)
+    unauthenticated = _unauthenticated_prefixes(source)
+    explicit = _explicit_route_keys(source)
+
+    key = _explicit_key_for(method, path, explicit)
+    prefix = _covering_prefix(path, prefixes)
+    if key is not None:
+        enforced = "require_identity_jwt" in key
+    elif prefix:
+        enforced = prefix not in unauthenticated and _generated_keys_require_identity(source)
+    else:
+        pytest.skip(UNROUTED_BY_DESIGN.get((method, path), "no route key reaches this path"))
+
+    assert declared == enforced, (
+        f"{method} {path} declares security={declared} in openapi.json but its gateway route "
+        f"key enforces identity={enforced}. The production e2e authorizer check fails on this "
+        "pairing: declare security only where the gateway's identity authorizer guards the route."
     )
 
 
