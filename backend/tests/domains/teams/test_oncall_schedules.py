@@ -242,3 +242,150 @@ def test_patching_layers_replaces_them_whole(teams: TestClient, workspace: str) 
     )
     assert swapped.status_code == 200
     assert _on_call(teams, created["id"], "2026-03-04T12:00:00Z")["user_id"] == BOB
+
+
+def _timeline(client: TestClient, schedule_id: str, start: str, end: str) -> dict[str, Any]:
+    """A schedule's timeline over one window, failing the test on any refusal."""
+    response = client.get(f"{BASE}/{schedule_id}/timeline", params={"from": start, "to": end})
+    assert response.status_code == 200, response.text
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def _cuts(spans: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:
+    """Each span as its start, end, person and source, in Z-suffixed UTC."""
+    return [
+        (
+            row["starts_at"].replace("+00:00", "Z"),
+            row["ends_at"].replace("+00:00", "Z"),
+            row["user_id"],
+            row["source"],
+        )
+        for row in spans
+    ]
+
+
+def test_timeline_spans_start_and_end_at_handoffs_and_clip_to_the_window(teams: TestClient, workspace: str) -> None:
+    """A daily rotation cuts at each 09:00 handoff, leaves the hours before it starts empty, and stops at `to`."""
+    sign_in(teams, ALICE)
+    layer = {"layer_id": "day", "name": "Day", "participants": _people(ALICE, BOB), "rotation_days": 1}
+    created = _schedule(teams, layers=[{**layer, "starts_on": "2026-03-02"}])
+    body = _timeline(teams, created["id"], "2026-03-02T00:00:00Z", "2026-03-04T00:00:00Z")
+    assert _cuts(body["spans"]) == [
+        ("2026-03-02T09:00:00Z", "2026-03-03T09:00:00Z", ALICE, "layer"),
+        ("2026-03-03T09:00:00Z", "2026-03-04T00:00:00Z", BOB, "layer"),
+    ]
+    assert [row["layer_id"] for row in body["spans"]] == ["day", "day"]
+    assert [(row["layer_id"], row["name"]) for row in body["layers"]] == [("day", "Day")]
+    assert _cuts(body["layers"][0]["spans"]) == _cuts(body["spans"])
+    assert body["overrides"] == []
+    assert body["timezone"] == "UTC"
+
+
+def test_timeline_override_beats_the_layer_and_the_rotation_resumes_after(teams: TestClient, workspace: str) -> None:
+    """The override splits the layer's span, while the layer's own row and the override row stay whole."""
+    sign_in(teams, ALICE)
+    created = _schedule(teams, layers=[{"participants": _people(ALICE), "starts_on": "2026-01-01"}])
+    override = teams.post(
+        f"{BASE}/{created['id']}/overrides",
+        json={"user_id": CAROL, "starts_at": "2026-03-04T12:00:00Z", "ends_at": "2026-03-04T15:00:00Z"},
+    ).json()
+    body = _timeline(teams, created["id"], "2026-03-04T00:00:00Z", "2026-03-05T00:00:00Z")
+    assert _cuts(body["spans"]) == [
+        ("2026-03-04T00:00:00Z", "2026-03-04T12:00:00Z", ALICE, "layer"),
+        ("2026-03-04T12:00:00Z", "2026-03-04T15:00:00Z", CAROL, "override"),
+        ("2026-03-04T15:00:00Z", "2026-03-05T00:00:00Z", ALICE, "layer"),
+    ]
+    assert body["spans"][1]["override_id"] == override["id"]
+    assert _cuts(body["layers"][0]["spans"]) == [("2026-03-04T00:00:00Z", "2026-03-05T00:00:00Z", ALICE, "layer")]
+    assert _cuts(body["overrides"]) == [("2026-03-04T12:00:00Z", "2026-03-04T15:00:00Z", CAROL, "override")]
+
+
+def test_timeline_later_override_wins_where_two_overlap(teams: TestClient, workspace: str) -> None:
+    """Where two overrides overlap the one made second decides, and each still shows whole in the override row."""
+    sign_in(teams, ALICE)
+    created = _schedule(teams)
+    base = f"{BASE}/{created['id']}/overrides"
+    teams.post(base, json={"user_id": BOB, "starts_at": "2026-03-04T00:00:00Z", "ends_at": "2026-03-04T12:00:00Z"})
+    teams.post(base, json={"user_id": CAROL, "starts_at": "2026-03-04T06:00:00Z", "ends_at": "2026-03-04T18:00:00Z"})
+    body = _timeline(teams, created["id"], "2026-03-03T00:00:00Z", "2026-03-05T00:00:00Z")
+    assert _cuts(body["spans"]) == [
+        ("2026-03-04T00:00:00Z", "2026-03-04T06:00:00Z", BOB, "override"),
+        ("2026-03-04T06:00:00Z", "2026-03-04T18:00:00Z", CAROL, "override"),
+    ]
+    assert [row["user_id"] for row in body["overrides"]] == [BOB, CAROL]
+
+
+def test_timeline_override_reaching_past_the_window_is_clipped(teams: TestClient, workspace: str) -> None:
+    """An override that started before `from` and ends after `to` covers exactly the window."""
+    sign_in(teams, ALICE)
+    created = _schedule(teams)
+    teams.post(
+        f"{BASE}/{created['id']}/overrides",
+        json={"user_id": BOB, "starts_at": "2026-03-01T00:00:00Z", "ends_at": "2026-03-10T00:00:00Z"},
+    )
+    body = _timeline(teams, created["id"], "2026-03-04T00:00:00Z", "2026-03-05T00:00:00Z")
+    expected = [("2026-03-04T00:00:00Z", "2026-03-05T00:00:00Z", BOB, "override")]
+    assert _cuts(body["spans"]) == expected
+    assert _cuts(body["overrides"]) == expected
+
+
+def test_timeline_restricted_layer_hands_back_to_the_lower_layer(teams: TestClient, workspace: str) -> None:
+    """A business-hours layer above a round-the-clock one decides 09:00 to 17:00 on a weekday only."""
+    sign_in(teams, ALICE)
+    created = _schedule(
+        teams,
+        layers=[
+            {"layer_id": "base", "participants": _people(ALICE), "starts_on": "2026-01-01"},
+            {
+                "layer_id": "office",
+                "participants": _people(BOB),
+                "starts_on": "2026-01-01",
+                "restriction": {"weekdays": [0, 1, 2, 3, 4], "start": "09:00", "end": "17:00"},
+            },
+        ],
+    )
+    body = _timeline(teams, created["id"], "2026-03-06T00:00:00Z", "2026-03-08T00:00:00Z")
+    assert _cuts(body["spans"]) == [
+        ("2026-03-06T00:00:00Z", "2026-03-06T09:00:00Z", ALICE, "layer"),
+        ("2026-03-06T09:00:00Z", "2026-03-06T17:00:00Z", BOB, "layer"),
+        ("2026-03-06T17:00:00Z", "2026-03-08T00:00:00Z", ALICE, "layer"),
+    ]
+    assert _cuts(body["layers"][1]["spans"]) == [("2026-03-06T09:00:00Z", "2026-03-06T17:00:00Z", BOB, "layer")]
+
+
+def test_timeline_handoff_follows_local_time_across_daylight_saving(teams: TestClient, workspace: str) -> None:
+    """New York springs forward on 2026-03-08, so the 09:00 handoff moves from 14:00 to 13:00 UTC."""
+    sign_in(teams, ALICE)
+    created = _schedule(
+        teams,
+        timezone="America/New_York",
+        layers=[{"participants": _people(ALICE, BOB), "rotation_days": 1, "starts_on": "2026-03-07"}],
+    )
+    body = _timeline(teams, created["id"], "2026-03-07T14:00:00Z", "2026-03-09T14:00:00Z")
+    assert _cuts(body["spans"]) == [
+        ("2026-03-07T14:00:00Z", "2026-03-08T13:00:00Z", ALICE, "layer"),
+        ("2026-03-08T13:00:00Z", "2026-03-09T13:00:00Z", BOB, "layer"),
+        ("2026-03-09T13:00:00Z", "2026-03-09T14:00:00Z", ALICE, "layer"),
+    ]
+
+
+def test_timeline_defaults_to_fourteen_days_and_refuses_a_bad_window(teams: TestClient, workspace: str) -> None:
+    """With only `from` the window runs 14 days; past 31 days or backwards is a 422."""
+    sign_in(teams, ALICE)
+    created = _schedule(teams)
+    url = f"{BASE}/{created['id']}/timeline"
+    body = teams.get(url, params={"from": "2026-03-01T00:00:00Z"}).json()
+    assert body["ends_at"].replace("+00:00", "Z") == "2026-03-15T00:00:00Z"
+    assert teams.get(url, params={"from": "2026-03-01T00:00:00Z", "to": "2026-04-01T00:00:00Z"}).status_code == 200
+    assert teams.get(url, params={"from": "2026-03-01T00:00:00Z", "to": "2026-04-01T00:00:01Z"}).status_code == 422
+    assert teams.get(url, params={"from": "2026-03-02T00:00:00Z", "to": "2026-03-01T00:00:00Z"}).status_code == 422
+    assert teams.get(url, params={"from": "2026-03-01T00:00:00"}).status_code == 422
+
+
+def test_timeline_of_another_teams_schedule_is_invisible_to_a_guest(teams: TestClient, workspace: str) -> None:
+    """The timeline reads 404 for a guest outside the team, like the schedule itself."""
+    sign_in(teams, ALICE)
+    created = _schedule(teams)
+    sign_in(teams, GUEST)
+    assert teams.get(f"{BASE}/{created['id']}/timeline").status_code == 404

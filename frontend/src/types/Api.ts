@@ -6542,3 +6542,125 @@ export interface MemberActivityListRead {
   activity: MemberActivityRead[];
   next_cursor?: string | null;
 }
+
+/** One participant of an on-call rotation: a person, by user id. */
+export interface OncallParticipant {
+  kind: 'user';
+  id: string;
+}
+
+/** The local weekdays (0 is Monday) and hours a layer covers; `end` at or before `start` wraps past midnight. */
+export interface OncallRestriction {
+  weekdays: number[];
+  start: string;
+  end: string;
+}
+
+/** One rotation of a schedule, as the API returns it. */
+export interface OncallLayerRead {
+  layer_id: string;
+  name: string;
+  participants: OncallParticipant[];
+  rotation_days: number;
+  /** The local time each shift hands off, as HH:MM. */
+  handoff_time: string;
+  /** The day the first participant's first shift starts, as YYYY-MM-DD. */
+  starts_on: string;
+  restriction?: OncallRestriction | null;
+}
+
+/** One rotation as a client sends it; a layer without `layer_id` is given one. */
+export interface OncallLayerBody {
+  layer_id?: string | null;
+  name: string;
+  participants: OncallParticipant[];
+  rotation_days: number;
+  handoff_time: string;
+  starts_on: string;
+  restriction?: OncallRestriction | null;
+}
+
+/** One on-call schedule; layers rise in priority in list order. */
+export interface OncallScheduleRead {
+  id: string;
+  team_id: string;
+  name: string;
+  description: string;
+  timezone: string;
+  layers: OncallLayerRead[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Every on-call schedule of a team, oldest first. */
+export interface OncallScheduleListRead {
+  schedules: OncallScheduleRead[];
+}
+
+/** The body a schedule create takes. */
+export interface OncallScheduleCreate {
+  name: string;
+  description?: string;
+  timezone?: string;
+  layers?: OncallLayerBody[];
+}
+
+/** The body a schedule patch takes; `layers` replaces them whole. */
+export interface OncallScheduleUpdate {
+  name?: string;
+  description?: string;
+  timezone?: string;
+  layers?: OncallLayerBody[];
+}
+
+/** One override: a person on call for a schedule over a window, ahead of every layer. */
+export interface OncallOverrideRead {
+  id: string;
+  schedule_id: string;
+  user_id: string;
+  starts_at: string;
+  ends_at: string;
+  created_by: string;
+  created_at: string;
+}
+
+/** Every override of a schedule, earliest start first. */
+export interface OncallOverrideListRead {
+  overrides: OncallOverrideRead[];
+}
+
+/** The body an override create takes. */
+export interface OncallOverrideCreate {
+  user_id: string;
+  starts_at: string;
+  ends_at: string;
+}
+
+/** One stretch of a timeline: who covers it and what put them there. */
+export interface OncallTimelineSpan {
+  starts_at: string;
+  ends_at: string;
+  user_id: string;
+  source: 'override' | 'layer';
+  layer_id?: string | null;
+  override_id?: string | null;
+}
+
+/** What one layer alone puts on call over the window. */
+export interface OncallLayerTimeline {
+  layer_id: string;
+  name: string;
+  spans: OncallTimelineSpan[];
+}
+
+/** A schedule resolved over a window: who is on call, each layer's rotation, and the overrides. */
+export interface OncallTimelineRead {
+  schedule_id: string;
+  timezone: string;
+  starts_at: string;
+  ends_at: string;
+  spans: OncallTimelineSpan[];
+  layers: OncallLayerTimeline[];
+  overrides: OncallTimelineSpan[];
+}

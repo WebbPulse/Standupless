@@ -3532,6 +3532,15 @@ class ThreadResolution(TypedDict):
     resolved_by: str
 
 
+class TimelineSpanRead(TypedDict):
+    ends_at: str
+    layer_id: NotRequired[str | None]
+    override_id: NotRequired[str | None]
+    source: Literal["override", "layer"]
+    starts_at: str
+    user_id: str
+
+
 class TransitionCreate(TypedDict, closed=True):
     branch_pattern: NotRequired[str | None]
     status_id: NotRequired[str | None]
@@ -5137,6 +5146,12 @@ class LayerRead(TypedDict):
     starts_on: str
 
 
+class LayerTimelineRead(TypedDict):
+    layer_id: str
+    name: str
+    spans: list[TimelineSpanRead]
+
+
 class LinearImportPreviewRead(TypedDict):
     teams: list[LinearPreviewTeamRead]
 
@@ -5636,6 +5651,16 @@ class TemplateUpdate(TypedDict):
     status_id: NotRequired[str | None]
     sub_issues: NotRequired[list[IssueTemplateItem] | None]
     title: NotRequired[str | None]
+
+
+class TimelineRead(TypedDict):
+    ends_at: str
+    layers: list[LayerTimelineRead]
+    overrides: list[TimelineSpanRead]
+    schedule_id: str
+    spans: list[TimelineSpanRead]
+    starts_at: str
+    timezone: str
 
 
 class TriageRuleBody(TypedDict):
