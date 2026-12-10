@@ -39,3 +39,4 @@ jobs:
       title: ${{ inputs.title }}
       supersede: ${{ inputs.supersede }}
       environment: release
+    secrets: inherit
