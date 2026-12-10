@@ -618,7 +618,7 @@ def _projects(repositories: Any, job: ExportJob, writer: _Writer, visible_ids: s
     """Every project in a visible team, with its milestones and updates, then the dependencies between them."""
     workspace_id = job.workspace_id
     project_ids: set[str] = set()
-    for project in repositories.planning.list_projects(workspace_id, max_items=100_000):
+    for project in repositories.planning.list_projects(workspace_id):
         if not any(team_id in visible_ids for team_id in project.team_ids):
             continue
         project_ids.add(project.project_id)
