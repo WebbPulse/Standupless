@@ -653,6 +653,14 @@ jobs:
       working-directories: terraform
       tooling-ref: f43ba9f19d6693154f810cb346980757f6b6d2b5
 
+  standards:
+    name: Standards
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/standards.yml@f1abd15f83d8ebc0137a58f0c103283cd3ceb67c # v3.51.0
+    with:
+      tooling-ref: f1abd15f83d8ebc0137a58f0c103283cd3ceb67c
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
@@ -673,6 +681,7 @@ jobs:
       - workflow-lint
       - dependency-pins
       - terraform-lint
+      - standards
     if: always()
     steps:
       - name: Fail unless every upstream job succeeded or was skipped
