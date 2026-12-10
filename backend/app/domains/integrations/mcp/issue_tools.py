@@ -37,7 +37,7 @@ from app.common.api.schemas.issues import (
 from app.common.change_source import CHANGE_SOURCES
 from app.common.comment_anchors import ANCHOR_QUOTE_MAX, anchor_from_quote
 from app.common.comment_drafts import clear_posted_draft
-from app.common.comment_writes import comment_page, create_comment
+from app.common.comment_writes import COMMENT_ORDERS, CommentOrder, comment_page, create_comment
 from app.common.customer_index import require_customer_list_reader
 from app.common.cycle_schedule import RELATIVE_CYCLES
 from app.common.db.dynamo.comments import Comment, CommentAnchor
@@ -1025,8 +1025,28 @@ def _add_document_comment(call: ToolCall) -> Any:
     return _comment_json(created, include_body=wants_body(call))
 
 
+def _comment_order(call: ToolCall) -> CommentOrder:
+    """The order a thread is read in, `oldest` unless the caller asked for `newest`.
+
+    Args:
+        call: The tool call carrying the optional `order` argument.
+
+    Returns:
+        The order to read the thread in.
+
+    Raises:
+        ToolError: When `order` is neither `oldest` nor `newest`.
+    """
+    order = call.optional("order", "oldest")
+    if order == "newest":
+        return "newest"
+    if order == "oldest":
+        return "oldest"
+    raise ToolError(f"order must be one of: {', '.join(COMMENT_ORDERS)}")
+
+
 def _list_document_comments(call: ToolCall) -> Any:
-    """One page of a document's comments, oldest first, for a credential that may read documents."""
+    """One page of a document's comments, in the order asked, for a credential that may read documents."""
     if missing_scopes(call.context.scopes, ("projects:read",)):
         raise ToolError("Missing scope: projects:read")
     rows, next_cursor = document_comment_page(
@@ -1035,12 +1055,13 @@ def _list_document_comments(call: ToolCall) -> Any:
         str(call.require("document_id")),
         cursor=call.optional("cursor"),
         limit=limit(call.optional("limit")),
+        order=_comment_order(call),
     )
     return {"comments": [_comment_json(row) for row in rows], "next_cursor": next_cursor}
 
 
 def _list_comments(call: ToolCall) -> Any:
-    """One page of an issue's or a document's comments, oldest first, replies carrying their parent.
+    """One page of an issue's or a document's comments, oldest or newest first, replies carrying their parent.
 
     Each issue comment lists the files it embeds under `attachments`.
     """
@@ -1053,6 +1074,7 @@ def _list_comments(call: ToolCall) -> Any:
         issue.issue_id,
         cursor=call.optional("cursor"),
         limit=limit(call.optional("limit")),
+        order=_comment_order(call),
     )
     embedded = embedded_attachments(call, issue, [row.body for row in rows])
     return {
@@ -1721,15 +1743,19 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="list_comments",
         description=(
-            "One page of an issue's or a document's comments, oldest first; name issue_id or document_id. "
-            "Replies carry parent_comment_id. A document also needs projects:read. Each issue comment lists the "
-            "files it embeds under attachments; read one with get_attachment."
+            "One page of an issue's or a document's comments, oldest first, or newest first with order newest; "
+            "name issue_id or document_id. Replies carry parent_comment_id. A document also needs projects:read. "
+            "Each issue comment lists the files it embeds under attachments; read one with get_attachment."
         ),
         scopes=("issues:read",),
         schema=object_schema(
             {
                 "issue_id": string(ISSUE_REF),
                 "document_id": string("A document to read the thread of, instead of an issue"),
+                "order": enum(
+                    COMMENT_ORDERS,
+                    "oldest first, the default, or newest first so a small limit reads the latest comments",
+                ),
                 **page_properties(),
             }
         ),

@@ -8,7 +8,7 @@ the two differently.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional, get_args
 
 from webbpulse.dynamodb import encode_start_key
 
@@ -24,13 +24,40 @@ from app.common.issue_mentions import record_issue_mentions
 from app.common.issue_rules import load_visible_issue, not_found, unprocessable
 from app.common.mentions import mentioned_user_ids
 
+CommentOrder = Literal["oldest", "newest"]
+
+COMMENT_ORDERS: tuple[str, ...] = get_args(CommentOrder)
+"""The orders a thread can be read in, oldest first being the default."""
+
+
+def thread_scope(workspace_id: str, parent_id: str, order: CommentOrder) -> str:
+    """The cursor scope of one thread read in one order.
+
+    A newest-first cursor carries its own scope, so a cursor from one order cannot
+    resume a read in the other and skip or repeat comments.
+
+    Args:
+        workspace_id: The workspace the thread lives in.
+        parent_id: The issue or document the thread hangs off.
+        order: The order the thread is read in.
+
+    Returns:
+        The scope the thread's cursors are signed with.
+    """
+    scope = f"comments:{workspace_id}:{parent_id}"
+    return scope if order == "oldest" else f"{scope}:newest"
+
+
 __all__ = [
+    "COMMENT_ORDERS",
+    "CommentOrder",
     "comment_page",
     "conflict",
     "create_comment",
     "delete_comment",
     "edit_comment",
     "load_comment",
+    "thread_scope",
     "update_comment",
 ]
 
@@ -42,15 +69,29 @@ def comment_page(
     *,
     cursor: Optional[str],
     limit: int,
+    order: CommentOrder = "oldest",
 ) -> tuple[list[Comment], Optional[str]]:
-    """One page of a visible issue's thread, oldest first, and the next cursor."""
+    """One page of a visible issue's thread, and the cursor to the next.
+
+    Args:
+        repositories: The request's repository bundle.
+        context: The caller.
+        issue_id: The issue whose thread is read.
+        cursor: Where the previous page of the same order stopped.
+        limit: The most comments to answer.
+        order: `oldest` first, the default, or `newest` first.
+
+    Returns:
+        The page's comments in the order asked, and the next cursor or `None`.
+    """
     load_visible_issue(repositories, context, issue_id)
-    scope = f"comments:{context.workspace_id}:{issue_id}"
+    scope = thread_scope(context.workspace_id, issue_id, order)
     page = repositories.comments.list_for_issue(
         context.workspace_id,
         issue_id,
         limit=limit,
         start_key=resume_key(cursor, scope),
+        newest_first=order == "newest",
     )
     return [as_comment(item) for item in page.items], encode_start_key(page.last_evaluated_key, scope=scope)
 
