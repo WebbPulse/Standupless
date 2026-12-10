@@ -297,3 +297,55 @@ def test_the_intake_refuses_an_oversized_or_malformed_event(
     assert _post(sender, secret, _event("trigger", custom_details=huge)).status_code == 422
     assert _post(sender, secret, _event("escalate")).status_code == 422
     assert _post(sender, secret, _event("trigger", dedup_key="d" * 256)).status_code == 422
+
+
+def test_a_missing_or_bad_key_is_refused_before_the_body_is_validated(
+    teams: TestClient, sender: TestClient, workspace: str
+) -> None:
+    """No key or an invalid one is 401 with a Bearer challenge, and a revoked one 403, whatever the body."""
+    sign_in(teams, ALICE)
+    created = _integration(teams, _policy(teams, ALICE))
+    rotated = teams.post(f"{INTEGRATIONS}/{created['integration_id']}/rotate-key")
+    assert rotated.status_code == 200, rotated.text
+
+    for body in ({}, {"event_action": "escalate"}):
+        for secret in (None, "not-a-key"):
+            refused = _post(sender, secret, body)
+            assert (refused.status_code, refused.json()) == (401, {"error": "invalid_key"})
+            assert refused.headers["WWW-Authenticate"] == "Bearer"
+        revoked = _post(sender, created["secret"], body)
+        assert (revoked.status_code, revoked.json()) == (403, {"error": "key_revoked"})
+        assert "WWW-Authenticate" not in revoked.headers
+
+    unparsable = sender.post(INTAKE, content=b"{not json", headers={"Content-Type": "application/json"})
+    assert (unparsable.status_code, unparsable.json()) == (401, {"error": "invalid_key"})
+
+
+def test_a_working_key_with_a_malformed_body_gets_field_errors(
+    teams: TestClient, sender: TestClient, workspace: str
+) -> None:
+    """Once the key authenticates, a bad body is the usual 422 naming each failing body field."""
+    sign_in(teams, ALICE)
+    secret = _integration(teams, _policy(teams, ALICE))["secret"]
+
+    empty = _post(sender, secret, {})
+    assert empty.status_code == 422, empty.text
+    fields = {error["field"] for error in empty.json()["details"]}
+    assert {"event_action", "dedup_key", "severity", "summary", "source"} <= fields
+
+    unparsable = sender.post(
+        INTAKE, content=b"{not json", headers={"Content-Type": "application/json", "Authorization": f"Bearer {secret}"}
+    )
+    assert unparsable.status_code == 422, unparsable.text
+    assert [error["type"] for error in unparsable.json()["details"]] == ["json_invalid"]
+
+
+def test_the_intake_still_documents_its_body_and_key(teams: TestClient) -> None:
+    """The OpenAPI operation keeps `AlertEventBody` as its request body and the integration key as its scheme."""
+    document = teams.get(teams.app.openapi_url or "").json()
+    operation = document["paths"][INTAKE]["post"]
+    body = operation["requestBody"]
+    assert body["required"] is True
+    assert body["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/AlertEventBody"}
+    assert "AlertEventBody" in document["components"]["schemas"]
+    assert operation["security"] == [{"AlertIntegrationKey": []}]
