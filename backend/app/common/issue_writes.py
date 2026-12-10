@@ -20,6 +20,7 @@ from boto3.dynamodb.conditions import Attr
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import ConditionFailed, encode_start_key
 
+from app.common.agent_session_triggers import on_issue_written
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import digest_scope, merge_sorted, resume_key
@@ -967,6 +968,7 @@ def _create_one(
     subscribe_touched(repositories, created, None)
     record_description_version(repositories, context, None, created)
     record_issue_mentions(repositories, context, created, None, created.body, place="description")
+    on_issue_written(repositories, context, None, created)
     return created, template, payload
 
 
@@ -1176,6 +1178,7 @@ def store_patch(
     if issue.body != stored.body:
         record_description_version(repositories, context, issue, stored)
         record_issue_mentions(repositories, context, stored, issue.body, stored.body, place="description")
+    on_issue_written(repositories, context, issue, stored)
     if stored.in_triage and not issue.in_triage:
         from app.common.triage_rules import run_triage_rules
 

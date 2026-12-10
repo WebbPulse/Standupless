@@ -12,6 +12,10 @@ no issue id can produce, the way the storage counter does:
   is one query.
 - `<workspace_id>#agent-session#<session_id>` holds one session's activities,
   keyed by ULID, so they read oldest first and a page is a plain query.
+- `<workspace_id>#agent-session-guards` holds one row per agent and issue naming
+  the session that agent last opened there. Opening a session claims that row
+  with a conditional put, so two triggers racing for the same agent and issue
+  cannot both open one.
 
 An issue's sessions are the workspace partition filtered on `issue_id`. That reads
 every session of the workspace, which is fine at today's volume; a sparse index
@@ -75,6 +79,9 @@ SESSIONS_PARTITION = "agent-sessions"
 ACTIVITY_PARTITION_PREFIX = "agent-session#"
 """The pseudo issue id prefix one session's activities sit under."""
 
+GUARDS_PARTITION = "agent-session-guards"
+"""The pseudo issue id the one-open-session-per-agent-and-issue guard rows sit under."""
+
 PARTITION_KEY = "ws_issue"
 
 SORT_KEY = "attachment_id"
@@ -132,6 +139,32 @@ def activities_partition(workspace_id: str, session_id: str) -> str:
         The partition key.
     """
     return ws_issue(workspace_id, f"{ACTIVITY_PARTITION_PREFIX}{session_id}")
+
+
+def guards_partition(workspace_id: str) -> str:
+    """The partition key every session guard of one workspace is stored under.
+
+    Args:
+        workspace_id: The workspace.
+
+    Returns:
+        The partition key.
+    """
+    return ws_issue(workspace_id, GUARDS_PARTITION)
+
+
+def _guard_key(workspace_id: str, agent_id: str, issue_id: str) -> dict[str, str]:
+    """The primary key of the guard row for one agent on one issue.
+
+    Args:
+        workspace_id: The workspace.
+        agent_id: The agent.
+        issue_id: The issue.
+
+    Returns:
+        The key.
+    """
+    return {PARTITION_KEY: guards_partition(workspace_id), SORT_KEY: f"{agent_id}#{issue_id}"}
 
 
 class PlanStep(BaseModel):
@@ -328,6 +361,62 @@ class AgentSessionRepository:
         )
         return session
 
+    def delete_session(self, workspace_id: str, session_id: str) -> None:
+        """Remove one session row, for a session that lost the race to open.
+
+        Args:
+            workspace_id: The workspace.
+            session_id: The session.
+        """
+        self._repository.delete(_session_key(workspace_id, session_id))
+
+    def guarded_session_id(self, workspace_id: str, agent_id: str, issue_id: str) -> Optional[str]:
+        """The session an agent last opened on an issue, read consistently, or `None`.
+
+        Args:
+            workspace_id: The workspace.
+            agent_id: The agent.
+            issue_id: The issue.
+
+        Returns:
+            The session id the guard names, or `None` when there is no guard.
+        """
+        item = self._repository.get(_guard_key(workspace_id, agent_id, issue_id), consistent=True)
+        if item is None:
+            return None
+        session_id = item.get("session_id")
+        return session_id if isinstance(session_id, str) else None
+
+    def claim_guard(
+        self, workspace_id: str, agent_id: str, issue_id: str, session_id: str, *, replacing: Optional[str]
+    ) -> bool:
+        """Point the agent's guard on an issue at a new session, if it still names what the caller read.
+
+        Args:
+            workspace_id: The workspace.
+            agent_id: The agent.
+            issue_id: The issue.
+            session_id: The new session.
+            replacing: The finished session the caller saw in the guard, or `None` when it saw no guard.
+
+        Returns:
+            Whether the claim held; `False` when another open got there first.
+        """
+        condition = Attr(SORT_KEY).not_exists() if replacing is None else Attr("session_id").eq(replacing)
+        try:
+            self._repository.put(
+                {
+                    **_guard_key(workspace_id, agent_id, issue_id),
+                    "session_id": session_id,
+                    "agent_id": agent_id,
+                    "issue_id": issue_id,
+                },
+                condition=condition,
+            )
+        except ConditionFailed:
+            return False
+        return True
+
     def get_session(self, workspace_id: str, session_id: str) -> Optional[AgentSession]:
         """One session of this workspace, read consistently, or `None`.
 
@@ -502,8 +591,9 @@ class AgentSessionRepository:
     def delete_for_issue(self, workspace_id: str, issue_id: str) -> int:
         """Remove every session of one issue with all of its activities, returning how many sessions went.
 
-        Activities go before their session, so a purge that stops part way leaves a
-        session that still names what is left for the retry to find.
+        Activities and the agents' guards go before their session, so a purge that
+        stops part way leaves a session that still names what is left for the retry
+        to find.
 
         Args:
             workspace_id: The workspace.
@@ -517,4 +607,6 @@ class AgentSessionRepository:
             delete_partition(self._repository, ATTACHMENTS, activities_partition(workspace_id, session.session_id))
         if not sessions:
             return 0
+        guards = {session.agent_id: _guard_key(workspace_id, session.agent_id, issue_id) for session in sessions}
+        self._repository.delete_many(list(guards.values()))
         return self._repository.delete_many([_session_key(workspace_id, session.session_id) for session in sessions])
