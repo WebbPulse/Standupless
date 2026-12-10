@@ -7,8 +7,9 @@ whatever goes wrong, what reaches a log or a job object is a code such as
 
 Shortcut meters requests per token and per minute and answers an exhausted
 budget with HTTP 429. `ShortcutClient.get` waits, honouring `Retry-After` when
-Shortcut sends it and bounded by `MAX_WAIT_SECONDS`, and retries a few times, so
-a large workspace imports at Shortcut's pace instead of failing. A 5xx answer
+Shortcut sends it and bounded by `MAX_WAIT_SECONDS`, and retries a few times
+through the shared `send_with_retry`, so a large workspace imports at Shortcut's
+pace instead of failing. A 5xx answer
 and a dropped connection are retried the same way.
 """
 
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 import httpx
+from webbpulse.http import RetryPolicy, send_with_retry
 
 from app.common.core.config import settings
 
@@ -32,6 +34,14 @@ MAX_WAIT_SECONDS = 60.0
 
 BACKOFF_SECONDS = 2.0
 """The first pause after a 429 without `Retry-After`, a 5xx or a dropped connection, doubled on each retry."""
+
+RETRY_POLICY = RetryPolicy(
+    max_attempts=MAX_ATTEMPTS,
+    base_delay=BACKOFF_SECONDS,
+    max_delay=MAX_WAIT_SECONDS,
+    retry_statuses=frozenset({429, *range(500, 600)}),
+)
+"""Rate limits and server errors are retried; every other answer settles the request at once."""
 
 
 class ShortcutError(Exception):
@@ -67,44 +77,22 @@ class ShortcutClient:
 
     def get(self, path: str, params: Optional[Mapping[str, Any]] = None) -> Any:
         """Send one GET and answer its JSON body, waiting out rate limits and transient failures."""
-        attempt = 0
-        while True:
-            attempt += 1
-            backoff = min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS)
+        query = dict(params or {})
+        headers = {"Shortcut-Token": self.token, "Content-Type": "application/json"}
+        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
             try:
-                with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
-                    response = client.get(
-                        f"{self.url}{path}",
-                        params=dict(params or {}),
-                        headers={"Shortcut-Token": self.token, "Content-Type": "application/json"},
-                    )
+                response = send_with_retry(
+                    lambda: client.get(f"{self.url}{path}", params=query, headers=headers),
+                    policy=RETRY_POLICY,
+                    sleep=self.sleep,
+                )
             except httpx.HTTPError:
-                if attempt >= MAX_ATTEMPTS:
-                    raise ShortcutError("unreachable") from None
-                self.sleep(backoff)
-                continue
-            if response.status_code == 429:
-                if attempt >= MAX_ATTEMPTS:
-                    raise ShortcutRateLimited("rate_limited", status_code=429)
-                self.sleep(_retry_after(response, backoff))
-                continue
-            if response.status_code >= 500:
-                if attempt >= MAX_ATTEMPTS:
-                    raise ShortcutError("unavailable", status_code=response.status_code)
-                self.sleep(backoff)
-                continue
-            return _body(response)
-
-
-def _retry_after(response: httpx.Response, fallback: float) -> float:
-    """How long a 429 asks to wait, or the backoff when it does not say."""
-    header = response.headers.get("Retry-After")
-    if header:
-        try:
-            return min(max(float(header), 1.0), MAX_WAIT_SECONDS)
-        except ValueError:
-            pass
-    return fallback
+                raise ShortcutError("unreachable") from None
+        if response.status_code == 429:
+            raise ShortcutRateLimited("rate_limited", status_code=429)
+        if response.status_code >= 500:
+            raise ShortcutError("unavailable", status_code=response.status_code)
+        return _body(response)
 
 
 def _body(response: httpx.Response) -> Any:

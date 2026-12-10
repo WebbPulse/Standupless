@@ -7,8 +7,8 @@ as `authentication_failed`, never the token.
 
 Asana answers an exhausted rate limit with HTTP 429 and a `Retry-After` header in
 seconds. `AsanaClient.get` waits that long, bounded by `MAX_WAIT_SECONDS`, and
-retries a few times, so a large project imports at Asana's pace instead of
-failing. A 5xx answer and a dropped connection are retried the same way. Lists
+retries a few times through the shared `send_with_retry`, so a large project
+imports at Asana's pace instead of failing. A 5xx answer and a dropped connection are retried the same way. Lists
 are paged with Asana's `offset` token, at most `PAGE_LIMIT` records a call.
 """
 
@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 import httpx
+from webbpulse.http import RetryPolicy, send_with_retry
 
 from app.common.core.config import settings
 
@@ -31,7 +32,15 @@ MAX_WAIT_SECONDS = 60.0
 """The longest one rate limit or retry pause lasts, so a step always ends inside its invocation."""
 
 BACKOFF_SECONDS = 2.0
-"""The first pause after a 5xx or a dropped connection, doubled on each retry."""
+"""The first pause after a 5xx, a 429 without `Retry-After` or a dropped connection, doubled on each retry."""
+
+RETRY_POLICY = RetryPolicy(
+    max_attempts=MAX_ATTEMPTS,
+    base_delay=BACKOFF_SECONDS,
+    max_delay=MAX_WAIT_SECONDS,
+    retry_statuses=frozenset({429, *range(500, 600)}),
+)
+"""Rate limits and server errors are retried; every other answer settles the call at once."""
 
 PAGE_LIMIT = 100
 """The most records Asana answers per list call."""
@@ -102,32 +111,22 @@ class AsanaClient:
 
     def _send(self, path: str, params: Mapping[str, Any]) -> dict[str, Any]:
         """Send one GET and answer its JSON body, waiting out rate limits and transient failures."""
-        attempt = 0
-        while True:
-            attempt += 1
+        query = {key: value for key, value in params.items() if value is not None}
+        headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
+        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
             try:
-                with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
-                    response = client.get(
-                        f"{self.url}{path}",
-                        params={key: value for key, value in params.items() if value is not None},
-                        headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json"},
-                    )
+                response = send_with_retry(
+                    lambda: client.get(f"{self.url}{path}", params=query, headers=headers),
+                    policy=RETRY_POLICY,
+                    sleep=self.sleep,
+                )
             except httpx.HTTPError:
-                if attempt >= MAX_ATTEMPTS:
-                    raise AsanaError("unreachable") from None
-                self.sleep(min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS))
-                continue
-            if response.status_code == 429:
-                if attempt >= MAX_ATTEMPTS:
-                    raise AsanaRateLimited("rate_limited", status_code=429)
-                self.sleep(_retry_after(response))
-                continue
-            if response.status_code >= 500:
-                if attempt >= MAX_ATTEMPTS:
-                    raise AsanaError("unavailable", status_code=response.status_code)
-                self.sleep(min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS))
-                continue
-            return _body(response)
+                raise AsanaError("unreachable") from None
+        if response.status_code == 429:
+            raise AsanaRateLimited("rate_limited", status_code=429)
+        if response.status_code >= 500:
+            raise AsanaError("unavailable", status_code=response.status_code)
+        return _body(response)
 
     def get(self, path: str, **params: Any) -> dict[str, Any]:
         """One record's `data`."""
@@ -160,15 +159,6 @@ class AsanaClient:
             if offset is None:
                 break
         return records
-
-
-def _retry_after(response: httpx.Response) -> float:
-    """How long a rate limited answer asks to wait, held between one second and `MAX_WAIT_SECONDS`."""
-    try:
-        wait = float(response.headers.get("Retry-After") or BACKOFF_SECONDS)
-    except ValueError:
-        wait = BACKOFF_SECONDS
-    return min(max(wait, 1.0), MAX_WAIT_SECONDS)
 
 
 def _body(response: httpx.Response) -> dict[str, Any]:

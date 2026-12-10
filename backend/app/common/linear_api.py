@@ -8,17 +8,19 @@ whatever goes wrong, what reaches a log or a job object is a code such as
 Linear meters requests per key and per hour, and answers an exhausted budget with
 HTTP 429 or a GraphQL error coded `RATELIMITED`, carrying the time the budget
 resets. `LinearClient.query` waits until then, bounded by `MAX_WAIT_SECONDS`, and
-retries a few times, so a large workspace imports at Linear's pace instead of
-failing. A 5xx answer and a dropped connection are retried the same way.
+retries a few times through the shared `send_with_retry`, so a large workspace
+imports at Linear's pace instead of failing. A 5xx answer and a dropped connection are retried the same way.
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Callable, Iterator, Mapping, Optional
 
 import httpx
+from webbpulse.http import RetryPolicy, parse_retry_after, send_with_retry
 
 from app.common.core.config import settings
 
@@ -32,6 +34,14 @@ MAX_WAIT_SECONDS = 60.0
 
 BACKOFF_SECONDS = 2.0
 """The first pause after a 5xx or a dropped connection, doubled on each retry."""
+
+RETRY_POLICY = RetryPolicy(
+    max_attempts=MAX_ATTEMPTS,
+    base_delay=BACKOFF_SECONDS,
+    max_delay=MAX_WAIT_SECONDS,
+    retry_statuses=frozenset({429, *range(500, 600)}),
+)
+"""Rate limits and server errors are retried; every other answer settles the query at once."""
 
 PAGE_SIZE = 50
 
@@ -74,38 +84,28 @@ class LinearClient:
 
     def query(self, document: str, variables: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
         """Run one GraphQL query and answer its `data`, waiting out rate limits and transient failures."""
-        attempt = 0
-        while True:
-            attempt += 1
+        payload = {"query": document, "variables": dict(variables or {})}
+        headers = {"Authorization": self.api_key, "Content-Type": "application/json"}
+        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
             try:
-                with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self.transport) as client:
-                    response = client.post(
-                        self.url,
-                        json={"query": document, "variables": dict(variables or {})},
-                        headers={"Authorization": self.api_key, "Content-Type": "application/json"},
-                    )
+                response = send_with_retry(
+                    lambda: client.post(self.url, json=payload, headers=headers),
+                    policy=RETRY_POLICY,
+                    sleep=self.sleep,
+                    wait_from=self._rate_limit_wait,
+                    retry_when=_retryable,
+                )
             except httpx.HTTPError:
-                if attempt >= MAX_ATTEMPTS:
-                    raise LinearError("unreachable") from None
-                self.sleep(min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS))
-                continue
-            wait = self._rate_limit_wait(response)
-            if wait is not None:
-                if attempt >= MAX_ATTEMPTS:
-                    raise LinearRateLimited("rate_limited", status_code=response.status_code)
-                self.sleep(wait)
-                continue
-            if response.status_code >= 500:
-                if attempt >= MAX_ATTEMPTS:
-                    raise LinearError("unavailable", status_code=response.status_code)
-                self.sleep(min(BACKOFF_SECONDS * 2 ** (attempt - 1), MAX_WAIT_SECONDS))
-                continue
-            return self._data(response)
+                raise LinearError("unreachable") from None
+        if _rate_limited(response):
+            raise LinearRateLimited("rate_limited", status_code=response.status_code)
+        if response.status_code >= 500:
+            raise LinearError("unavailable", status_code=response.status_code)
+        return self._data(response)
 
     def _rate_limit_wait(self, response: httpx.Response) -> Optional[float]:
         """How long to wait before retrying a rate limited answer, or `None` when it was not one."""
-        limited = response.status_code == 429 or RATE_LIMIT_CODE in _error_codes(response)
-        if not limited:
+        if not _rate_limited(response):
             return None
         reset = response.headers.get("X-RateLimit-Requests-Reset") or response.headers.get(
             "X-RateLimit-Complexity-Reset"
@@ -116,12 +116,9 @@ class LinearClient:
                 wait = float(reset) / 1000.0 - self.now()
             except ValueError:
                 wait = BACKOFF_SECONDS
-        retry_after = response.headers.get("Retry-After")
-        if retry_after:
-            try:
-                wait = max(wait, float(retry_after))
-            except ValueError:
-                pass
+        retry_after = parse_retry_after(response, now=datetime.fromtimestamp(self.now(), UTC))
+        if retry_after is not None:
+            wait = max(wait, retry_after)
         return min(max(wait, 1.0), MAX_WAIT_SECONDS)
 
     def _data(self, response: httpx.Response) -> dict[str, Any]:
@@ -179,6 +176,16 @@ class Page:
         cursor = info.get("endCursor")
         has_next = bool(info.get("hasNextPage")) and bool(cursor)
         return cls(nodes=nodes, has_next=has_next, end_cursor=str(cursor) if cursor else None)
+
+
+def _rate_limited(response: httpx.Response) -> bool:
+    """Whether an answer is Linear's rate limit, by status or by GraphQL error code."""
+    return response.status_code == 429 or RATE_LIMIT_CODE in _error_codes(response)
+
+
+def _retryable(response: httpx.Response) -> bool:
+    """Whether an answer is worth sending again: a rate limit or a server error."""
+    return _rate_limited(response) or response.status_code >= 500
 
 
 def _error_codes(response: httpx.Response) -> list[str]:
