@@ -10,6 +10,14 @@ class AccountDeletionRequest(TypedDict):
     confirm_email: str
 
 
+class ActivityContent(TypedDict):
+    action: NotRequired[str | None]
+    body: NotRequired[str | None]
+    parameter: NotRequired[str | None]
+    result: NotRequired[str | None]
+    type: Literal["thought", "action", "elicitation", "response", "error", "prompt"]
+
+
 ActivityRead = TypedDict(
     "ActivityRead",
     {
@@ -43,6 +51,25 @@ ActivityRead = TypedDict(
         "to": NotRequired[Any],
     },
 )
+
+
+class AgentActivityCreate(TypedDict):
+    content: ActivityContent
+    ephemeral: NotRequired[bool]
+    signal: NotRequired[Literal["stop", "auth", "select", "continue"] | None]
+
+
+class AgentActivityRead(TypedDict):
+    actor_kind: Literal["app", "user"]
+    author_id: str
+    content: ActivityContent
+    created_at: str
+    ephemeral: bool
+    id: str
+    issue_id: str
+    session_id: str
+    signal: NotRequired[Literal["stop", "auth", "select", "continue"] | None]
+    source_comment_id: NotRequired[str | None]
 
 
 class AgentApiKeyCreate(TypedDict):
@@ -116,6 +143,11 @@ class AgentRead(TypedDict):
     joined_at: str
     name: str
     status: NotRequired[Literal["active", "suspended"]]
+
+
+class AgentSessionCreate(TypedDict):
+    agent_id: NotRequired[str | None]
+    source_comment_id: NotRequired[str | None]
 
 
 class AgentUpdate(TypedDict):
@@ -1075,6 +1107,11 @@ class EscalationRead(TypedDict):
     step_index: int
 
 
+class ExternalUrl(TypedDict):
+    label: str
+    url: str
+
+
 class FavoriteFolderRead(TypedDict):
     folder_id: str
     name: str
@@ -2031,6 +2068,11 @@ class PipelineStageWrite(TypedDict):
     publish_github_release: NotRequired[bool]
     stage_id: NotRequired[str | None]
     status_id: NotRequired[str | None]
+
+
+class PlanStep(TypedDict):
+    content: str
+    status: Literal["pending", "in_progress", "completed", "canceled"]
 
 
 class PositionRead(TypedDict):
@@ -4493,6 +4535,11 @@ class ActivityListRead(TypedDict):
     next_cursor: NotRequired[str | None]
 
 
+class AgentActivityListRead(TypedDict):
+    items: list[AgentActivityRead]
+    next_cursor: NotRequired[str | None]
+
+
 class AgentListRead(TypedDict):
     agents: list[AgentRead]
 
@@ -4513,6 +4560,27 @@ class AgentProfileVersionListRead(TypedDict):
     name: str
     versions: list[AgentProfileVersionRead]
     versions_kept: int
+
+
+class AgentSessionRead(TypedDict):
+    agent_id: str
+    created_at: str
+    creator_id: str
+    ended_at: NotRequired[str | None]
+    external_urls: list[ExternalUrl]
+    id: str
+    issue_id: str
+    plan: list[PlanStep]
+    source_comment_id: NotRequired[str | None]
+    started_at: NotRequired[str | None]
+    state: Literal["pending", "active", "awaiting_input", "error", "complete"]
+    updated_at: str
+    workspace_id: str
+
+
+class AgentSessionUpdate(TypedDict):
+    external_urls: NotRequired[list[ExternalUrl] | None]
+    plan: NotRequired[list[PlanStep] | None]
 
 
 class AlertEventBody(TypedDict):
@@ -5854,6 +5922,15 @@ class WorkspaceExportListRead(TypedDict):
 
 class WorkspaceListRead(TypedDict):
     workspaces: list[WorkspaceRead]
+
+
+class AgentSessionIssueListRead(TypedDict):
+    items: list[AgentSessionRead]
+
+
+class AgentSessionListRead(TypedDict):
+    items: list[AgentSessionRead]
+    next_cursor: NotRequired[str | None]
 
 
 class AlertListRead(TypedDict):

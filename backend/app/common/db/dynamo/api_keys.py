@@ -34,6 +34,8 @@ API_KEY_SCOPES: tuple[str, ...] = (
     "issues:read",
     "issues:write",
     "comments:write",
+    "agent_sessions:read",
+    "agent_sessions:write",
     "teams:read",
     "teams:write",
     "members:read",
@@ -70,11 +72,15 @@ _SPLIT_SCOPES_AT = "2026-09-28T04:55:47Z"
 
 _RELEASE_SCOPES_AT = "2026-10-07T09:00:41Z"
 
+_AGENT_SESSION_SCOPES_AT = "2026-12-10T00:00:00Z"
+
 SCOPE_INTRODUCED_AT: dict[str, str] = {
     **{scope: "" for scope in _FIRST_SCOPES},
     **{scope: _SPLIT_SCOPES_AT for scope in API_KEY_SCOPES if scope not in _FIRST_SCOPES},
     "releases:read": _RELEASE_SCOPES_AT,
     "releases:write": _RELEASE_SCOPES_AT,
+    "agent_sessions:read": _AGENT_SESSION_SCOPES_AT,
+    "agent_sessions:write": _AGENT_SESSION_SCOPES_AT,
 }
 """When each scope joined `API_KEY_SCOPES`, as the UTC time its change merged.
 

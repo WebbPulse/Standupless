@@ -50,6 +50,76 @@
         "title": "AccountDeletionRequest",
         "type": "object"
       },
+      "ActivityContent": {
+        "description": "What one activity says, Linear's `AgentActivityContent`.\n\nEvery type but `action` carries a `body`. An `action` carries the `action` it\ntook and its `parameter`, and a `result` once it has one.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameter"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "maxLength": 65536,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "type": {
+            "enum": [
+              "thought",
+              "action",
+              "elicitation",
+              "response",
+              "error",
+              "prompt"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ActivityContent",
+        "type": "object"
+      },
       "ActivityListRead": {
         "properties": {
           "activity": {
@@ -188,6 +258,149 @@
           "created_at"
         ],
         "title": "ActivityRead",
+        "type": "object"
+      },
+      "AgentActivityCreate": {
+        "description": "The body `POST /agent-sessions/{session_id}/activities` takes.\n\nA signal fits only some types: `stop` and `continue` a prompt, `auth` and\n`select` an elicitation. Only a thought or an action may be ephemeral.",
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/ActivityContent"
+          },
+          "ephemeral": {
+            "default": false,
+            "title": "Ephemeral",
+            "type": "boolean"
+          },
+          "signal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "auth",
+                  "select",
+                  "continue"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "AgentActivityCreate",
+        "type": "object"
+      },
+      "AgentActivityListRead": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentActivityRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentActivityListRead",
+        "type": "object"
+      },
+      "AgentActivityRead": {
+        "description": "One session activity as every surface renders it.",
+        "properties": {
+          "actor_kind": {
+            "enum": [
+              "app",
+              "user"
+            ],
+            "title": "Actor Kind",
+            "type": "string"
+          },
+          "author_id": {
+            "title": "Author Id",
+            "type": "string"
+          },
+          "content": {
+            "$ref": "#/components/schemas/ActivityContent"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "ephemeral": {
+            "title": "Ephemeral",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "signal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "auth",
+                  "select",
+                  "continue"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal"
+          },
+          "source_comment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Comment Id"
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "issue_id",
+          "author_id",
+          "actor_kind",
+          "content",
+          "ephemeral",
+          "created_at"
+        ],
+        "title": "AgentActivityRead",
         "type": "object"
       },
       "AgentApiKeyCreate": {
@@ -678,6 +891,227 @@
           "created_at"
         ],
         "title": "AgentRead",
+        "type": "object"
+      },
+      "AgentSessionCreate": {
+        "description": "The body `POST /issues/{issue_id}/agent-sessions` takes.\n\nAn agent key may leave `agent_id` out, which names the caller. A person names the agent.",
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "source_comment_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Comment Id"
+          }
+        },
+        "title": "AgentSessionCreate",
+        "type": "object"
+      },
+      "AgentSessionIssueListRead": {
+        "description": "Every session on one issue, oldest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionRead"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentSessionIssueListRead",
+        "type": "object"
+      },
+      "AgentSessionListRead": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentSessionListRead",
+        "type": "object"
+      },
+      "AgentSessionRead": {
+        "description": "One agent session as every surface renders it.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "creator_id": {
+            "title": "Creator Id",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "external_urls": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalUrl"
+            },
+            "title": "External Urls",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "plan": {
+            "items": {
+              "$ref": "#/components/schemas/PlanStep"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "source_comment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Comment Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "active",
+              "awaiting_input",
+              "error",
+              "complete"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "issue_id",
+          "agent_id",
+          "creator_id",
+          "state",
+          "plan",
+          "external_urls",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AgentSessionRead",
+        "type": "object"
+      },
+      "AgentSessionUpdate": {
+        "description": "The body `PATCH /agent-sessions/{session_id}` takes; a field left out is kept.",
+        "properties": {
+          "external_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ExternalUrl"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Urls"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlanStep"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan"
+          }
+        },
+        "title": "AgentSessionUpdate",
         "type": "object"
       },
       "AgentUpdate": {
@@ -7321,6 +7755,29 @@
           "responders"
         ],
         "title": "EscalationRead",
+        "type": "object"
+      },
+      "ExternalUrl": {
+        "description": "A link the agent offers out of its session, such as its own run page or a pull request.",
+        "properties": {
+          "label": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "url"
+        ],
+        "title": "ExternalUrl",
         "type": "object"
       },
       "FavoriteFolderRead": {
@@ -16747,6 +17204,33 @@
           "name"
         ],
         "title": "PipelineStageWrite",
+        "type": "object"
+      },
+      "PlanStep": {
+        "description": "One step of the plan an agent shows for its session, as Linear's plan items are.",
+        "properties": {
+          "content": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "completed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content",
+          "status"
+        ],
+        "title": "PlanStep",
         "type": "object"
       },
       "PolicyCreate": {
@@ -37285,6 +37769,420 @@
         ]
       }
     },
+    "/api/workspaces/{workspace_id}/agent-sessions": {
+      "get": {
+        "description": "One page of the workspace's agent sessions, most recently updated first.\n\nArgs:\n    context: The caller.\n    repositories: The request's repositories.\n    agent_id: Only this agent's sessions.\n    state: Only sessions in this state.\n    issue_id: Only this issue's sessions.\n    cursor: Where the previous page stopped.\n    limit: The most sessions to return.\n\nReturns:\n    The page.",
+        "operationId": "list_agent_sessions_api_workspaces__workspace_id__agent_sessions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "active",
+                    "awaiting_input",
+                    "error",
+                    "complete"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "issue_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Issue Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Agent Sessions",
+        "tags": [
+          "discussion"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agent-sessions/{session_id}": {
+      "get": {
+        "description": "One agent session.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n\nReturns:\n    The session.",
+        "operationId": "get_agent_session_api_workspaces__workspace_id__agent_sessions__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Get Agent Session",
+        "tags": [
+          "discussion"
+        ]
+      },
+      "patch": {
+        "description": "Replace a session's plan or external links; only the session's agent may.\n\nArgs:\n    payload: The plan and links to set.\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n\nReturns:\n    The updated session.",
+        "operationId": "update_agent_session_api_workspaces__workspace_id__agent_sessions__session_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSessionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Update Agent Session",
+        "tags": [
+          "discussion"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agent-sessions/{session_id}/activities": {
+      "get": {
+        "description": "One page of a session's activities, oldest first.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page stopped.\n    limit: The most activities to read.\n\nReturns:\n    The page.",
+        "operationId": "list_agent_activities_api_workspaces__workspace_id__agent_sessions__session_id__activities_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentActivityListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Agent Activities",
+        "tags": [
+          "discussion"
+        ]
+      },
+      "post": {
+        "description": "Record an activity in a session, moving the session to the state it leaves it in.\n\nArgs:\n    payload: The activity.\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n\nReturns:\n    The stored activity.",
+        "operationId": "create_agent_activity_api_workspaces__workspace_id__agent_sessions__session_id__activities_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentActivityCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentActivityRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Create Agent Activity",
+        "tags": [
+          "discussion"
+        ]
+      }
+    },
     "/api/workspaces/{workspace_id}/agents": {
       "get": {
         "description": "Every agent of the workspace, oldest first, suspended ones included.\n\nArgs:\n    context: The authorized caller.\n    repositories: The request's repositories.\n\nReturns:\n    The workspace's agents.",
@@ -54574,6 +55472,142 @@
         "summary": "List Activity",
         "tags": [
           "issues"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/issues/{issue_id}/agent-sessions": {
+      "get": {
+        "description": "Every agent session on an issue, oldest first.\n\nArgs:\n    issue_id: The issue.\n    context: The caller.\n    repositories: The request's repositories.\n\nReturns:\n    The sessions.",
+        "operationId": "list_agent_sessions_for_issue_api_workspaces__workspace_id__issues__issue_id__agent_sessions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionIssueListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Agent Sessions For Issue",
+        "tags": [
+          "discussion"
+        ]
+      },
+      "post": {
+        "description": "Open an agent session on an issue, or answer the one the agent already has open.\n\nArgs:\n    payload: The agent and the comment that started the session.\n    response: The response, whose status drops to 200 for an existing session.\n    issue_id: The issue.\n    context: The caller.\n    repositories: The request's repositories.\n\nReturns:\n    The session.",
+        "operationId": "create_agent_session_api_workspaces__workspace_id__issues__issue_id__agent_sessions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSessionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionRead"
+                }
+              }
+            },
+            "description": "The agent's open session"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Create Agent Session",
+        "tags": [
+          "discussion"
         ]
       }
     },
