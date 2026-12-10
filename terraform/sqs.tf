@@ -311,14 +311,12 @@ locals {
   email_intake_enabled = local.domain_functions_enabled && local.custom_domain && var.email_intake_enabled
 }
 
-/**
- * The queue S3 notifies when SES stores an inbound message.
- *
- * One message per stored object. The consumer is idempotent on the Message-ID, so
- * a redelivery after a timeout files nothing twice, and a message that keeps
- * failing parks in the dead-letter queue while its raw object ages out of the
- * bucket on the bucket's own expiry.
- */
+# The queue S3 notifies when SES stores an inbound message.
+#
+# One message per stored object. The consumer is idempotent on the Message-ID, so
+# a redelivery after a timeout files nothing twice, and a message that keeps
+# failing parks in the dead-letter queue while its raw object ages out of the
+# bucket on the bucket's own expiry.
 module "email_intake_queue" {
   count = local.email_intake_enabled ? 1 : 0
 

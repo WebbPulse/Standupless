@@ -1,32 +1,30 @@
-/**
- * Sources the frontend's Content-Security-Policy adds to the spa-frontend baseline.
- *
- * The script hashes cover the inline scripts in frontend/index.html (theme, accent
- * and text size, boot splash phase) and the ones src/prerender/document.ts writes (the
- * signed in resume redirect, and the stale guard of each of the seven
- * prerendered pages, whose hash embeds the page path). A change to any of them
- * changes its hash, and the frontend CI build fails until this list matches:
- * frontend/cspHashes.ts hashes every inline script in the built documents.
- *
- * frame-src allows only the player origins of the four video providers and
- * the Figma embed origin the editor embeds, matching VIDEO_EMBED_ORIGINS in
- * frontend/src/lib/videoEmbeds.ts.
- *
- * form-action allows GitHub because the GitHub App manifest flow posts the
- * signed manifest to github.com.
- *
- * The API origin is spelled from the domain rather than read from module.api,
- * whose CORS origins already depend on this distribution. It is in img-src and
- * media-src too, because attachment previews and icons load from API routes that
- * redirect to presigned bucket URLs.
- *
- * Link attachment favicons come from Google's favicon service, which redirects to
- * gstatic. Slack requester avatars come from slack-edge, or from Gravatar, which
- * redirects a default avatar through the wp.com image proxy.
- *
- * The attachments bucket is listed in both host forms because presigned URLs
- * use the global s3.amazonaws.com host while regional ones may appear in time.
- */
+# Sources the frontend's Content-Security-Policy adds to the spa-frontend baseline.
+#
+# The script hashes cover the inline scripts in frontend/index.html (theme, accent
+# and text size, boot splash phase) and the ones src/prerender/document.ts writes (the
+# signed in resume redirect, and the stale guard of each of the seven
+# prerendered pages, whose hash embeds the page path). A change to any of them
+# changes its hash, and the frontend CI build fails until this list matches:
+# frontend/cspHashes.ts hashes every inline script in the built documents.
+#
+# frame-src allows only the player origins of the four video providers and
+# the Figma embed origin the editor embeds, matching VIDEO_EMBED_ORIGINS in
+# frontend/src/lib/videoEmbeds.ts.
+#
+# form-action allows GitHub because the GitHub App manifest flow posts the
+# signed manifest to github.com.
+#
+# The API origin is spelled from the domain rather than read from module.api,
+# whose CORS origins already depend on this distribution. It is in img-src and
+# media-src too, because attachment previews and icons load from API routes that
+# redirect to presigned bucket URLs.
+#
+# Link attachment favicons come from Google's favicon service, which redirects to
+# gstatic. Slack requester avatars come from slack-edge, or from Gravatar, which
+# redirects a default avatar through the wp.com image proxy.
+#
+# The attachments bucket is listed in both host forms because presigned URLs
+# use the global s3.amazonaws.com host while regional ones may appear in time.
 locals {
   api_origin      = local.custom_domain ? "https://api.${local.domain_name}" : "https://*.execute-api.${var.aws_region}.amazonaws.com"
   realtime_origin = "wss://*.execute-api.${var.aws_region}.amazonaws.com"

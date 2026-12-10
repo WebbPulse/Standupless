@@ -77,14 +77,12 @@ locals {
   email_intake_rule     = "store-intake-mail"
 }
 
-/**
- * Inbound mail for issue intake addresses.
- *
- * An account has one active receipt rule set per region, and neither account had
- * one, so this set is created and activated here. Any later receiving use adds a
- * rule to it rather than activating a second set. The intake subdomain inherits
- * its verification from the environment's domain identity above.
- */
+# Inbound mail for issue intake addresses.
+#
+# An account has one active receipt rule set per region, and neither account had
+# one, so this set is created and activated here. Any later receiving use adds a
+# rule to it rather than activating a second set. The intake subdomain inherits
+# its verification from the environment's domain identity above.
 resource "aws_ses_receipt_rule_set" "intake" {
   count = local.email_intake_enabled ? 1 : 0
 
@@ -97,13 +95,11 @@ resource "aws_ses_active_receipt_rule_set" "intake" {
   rule_set_name = aws_ses_receipt_rule_set.intake[0].rule_set_name
 }
 
-/**
- * Stores every message to the intake subdomain and lets the consumer decide.
- *
- * Spam and virus scanning is on so the consumer can drop a message on the verdict
- * headers SES prepends, and TLS is required of the sending server. Nothing here
- * bounces or replies: the product never mails a sender back.
- */
+# Stores every message to the intake subdomain and lets the consumer decide.
+#
+# Spam and virus scanning is on so the consumer can drop a message on the verdict
+# headers SES prepends, and TLS is required of the sending server. Nothing here
+# bounces or replies: the product never mails a sender back.
 resource "aws_ses_receipt_rule" "intake" {
   count = local.email_intake_enabled ? 1 : 0
 
