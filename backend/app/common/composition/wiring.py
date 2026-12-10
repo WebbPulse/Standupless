@@ -5,7 +5,8 @@ local authorizer, the repository scope and the entrypoint pair are all the
 package's. What stays here is the part that is Standupless's: the descriptor's
 defaults and table grants, the stderr log format with the log context filter,
 the repository bundle built from this product's own registry, the team
-reference and rate limit middleware, and the three root routes.
+reference and rate limit middleware, the GitHub webhook signature gate, and the
+three root routes.
 
 Both roots build through `build_domain_app`, so they cannot drift. Composition
 is `include_router` and never `mount`, which would empty the OpenAPI document.
@@ -35,6 +36,7 @@ __all__ = [
     "OTLP_ENDPOINT_ENV",
     "SERVICE_NAME_TEMPLATE",
     "Domain",
+    "add_github_signature_gate",
     "add_local_authorizer",
     "add_root_routes",
     "add_shared_middleware",
@@ -128,14 +130,53 @@ CORS_ALLOW_HEADERS: Tuple[str, ...] = (
 """The package default set, plus the header `terraform/apigateway.tf` also allows."""
 
 
+def _github_webhook_secret() -> str:
+    """The GitHub App's webhook secret, read per delivery so a rotation applies at once.
+
+    Returns:
+        The secret, or `""` while none is configured.
+    """
+    return settings.GITHUB_WEBHOOK_SECRET
+
+
+def add_github_signature_gate(app: FastAPI) -> None:
+    """Put `GitHubSignatureMiddleware` in front of the GitHub webhook route.
+
+    The gate caps the body and verifies `X-Hub-Signature-256` before routing, so the
+    receiver never runs for an unsigned delivery. It is imported only here, when the
+    integrations domain is served, so no other domain's image carries the receiver.
+
+    Args:
+        app: The application serving the integrations domain.
+    """
+    from webbpulse.http import GitHubSignatureMiddleware
+
+    from app.domains.integrations.endpoints.github import WEBHOOK_PATH
+    from app.domains.integrations.webhook_intake import MAX_BODY_BYTES
+
+    app.add_middleware(
+        GitHubSignatureMiddleware,
+        path=WEBHOOK_PATH,
+        secret=_github_webhook_secret,
+        max_body_bytes=MAX_BODY_BYTES,
+    )
+
+
 def add_shared_middleware(app: FastAPI, domains: "Sequence[composition.Domain]" = ()) -> None:
-    """Team reference resolution and rate limiting, inside the CORS and request id layers.
+    """Team reference resolution, rate limiting and the GitHub signature gate, inside CORS and request id.
 
     The order is load-bearing: Starlette runs middleware outermost-first in the
     order added, so CORS wraps the request id middleware which wraps the rate
-    limiter, and team key prefixes are resolved innermost, just before routing.
+    limiter, team key prefixes are resolved next, and the GitHub signature gate,
+    present only where the integrations domain is served, runs innermost, just
+    before routing.
+
+    Args:
+        app: The application being built.
+        domains: The domains it serves.
     """
-    del domains
+    if any(domain.name == "integrations" for domain in domains):
+        add_github_signature_gate(app)
 
     from app.common.api.middleware import TeamReferenceMiddleware, rate_limit_middleware
 

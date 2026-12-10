@@ -32959,25 +32959,9 @@
     },
     "/api/github/webhooks": {
       "post": {
-        "description": "Verify, claim and enqueue one GitHub delivery, then answer at once.\n\nThe order is the security property. A body over `MAX_BODY_BYTES` is refused with\n413 before the signature is computed. The signature is checked over the raw body\nbefore `json.loads` runs, so a forged delivery never reaches a parser. The\ndelivery id and the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions.\nThose claims last only as long as GitHub's redelivery window, so a delivery\nwhose signed event time is older than that window is refused as stale. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose body is read here under the cap.\n    repositories: The repositories, for the delivery claims.\n    x_hub_signature_256: GitHub's HMAC over the body.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    413 for an oversized body, 401 for a bad signature, 200 for a delivery\n    acknowledged but not queued, a stale one included, or 202 once it is queued.",
+        "description": "Claim and enqueue one signed GitHub delivery, then answer at once.\n\n`GitHubSignatureMiddleware` has already refused an oversized body with 413, an\nunconfigured secret with 503 and a bad signature with 401, so the body read here\nis one GitHub signed and `json.loads` never sees a forged delivery. The\ndelivery id and the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions.\nThose claims last only as long as GitHub's redelivery window, so a delivery\nwhose signed event time is older than that window is refused as stale. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose verified body the gate replays.\n    repositories: The repositories, for the delivery claims.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    200 for a delivery acknowledged but not queued, a stale one included, or\n    202 once it is queued.",
         "operationId": "receive_webhook_api_github_webhooks_post",
         "parameters": [
-          {
-            "in": "header",
-            "name": "x-hub-signature-256",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Hub-Signature-256"
-            }
-          },
           {
             "in": "header",
             "name": "x-github-event",

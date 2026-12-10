@@ -2,12 +2,11 @@
 
 Both are unauthenticated at the gateway because GitHub cannot present a JWT, so
 each authenticates its caller itself: the callback trusts only a `state` this
-product signed, and the webhook receiver verifies the HMAC over the raw body
-before the body is parsed at all. Parsing first would mean acting on attacker
-controlled JSON, so the order in `receive_webhook` is load bearing. Before even the
-signature, the body is held to `MAX_BODY_BYTES`: a declared `Content-Length` over it
-is refused unread, and the read itself stops at the cap, so a missing or lying
-header cannot make the function buffer more.
+product signed, and the webhook receiver sits behind `GitHubSignatureMiddleware`,
+which `add_github_signature_gate` wraps around the integrations application on
+`WEBHOOK_PATH`. The gate holds the body to `MAX_BODY_BYTES` and verifies the HMAC over
+the raw bytes before routing, so the receiver never parses attacker controlled JSON:
+by the time `receive_webhook` runs, the body is one GitHub signed.
 
 The receiver never calls GitHub. The claims the delivery id, enqueues and
 answers, which keeps the request short enough that GitHub's own timeout cannot
@@ -25,7 +24,6 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 from fastapi.responses import RedirectResponse
 from webbpulse.events import EventEnvelope, enqueue
-from webbpulse.http import SignatureMismatch, verify_hmac_signature
 
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.core.config import settings
@@ -34,17 +32,13 @@ from app.domains.integrations.github_event_time import is_stale
 from app.domains.integrations.install_state import StateError, redeem_state, workspace_hint
 from app.domains.integrations.installs import BindRejected, bind_installation, refresh_installation
 from app.domains.integrations.pr_status import is_own_check
-from app.domains.integrations.service import not_configured, unavailable
-from app.domains.integrations.webhook_intake import (
-    MAX_BODY_BYTES,
-    body_digest,
-    claim_delivery,
-    read_body,
-    release_delivery,
-    too_large,
-)
+from app.domains.integrations.service import not_configured
+from app.domains.integrations.webhook_intake import body_digest, claim_delivery, release_delivery
 
 router = APIRouter(prefix="/api", tags=["integrations"])
+
+WEBHOOK_PATH = "/api/github/webhooks"
+"""The receiver's full path, the one `GitHubSignatureMiddleware` guards."""
 
 _log = logging.getLogger(__name__)
 
@@ -228,19 +222,18 @@ def github_callback(
     return _redirect(repositories, workspace_id, outcome)
 
 
-@router.post("/github/webhooks")
+@router.post(WEBHOOK_PATH.removeprefix(router.prefix))
 async def receive_webhook(
     request: Request,
     repositories: Annotated[Repositories, Depends(get_repositories)],
-    x_hub_signature_256: Annotated[str | None, Header()] = None,
     x_github_event: Annotated[str | None, Header()] = None,
     x_github_delivery: Annotated[str | None, Header()] = None,
 ) -> Response:
-    """Verify, claim and enqueue one GitHub delivery, then answer at once.
+    """Claim and enqueue one signed GitHub delivery, then answer at once.
 
-    The order is the security property. A body over `MAX_BODY_BYTES` is refused with
-    413 before the signature is computed. The signature is checked over the raw body
-    before `json.loads` runs, so a forged delivery never reaches a parser. The
+    `GitHubSignatureMiddleware` has already refused an oversized body with 413, an
+    unconfigured secret with 503 and a bad signature with 401, so the body read here
+    is one GitHub signed and `json.loads` never sees a forged delivery. The
     delivery id and the body digest are then claimed in `idempotency`, which makes
     GitHub's redelivery of a request whose response it never saw, or a replay of a
     captured body under any id, a no-op rather than a second set of transitions.
@@ -250,35 +243,16 @@ async def receive_webhook(
     answered does the work rather than being dropped as a replay.
 
     Args:
-        request: The incoming request, whose body is read here under the cap.
+        request: The incoming request, whose verified body the gate replays.
         repositories: The repositories, for the delivery claims.
-        x_hub_signature_256: GitHub's HMAC over the body.
         x_github_event: The event name GitHub delivered.
         x_github_delivery: GitHub's id for the delivery.
 
     Returns:
-        413 for an oversized body, 401 for a bad signature, 200 for a delivery
-        acknowledged but not queued, a stale one included, or 202 once it is queued.
+        200 for a delivery acknowledged but not queued, a stale one included, or
+        202 once it is queued.
     """
-    body = await read_body(request, MAX_BODY_BYTES)
-    if body is None:
-        return too_large("github")
-    secret = settings.GITHUB_WEBHOOK_SECRET
-    if not secret:
-        raise unavailable("The GitHub App is not configured.")
-
-    try:
-        verify_hmac_signature(body, x_hub_signature_256, secret)
-    except SignatureMismatch:
-        _log.warning(
-            "Rejected a GitHub delivery whose signature did not verify.",
-            extra={"event": "integrations.signature_rejected", "github_event": x_github_event or ""},
-        )
-        return Response(
-            content=json.dumps({"error_code": "INVALID_SIGNATURE", "message": "The signature does not verify."}),
-            media_type="application/json",
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
+    body = await request.body()
 
     event = x_github_event or ""
     if event not in RELEVANT_EVENTS:
