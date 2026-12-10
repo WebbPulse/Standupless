@@ -1054,7 +1054,7 @@ export type LinkType = 'blocks' | 'blocked_by' | 'relates_to' | 'duplicate_of';
 export type LinkTypeRead = LinkType | 'duplicated_by';
 
 /** Who performed an activity entry. */
-export type ActorKind = 'user' | 'system' | 'github';
+export type ActorKind = 'user' | 'system' | 'github' | 'app';
 
 /** What an activity entry records. */
 export type ActivityKind =
@@ -1772,6 +1772,8 @@ export interface AuthorRead {
   email: string;
   /** The URL of the person's avatar image, or null when they use their initials. */
   avatar_url?: string | null;
+  /** `app` when the comment was written with a workspace API key rather than by a person. */
+  kind?: 'user' | 'app';
 }
 
 /** What a reaction may be attached to. */

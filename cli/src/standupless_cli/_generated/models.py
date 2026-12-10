@@ -15,7 +15,7 @@ ActivityRead = TypedDict(
     {
         "activity_id": str,
         "actor_id": str,
-        "actor_kind": Literal["user", "system", "github"],
+        "actor_kind": Literal["user", "system", "github", "app"],
         "created_at": str,
         "field": NotRequired[str | None],
         "from": NotRequired[Any],
@@ -288,6 +288,7 @@ class AuthorRead(TypedDict):
     avatar_url: NotRequired[str | None]
     display_name: NotRequired[str]
     email: NotRequired[str]
+    kind: NotRequired[Literal["user", "app"]]
     user_id: str
 
 

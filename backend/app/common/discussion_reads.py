@@ -9,12 +9,13 @@ tools can import them without reaching into another domain.
 from __future__ import annotations
 
 import unicodedata
-from typing import TYPE_CHECKING, Iterable, Optional, Protocol, Sequence
+from typing import TYPE_CHECKING, Iterable, Literal, Optional, Protocol, Sequence
 
 import emoji as emoji_data
 from pydantic import BaseModel, Field
 
 from app.common.account_deletion import DELETED_USER_NAME
+from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.reactions import USER_IDS_CAP
 from app.common.icons import icon_url
 
@@ -102,17 +103,26 @@ def reaction_key(value: str) -> str:
         return normalize_emoji(value)
 
 
+AuthorKind = Literal["user", "app"]
+"""Whether an author is a person or the workspace acting through a workspace API key."""
+
+WORKSPACE_AUTHOR_FALLBACK_NAME = "Workspace"
+"""The name a workspace-key author renders under when its workspace cannot be read."""
+
+
 class AuthorRead(BaseModel):
     """Who wrote a comment, denormalised onto the response.
 
     Rendered from one batched user read per page rather than stored on the row, so
-    a display name change is reflected without rewriting every comment.
+    a display name change is reflected without rewriting every comment. `kind` is
+    `app` when the comment was written with a workspace API key.
     """
 
     user_id: str
     display_name: str = ""
     email: str = ""
     avatar_url: Optional[str] = None
+    kind: AuthorKind = "user"
 
 
 class ReactionGroupRead(BaseModel):
@@ -180,6 +190,10 @@ def authors_for(repositories: Repositories, user_ids: Iterable[str]) -> dict[str
     comment imported from Linear, Shortcut, Asana or Jira by someone who is not
     a member is authored as `linear:<name>`, `shortcut:<name>`, `asana:<name>`
     or `jira:<name>` and renders the same way.
+
+    A comment written with a workspace API key is authored as the key's
+    `svc#<workspace_id>` principal and renders as the workspace, with `kind`
+    `app`, rather than as a deleted user.
     """
     wanted = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
     if not wanted:
@@ -192,6 +206,8 @@ def authors_for(repositories: Repositories, user_ids: Iterable[str]) -> dict[str
                     user_id=user_id, display_name=f"{user_id.removeprefix(prefix)} ({origin})"
                 )
                 break
+        if user_id not in resolved and is_service_subject(user_id):
+            resolved[user_id] = workspace_author(repositories, user_id)
     wanted = [user_id for user_id in wanted if user_id not in resolved]
     users = repositories.users.get_many(wanted) if wanted else {}
     for user_id in wanted:
@@ -206,6 +222,28 @@ def authors_for(repositories: Repositories, user_ids: Iterable[str]) -> dict[str
             avatar_url=icon_url(user.icon_key),
         )
     return resolved
+
+
+def workspace_author(repositories: Repositories, subject: str) -> AuthorRead:
+    """The author block for a workspace API key's `svc#` principal: the workspace itself.
+
+    Args:
+        repositories: Where the workspace is read from.
+        subject: The `svc#<workspace_id>` principal the key acts as.
+
+    Returns:
+        The workspace's name and icon as an `app` author, or a generic workspace
+        name when the workspace cannot be read.
+    """
+    workspace = repositories.workspaces.get(subject.removeprefix("svc#"))
+    if workspace is None:
+        return AuthorRead(user_id=subject, display_name=WORKSPACE_AUTHOR_FALLBACK_NAME, kind="app")
+    return AuthorRead(
+        user_id=subject,
+        display_name=workspace.name,
+        avatar_url=icon_url(workspace.icon_key),
+        kind="app",
+    )
 
 
 def group_reactions(rows: Sequence[ReactionLike], caller_id: str) -> list[ReactionGroupRead]:
