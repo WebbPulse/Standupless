@@ -32,6 +32,9 @@ DetailValue = str | int | float | bool
 MAX_EVENTS = 50
 """The most recent events an alert keeps; older ones are dropped, the count is not."""
 
+MAX_ESCALATION_HISTORY = 50
+"""The most recent escalation steps a run keeps in its history."""
+
 
 def alert_prefix(team_id: str) -> str:
     """The sort key prefix every alert of one team shares."""
@@ -70,6 +73,15 @@ class AlertEvent(BaseModel):
     received_at: datetime
 
 
+class EscalationStepReached(BaseModel):
+    """One step an escalation run moved to after its trigger, and who that step notified."""
+
+    step_index: int
+    cycle: int
+    reached_at: datetime
+    responders: list[str] = Field(default_factory=list)
+
+
 class AlertEscalation(BaseModel):
     """Where an alert's escalation run stands: the policy, the step and who it notified."""
 
@@ -79,6 +91,7 @@ class AlertEscalation(BaseModel):
     cycle: int = 0
     next_escalation_at: datetime | None = None
     responders: list[str] = Field(default_factory=list)
+    history: list[EscalationStepReached] = Field(default_factory=list)
 
 
 class Alert(BaseModel):
