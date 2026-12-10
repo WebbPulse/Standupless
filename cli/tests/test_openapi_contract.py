@@ -152,6 +152,16 @@ CALLS: list[tuple[str, Callable[[StanduplessClient], Any]]] = [
     ("create_release", lambda c: c.create_release("w", "t", {"name": "x"})),
     ("advance_release", lambda c: c.advance_release("w", "t", "r", {"stage": "production"})),
     ("add_release_issues", lambda c: c.add_release_issues("w", "t", "r", {"issues": ["ENG-1"]})),
+    ("list_issue_agent_sessions", lambda c: c.list_issue_agent_sessions("w", "i")),
+    ("list_agent_sessions", lambda c: c.list_agent_sessions("w", {"state": "active"})),
+    ("create_agent_session", lambda c: c.create_agent_session("w", "i", {})),
+    ("get_agent_session", lambda c: c.get_agent_session("w", "s")),
+    ("update_agent_session", lambda c: c.update_agent_session("w", "s", {"plan": []})),
+    ("list_agent_activities", lambda c: c.list_agent_activities("w", "s")),
+    (
+        "create_agent_activity",
+        lambda c: c.create_agent_activity("w", "s", {"content": {"type": "prompt", "body": "x"}}),
+    ),
     ("backfill_releases", lambda c: c.backfill_releases("w", "t", {"environment": "production"})),
 ]
 

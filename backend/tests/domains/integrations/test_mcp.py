@@ -394,6 +394,11 @@ def test_the_contract_fixes_the_tool_set() -> None:
         "delete_comment",
         "add_comment_reaction",
         "remove_comment_reaction",
+        "list_agent_sessions",
+        "get_agent_session",
+        "create_agent_session",
+        "append_agent_activity",
+        "update_agent_session",
         "list_issue_links",
         "create_issue_link",
         "update_issue_link",
@@ -404,7 +409,7 @@ def test_the_contract_fixes_the_tool_set() -> None:
         "commit_attachment_upload",
         "delete_attachment",
     }
-    assert len(TOOLS) == 290
+    assert len(TOOLS) == 295
 
 
 def test_a_notification_gets_no_body(client: TestClient, workspace: str, repositories: Any) -> None:

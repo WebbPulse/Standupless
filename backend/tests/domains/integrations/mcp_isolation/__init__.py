@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from tests.domains.integrations.mcp_isolation import (
     agent_profiles,
+    agent_sessions,
     channels,
     comments,
     customers,
@@ -60,6 +61,7 @@ AREAS = (
     recurring,
     agent_profiles,
     comments,
+    agent_sessions,
 )
 
 AREA_ARGUMENTS: tuple[Callable[[dict[str, str], str], dict[str, dict[str, Any]]], ...] = tuple(

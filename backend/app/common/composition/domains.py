@@ -497,6 +497,7 @@ _INTEGRATIONS_REPOSITORIES = (
     "comments",
     "reactions",
     "attachments",
+    "agent_sessions",
     "counters",
     "activity",
     "planning",
