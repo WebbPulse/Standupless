@@ -38,6 +38,8 @@ import type {
   GithubThreadWrite,
   InstallUrlRead,
   IssueSyncRead,
+  PullRequestUnlinkCreate,
+  PullRequestUnlinkRead,
   SlackChannelRead,
   SlackConnectionRead,
   SlackIntakeRead,
@@ -80,6 +82,10 @@ export const repositoryPath = (
 /** The route one issue's linked pull requests are read from. */
 export const issueLinksPath = (workspaceId: string, issueId: string): string =>
   `/workspaces/${workspaceId}/issues/${issueId}/github-links`;
+
+/** The route one issue's mislinked pull request is unlinked through. */
+export const issueUnlinkPath = (workspaceId: string, issueId: string): string =>
+  `${issueLinksPath(workspaceId, issueId)}/unlink`;
 
 /** The route a team's transition rules are listed and created on. */
 export const transitionsPath = (workspaceId: string, teamId: string): string =>
@@ -425,6 +431,23 @@ export const listTransitions = async (
     signalOptions(signal)
   );
   return Array.isArray(response.data) ? response.data : [];
+};
+
+/**
+ * Unlinks a pull request linked to the wrong issue. The server keeps it
+ * unlinked through later syncs, and with `revert_status` puts back the status
+ * the pull request moved the issue from.
+ */
+export const unlinkPullRequest = async (
+  workspaceId: string,
+  issueId: string,
+  payload: PullRequestUnlinkCreate
+): Promise<PullRequestUnlinkRead> => {
+  const response = await apiClient.post<PullRequestUnlinkRead>(
+    issueUnlinkPath(workspaceId, issueId),
+    payload
+  );
+  return response.data;
 };
 
 /** Creates one transition rule. */

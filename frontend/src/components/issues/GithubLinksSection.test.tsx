@@ -5,13 +5,20 @@
  * so since that is what drives the merge transition, that each state's icon
  * carries its GitHub color, that the synced GitHub issue is not listed here,
  * that a GitLab merge request is marked as one and written with `!`, and that
- * O then G opens the pull request or the synced issue.
+ * O then G opens the pull request or the synced issue, and that a person who
+ * may edit the issue can unlink a mislinked pull request and move the issue
+ * back.
  */
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GithubIssueLinkRead, IssueSyncRead } from '../../types/Api';
+import type {
+  GithubIssueLinkRead,
+  IssueSyncRead,
+  PullRequestUnlinkCreate,
+  PullRequestUnlinkRead,
+} from '../../types/Api';
 import {
   createShortcutRegistry,
   ShortcutRegistryContext,
@@ -28,6 +35,15 @@ const listIssueLinks = vi.fn<
 
 const getIssueSync = vi.fn<() => Promise<IssueSyncRead | null>>();
 
+const unlinkPullRequest =
+  vi.fn<
+    (
+      workspaceId: string,
+      issueId: string,
+      payload: PullRequestUnlinkCreate
+    ) => Promise<PullRequestUnlinkRead>
+  >();
+
 vi.mock('../../api/integrations', async () => {
   const actual = await vi.importActual<typeof import('../../api/integrations')>(
     '../../api/integrations'
@@ -36,6 +52,11 @@ vi.mock('../../api/integrations', async () => {
     ...actual,
     listIssueLinks: () => listIssueLinks(),
     getIssueSync: () => getIssueSync(),
+    unlinkPullRequest: (
+      workspaceId: string,
+      issueId: string,
+      payload: PullRequestUnlinkCreate
+    ) => unlinkPullRequest(workspaceId, issueId, payload),
   };
 });
 
@@ -74,6 +95,7 @@ beforeEach(() => {
   listIssueLinks.mockResolvedValue({ items: [link()], next_cursor: null });
   getIssueSync.mockReset();
   getIssueSync.mockResolvedValue(null);
+  unlinkPullRequest.mockReset();
 });
 
 describe('the linked pull requests', () => {
@@ -424,5 +446,103 @@ describe('O then G', () => {
     );
     clearToasts();
     open.mockRestore();
+  });
+});
+
+describe('unlinking a pull request', () => {
+  it('offers no unlink to a person who may not edit the issue', async () => {
+    render(<GithubLinksSection workspaceId="ws-1" issueId="iss-1" />);
+    await screen.findByRole('link', { name: /Boot the engine/ });
+    expect(
+      screen.queryByRole('button', { name: /Unlink/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it('unlinks the pull request and moves the issue back when asked', async () => {
+    clearToasts();
+    const moved = link({ applied_status_id: 'st-done' });
+    listIssueLinks.mockResolvedValue({ items: [moved], next_cursor: null });
+    unlinkPullRequest.mockResolvedValue({
+      link: moved,
+      revert: 'reverted',
+      status_id: 'st-todo',
+      restored_status_id: 'st-todo',
+      removed_cycle_id: null,
+    });
+    const user = userEvent.setup();
+    render(
+      <GithubLinksSection
+        workspaceId="ws-1"
+        issueId="iss-1"
+        issueKey="ENG-1"
+        canUnlink
+      />
+    );
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Unlink WebbPulse/standupless#7',
+      })
+    );
+    const revert = screen.getByRole('checkbox', {
+      name: /Move the issue back/,
+    });
+    expect(revert).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => {
+      expect(unlinkPullRequest).toHaveBeenCalledWith('ws-1', 'iss-1', {
+        link_id: 'PR_node#iss-1',
+        revert_status: true,
+      });
+    });
+    await waitFor(() => {
+      expect(currentToasts().map((toast) => toast.message)).toContain(
+        'Unlinked WebbPulse/standupless#7 and moved the issue back'
+      );
+    });
+  });
+
+  it('leaves the status alone when the revert is unchecked', async () => {
+    const moved = link({ applied_status_id: 'st-done' });
+    listIssueLinks.mockResolvedValue({ items: [moved], next_cursor: null });
+    unlinkPullRequest.mockResolvedValue({
+      link: moved,
+      revert: 'not_requested',
+      status_id: 'st-done',
+    });
+    const user = userEvent.setup();
+    render(<GithubLinksSection workspaceId="ws-1" issueId="iss-1" canUnlink />);
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Unlink WebbPulse/standupless#7',
+      })
+    );
+    await user.click(
+      screen.getByRole('checkbox', { name: /Move the issue back/ })
+    );
+    await user.click(screen.getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => {
+      expect(unlinkPullRequest).toHaveBeenCalledWith('ws-1', 'iss-1', {
+        link_id: 'PR_node#iss-1',
+        revert_status: false,
+      });
+    });
+  });
+
+  it('shows the error and keeps the dialog open when the unlink fails', async () => {
+    unlinkPullRequest.mockRejectedValue(new Error('boom'));
+    const user = userEvent.setup();
+    render(<GithubLinksSection workspaceId="ws-1" issueId="iss-1" canUnlink />);
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Unlink WebbPulse/standupless#7',
+      })
+    );
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Unlink' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(unlinkPullRequest).toHaveBeenCalledWith('ws-1', 'iss-1', {
+      link_id: 'PR_node#iss-1',
+      revert_status: false,
+    });
   });
 });

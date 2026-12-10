@@ -219,6 +219,41 @@ class IssueLinkRead(BaseModel):
     updated_at: datetime
 
 
+class PullRequestUnlinkCreate(BaseModel):
+    """A request to unlink one pull request from one issue.
+
+    `link_id` is the link's id as the issue's linked pull requests list it.
+    `revert_status` puts back the status the link moved the issue from, and takes
+    the issue out of a cycle an automatic add put it in after that move, as long
+    as nobody has changed the status since.
+    """
+
+    link_id: str = Field(min_length=1, max_length=512)
+    revert_status: bool = False
+
+
+class PullRequestUnlinkRead(BaseModel):
+    """What one unlink removed and what became of the status revert.
+
+    `revert` is `reverted` when the prior status was put back, `not_requested` or
+    `nothing_to_revert` when no revert ran, `status_changed_since` when someone
+    moved the issue after the link did, and `prior_status_unknown` when the status
+    before the move cannot be found or no longer exists in the team.
+    """
+
+    link: IssueLinkRead
+    revert: Literal[
+        "not_requested",
+        "nothing_to_revert",
+        "reverted",
+        "status_changed_since",
+        "prior_status_unknown",
+    ]
+    status_id: str
+    restored_status_id: str | None = None
+    removed_cycle_id: str | None = None
+
+
 class WebhookEndpointRead(BaseModel):
     """One outbound webhook.
 

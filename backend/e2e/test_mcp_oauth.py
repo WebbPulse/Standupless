@@ -339,6 +339,7 @@ EXPECTED_TOOLS = frozenset(
         "create_issue_link",
         "update_issue_link",
         "delete_issue_link",
+        "unlink_pull_request",
         "get_attachment",
         "delete_attachment",
         "upload_attachment",
