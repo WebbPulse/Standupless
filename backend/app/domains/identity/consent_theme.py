@@ -34,6 +34,12 @@ SCOPE_LABELS: dict[str, tuple[str, str, Literal["read", "write"]]] = {
         "write",
     ),
     "comments:write": ("Post comments", "Comments appear under your name.", "write"),
+    "agent_sessions:read": ("Read agent sessions", "Agent sessions on issues and what each agent recorded.", "read"),
+    "agent_sessions:write": (
+        "Run agent sessions",
+        "Open sessions, record agent activity and prompt agents.",
+        "write",
+    ),
     "teams:read": ("Read teams", "Team settings and your role in each team.", "read"),
     "teams:write": ("Create and change teams", "Name, key, cycle and archive settings.", "write"),
     "members:read": ("Read members", "Workspace and team members with their roles.", "read"),

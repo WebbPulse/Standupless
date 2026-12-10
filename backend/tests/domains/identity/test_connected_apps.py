@@ -318,10 +318,10 @@ BEFORE_RELEASES = "2026-10-01T00:00:00Z"
 
 
 def every_scope_before_releases() -> tuple[str, ...]:
-    """Every scope the server offered on `BEFORE_RELEASES`, which is all but the two release scopes."""
+    """Every scope the server offered on `BEFORE_RELEASES`, all but the release and agent session scopes."""
     from app.common.db.dynamo.api_keys import API_KEY_SCOPES
 
-    return tuple(scope for scope in API_KEY_SCOPES if not scope.startswith("releases:"))
+    return tuple(scope for scope in API_KEY_SCOPES if not scope.startswith(("releases:", "agent_sessions:")))
 
 
 def backdate(server: Any, user_id: str, client_id: str, workspace_id: str) -> Any:
@@ -367,7 +367,10 @@ def test_scopes_offered_at_follows_the_ledger() -> None:
     early = scopes_offered_at("2026-09-01T00:00:00Z")
     assert set(early) == {"issues:read", "issues:write", "comments:write", "teams:read", "views:read"}
     assert scopes_offered_at(BEFORE_RELEASES) == every_scope_before_releases()
-    assert scopes_offered_at("2026-10-07T09:00:41Z") == API_KEY_SCOPES
+    assert scopes_offered_at("2026-10-07T09:00:41Z") == tuple(
+        scope for scope in API_KEY_SCOPES if not scope.startswith("agent_sessions:")
+    )
+    assert scopes_offered_at("2026-12-10T00:00:00Z") == API_KEY_SCOPES
     assert scopes_offered_at("") == API_KEY_SCOPES
     assert scopes_offered_at("not a time") == API_KEY_SCOPES
 
@@ -444,7 +447,12 @@ def test_an_automatic_widening_is_audited_once(
     widened = [event for event in events if event.action == "connected_app.scopes_auto_granted"]
     assert len(widened) == 1
     assert widened[0].target.id == CLAUDE
-    assert widened[0].after is not None and widened[0].after["added"] == ["releases:read", "releases:write"]
+    assert widened[0].after is not None and widened[0].after["added"] == [
+        "agent_sessions:read",
+        "agent_sessions:write",
+        "releases:read",
+        "releases:write",
+    ]
     assert widened[0].before is not None and "releases:read" not in widened[0].before["scopes"]
 
 

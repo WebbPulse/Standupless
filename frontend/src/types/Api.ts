@@ -4327,6 +4327,8 @@ export const API_KEY_SCOPES = [
   'issues:read',
   'issues:write',
   'comments:write',
+  'agent_sessions:read',
+  'agent_sessions:write',
   'teams:read',
   'teams:write',
   'members:read',
