@@ -47,6 +47,7 @@ __all__ = [
     "configure_tracing",
     "domain_entrypoint",
     "scope_for",
+    "warm_aws_clients",
 ]
 
 API_PREFIX = settings.API_STR
@@ -121,6 +122,25 @@ def check_signing_key(domains: "Sequence[composition.Domain]") -> None:
     because the lifespan calls it too.
     """
     check_secrets(domains, settings)
+
+
+def warm_aws_clients() -> None:
+    """Build the AWS clients a first request would otherwise build, once at startup.
+
+    Lambda bills the request and not the init phase, and the user waits on the
+    request, so the work moves here: the DynamoDB resource every package repository
+    shares, the one this product's table helpers memoise, and the S3 service model
+    the attachment, icon and export routes load on their first client. Building
+    them makes no AWS call; it loads service models and resolves configuration.
+    """
+    import boto3
+    from webbpulse.dynamodb import TableResolver
+
+    from app.common.db.dynamo.client import get_resource
+
+    _ = TableResolver(endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None).resource
+    get_resource()
+    boto3.client("s3", region_name=settings.AWS_REGION or None)
 
 
 CORS_ALLOW_HEADERS: Tuple[str, ...] = (
@@ -316,8 +336,9 @@ def build_domain_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        """Verify that every secret the served domains name is resolvable."""
+        """Verify that every secret the served domains name is resolvable, then warm the AWS clients."""
         check_signing_key(resolved)
+        warm_aws_clients()
         yield
 
     after_routers = [add_root_routes, _instrument] if include_root_routes else [_instrument]

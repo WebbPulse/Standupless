@@ -289,3 +289,65 @@ def test_an_app_off_lambda_does_not_flush_per_request(monkeypatch: pytest.Monkey
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
 
     assert not isinstance(build_domain_app(DOMAIN_NAMES[0]).build_middleware_stack(), TelemetryFlushMiddleware)
+
+
+def test_starting_an_app_builds_the_aws_clients_its_first_request_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lifespan builds both DynamoDB resources and the S3 model, so a request builds none."""
+    import boto3
+    from fastapi.testclient import TestClient
+    from webbpulse.dynamodb import TableResolver
+
+    from app.common.core.config import settings
+    from app.common.db.dynamo.client import get_resource, reset_clients
+
+    built: list[str] = []
+    real_resource = boto3.resource
+    real_client = boto3.client
+
+    def counting_resource(service_name: str, *args: Any, **kwargs: Any) -> Any:
+        """Record a resource being built, then build it."""
+        built.append(f"resource:{service_name}")
+        return real_resource(service_name, *args, **kwargs)
+
+    def counting_client(service_name: str, *args: Any, **kwargs: Any) -> Any:
+        """Record a client being built, then build it."""
+        built.append(f"client:{service_name}")
+        return real_client(service_name, *args, **kwargs)
+
+    reset_clients()
+    monkeypatch.setattr(boto3, "resource", counting_resource)
+    monkeypatch.setattr(boto3, "client", counting_client)
+    try:
+        with TestClient(build_domain_app("workspaces")):
+            assert built == ["resource:dynamodb", "resource:dynamodb", "client:s3"]
+            get_resource()
+            _ = TableResolver(endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None).resource
+            assert len(built) == 3
+    finally:
+        reset_clients()
+
+
+def test_warming_the_aws_clients_calls_no_aws_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Startup warming only builds clients, so it reaches no AWS API and opens no socket."""
+    import socket
+
+    import botocore.client
+
+    from app.common.composition.wiring import warm_aws_clients
+    from app.common.db.dynamo.client import reset_clients
+
+    def refuse_api_call(_self: Any, operation_name: str, _params: Any) -> Any:
+        """Fail the test on any AWS API call."""
+        raise AssertionError(f"AWS call {operation_name} during warming")
+
+    def refuse_connect(_self: Any, address: Any) -> Any:
+        """Fail the test on any socket connection."""
+        raise AssertionError(f"socket {address!r} during warming")
+
+    reset_clients()
+    monkeypatch.setattr(botocore.client.BaseClient, "_make_api_call", refuse_api_call)
+    monkeypatch.setattr(socket.socket, "connect", refuse_connect)
+    try:
+        warm_aws_clients()
+    finally:
+        reset_clients()
