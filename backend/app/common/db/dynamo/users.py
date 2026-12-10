@@ -305,8 +305,19 @@ class User(BaseModel):
 
         Stored sparsely: only a switch the person moved away from its default is on
         the row, so a new kind or channel takes its default without a migration. Email also answers to the
-        account wide `email_notifications` switch, which turns every kind off at once.
+        account wide `email_notifications` switch, which turns every kind off at once. An agent has
+        no inbox to be mailed, chatted or pushed at, so it wants the in-app row alone: its synthesized
+        address is never sent to, and a mention of it never fails on delivery.
+
+        Args:
+            kind: The notification kind.
+            channel: The channel, one of `NOTIFICATION_CHANNELS`.
+
+        Returns:
+            Whether the notification goes out on that channel.
         """
+        if self.is_app and channel != "in_app":
+            return False
         if channel == "email" and not self.email_notifications:
             return False
         return bool(self.notification_preferences.get(kind, {}).get(channel, channel_default(kind, channel)))

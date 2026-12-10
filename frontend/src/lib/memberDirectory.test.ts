@@ -151,6 +151,21 @@ describe('memberDirectory', () => {
     ).toEqual(empty);
   });
 
+  it('leaves agents out, so no role picker is offered for one', () => {
+    const agent = row({
+      user_id: 'agent',
+      display_name: 'omnissiah',
+      role: 'app',
+    });
+    expect(ids(applyDirectoryState([ada, agent, cal], empty))).toEqual([
+      'ada',
+      'cal',
+    ]);
+    expect(
+      ids(applyDirectoryState([agent], { ...empty, query: 'omni' }))
+    ).toEqual([]);
+  });
+
   it('builds CSV rows with the teams of each member', () => {
     expect(
       memberCsvRows([ada, bob], new Map([['ada', ['Web', 'Core']]]))
