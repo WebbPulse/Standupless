@@ -91,7 +91,6 @@
           "actor_kind": {
             "enum": [
               "user",
-              "app",
               "system",
               "github",
               "app"

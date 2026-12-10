@@ -263,7 +263,7 @@ def test_the_agent_routes_revoke_only_the_agents_keys(client: TestClient, worksp
     as_person(client, ADMIN)
     personal = client.post(f"/api/workspaces/{WORKSPACE}/api-keys", json={**KEY_BODY, "kind": "user"}).json()
 
-    response = client.delete(f"/api/workspaces/{WORKSPACE}/agents/{agent_id}/api-keys/{personal["key_id"]}")
+    response = client.delete(f"/api/workspaces/{WORKSPACE}/agents/{agent_id}/api-keys/{personal['key_id']}")
 
     assert response.status_code == 404, response.text
 
