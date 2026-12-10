@@ -85,7 +85,7 @@ PULL_READS_MAX = 30
 
 _PULL_NUMBER = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
 
-_KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,9}-\d+(?![0-9])")
+_KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,9}-[1-9]\d*(?![0-9])")
 
 _T = TypeVar("_T")
 
