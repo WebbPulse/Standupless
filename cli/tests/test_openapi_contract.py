@@ -110,6 +110,7 @@ CALLS: list[tuple[str, Callable[[StanduplessClient], Any]]] = [
     ("create_issue", lambda c: c.create_issue("w", {"team_id": "t", "title": "x"})),
     ("update_issue", lambda c: c.update_issue("w", "i", {"title": "x"})),
     ("move_issue", lambda c: c.move_issue("w", "i", "t")),
+    ("unlink_pull_request", lambda c: c.unlink_pull_request("w", "i", "PR_node#i", True)),
     ("list_triage", lambda c: c.list_triage("w", "t")),
     ("triage_accept", lambda c: c.triage_accept("w", "i", {})),
     ("triage_decline", lambda c: c.triage_decline("w", "i", {})),

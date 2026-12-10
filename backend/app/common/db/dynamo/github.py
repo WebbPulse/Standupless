@@ -1,13 +1,16 @@
 """The `github` table: one workspace's installation, repositories, links, endpoints and sync state.
 
 The entities share the partition and are told apart by their sort key prefix,
-`install#<iid>`, `repo#<rid>`, `link#<pr_node_id>`, `prstate#<rid>#<number>`,
-`prsha#<rid>#<sha>#<number>` and `webhook#<id>`, plus the
+`install#<iid>`, `repo#<rid>`, `link#<pr_node_id>`, `prunlink#<link_id>`,
+`prstate#<rid>#<number>`, `prsha#<rid>#<sha>#<number>` and `webhook#<id>`, plus the
 issue sync rows described on `TeamSync`, `IssueSync` and `CommentSync`, because
 each one is read either by its exact key or as a prefix query inside one
 workspace, and none of them is large enough to earn a table of its own. None of
 the sync rows carries `ws_issue`, which keeps them out of the pull request link
 index.
+
+A `prunlink#<link_id>` row is the tombstone a person leaves by unlinking a pull
+request from an issue, read before any delivery links that pull request again.
 
 `installation_id-index` is the only index in the product whose hash key is not
 workspace scoped, and it cannot be. A webhook delivery arrives carrying an
@@ -119,6 +122,21 @@ def link_key(pr_node_id: str) -> str:
     return f"link#{pr_node_id}"
 
 
+def unlink_prefix(pr_node_id: str) -> str:
+    """The sort key prefix every unlink tombstone of one pull request shares."""
+    return f"{UNLINK_PREFIX}{pr_node_id}#"
+
+
+def unlink_key(link_id: str) -> str:
+    """The sort key of the tombstone a person left by unlinking one pull request from one issue.
+
+    Keyed by the link id, which is the pull request's node id and the issue id, so
+    a delivery about the pull request finds every issue it may no longer link with
+    one prefix query.
+    """
+    return f"{UNLINK_PREFIX}{link_id}"
+
+
 def pr_state_key(repository_id: str, number: int) -> str:
     """The sort key of one linked pull request's review and check state.
 
@@ -175,6 +193,7 @@ def delivery_key(webhook_id: str, delivery_id: str) -> str:
 INSTALL_PREFIX = "install#"
 REPO_PREFIX = "repo#"
 LINK_PREFIX = "link#"
+UNLINK_PREFIX = "prunlink#"
 PR_STATE_PREFIX = "prstate#"
 REVIEWER_PREFIX = "reviewer#"
 HEAD_SHA_PREFIX = "prsha#"
@@ -400,6 +419,10 @@ class IssueLink(BaseModel):
     written before they existed reads as an unstacked pull request with no review
     and no checks.
 
+    `prior_status_id` is the issue's status just before this link first moved it,
+    kept beside `applied_status_id` so unlinking a mislinked pull request can put the
+    issue back. A row whose first move predates it reads as `None`.
+
     `provider` is `gitlab` for a GitLab merge request, which shares this row so an
     issue lists its pull requests and merge requests together. Such a row carries
     no comment, check run, labels or review state, because nothing is written back
@@ -422,6 +445,7 @@ class IssueLink(BaseModel):
     moves_status: bool = True
     holds_on_merge: bool | None = None
     applied_status_id: str | None = None
+    prior_status_id: str | None = None
     comment_id: str | None = None
     check_run_id: str | None = None
     pr_updated_ms: int = 0
@@ -437,6 +461,27 @@ class IssueLink(BaseModel):
     ci_state: str = "none"
     linked_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class PullRequestUnlink(BaseModel):
+    """The tombstone of one pull request a person unlinked from one issue.
+
+    It outlives the link it replaced, with no expiry, because a pull request can be
+    edited, merged or read back by a resync long after the unlink, and every one of
+    those deliveries must find it and neither relink the issue nor move it. It
+    carries no `ws_issue`, which keeps it out of the link index.
+    """
+
+    workspace_id: str
+    github_key: str
+    link_id: str
+    issue_id: str
+    pr_node_id: str
+    repository_full_name: str = ""
+    pr_number: int = 0
+    provider: Literal["github", "gitlab"] = "github"
+    unlinked_by: str
+    unlinked_at: datetime = Field(default_factory=utc_now)
 
 
 class ReviewEntry(BaseModel):
@@ -1147,6 +1192,25 @@ class GithubRepository:
         """Remove one link, reporting whether one was there."""
         return self._delete(workspace_id, link_key(pr_node_id))
 
+    def put_unlink(self, unlink: PullRequestUnlink) -> PullRequestUnlink:
+        """Store the tombstone of one unlinked pull request, replacing an earlier one for the same link."""
+        self._repository.put(as_item(unlink))
+        return unlink
+
+    def get_unlink(self, workspace_id: str, link_id: str) -> PullRequestUnlink | None:
+        """The tombstone of one unlinked pull request, or `None` when it was never unlinked."""
+        if not workspace_id or not link_id:
+            return None
+        item = self._repository.get({"workspace_id": workspace_id, "github_key": unlink_key(link_id)}, consistent=True)
+        return PullRequestUnlink.model_validate(dict(item)) if item is not None else None
+
+    def unlinked_issue_ids(self, workspace_id: str, pr_node_id: str, *, limit: int = 200) -> set[str]:
+        """The issues a person unlinked one pull request from, which no delivery may link or move again."""
+        if not workspace_id or not pr_node_id:
+            return set()
+        rows = self._query(workspace_id, unlink_prefix(pr_node_id), limit, consistent=True)
+        return {str(row.get("issue_id", "")) for row in rows} - {""}
+
     def delete_links_for_issue(self, workspace_id: str, issue_id: str, *, batch: int = 50) -> int:
         """Remove every pull request link of one issue, a page at a time, returning how many went."""
         removed = 0
@@ -1356,6 +1420,7 @@ class GithubRepository:
             INSTALL_PREFIX,
             REPO_PREFIX,
             LINK_PREFIX,
+            UNLINK_PREFIX,
             PR_STATE_PREFIX,
             REVIEWER_PREFIX,
             HEAD_SHA_PREFIX,

@@ -4,8 +4,10 @@
  * GitHub issue lives in its own section, GithubIssueSection.
  *
  * A link is made by naming the issue key in a branch, a pull request or a
- * commit, so there is nothing here to add or remove by hand and no route that
- * would. The branch name action is how a software engineer starts that link:
+ * commit, so there is nothing here to add by hand. A person who may edit the
+ * issue can unlink a pull request that named it by mistake, which keeps it
+ * unlinked through later syncs and can move the issue back to the status it
+ * had before. The branch name action is how a software engineer starts a link:
  * it copies a name carrying the key, and Cmd or Ctrl, Shift and Period copies
  * it from anywhere on the issue, even while the section is hidden. With no
  * linked pull request and no error, the section renders nothing.
@@ -26,7 +28,7 @@ import type React from 'react';
 import { useCallback, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
-import { LuChevronRight, LuGitBranch } from 'react-icons/lu';
+import { LuChevronRight, LuGitBranch, LuUnlink } from 'react-icons/lu';
 import { listIssueLinks } from '../../api/integrations';
 import { useOpenPullRequestShortcut } from '../../hooks/useOpenPullRequestShortcut';
 import { displayKeys, useShortcut } from '../../hooks/useShortcuts';
@@ -38,6 +40,7 @@ import {
 import { errorMessage } from '../../lib/errors';
 import { gitBranchName, type BranchNaming } from '../../lib/gitBranch';
 import { pullRequestStateStyle } from '../../lib/pullRequestState';
+import { pullRequestReference } from '../../lib/pullRequestUnlink';
 import {
   ciStateStyle,
   groupPullRequests,
@@ -50,6 +53,7 @@ import type { GithubIssueLinkRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import { IconButton } from '../ui/button';
 import RailSection from './RailSection';
+import UnlinkPullRequestDialog from './UnlinkPullRequestDialog';
 
 /** Props for GithubLinksSection: which issue's pull requests to show. */
 export interface GithubLinksSectionProps {
@@ -62,7 +66,12 @@ export interface GithubLinksSectionProps {
   branchStart?: BranchStart;
   /** The workspace's branch format and the copier's handle; the default format when absent. */
   branchNaming?: BranchNaming;
+  /** Offers to unlink each pull request, for a person who may edit the issue. */
+  canUnlink?: boolean;
 }
+
+/** Called with the link a person chose to unlink. */
+type OnUnlink = (link: GithubIssueLinkRead) => void;
 
 /** How often the links are re-read while the issue is open. */
 const POLL_MS = 30000;
@@ -112,15 +121,16 @@ const PositionBadge: React.FC<{ position: number; size: number }> = ({
   </span>
 );
 
-/** One pull request: its state, title, author, and review and check icons. */
+/** One pull request: its state, title, author, review and check icons, and its unlink action when offered. */
 const PullRequestEntry: React.FC<{
   link: GithubIssueLinkRead;
   badge?: React.ReactNode;
-}> = ({ link, badge }) => {
+  onUnlink?: OnUnlink | undefined;
+}> = ({ link, badge, onUnlink }) => {
   const state = pullRequestStateStyle(link.pr_state);
   const StateIcon = state.icon;
   const gitlab = link.provider === 'gitlab';
-  const reference = `${link.repository_full_name}${gitlab ? '!' : '#'}${String(link.pr_number)}`;
+  const reference = pullRequestReference(link);
   return (
     <div className="flex items-start gap-1.5">
       <StateIcon
@@ -151,12 +161,28 @@ const PullRequestEntry: React.FC<{
         ci={link.ci_state}
         prState={link.pr_state}
       />
+      {onUnlink !== undefined && (
+        <IconButton
+          label={`Unlink ${reference}`}
+          size="sm"
+          className="h-5 w-5 shrink-0"
+          title="Unlink this pull request"
+          onClick={() => {
+            onUnlink(link);
+          }}
+        >
+          <LuUnlink className="h-3.5 w-3.5" />
+        </IconButton>
+      )}
     </div>
   );
 };
 
-/** A stack as one collapsible row, collapsed to its lead entry. */
-const StackRow: React.FC<{ row: StackedPullRequestRow }> = ({ row }) => {
+/** A stack as one collapsible row, collapsed to its lead entry; each entry unlinks on its own. */
+const StackRow: React.FC<{
+  row: StackedPullRequestRow;
+  onUnlink?: OnUnlink | undefined;
+}> = ({ row, onUnlink }) => {
   const [open, setOpen] = useState(false);
   const { stack, lead, entries } = row;
   const size = entries.length;
@@ -218,6 +244,7 @@ const StackRow: React.FC<{ row: StackedPullRequestRow }> = ({ row }) => {
             >
               <PullRequestEntry
                 link={entry}
+                onUnlink={onUnlink}
                 badge={
                   <PositionBadge
                     position={entry.stack?.position ?? 1}
@@ -241,8 +268,11 @@ export const GithubLinksSection: React.FC<GithubLinksSectionProps> = ({
   title,
   branchStart,
   branchNaming,
+  canUnlink = false,
 }) => {
   const auth = useQueryAuth();
+  const [unlinking, setUnlinking] = useState<GithubIssueLinkRead | null>(null);
+  const onUnlink: OnUnlink | undefined = canUnlink ? setUnlinking : undefined;
   const branch =
     issueKey === undefined
       ? null
@@ -311,14 +341,23 @@ export const GithubLinksSection: React.FC<GithubLinksSectionProps> = ({
                 key={row.key}
                 className="-mx-1 rounded-sm px-1 py-1 text-xs hover:bg-raised"
               >
-                <PullRequestEntry link={row.link} />
+                <PullRequestEntry link={row.link} onUnlink={onUnlink} />
               </li>
             ) : (
-              <StackRow key={row.key} row={row} />
+              <StackRow key={row.key} row={row} onUnlink={onUnlink} />
             )
           )}
         </ul>
       )}
+      <UnlinkPullRequestDialog
+        workspaceId={workspaceId}
+        issueId={issueId}
+        issueKey={issueKey}
+        link={unlinking}
+        onClose={() => {
+          setUnlinking(null);
+        }}
+      />
     </RailSection>
   );
 };

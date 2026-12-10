@@ -159,6 +159,27 @@ const repositoryPart = (repository: string): Piece => {
     : { type: 'link', id: repository, name: repository, href };
 };
 
+/**
+ * The pull request an unlink removed, as a part linked to it, or null when
+ * the stored value names no repository and number.
+ *
+ * @param value - The unlink activity row's from value.
+ * @returns The pull request as a part, or null.
+ */
+const unlinkedPullRequestPart = (value: unknown): Piece => {
+  if (typeof value !== 'object' || value === null) return null;
+  const repository = 'repository' in value ? text(value.repository) : null;
+  const number =
+    'number' in value && typeof value.number === 'number' ? value.number : null;
+  if (repository === null || number === null) return null;
+  const gitlab = 'provider' in value && value.provider === 'gitlab';
+  const name = `${repository}${gitlab ? '!' : '#'}${String(number)}`;
+  const url = 'url' in value ? text(value.url) : null;
+  return url !== null && url.startsWith('https://')
+    ? { type: 'link', id: url, name, href: url }
+    : name;
+};
+
 /** How a stored date reads: `2026-10-01` as "Oct 1, 2026". */
 const dateText = (value: string): string => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -470,6 +491,15 @@ const describeField = (
         commit === null ? null : 'commit'
       );
       return commit === null ? described : { ...described, commit };
+    }
+    case 'github_pull_request': {
+      const pullRequest = unlinkedPullRequestPart(from);
+      return describe(
+        'other',
+        pullRequest === null
+          ? ['unlinked a pull request']
+          : ['unlinked', pullRequest]
+      );
     }
     case 'github_sync_conflict': {
       const detail =

@@ -2395,6 +2395,11 @@ class PullRequestSummaryRead(TypedDict):
     pull_requests: list[PullRequestSummaryEntryRead]
 
 
+class PullRequestUnlinkCreate(TypedDict):
+    link_id: str
+    revert_status: NotRequired[bool]
+
+
 class PulseCountRead(TypedDict):
     unread: int
 
@@ -5228,6 +5233,14 @@ class ProjectUpdateRead(TypedDict):
     update_id: str
     updated_at: str
     workspace_id: str
+
+
+class PullRequestUnlinkRead(TypedDict):
+    link: IssueLinkRead
+    removed_cycle_id: NotRequired[str | None]
+    restored_status_id: NotRequired[str | None]
+    revert: Literal["not_requested", "nothing_to_revert", "reverted", "status_changed_since", "prior_status_unknown"]
+    status_id: str
 
 
 class RecurringListRead(TypedDict):
