@@ -5,6 +5,7 @@
  */
 
 import type {
+  MemberRole,
   PermissionLevel,
   TeamRole,
   ViewScope,
@@ -96,9 +97,9 @@ export const assignableRoles = (
     ? ['owner', 'admin', 'member', 'guest']
     : ['admin', 'member', 'guest'];
 
-/** How a role reads in the interface. */
-export const roleLabel = (role: WorkspaceRole | TeamRole): string =>
-  role.charAt(0).toUpperCase() + role.slice(1);
+/** How a role reads in the interface; an agent's `app` role reads as Agent. */
+export const roleLabel = (role: MemberRole | TeamRole): string =>
+  role === 'app' ? 'Agent' : role.charAt(0).toUpperCase() + role.slice(1);
 
 /**
  * Whether the caller may write issues in a team. Every role the teams

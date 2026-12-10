@@ -7,6 +7,13 @@
 import type { MemberRead, MemberStatus, WorkspaceRole } from '../types/Api';
 import { roleLabel } from './capabilities';
 
+/** A workspace member who is a person, so their role is one a role picker offers. */
+export type PersonMember = MemberRead & { role: WorkspaceRole };
+
+/** Whether a member is a person rather than an agent, whose fixed role no picker may change. */
+export const isPersonMember = (member: MemberRead): member is PersonMember =>
+  member.role !== 'app';
+
 /** A column the list sorts by. */
 export type MemberSortKey = 'name' | 'email' | 'role' | 'joined' | 'active';
 
@@ -132,8 +139,8 @@ const lastActive = (member: MemberRead): number =>
 
 const compareBy = (
   key: MemberSortKey,
-  left: MemberRead,
-  right: MemberRead
+  left: PersonMember,
+  right: PersonMember
 ): number => {
   switch (key) {
     case 'email':
@@ -153,16 +160,17 @@ const compareBy = (
 };
 
 /**
- * The rows the state selects, in its order. A search matches the name, handle
+ * The rows the state selects, in its order. Agents are left out, because their
+ * role is fixed and they are managed on their own. A search matches the name, handle
  * and email by substring. The default order groups active, invited and then
  * suspended members, each by name; a chosen column sorts every row by it.
  */
 export const applyDirectoryState = (
   members: readonly MemberRead[],
   state: MemberDirectoryState
-): MemberRead[] => {
+): PersonMember[] => {
   const needle = state.query.trim().toLowerCase();
-  const rows = members.filter((member) => {
+  const rows = members.filter(isPersonMember).filter((member) => {
     if (state.roles.length > 0 && !state.roles.includes(member.role)) {
       return false;
     }

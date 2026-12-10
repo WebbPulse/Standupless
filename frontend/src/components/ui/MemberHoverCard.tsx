@@ -31,12 +31,12 @@ import {
   statusInForce,
   statusUntilLabel,
 } from '../../lib/userStatus';
-import type { WorkspaceRead, WorkspaceRole } from '../../types/Api';
+import type { MemberRole, WorkspaceRead, WorkspaceRole } from '../../types/Api';
 import Avatar from './avatar';
 import { HoverCard, type HoverCardTriggerProps } from './hover-card';
 
 /** A person the card can describe: the picker shape, with a role when the list carries one. */
-export type MemberCardPerson = Assignable & { role?: WorkspaceRole };
+export type MemberCardPerson = Assignable & { role?: MemberRole };
 
 /** A team the person is on, linked when the card knows where teams live. */
 export interface MemberCardTeam {

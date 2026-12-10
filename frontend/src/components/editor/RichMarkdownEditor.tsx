@@ -60,14 +60,17 @@ import React, {
 } from 'react';
 import { TeamsContext } from '../../contexts/TeamsContextDefinition';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
+import { useMentionAgents } from '../../contexts/MentionMembersContextDefinition';
 import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { useReferenceResults } from '../../hooks/useReferenceResults';
 import { filesFrom, normalizeLinkUrl } from '../../lib/attachments';
 import { cn } from '../../lib/cn';
 import {
+  isAgent,
   personAvatar,
   personLabel,
+  withAgents,
   type Assignable,
 } from '../../lib/issuePeople';
 import { isTeamKey } from '../../lib/issueDisplay';
@@ -95,6 +98,7 @@ import {
   type ReferenceItem,
 } from '../../lib/references';
 import Avatar from '../ui/avatar';
+import { Badge } from '../ui/badge';
 import type { MarkdownDensity } from '../ui/markdown';
 import {
   BLOCK_MENU_EVENT,
@@ -197,7 +201,7 @@ export interface RichMarkdownEditorProps {
   onSubmit?: () => void;
   /** Escape calls this instead of putting the committed text back. */
   onCancel?: () => void;
-  /** The people an @mention may suggest. Unset offers no suggestions. */
+  /** The people an @mention may suggest, the workspace's agents offered beside them. Unset offers no suggestions. */
   mentionPeople?: Assignable[];
   /** Told when focus enters or leaves the surface. */
   onFocusChange?: (focused: boolean) => void;
@@ -373,19 +377,20 @@ export const RichMarkdownEditor: React.FC<RichMarkdownEditorProps> = ({
   const [linkDraft, setLinkDraft] = useState<LinkDraft | null>(null);
   const [mention, setMention] = useState<MentionDraft | null>(null);
   const [highlight, setHighlight] = useState(0);
+  const agents = useMentionAgents();
   const matches = useMemo<MentionOption[]>(() => {
     if (mention === null) return [];
     const people =
       mentionPeople === undefined
         ? []
-        : matchPeople(mentionPeople, mention.query).map(
+        : matchPeople(withAgents(mentionPeople, agents), mention.query).map(
             (person): MentionOption => ({ kind: 'person', person })
           );
     const dates = dateMentionOptions(mention.query).map(
       (date): MentionOption => ({ kind: 'date', date })
     );
     return [...people, ...dates];
-  }, [mention, mentionPeople]);
+  }, [mention, mentionPeople, agents]);
   const mentionState = useRef({ mention, matches, highlight });
   mentionState.current = { mention, matches, highlight };
   const readMentionRef = useRef<(editor: Editor) => void>(() => undefined);
@@ -1305,6 +1310,11 @@ export const RichMarkdownEditor: React.FC<RichMarkdownEditorProps> = ({
                 <span className="min-w-0 flex-1 truncate text-text">
                   {personLabel(person)}
                 </span>
+                {isAgent(person) && (
+                  <Badge tone="accent" data-testid="mention-agent">
+                    Agent
+                  </Badge>
+                )}
                 {statusSummary(person.user_status) !== '' && (
                   <span
                     className="max-w-32 shrink truncate text-xs text-text-muted"
