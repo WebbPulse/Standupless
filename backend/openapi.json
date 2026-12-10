@@ -190,6 +190,60 @@
         "title": "ActivityRead",
         "type": "object"
       },
+      "AgentApiKeyCreate": {
+        "description": "The body `POST /api/workspaces/{workspace_id}/agents/{agent_id}/api-keys` takes.\n\nIt carries no kind: a key minted here is always an `agent` key acting as the agent.",
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Scopes",
+            "type": "array"
+          },
+          "team_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The teams the key may reach. Absent or empty means every team the key's holder can see.",
+            "title": "Team Ids"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "title": "AgentApiKeyCreate",
+        "type": "object"
+      },
       "AgentCreate": {
         "description": "The body `POST /api/workspaces/{workspace_id}/agents` takes.",
         "properties": {
@@ -1063,7 +1117,8 @@
           "kind": {
             "enum": [
               "user",
-              "workspace"
+              "workspace",
+              "agent"
             ],
             "title": "Kind",
             "type": "string"
@@ -1181,7 +1236,8 @@
           "kind": {
             "enum": [
               "user",
-              "workspace"
+              "workspace",
+              "agent"
             ],
             "title": "Kind",
             "type": "string"
@@ -30205,7 +30261,7 @@
         "type": "object"
       },
       "UserRead": {
-        "description": "The caller's own account, in the shape the frontend's `UserRead` expects.\n\n`projects_display` is the person's projects arrangement, the built-in one\nwhen they never arranged the page, and `projects_display_saved` says whether\nthey did. A person who has not opens the page with their team's or the\nworkspace's default instead. `initiatives_display` and\n`initiatives_display_saved` are the same for the initiatives list. `theme`\nis null until the person first saves one. `sidebar_items` names every\nsidebar item with where it sits, `show` unless the person moved it.\n`priority_inbox` says whether the inbox splits into Priority and Other, and\n`priority_kinds` names every kind the Priority tab holds.\n`notifications_paused_until` is the end of a pause still running, null when\nnone is, `working_hours` the schedule notifications reach the person in, and\n`urgent_bypasses_pause` whether direct mentions and urgent assignments come\nthrough either.",
+        "description": "The caller's own account, in the shape the frontend's `UserRead` expects.\n\n`projects_display` is the person's projects arrangement, the built-in one\nwhen they never arranged the page, and `projects_display_saved` says whether\nthey did. A person who has not opens the page with their team's or the\nworkspace's default instead. `initiatives_display` and\n`initiatives_display_saved` are the same for the initiatives list. `theme`\nis null until the person first saves one. `sidebar_items` names every\nsidebar item with where it sits, `show` unless the person moved it.\n`priority_inbox` says whether the inbox splits into Priority and Other, and\n`priority_kinds` names every kind the Priority tab holds.\n`notifications_paused_until` is the end of a pause still running, null when\nnone is, `working_hours` the schedule notifications reach the person in, and\n`urgent_bypasses_pause` whether direct mentions and urgent assignments come\nthrough either. `kind` is `app` for an agent, which is how a client holding\nan agent's API key learns it acts as an agent rather than as a person.",
         "properties": {
           "activity_filter": {
             "default": "all",
@@ -30328,6 +30384,15 @@
             "default": false,
             "title": "Initiatives Display Saved",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "user",
+            "enum": [
+              "user",
+              "app"
+            ],
+            "title": "Kind",
+            "type": "string"
           },
           "name_display": {
             "default": "username",
@@ -36278,7 +36343,7 @@
     },
     "/api/users/me": {
       "get": {
-        "description": "The account behind the presented token or personal API key.\n\nA personal key answers the person who minted it, which is how a command line\nclient learns who `me` is. A workspace key has no person and is a 403. A\nverified token whose row is gone reads as 404 rather than 401, so the\nfrontend keeps the session and shows its unavailable state instead of\nbouncing to login. A deleted account whose row the purge has not removed yet\nis a 401.\n\n`two_factor` repeats the session's own claim, so the account page and a\nworkspace's authentication policy agree on whether this session has a second\nfactor. A personal key carries no session claims and reads false.",
+        "description": "The account behind the presented token or personal API key.\n\nA personal key answers the person who minted it, which is how a command line\nclient learns who `me` is. An agent key answers the agent, with `kind` `app`.\nA workspace key has no person and is a 403. A verified token whose row is\ngone reads as 404 rather than 401, so the frontend keeps the session and shows its unavailable state instead of\nbouncing to login. A deleted account whose row the purge has not removed yet\nis a 401.\n\n`two_factor` repeats the session's own claim, so the account page and a\nworkspace's authentication policy agree on whether this session has a second\nfactor. A personal key carries no session claims and reads false.",
         "operationId": "read_current_user_api_users_me_get",
         "responses": {
           "200": {
@@ -37328,7 +37393,7 @@
     },
     "/api/workspaces/{workspace_id}/agents/{agent_id}": {
       "delete": {
-        "description": "Deactivate an agent: remove its memberships, free its agent slot and disable its account.\n\nThe account row stays, so issues and comments it wrote keep their author.\n\nArgs:\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    An empty 204.\n\nRaises:\n    HTTPException: 404 for an unknown agent.",
+        "description": "Deactivate an agent: remove its memberships, revoke its keys, free its slot and disable its account.\n\nThe account row stays, so issues and comments it wrote keep their author.\n\nArgs:\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    An empty 204.\n\nRaises:\n    HTTPException: 404 for an unknown agent.",
         "operationId": "deactivate_agent_api_workspaces__workspace_id__agents__agent_id__delete",
         "parameters": [
           {
@@ -37497,6 +37562,194 @@
           }
         ],
         "summary": "Update Agent",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/api-keys": {
+      "get": {
+        "description": "The keys that act as one agent, newest first, revoked ones included.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's keys, without any secret.\n\nRaises:\n    HTTPException: 403 for an API key caller, 404 for an unknown agent.",
+        "operationId": "list_agent_api_keys_api_workspaces__workspace_id__agents__agent_id__api_keys_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Agent Api Keys",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "post": {
+        "description": "Mint a key that acts as the agent, and show its plaintext once.\n\nThe key's subject is the agent, so what it writes is the agent's and its reach\nis the agent's `app` role cut down to the key's scopes. It counts against the\nplan's API key cap like any key, and it stops working when the agent is\nsuspended or deactivated, whatever happens to the admin who minted it.\n\nArgs:\n    payload: The key's name, scopes, expiry and team restriction.\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The key with its plaintext.\n\nRaises:\n    HTTPException: 403 for an API key caller or at the plan's cap, 404 for an\n        unknown agent, 422 for a team the admin cannot see.",
+        "operationId": "create_agent_api_key_api_workspaces__workspace_id__agents__agent_id__api_keys_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentApiKeyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Create Agent Api Key",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/api-keys/{key_id}": {
+      "delete": {
+        "description": "Revoke one of the agent's keys; revoking one already revoked answers 204 as well.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n    key_id: The key to revoke.\n\nReturns:\n    An empty 204.\n\nRaises:\n    HTTPException: 403 for an API key caller, 404 for an unknown agent or a key\n        that does not act as it.",
+        "operationId": "revoke_agent_api_key_api_workspaces__workspace_id__agents__agent_id__api_keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Key Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Revoke Agent Api Key",
         "tags": [
           "workspaces"
         ]

@@ -38,6 +38,7 @@ from app.common.plan_limits import LimitedResource
 from app.domains.workspaces.schemas.api_key import (
     ApiKeyCreate,
     ApiKeyCreated,
+    ApiKeyFields,
     ApiKeyListRead,
     ApiKeyRead,
     ApiKeyScopeListField,
@@ -121,40 +122,7 @@ def create_api_key(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ADMIN_ONLY_KIND)
 
     subject = service_subject(context.workspace_id) if payload.kind == "workspace" else context.user_id
-    team_ids = _restricted_teams(repositories, context, payload.team_ids or [])
-
-    minted = mint(
-        user_id=subject,
-        tenant_id=context.workspace_id,
-        scopes=payload.scopes,
-        name=payload.name,
-        expires_at=expiry_timestamp(payload.expires_in_days),
-        kind=payload.kind,
-        created_by=context.user_id,
-        metadata={TEAM_IDS_METADATA: team_ids} if team_ids else None,
-    )
-    plan_usage.commit(
-        repositories,
-        context.workspace_id,
-        [repositories.api_keys.put_action(minted.record)],
-        [plan_usage.Delta(LimitedResource.API_KEYS, 1)],
-    )
-
-    audit.record(
-        repositories,
-        context,
-        "api_key.created",
-        target_type="api_key",
-        target_id=minted.record.key_id,
-        target_label=minted.record.name,
-        after={
-            "kind": payload.kind,
-            "scopes": list(payload.scopes),
-            "prefix": minted.record.prefix,
-            "team_ids": team_ids,
-        },
-    )
-    return ApiKeyCreated(**ApiKeyRead.from_row(minted.record).model_dump(), secret=minted.plaintext)
+    return mint_key(repositories, context, payload, subject=subject, kind=payload.kind)
 
 
 @router.delete("/{workspace_id}/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -185,17 +153,84 @@ def revoke_api_key(
     if not owns and not context.is_workspace_admin:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
 
+    revoke_key(repositories, context, existing)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def mint_key(
+    repositories: Repositories, context: AuthzContext, payload: ApiKeyFields, *, subject: str, kind: str
+) -> ApiKeyCreated:
+    """Mint one key for `subject`, count it against the plan and audit it.
+
+    The key row and the workspace's API key usage row are written in one
+    transaction, the usage row under a conditional increment, so two concurrent
+    mints at the limit cannot both land.
+
+    Args:
+        repositories: The request's repositories.
+        context: The authorized caller, who is recorded as the key's creator.
+        payload: The key's name, scopes, expiry and team restriction.
+        subject: The principal the key acts as.
+        kind: The stored kind of key.
+
+    Returns:
+        The key with its plaintext, the only time it is ever shown.
+
+    Raises:
+        HTTPException: 422 for a team the caller cannot see, or the plan's 403 at the cap.
+    """
+    team_ids = restricted_teams(repositories, context, payload.team_ids or [])
+    minted = mint(
+        user_id=subject,
+        tenant_id=context.workspace_id,
+        scopes=payload.scopes,
+        name=payload.name,
+        expires_at=expiry_timestamp(payload.expires_in_days),
+        kind=kind,
+        created_by=context.user_id,
+        metadata={TEAM_IDS_METADATA: team_ids} if team_ids else None,
+    )
+    plan_usage.commit(
+        repositories,
+        context.workspace_id,
+        [repositories.api_keys.put_action(minted.record)],
+        [plan_usage.Delta(LimitedResource.API_KEYS, 1)],
+    )
+    audit.record(
+        repositories,
+        context,
+        "api_key.created",
+        target_type="api_key",
+        target_id=minted.record.key_id,
+        target_label=minted.record.name,
+        after={
+            "kind": kind,
+            "scopes": list(payload.scopes),
+            "prefix": minted.record.prefix,
+            "team_ids": team_ids,
+        },
+    )
+    return ApiKeyCreated(**ApiKeyRead.from_row(minted.record).model_dump(), secret=minted.plaintext)
+
+
+def revoke_key(repositories: Repositories, context: AuthzContext, existing: ApiKeyRecord) -> None:
+    """Revoke one key, freeing its plan slot and auditing it, unless it is already revoked.
+
+    Args:
+        repositories: The request's repositories.
+        context: The authorized caller.
+        existing: The stored key.
+    """
     if not existing.is_revoked and plan_usage.revoke_api_key(repositories, context.workspace_id, existing.key_hash):
         audit.record(
             repositories,
             context,
             "api_key.revoked",
             target_type="api_key",
-            target_id=key_id,
+            target_id=existing.key_id,
             target_label=existing.name,
             before={"kind": existing.kind, "prefix": existing.prefix},
         )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _newest_first(rows: list[ApiKeyRecord]) -> list[ApiKeyRecord]:
@@ -208,7 +243,7 @@ def _newest_first(rows: list[ApiKeyRecord]) -> list[ApiKeyRecord]:
     return sorted(rows, key=lambda row: row.created_at, reverse=True)
 
 
-def _restricted_teams(repositories: Repositories, context: AuthzContext, team_ids: list[str]) -> list[str]:
+def restricted_teams(repositories: Repositories, context: AuthzContext, team_ids: list[str]) -> list[str]:
     """The teams a new key is restricted to, each one a live team the creator can see, or a 422.
 
     An empty list is a key that reaches every team. A team the creator cannot see is
