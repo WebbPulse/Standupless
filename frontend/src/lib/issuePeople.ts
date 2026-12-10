@@ -59,7 +59,10 @@ export const assigneeLabel = (
     ? 'Unassigned'
     : personLabel(people.find((person) => person.user_id === assigneeId));
 
-/** Names an activity entry's actor, which may be the product or an integration. */
+/** The name an activity entry reads under when a workspace API key made it. */
+export const WORKSPACE_KEY_ACTOR = 'Workspace API key';
+
+/** Names an activity entry's actor, which may be the product, an integration or a workspace key. */
 export const actorLabel = (
   actorKind: string,
   actorId: string,
@@ -67,5 +70,6 @@ export const actorLabel = (
 ): string => {
   if (actorKind === 'github') return 'GitHub';
   if (actorKind === 'system') return 'Standupless';
+  if (actorKind === 'app') return WORKSPACE_KEY_ACTOR;
   return personLabel(people.find((person) => person.user_id === actorId));
 };

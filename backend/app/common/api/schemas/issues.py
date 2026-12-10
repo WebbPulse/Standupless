@@ -21,6 +21,7 @@ from app.common.body_versions import body_version
 from app.common.change_source import ChangeSource
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.db.dynamo.activity import Activity, DescriptionVersion
+from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.issues import Issue, IssueRequester, PullRequestSummary
 from app.common.db.dynamo.relations import Relation
 from app.common.db.dynamo.team_config import SlaCalendar
@@ -31,7 +32,7 @@ PriorityField = Literal["none", "urgent", "high", "medium", "low"]
 
 LinkTypeField = Literal["blocks", "blocked_by", "relates_to", "duplicate_of"]
 
-ActorKindField = Literal["user", "system", "github"]
+ActorKindField = Literal["user", "system", "github", "app"]
 
 SlaStatusField = Literal["none", "on_track", "at_risk", "breached"]
 
@@ -815,12 +816,17 @@ class ActivityRead(BaseModel):
 
     @classmethod
     def from_row(cls, activity: Activity) -> "ActivityRead":
-        """Build the response shape from a stored activity row."""
+        """Build the response shape from a stored activity row.
+
+        A row written with a workspace API key is stored as a user change by the
+        key's `svc#` principal, and reads back as `app` so a client can tell it from
+        a person without resolving the id.
+        """
         return cls(
             activity_id=activity.activity_id,
             issue_id=activity.issue_id,
             actor_id=activity.actor_id,
-            actor_kind=activity.actor_kind,  # pyright: ignore[reportArgumentType]
+            actor_kind="app" if is_service_subject(activity.actor_id) else activity.actor_kind,  # pyright: ignore[reportArgumentType]
             kind=activity.kind,  # pyright: ignore[reportArgumentType]
             field=activity.field,
             **{"from": activity.from_value},
