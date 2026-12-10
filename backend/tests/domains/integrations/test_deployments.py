@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import pytest
+from webbpulse.integrations.github import GitHubRateLimited
 
 from app.common.api.schemas.releases import ReleaseBackfill
 from app.common.db.dynamo.github import IssueLink, link_key
@@ -75,6 +76,7 @@ class FakeGitHub:
     tag_reads: int = 0
     ranges: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     statuses: dict[tuple[str, str], str] = field(default_factory=dict)
+    status_reads: list[tuple[str, str]] = field(default_factory=list)
     verdict: str = "settled"
     verdict_reads: int = 0
 
@@ -118,11 +120,13 @@ def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     monkeypatch.setattr(github_deployments, "merged_pull_for_commit", lambda token, repo, sha: state.merges.get(sha))
     monkeypatch.setattr(github_deployments, "pull_request", lambda token, repo, number: state.pulls.get(number))
     monkeypatch.setattr(github_deployments, "previous_successful_sha", lambda *args, **kwargs: state.previous)
-    monkeypatch.setattr(
-        github_deployments,
-        "compare_status",
-        lambda token, repo, base, head: state.statuses.get((base, head), "ahead"),
-    )
+
+    def standing(token: str, repository_id: Any, base: str, head: str) -> str:
+        """How the head stands to the base, counting the reads."""
+        state.status_reads.append((base, head))
+        return state.statuses.get((base, head), "ahead")
+
+    monkeypatch.setattr(github_deployments, "compare_status", standing)
 
     def tags(token: str, repository_id: Any) -> list[TagRef]:
         """The stood-in tags, counting the reads."""
@@ -229,6 +233,37 @@ def test_the_next_deployment_reads_the_range_since_the_last(
     assert newest.issue_ids == [second.issue_id]
     assert newest.previous_sha == FIRST
     assert github.compares == [(FIRST, SECOND)]
+
+
+def test_a_retried_deployment_reads_its_range_from_github_once(
+    repositories: Any, installed: str, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delivery that fails after its compares, then comes back, reads the same range from the cache."""
+    from app.domains.integrations import github_deployments
+
+    seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS1", "ABC", 1)
+    second = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS3", "ABC", 2)
+    github.messages = {FIRST: "ABC-1", SECOND: "Refs ABC-2"}
+    handle_deployment_status(repositories, WORKSPACE, _delivery(FIRST))
+    limited = [True, True]
+
+    def merged(token: str, repository_id: Any, sha: str) -> PullRef | None:
+        """Refuse with a rate limit until the budget comes back."""
+        if limited:
+            limited.pop()
+            raise GitHubRateLimited("GET pulls answered 403", retry_after=60)
+        return github.merges.get(sha)
+
+    monkeypatch.setattr(github_deployments, "merged_pull_for_commit", merged)
+    for _ in range(2):
+        with pytest.raises(GitHubRateLimited):
+            handle_deployment_status(repositories, WORKSPACE, _delivery(SECOND))
+    handle_deployment_status(repositories, WORKSPACE, _delivery(SECOND))
+
+    newest, _ = _releases(repositories)
+    assert newest.issue_ids == [second.issue_id]
+    assert github.compares == [(FIRST, SECOND)]
+    assert github.status_reads == [(FIRST, SECOND)]
 
 
 def test_a_promotion_advances_the_staging_release(repositories: Any, installed: str, github: FakeGitHub) -> None:
@@ -675,7 +710,6 @@ def test_a_rate_limited_backfill_answers_a_cursor_rather_than_failing(
     repositories: Any, installed: str, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A rate limit GitHub enforces stops the page with the cursor it started from and a message."""
-    from webbpulse.integrations.github import GitHubRateLimited
 
     from app.domains.integrations import github_issues
 

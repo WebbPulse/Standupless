@@ -1047,6 +1047,85 @@ def test_a_rate_limited_commit_list_retries_the_record(
     assert repositories.github.list_links_for_issue(WORKSPACE, issue.issue_id).items == []
 
 
+def _received_record(payload: Any) -> tuple[Any, str, dict[str, Any]]:
+    """Send one delivery to a moto queue and receive it, as the event source mapping hands it over."""
+    import boto3
+
+    sqs = boto3.client("sqs", region_name="us-west-2")
+    url = sqs.create_queue(QueueName="standupless-test-github-events")["QueueUrl"]
+    arn = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+    record = sqs_record(payload)
+    sqs.send_message(QueueUrl=url, MessageBody=record["body"])
+    [message] = sqs.receive_message(QueueUrl=url, VisibilityTimeout=0)["Messages"]
+    record.update({"messageId": message["MessageId"], "receiptHandle": message["ReceiptHandle"], "eventSourceARN": arn})
+    return sqs, url, record
+
+
+@pytest.mark.parametrize(("retry_after", "seconds"), [(1800.0, 1800), (None, 60)])
+def test_a_rate_limited_record_is_hidden_for_as_long_as_github_asked(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    retry_after: float | None,
+    seconds: int,
+) -> None:
+    """The record still fails, but its message stays out of sight rather than retrying into the limit."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from webbpulse.events import events_path
+    from webbpulse.integrations.github import GitHubRateLimited
+
+    pr_commits.error = GitHubRateLimited("GET commits answered 403", retry_after=retry_after)
+    sqs, url, record = _received_record(merged_event("ABC-1 a change", base="main"))
+    changed: list[int] = []
+    real = events.rate_limits.defer
+
+    def spy(received: Any, delay: float, *, client: Any | None = None) -> bool:
+        """Record the hold asked for, then make it on the moto queue."""
+        changed.append(events.rate_limits.visibility_seconds(delay))
+        return real(received, delay, client=sqs)
+
+    monkeypatch.setattr(events.rate_limits, "defer", spy)
+    app = FastAPI()
+    app.include_router(events.build_router(repositories))
+
+    response = TestClient(app).post(events_path(), json={"Records": [record]})
+
+    assert response.json()["batchItemFailures"] == [{"itemIdentifier": record["messageId"]}]
+    assert changed == [seconds]
+    assert sqs.receive_message(QueueUrl=url).get("Messages", []) == []
+
+
+def test_a_failure_that_is_not_a_rate_limit_keeps_the_queue_timeout(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """Only a rate limit holds a message back; any other failure is the queue's to retry as before."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from webbpulse.events import events_path
+
+    pr_commits.error = RuntimeError("boom")
+    sqs, url, record = _received_record(merged_event("ABC-1 a change", base="main"))
+    app = FastAPI()
+    app.include_router(events.build_router(repositories))
+
+    response = TestClient(app).post(events_path(), json={"Records": [record]})
+
+    assert response.json()["batchItemFailures"] == [{"itemIdentifier": record["messageId"]}]
+    assert len(sqs.receive_message(QueueUrl=url).get("Messages", [])) == 1
+
+
 def test_a_team_on_the_defaults_never_reads_the_commits(
     repositories: Any,
     installed: str,

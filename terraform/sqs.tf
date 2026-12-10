@@ -65,6 +65,25 @@ resource "aws_iam_role_policy" "integrations_queues" {
   })
 }
 
+resource "aws_iam_role_policy" "github_events_rate_limit_hold" {
+  count = local.github_queues_enabled ? 1 : 0
+
+  name = "integrations-events-consumer-rate-limit-hold"
+  role = module.lambda_domain["integrations-events-consumer"].role_id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "HoldBackRateLimitedGitHubEvents"
+        Effect   = "Allow"
+        Action   = ["sqs:ChangeMessageVisibility"]
+        Resource = [module.github_events_queue[0].queue_arn]
+      },
+    ]
+  })
+}
+
 resource "aws_iam_role_policy" "views_notify_dispatch_queue" {
   count = local.github_queues_enabled ? 1 : 0
 

@@ -41,6 +41,7 @@ from app.common.planning_rules import unprocessable
 from app.domains.integrations.deployments import (
     BACKFILL_FIRST_SECONDS,
     BACKFILL_PAGE_SECONDS,
+    CompareCache,
     _backfill_repositories,
     _cursor,
     _GitHub,
@@ -270,7 +271,7 @@ def _handle(
         return
     if not matches(stored.release_source, tag):
         return
-    github = _GitHub(_installation_id(body), repository_id)
+    github = _GitHub(_installation_id(body), repository_id, CompareCache(repositories.github, workspace_id))
     resolved = _readable(lambda: github_deployments.tag_commit(github.token(), repository_id, tag), None, "tag")
     if resolved is None:
         return
