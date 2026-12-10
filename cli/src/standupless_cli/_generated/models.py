@@ -1978,6 +1978,19 @@ class PipelineStageWrite(TypedDict):
     status_id: NotRequired[str | None]
 
 
+class PositionRead(TypedDict):
+    acknowledged_at: NotRequired[str | None]
+    at: str
+    cycle: int
+    exhausted: bool
+    next_escalation_at: NotRequired[str | None]
+    policy_id: str
+    responders: list[str]
+    started_at: str
+    step_index: int
+    step_started_at: str
+
+
 class ProgressRead(TypedDict):
     completed: NotRequired[int]
     total: NotRequired[int]
@@ -3328,6 +3341,16 @@ class SubscriberRead(TypedDict):
 class SubscribersRead(TypedDict):
     subscribed: bool
     subscribers: list[SubscriberRead]
+
+
+class TargetBody(TypedDict):
+    id: str
+    kind: Literal["schedule", "user"]
+
+
+class TargetRead(TypedDict):
+    id: str
+    kind: Literal["schedule", "user"]
 
 
 class TeamCreate(TypedDict):
@@ -5420,6 +5443,16 @@ class StatusListRead(TypedDict):
     statuses: list[StatusRead]
 
 
+class StepBody(TypedDict):
+    delay_minutes: NotRequired[int]
+    targets: list[TargetBody]
+
+
+class StepRead(TypedDict):
+    delay_minutes: int
+    targets: list[TargetRead]
+
+
 class TeamListRead(TypedDict):
     teams: list[TeamRead]
 
@@ -5792,6 +5825,32 @@ class MilestoneConversionRead(TypedDict):
     project: ProjectRead
 
 
+class PolicyCreate(TypedDict):
+    description: NotRequired[str]
+    name: str
+    repeat: NotRequired[int]
+    steps: list[StepBody]
+
+
+class PolicyRead(TypedDict):
+    created_at: str
+    created_by: str
+    description: str
+    id: str
+    name: str
+    repeat: int
+    steps: list[StepRead]
+    team_id: str
+    updated_at: str
+
+
+class PolicyUpdate(TypedDict):
+    description: NotRequired[str | None]
+    name: NotRequired[str | None]
+    repeat: NotRequired[int | None]
+    steps: NotRequired[list[StepBody] | None]
+
+
 class ProjectListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     projects: list[ProjectRead]
@@ -5848,3 +5907,7 @@ class MemberBulkRead(TypedDict):
     results: list[MemberBulkResult]
     skipped: NotRequired[int]
     unchanged: NotRequired[int]
+
+
+class PolicyListRead(TypedDict):
+    escalation_policies: list[PolicyRead]

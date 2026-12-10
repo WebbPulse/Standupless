@@ -111,6 +111,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
     one and the authorization dependency reads it from there.
     """
     from app.domains.teams.endpoints import (
+        escalation_policies,
         labels,
         members,
         oncall_schedules,
@@ -134,6 +135,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
         (templates.router, "/workspaces", ("teams",)),
         (recurring.router, "/workspaces", ("teams",)),
         (oncall_schedules.router, "/workspaces", ("teams",)),
+        (escalation_policies.router, "/workspaces", ("teams",)),
     ]
 
 
