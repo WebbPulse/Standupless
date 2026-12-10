@@ -34,7 +34,9 @@ locals {
     # The other three are ordinary siblings of the issues prefix.
     discussion = [
       "/api/workspaces/{workspace_id}/issues/{issue_id}/comments",
+      "/api/workspaces/{workspace_id}/issues/{issue_id}/agent-sessions",
       "/api/workspaces/{workspace_id}/comments",
+      "/api/workspaces/{workspace_id}/agent-sessions",
       "/api/workspaces/{workspace_id}/reactions",
       "/api/workspaces/{workspace_id}/attachments",
       "/api/workspaces/{workspace_id}/documents/{document_id}/comments",
