@@ -77,17 +77,19 @@ def test_the_teams_domain_never_writes_a_table_it_does_not_own() -> None:
     deleting a status or label moves the issues on it in the same request.
 
     Those two stay read grants, so a team route cannot create a workspace or
-    rewrite a user; it can only add and remove members of its own teams. The
-    identity module's `api-keys` joins them because a team route has to verify a
-    presented key, which is a read of the stored hash and never a write. It
-    writes `audit` because changing a team member's role is a recorded event, and
-    `views` because merging a label points the saved views filtering on it at the
-    label kept.
+    rewrite a user; it can only add and remove members of its own teams. It
+    writes the identity module's `api-keys` because a team mints, rotates and
+    revokes its alert integration keys, and `alerts` because the alert intake
+    keeps each alert and its dedup pointer there. It writes `audit` because
+    changing a team member's role is a recorded event, and `views` because
+    merging a label points the saved views filtering on it at the label kept.
     """
     teams = DOMAINS["teams"]
     assert set(teams.tables) == {
         "teams",
         "team_config",
+        "alerts",
+        "api-keys",
         "counters",
         "memberships",
         "planning",
@@ -96,7 +98,7 @@ def test_the_teams_domain_never_writes_a_table_it_does_not_own() -> None:
         "audit",
         "views",
     }
-    assert set(teams.read_tables) == {"workspaces", "users", "api-keys"}
+    assert set(teams.read_tables) == {"workspaces", "users"}
     assert not set(teams.tables) & set(teams.read_tables)
 
 
@@ -165,17 +167,18 @@ def test_a_domain_that_verifies_api_keys_carries_the_repository() -> None:
     authenticates a bearer without the repository would answer 401 for every valid
     key. Design section 32 makes every protected route reachable with a key, so the
     grant belongs on every domain serving one, read only everywhere but
-    `workspaces`, which mints keys, and `identity`, which deletes a deleted
-    account's keys, both of which therefore write the table.
+    `workspaces`, which mints keys, `teams`, which mints alert integration keys,
+    and `identity`, which deletes a deleted account's keys, all of which therefore
+    write the table.
     """
     from app.common.api.dependencies.repositories import bound_repositories
 
-    for name in ("integrations", "teams", "issues", "views", "discussion", "planning"):
+    for name in ("integrations", "issues", "views", "discussion", "planning"):
         bundle = bound_repositories(build_domain_app(DOMAINS[name]))
         assert "api_keys" in bundle.repository_names, f"{name} cannot verify a presented key"
         assert "api_keys" in bundle.read_only_names, f"{name} should only read api_keys"
 
-    for name in ("workspaces", "identity"):
+    for name in ("workspaces", "teams", "identity"):
         writing = bound_repositories(build_domain_app(DOMAINS[name]))
         assert "api_keys" in writing.repository_names
         assert "api_keys" not in writing.read_only_names
@@ -202,7 +205,7 @@ def test_a_read_only_key_repository_still_authenticates(dynamo_tables: None) -> 
 
     minted = mint_key_in(build_domain_app(DOMAINS["workspaces"]))
 
-    reader = bound_repositories(build_domain_app(DOMAINS["teams"]))
+    reader = bound_repositories(build_domain_app(DOMAINS["issues"]))
     assert reader.is_read_only("api_keys")
 
     claims = _api_key_claims(_bearer_request(minted.plaintext), reader)

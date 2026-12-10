@@ -18,8 +18,8 @@ locals {
       secrets     = false
       ses         = false
       memory      = 512
-      tables      = ["teams", "team_config", "counters", "memberships", "planning", "issues", "activity", "audit", "views", "rate-limits"]
-      read_tables = ["workspaces", "users", "api-keys"]
+      tables      = ["teams", "team_config", "alerts", "api-keys", "counters", "memberships", "planning", "issues", "activity", "audit", "views", "rate-limits"]
+      read_tables = ["workspaces", "users"]
     }
     issues = {
       secrets     = false

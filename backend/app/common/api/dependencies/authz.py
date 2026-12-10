@@ -129,6 +129,16 @@ TWO_FACTOR_CLAIM = "two_factor"
 SCIM_KEY_KIND = "scim"
 """The stored kind of a SCIM bearer token, which no product route accepts."""
 
+ALERT_INTEGRATION_KEY_KIND = "alert_integration"
+"""The stored kind of an alert integration key, which only `POST /v1/alerts` accepts."""
+
+SINGLE_PURPOSE_KEY_KINDS = frozenset({SCIM_KEY_KIND, ALERT_INTEGRATION_KEY_KIND})
+"""Key kinds that authenticate one surface of their own and are never a product credential.
+
+No product route accepts them, and the API key list and revoke routes never show them:
+each is managed where it is used.
+"""
+
 IDENTITY_BEARER = HTTPBearer(
     auto_error=False,
     scheme_name="IdentityBearer",
@@ -404,7 +414,7 @@ def _api_key_claims(request: Request, repositories: RepositoryBundle | None = No
         return None
 
     record = verify(presented, keys, touch=not bundle.is_read_only("api_keys"))
-    if record is None or record.kind == SCIM_KEY_KIND:
+    if record is None or record.kind in SINGLE_PURPOSE_KEY_KINDS:
         return None
     from webbpulse.identity.claims import AuthorizerClaims
 

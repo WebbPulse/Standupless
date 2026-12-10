@@ -519,6 +519,305 @@
         "title": "AgentProfileVersionRead",
         "type": "object"
       },
+      "AlertAccepted": {
+        "description": "The 202 answer to an alert event.\n\n`status` is the alert's status after the event, or `ignored` when an acknowledge\nor resolve named a dedup key with no alert, in which case `alert_id` is empty.",
+        "properties": {
+          "alert_id": {
+            "title": "Alert Id",
+            "type": "string"
+          },
+          "dedup_key": {
+            "title": "Dedup Key",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "triggered",
+              "acknowledged",
+              "resolved",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "dedup_key",
+          "status"
+        ],
+        "title": "AlertAccepted",
+        "type": "object"
+      },
+      "AlertError": {
+        "description": "The body of a refused alert event.",
+        "properties": {
+          "error": {
+            "enum": [
+              "invalid_key",
+              "key_revoked"
+            ],
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "AlertError",
+        "type": "object"
+      },
+      "AlertEventBody": {
+        "description": "One `POST /v1/alerts` event, in the PagerDuty Events v2 shape.\n\n`trigger` opens an alert or appends to the open one with the same `dedup_key`;\n`acknowledge` stops its escalation; `resolve` closes it. Repeating an event is\nsafe: the same action on the same dedup key changes nothing further.",
+        "properties": {
+          "custom_details": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Custom Details",
+            "type": "object"
+          },
+          "dedup_key": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Dedup Key",
+            "type": "string"
+          },
+          "event_action": {
+            "enum": [
+              "trigger",
+              "acknowledge",
+              "resolve"
+            ],
+            "title": "Event Action",
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/LinkBody"
+            },
+            "maxItems": 20,
+            "title": "Links",
+            "type": "array"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "required": [
+          "event_action",
+          "dedup_key",
+          "severity",
+          "summary",
+          "source"
+        ],
+        "title": "AlertEventBody",
+        "type": "object"
+      },
+      "AlertListRead": {
+        "description": "A team's alerts, newest first.",
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/AlertRead"
+            },
+            "title": "Alerts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "alerts"
+        ],
+        "title": "AlertListRead",
+        "type": "object"
+      },
+      "AlertRead": {
+        "description": "One alert as the API returns it.",
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "alert_id": {
+            "title": "Alert Id",
+            "type": "string"
+          },
+          "custom_details": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Custom Details",
+            "type": "object"
+          },
+          "dedup_key": {
+            "title": "Dedup Key",
+            "type": "string"
+          },
+          "escalation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EscalationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event_count": {
+            "title": "Event Count",
+            "type": "integer"
+          },
+          "integration_id": {
+            "title": "Integration Id",
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/LinkBody"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "error",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "triggered",
+              "acknowledged",
+              "resolved"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          },
+          "triggered_at": {
+            "format": "date-time",
+            "title": "Triggered At",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "team_id",
+          "integration_id",
+          "dedup_key",
+          "status",
+          "severity",
+          "summary",
+          "source",
+          "links",
+          "custom_details",
+          "event_count",
+          "escalation",
+          "triggered_at",
+          "acknowledged_at",
+          "resolved_at",
+          "updated_at"
+        ],
+        "title": "AlertRead",
+        "type": "object"
+      },
       "ApiKeyCreate": {
         "description": "The body `POST /api/workspaces/{workspace_id}/api-keys` takes.",
         "properties": {
@@ -6766,6 +7065,57 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "EscalationRead": {
+        "description": "Where an alert's escalation stands.",
+        "properties": {
+          "cycle": {
+            "title": "Cycle",
+            "type": "integer"
+          },
+          "next_escalation_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Escalation At"
+          },
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "responders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Responders",
+            "type": "array"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "step_index": {
+            "title": "Step Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "policy_id",
+          "started_at",
+          "step_index",
+          "cycle",
+          "next_escalation_at",
+          "responders"
+        ],
+        "title": "EscalationRead",
+        "type": "object"
+      },
       "FavoriteFolderRead": {
         "description": "One of the caller's favorite folders, `position` counting from 0 at the top.",
         "properties": {
@@ -10287,6 +10637,235 @@
           "repository_count"
         ],
         "title": "InstallationRead",
+        "type": "object"
+      },
+      "IntegrationCreate": {
+        "description": "The body an integration create takes.",
+        "properties": {
+          "default_policy_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Default Policy Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteBody"
+            },
+            "maxItems": 4,
+            "title": "Routes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "default_policy_id"
+        ],
+        "title": "IntegrationCreate",
+        "type": "object"
+      },
+      "IntegrationListRead": {
+        "description": "A team's alert integrations.",
+        "properties": {
+          "integrations": {
+            "items": {
+              "$ref": "#/components/schemas/IntegrationRead"
+            },
+            "title": "Integrations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "integrations"
+        ],
+        "title": "IntegrationListRead",
+        "type": "object"
+      },
+      "IntegrationRead": {
+        "description": "One integration as the API returns it. The key shows only its display prefix.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "default_policy_id": {
+            "title": "Default Policy Id",
+            "type": "string"
+          },
+          "integration_id": {
+            "title": "Integration Id",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteRead"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "integration_id",
+          "team_id",
+          "name",
+          "default_policy_id",
+          "routes",
+          "key_id",
+          "key_prefix",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "IntegrationRead",
+        "type": "object"
+      },
+      "IntegrationUpdate": {
+        "description": "The body an integration patch takes: only the fields sent change, and `routes` replaces them whole.",
+        "properties": {
+          "default_policy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Policy Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "routes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RouteBody"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routes"
+          }
+        },
+        "title": "IntegrationUpdate",
+        "type": "object"
+      },
+      "IntegrationWithSecret": {
+        "description": "An integration with its key's plaintext, shown once when it is minted or rotated.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "default_policy_id": {
+            "title": "Default Policy Id",
+            "type": "string"
+          },
+          "integration_id": {
+            "title": "Integration Id",
+            "type": "string"
+          },
+          "key_id": {
+            "title": "Key Id",
+            "type": "string"
+          },
+          "key_prefix": {
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/RouteRead"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "secret": {
+            "title": "Secret",
+            "type": "string"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "integration_id",
+          "team_id",
+          "name",
+          "default_policy_id",
+          "routes",
+          "key_id",
+          "key_prefix",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "secret"
+        ],
+        "title": "IntegrationWithSecret",
         "type": "object"
       },
       "InviteAccept": {
@@ -14081,6 +14660,28 @@
           "name"
         ],
         "title": "LinearTeamRead",
+        "type": "object"
+      },
+      "LinkBody": {
+        "description": "A link the sender attaches to an alert.",
+        "properties": {
+          "href": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Href",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 256,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href"
+        ],
+        "title": "LinkBody",
         "type": "object"
       },
       "LinkCreate": {
@@ -22304,6 +22905,66 @@
           "entries"
         ],
         "title": "RoadmapListRead",
+        "type": "object"
+      },
+      "RouteBody": {
+        "description": "One route: alerts of these severities start this escalation policy.",
+        "properties": {
+          "policy_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "severities": {
+            "items": {
+              "enum": [
+                "critical",
+                "error",
+                "warning",
+                "info"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Severities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "severities",
+          "policy_id"
+        ],
+        "title": "RouteBody",
+        "type": "object"
+      },
+      "RouteRead": {
+        "description": "One route as the API returns it.",
+        "properties": {
+          "policy_id": {
+            "title": "Policy Id",
+            "type": "string"
+          },
+          "severities": {
+            "items": {
+              "enum": [
+                "critical",
+                "error",
+                "warning",
+                "info"
+              ],
+              "type": "string"
+            },
+            "title": "Severities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "severities",
+          "policy_id"
+        ],
+        "title": "RouteRead",
         "type": "object"
       },
       "RowProblemRead": {
@@ -33403,6 +34064,11 @@
       }
     },
     "securitySchemes": {
+      "AlertIntegrationKey": {
+        "description": "An alert integration key, minted on a team's alert integration, presented as a Bearer credential.",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "IdentityBearer": {
         "description": "An identity access token, an MCP token or an API key, presented as a Bearer credential.",
         "scheme": "bearer",
@@ -36402,7 +37068,7 @@
     },
     "/api/workspaces/{workspace_id}/api-keys": {
       "get": {
-        "description": "The caller's own keys, or every key in the workspace for an admin.\n\n`mine` is the default rather than `workspace` so the ordinary read shows a\nperson only what they are responsible for, and widening it is a deliberate\nquery parameter that an admin check then has to pass. SCIM tokens are left\nout: they belong to the directory and are managed with single sign-on.",
+        "description": "The caller's own keys, or every key in the workspace for an admin.\n\n`mine` is the default rather than `workspace` so the ordinary read shows a\nperson only what they are responsible for, and widening it is a deliberate\nquery parameter that an admin check then has to pass. SCIM tokens and alert\nintegration keys are left out: each is managed where it is used, with single\nsign-on and with the team's alert integrations.",
         "operationId": "list_api_keys_api_workspaces__workspace_id__api_keys_get",
         "parameters": [
           {
@@ -62316,6 +62982,467 @@
         ]
       }
     },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/alert-integrations": {
+      "get": {
+        "description": "Every alert integration of the team, oldest first.",
+        "operationId": "list_alert_integrations_api_workspaces__workspace_id__teams__team_id__alert_integrations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Alert Integrations",
+        "tags": [
+          "teams"
+        ]
+      },
+      "post": {
+        "description": "Create an alert integration and show its key, the only time the key is ever shown.",
+        "operationId": "create_alert_integration_api_workspaces__workspace_id__teams__team_id__alert_integrations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationWithSecret"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Create Alert Integration",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/alert-integrations/{integration_id}": {
+      "delete": {
+        "description": "Delete an integration and revoke its key. The alerts it raised stay.",
+        "operationId": "delete_alert_integration_api_workspaces__workspace_id__teams__team_id__alert_integrations__integration_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "integration_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Integration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Delete Alert Integration",
+        "tags": [
+          "teams"
+        ]
+      },
+      "get": {
+        "description": "One alert integration of the team.",
+        "operationId": "read_alert_integration_api_workspaces__workspace_id__teams__team_id__alert_integrations__integration_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "integration_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Integration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Alert Integration",
+        "tags": [
+          "teams"
+        ]
+      },
+      "patch": {
+        "description": "Change an integration's name, default policy or severity routes.",
+        "operationId": "update_alert_integration_api_workspaces__workspace_id__teams__team_id__alert_integrations__integration_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "integration_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Integration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Update Alert Integration",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/alert-integrations/{integration_id}/rotate-key": {
+      "post": {
+        "description": "Mint a new key for the integration, revoke the old one, and show the new one once.",
+        "operationId": "rotate_alert_integration_key_api_workspaces__workspace_id__teams__team_id__alert_integrations__integration_id__rotate_key_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "integration_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Integration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationWithSecret"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Rotate Alert Integration Key",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/alerts": {
+      "get": {
+        "description": "The team's alerts, newest first.",
+        "operationId": "list_alerts_api_workspaces__workspace_id__teams__team_id__alerts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Alerts",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/alerts/{alert_id}": {
+      "get": {
+        "description": "One alert of the team, with its escalation run.",
+        "operationId": "read_alert_api_workspaces__workspace_id__teams__team_id__alerts__alert_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Alert Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Alert",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/workspaces/{workspace_id}/teams/{team_id}/archive-settings": {
       "get": {
         "description": "A team's auto-archive period, the six month default when none was saved.",
@@ -73619,6 +74746,73 @@
         "summary": "Rotate Webhook Secret",
         "tags": [
           "integrations"
+        ]
+      }
+    },
+    "/v1/alerts": {
+      "post": {
+        "description": "Trigger, acknowledge or resolve an alert by its dedup key.\n\nA trigger with a dedup key that has no open alert opens one and starts the\nescalation policy its severity routes to; with an open alert it appends the\nevent. Acknowledge stops the escalation and resolve closes the alert. Repeating\nan event is safe.",
+        "operationId": "post_alert_v1_alerts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertEventBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertError"
+                }
+              }
+            },
+            "description": "The key is not an alert integration key."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertError"
+                }
+              }
+            },
+            "description": "The key was revoked or rotated away."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "AlertIntegrationKey": []
+          }
+        ],
+        "summary": "Post Alert",
+        "tags": [
+          "alerts"
         ]
       }
     }

@@ -52,6 +52,7 @@ REPOSITORY_SPECS: Dict[str, RepositorySpec] = dict(
         _spec("invites", "invites", "InviteRepository", "invites"),
         _spec("teams", "teams", "TeamRepository", "teams"),
         _spec("team_config", "team_config", "TeamConfigRepository", "team_config"),
+        _spec("alerts", "alerts", "AlertRepository", "alerts"),
         _spec("counters", "counters", "CounterRepository", "counters"),
         _spec("issues", "issues", "IssueRepository", "issues"),
         _spec("relations", "relations", "RelationRepository", "relations"),

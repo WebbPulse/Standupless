@@ -58,6 +58,23 @@
     "stream_view_type": null,
     "ttl_attribute": null
   },
+  "alerts": {
+    "attributes": [
+      {
+        "name": "workspace_id",
+        "type": "S"
+      },
+      {
+        "name": "alert_key",
+        "type": "S"
+      }
+    ],
+    "global_secondary_indexes": [],
+    "hash_key": "workspace_id",
+    "range_key": "alert_key",
+    "stream_view_type": null,
+    "ttl_attribute": null
+  },
   "attachments": {
     "attributes": [
       {
