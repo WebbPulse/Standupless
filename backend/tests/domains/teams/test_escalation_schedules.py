@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from app.common.core.config import settings
-from app.common.escalation_schedules import PendingStep
+from app.common.escalation_schedules import PendingStep, Wiring, wiring
 from app.domains.teams.consumers.escalation import build_router, handle_record
 from tests.domains.helpers import OWNER, add_member, add_team_member, make_team, make_workspace, sign_in
 
@@ -46,8 +46,6 @@ ROLE_ARN = "arn:aws:iam::123456789012:role/standupless-test-escalation-scheduler
 @pytest.fixture
 def scheduler(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """The mocked Scheduler, with the escalation group made and the settings pointing at it."""
-    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_GROUP", GROUP)
-    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_TARGET_ARN", TARGET_ARN)
     monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_ROLE_ARN", ROLE_ARN)
     monkeypatch.setattr(settings, "AWS_REGION", "us-west-2")
     client = boto3.client("scheduler", region_name="us-west-2")
@@ -274,3 +272,34 @@ def test_the_consumer_route_takes_the_schedule_input(
 def test_a_record_naming_no_step_is_dropped(repositories: Any) -> None:
     """A record without the alert and step a schedule carries is reported malformed and touches nothing."""
     assert handle_record(repositories, {"eventSource": "standupless.escalation", "alert_id": "x"}) == "malformed"
+
+
+def test_the_scheduler_role_names_the_group_and_the_consumer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The role's ARN alone gives the schedule group and the consumer, in the function's region."""
+    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_ROLE_ARN", ROLE_ARN)
+    monkeypatch.setattr(settings, "AWS_REGION", "us-west-2")
+
+    assert wiring() == Wiring(group=GROUP, target_arn=TARGET_ARN, role_arn=ROLE_ARN)
+
+
+@pytest.mark.parametrize(
+    ("role_arn", "region"),
+    [
+        ("", "us-west-2"),
+        (ROLE_ARN, "auto"),
+        (ROLE_ARN, ""),
+        ("arn:aws:iam::123456789012:role/standupless-test-other-role", "us-west-2"),
+        ("arn:aws:iam::123456789012:role/-escalation-scheduler", "us-west-2"),
+        ("arn:aws:iam::123456789012:user/standupless-test-escalation-scheduler", "us-west-2"),
+        ("arn:aws:s3:::standupless-test-escalation-scheduler", "us-west-2"),
+        ("not-an-arn", "us-west-2"),
+    ],
+)
+def test_an_unusable_role_or_region_leaves_escalation_unwired(
+    role_arn: str, region: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A role that is unset or not the scheduler role, or an unknown region, means no schedule is made."""
+    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_ROLE_ARN", role_arn)
+    monkeypatch.setattr(settings, "AWS_REGION", region)
+
+    assert wiring() is None

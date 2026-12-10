@@ -337,22 +337,13 @@ class Settings(BaseServiceSettings):
         ),
     )
 
-    ESCALATION_SCHEDULE_GROUP: str = Field(
-        default="",
-        description=(
-            "EventBridge Scheduler group holding one one-shot schedule per pending escalation step. "
-            "Empty means no schedule is made and an alert stays on the step it triggered at."
-        ),
-    )
-
-    ESCALATION_SCHEDULE_TARGET_ARN: str = Field(
-        default="",
-        description="The escalation consumer function each escalation schedule invokes.",
-    )
-
     ESCALATION_SCHEDULE_ROLE_ARN: str = Field(
         default="",
-        description="The role EventBridge Scheduler assumes to invoke the escalation consumer.",
+        description=(
+            "The role EventBridge Scheduler assumes to invoke the escalation consumer. The schedule group "
+            "and the consumer are named from the same prefix as the role. Empty means no schedule is made "
+            "and an alert stays on the step it triggered at."
+        ),
     )
 
     WORKSPACE_EXPORT_QUEUE_URL: str = Field(

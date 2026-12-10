@@ -7,16 +7,12 @@ locals {
 
   escalation_schedule_users = ["teams", local.escalation_schedule_consumer]
 
-  escalation_schedule_target_arn = "arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.prefix}-${local.escalation_schedule_consumer}"
-
   escalation_schedule_arn_pattern = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${local.escalation_schedule_group}/*"
 
   escalation_schedule_role_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.prefix}-escalation-scheduler"
 
   escalation_schedule_environment = {
-    ESCALATION_SCHEDULE_GROUP      = local.escalation_schedule_group
-    ESCALATION_SCHEDULE_TARGET_ARN = local.escalation_schedule_target_arn
-    ESCALATION_SCHEDULE_ROLE_ARN   = local.escalation_schedule_role_arn
+    ESCALATION_SCHEDULE_ROLE_ARN = local.escalation_schedule_role_arn
   }
 
   escalation_schedule_statements = [
