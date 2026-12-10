@@ -10,18 +10,14 @@ filter being remembered. Backend Lambdas are container images behind an HTTP API
 
 ### Backend (`backend/`)
 
-The private `webbpulse` package is published only to org CodeArtifact, so any
-shell that installs needs a token:
+The private `webbpulse` package is published only to org CodeArtifact. uv
+authenticates through the `keyrings.codeartifact` keyring backend: with
+`UV_KEYRING_PROVIDER=subprocess` set and the machine's keyringrc pointing at the
+`WebbPulse-Artifacts/AgentToolkit` profile, a plain `uv sync` works. The `aws@`
+username is in the index URL in `pyproject.toml`.
 
-```bash
-UV_INDEX_CODEARTIFACT_USERNAME=aws \
-UV_INDEX_CODEARTIFACT_PASSWORD="$(aws codeartifact get-authorization-token \
-  --domain webbpulse --domain-owner 432410731887 --region us-west-2 \
-  --query authorizationToken --output text)" \
-  uv sync
-```
-
-Fetch the token inside the command that uses it. Never `export` it or hold it in a shell variable: it outlives the command and can leak into a transcript.
+Never call `aws codeartifact get-authorization-token` in a shell, and never
+read `~/.npmrc`: any token on a command line can leak into a transcript.
 
 ```bash
 docker compose up -d
@@ -50,7 +46,13 @@ aws ecr get-login-password --region us-west-2 \
 
 ### Frontend (`frontend/`)
 
+`@webbpulse/*` packages resolve from CodeArtifact. Log npm in first; it writes
+only the `@webbpulse` scope to your user npmrc:
+
 ```bash
+aws codeartifact login --tool npm --domain webbpulse --domain-owner 432410731887 \
+  --repository npm --namespace webbpulse --region us-west-2 \
+  --profile WebbPulse-Artifacts/AgentToolkit >/dev/null 2>&1
 npm ci
 npm run dev
 npm run lint && npm run type-check && npm run test:run && npm run build
