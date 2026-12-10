@@ -317,6 +317,7 @@ _ISSUES_REPOSITORIES = (
     "planning",
     "team_config",
     "comments",
+    "agent_sessions",
 )
 """What the issues image writes.
 
@@ -324,6 +325,9 @@ _ISSUES_REPOSITORIES = (
 
 `planning` is for a move adding the target team to the issue's project, and
 `team_config` for the recurring issue sweep moving each schedule to its next run.
+
+`agent_sessions` is for delegating an issue to an agent, or mentioning one in its
+description, opening that agent's session.
 """
 
 _ISSUES_READ_REPOSITORIES = (
@@ -513,6 +517,7 @@ _INTEGRATIONS_REPOSITORIES = (
     "inbox",
     "audit",
     "agent_profiles",
+    "agent_sessions",
 )
 """What the integrations image writes.
 
