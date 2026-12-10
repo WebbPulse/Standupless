@@ -16,6 +16,7 @@ from webbpulse.identity.email import RecordingEmailSender
 
 from app.common.core.config import settings
 from app.common.db.dynamo.invites import Invite, default_expiry, hash_token, new_invite_id
+from app.common.db.dynamo.users import User
 from app.common.email import reset_email_sender
 from app.common.plan_limits import PREVIEW_FREE_LIMITS, LimitedResource
 from app.domains.integrations.mcp.tools import TOOLS_BY_NAME
@@ -473,3 +474,36 @@ def test_suspend_member_refuses_what_the_route_refuses(client: TestClient, repos
     assert "status must be one of" in refusal(tool(client, admin, "list_workspace_members", {"status": "gone"}))
     assert not repositories.memberships.get(WORKSPACE, ADMIN).is_suspended
     assert not repositories.memberships.get(WORKSPACE, OWNER).is_suspended
+
+
+AGENT_ID = "01JB0000000000000000AGENT1"
+
+
+def seed_agent(repositories: Any, workspace_id: str) -> None:
+    """One agent account holding the `app` role in the workspace."""
+    repositories.users.create(
+        User(id=AGENT_ID, email="agent-1@agents.standupless.invalid", display_name="triage-bot", kind="app")
+    )
+    add_member(repositories, workspace_id, AGENT_ID, "app")
+
+
+def test_list_and_get_agents(client: TestClient, repositories: Any, workspace: str) -> None:
+    """Any member reads the agents, and a person's id is not an agent."""
+    seed_agent(repositories, WORKSPACE)
+    secret = mint_for(repositories, GUEST, ("members:read",))
+
+    listed = answer(tool(client, secret, "list_agents"))
+    found = answer(tool(client, secret, "get_agent", {"agent_id": AGENT_ID}))
+
+    assert [row["id"] for row in listed["agents"]] == [AGENT_ID]
+    assert found["name"] == "triage-bot"
+    assert "not found" in refusal(tool(client, secret, "get_agent", {"agent_id": MEMBER})).lower()
+
+
+def test_an_agent_is_listed_with_the_app_role(client: TestClient, repositories: Any, workspace: str) -> None:
+    """The members list names an agent with the `app` role, so a reader can tell it from a person."""
+    seed_agent(repositories, WORKSPACE)
+
+    found = answer(tool(client, mint_for(repositories, MEMBER, ("members:read",)), "list_workspace_members"))
+
+    assert {row["user_id"]: row["role"] for row in found["members"]}[AGENT_ID] == "app"

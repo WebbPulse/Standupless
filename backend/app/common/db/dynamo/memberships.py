@@ -77,11 +77,14 @@ from app.common.db.dynamo.tables import MEMBERSHIPS
 
 USER_INDEX = "user_id-workspace_id-index"
 
-WorkspaceRole = Literal["owner", "admin", "member", "guest"]
+WorkspaceRole = Literal["owner", "admin", "member", "guest", "app"]
 
 TeamRole = Literal["admin", "member"]
 
-WORKSPACE_ROLES: tuple[str, ...] = ("owner", "admin", "member", "guest")
+WORKSPACE_ROLES: tuple[str, ...] = ("owner", "admin", "member", "guest", "app")
+
+APP_ROLE = "app"
+"""The workspace role an agent holds: a principal that acts, takes no seat and is counted against the agent cap."""
 
 TEAM_ROLES: tuple[str, ...] = ("admin", "member")
 
@@ -533,7 +536,10 @@ class MembershipRepository:
         )
 
     def count_members(self, workspace_id: str, *, limit: int = 10_000) -> tuple[int, int]:
-        """How many workspace members, and how many of them guests, read strongly consistently for plan usage."""
+        """How many workspace members, and how many of them guests, read strongly consistently for plan usage.
+
+        Agents are left out: they take no member slot and are counted by `count_agents`.
+        """
         if not workspace_id:
             return 0, 0
         items = self._repository.iter_query(
@@ -543,10 +549,23 @@ class MembershipRepository:
         )
         members = guests = 0
         for item in items:
+            if item.get("role") == APP_ROLE:
+                continue
             members += 1
             if item.get("role") == "guest":
                 guests += 1
         return members, guests
+
+    def count_agents(self, workspace_id: str, *, limit: int = 10_000) -> int:
+        """How many agents hold a workspace membership, read strongly consistently for plan usage."""
+        if not workspace_id:
+            return 0
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("member_key").begins_with("user#"),
+            max_items=limit,
+            consistent=True,
+        )
+        return sum(1 for item in items if item.get("role") == APP_ROLE)
 
     def get_consistent(self, workspace_id: str, user_id: str) -> Membership | None:
         """This user's workspace membership read strongly consistently, for a write that pins its role."""

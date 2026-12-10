@@ -24,6 +24,9 @@ from typer.core import TyperGroup
 
 from standupless_cli import __version__, agent, output
 from standupless_cli._generated.models import (
+    AgentCreate,
+    AgentRead,
+    AgentUpdate,
     ChannelCreate,
     ChannelRead,
     ChannelUpdate,
@@ -137,6 +140,11 @@ app.add_typer(status_app, name="status")
 channel_app = typer.Typer(help="Slack and Discord channels a team posts its notifications to.", no_args_is_help=True)
 app.add_typer(label_app, name="label")
 app.add_typer(workspace_app, name="workspace")
+workspace_agent_app = typer.Typer(
+    help="The workspace's agents: accounts for automation that take no seat. Changes need workspace admin.",
+    no_args_is_help=True,
+)
+workspace_app.add_typer(workspace_agent_app, name="agents")
 app.add_typer(triage_app, name="triage")
 app.add_typer(channel_app, name="channel")
 app.add_typer(standup_app, name="standup")
@@ -1544,6 +1552,105 @@ def workspace_export(
         output.print_json({**job, "download_url": None, "path": str(target)})
         return
     output.success(f"Wrote {target} ({size} bytes).")
+
+
+def _agent_rows(agents: list[AgentRead]) -> list[list[str]]:
+    """Table rows for agents: handle, name, status and id.
+
+    Args:
+        agents: The agents to show.
+
+    Returns:
+        One row per agent.
+    """
+    return [
+        [agent["name"], agent.get("full_name") or "", agent.get("status") or "active", agent["id"]] for agent in agents
+    ]
+
+
+AGENT_HEADERS = ["HANDLE", "NAME", "STATUS", "ID"]
+
+
+@workspace_agent_app.command("list")
+def workspace_agents_list(ctx: typer.Context, as_json: JsonFlag = False) -> None:
+    """List the workspace's agents."""
+    context = _state(ctx).context()
+    found = context.client.list_agents(context.workspace_id)
+    if as_json:
+        output.print_json(found)
+        return
+    output.table(AGENT_HEADERS, _agent_rows(found["agents"]), "No agents.")
+
+
+@workspace_agent_app.command("view")
+def workspace_agents_view(
+    ctx: typer.Context,
+    agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """Show one agent."""
+    context = _state(ctx).context()
+    found = context.client.get_agent(context.workspace_id, agent_id)
+    if as_json:
+        output.print_json(found)
+        return
+    output.table(AGENT_HEADERS, _agent_rows([found]), "No agent.")
+
+
+@workspace_agent_app.command("create")
+def workspace_agents_create(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="The agent's handle, used to mention it.")],
+    full_name: Annotated[str, typer.Option("--full-name", help="The name shown beside the handle.")] = "",
+    description: Annotated[str, typer.Option("--description", help="What the agent is for.")] = "",
+    as_json: JsonFlag = False,
+) -> None:
+    """Create an agent. It takes no seat, and the plan caps how many a workspace has."""
+    context = _state(ctx).context()
+    body: AgentCreate = {"name": name, "full_name": full_name, "description": description}
+    created = context.client.create_agent(context.workspace_id, body)
+    if as_json:
+        output.print_json(created)
+        return
+    output.success(f"Created agent {created['name']} ({created['id']}).")
+
+
+@workspace_agent_app.command("update")
+def workspace_agents_update(
+    ctx: typer.Context,
+    agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
+    name: Annotated[str | None, typer.Option("--name", help="A new handle.")] = None,
+    full_name: Annotated[str | None, typer.Option("--full-name", help="A new display name.")] = None,
+    description: Annotated[str | None, typer.Option("--description", help="A new description.")] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Change an agent's handle, name or description."""
+    patch: AgentUpdate = {}
+    if name is not None:
+        patch["name"] = name
+    if full_name is not None:
+        patch["full_name"] = full_name
+    if description is not None:
+        patch["description"] = description
+    if not patch:
+        raise ConfigError("Nothing to change. Pass --name, --full-name or --description.")
+    context = _state(ctx).context()
+    updated = context.client.update_agent(context.workspace_id, agent_id, patch)
+    if as_json:
+        output.print_json(updated)
+        return
+    output.success(f"Updated agent {updated['name']}.")
+
+
+@workspace_agent_app.command("deactivate")
+def workspace_agents_deactivate(
+    ctx: typer.Context,
+    agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
+) -> None:
+    """Deactivate an agent. Its slot frees up and its past work keeps its name."""
+    context = _state(ctx).context()
+    context.client.deactivate_agent(context.workspace_id, agent_id)
+    output.success(f"Deactivated agent {agent_id}.")
 
 
 SNOOZE_UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}

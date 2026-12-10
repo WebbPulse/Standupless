@@ -5,13 +5,16 @@ from __future__ import annotations
 from typing import Any
 
 from app.common.db.dynamo.invites import Invite, default_expiry, hash_token, new_invite_id
-from tests.domains.helpers import OUTSIDER, OWNER
+from app.common.db.dynamo.users import User
+from tests.domains.helpers import OUTSIDER, OWNER, add_member
 
 FOREIGN_INVITE_EMAIL = "classified-invitee@example.com"
 
 FOREIGN_EXPORT_ID = "01JB0000000000000000EXPRT9"
 
 FOREIGN_DOMAIN = "classified-domain.example"
+
+FOREIGN_AGENT_ID = "classified-agent-0000"
 
 FOREIGN_IMPORT_ID = "01JB0000000000000000IMPRT9"
 
@@ -32,6 +35,7 @@ ANSWERS_AT_HOME: frozenset[str] = frozenset(
         "update_workspace",
         "update_workspace_display_defaults",
         "list_workspace_members",
+        "list_agents",
         "list_invites",
         "invite_member",
         "export_workspace",
@@ -59,7 +63,11 @@ def seed(repositories: Any, workspace_id: str, team_id: str) -> dict[str, str]:
         )
     )
     repositories.memberships.add_approved_domain(workspace_id, FOREIGN_DOMAIN, added_by=OWNER)
-    return {"invite_id": invite.invite_id, "member_id": OUTSIDER}
+    repositories.users.create(
+        User(id=FOREIGN_AGENT_ID, email=f"agent-{FOREIGN_AGENT_ID}@agents.standupless.invalid", kind="app")
+    )
+    add_member(repositories, workspace_id, FOREIGN_AGENT_ID, "app")
+    return {"invite_id": invite.invite_id, "member_id": OUTSIDER, "agent_id": FOREIGN_AGENT_ID}
 
 
 def arguments(foreign: dict[str, str], home_issue: str) -> dict[str, dict[str, Any]]:
@@ -69,6 +77,8 @@ def arguments(foreign: dict[str, str], home_issue: str) -> dict[str, dict[str, A
         "update_workspace": {"name": "Isolation rename"},
         "update_workspace_display_defaults": {"projects_display": {"layout": "board"}},
         "list_workspace_members": {},
+        "list_agents": {},
+        "get_agent": {"agent_id": foreign["agent_id"]},
         "list_invites": {},
         "invite_member": {"email": "isolation@example.com", "role": "member"},
         "update_member_role": {"user": foreign["member_id"], "role": "admin"},

@@ -2071,3 +2071,53 @@ def test_workspace_status_needs_text_or_clear(runner: CliRunner, api: respx.Mock
     """Nothing to set and no --clear is refused before any call."""
     result = invoke(runner, "workspace", "status")
     assert result.exit_code != 0
+
+
+AGENT = {
+    "id": "ag-1",
+    "name": "triage-bot",
+    "full_name": "Triage Bot",
+    "description": "",
+    "avatar_url": None,
+    "status": "active",
+    "joined_at": "2026-12-09T00:00:00Z",
+    "created_at": "2026-12-09T00:00:00Z",
+}
+
+
+def test_workspace_agents_create_posts_the_handle(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Creating an agent sends its handle, name and description, and names it back."""
+    route = api.post(f"/api/workspaces/{WS}/agents").respond(201, json=AGENT)
+    result = invoke(runner, "workspace", "agents", "create", "triage-bot", "--full-name", "Triage Bot")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"name": "triage-bot", "full_name": "Triage Bot", "description": ""}
+    assert "ag-1" in result.output
+
+
+def test_workspace_agents_list_shows_each_agent(runner: CliRunner, api: respx.MockRouter) -> None:
+    """The list shows each agent's handle and id."""
+    api.get(f"/api/workspaces/{WS}/agents").respond(json={"agents": [AGENT]})
+    result = invoke(runner, "workspace", "agents", "list")
+    assert result.exit_code == 0, result.output
+    assert "triage-bot" in result.stdout
+    assert "ag-1" in result.stdout
+
+
+def test_workspace_agents_update_sends_only_what_changed(runner: CliRunner, api: respx.MockRouter) -> None:
+    """An update patches only the fields passed, and refuses an empty change before any request."""
+    route = api.patch(f"/api/workspaces/{WS}/agents/ag-1").respond(json={**AGENT, "description": "Sorts"})
+    result = invoke(runner, "workspace", "agents", "update", "ag-1", "--description", "Sorts")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"description": "Sorts"}
+
+    empty = invoke(runner, "workspace", "agents", "update", "ag-1")
+    assert empty.exit_code == 1
+    assert route.call_count == 1
+
+
+def test_workspace_agents_deactivate_deletes_the_agent(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Deactivating calls the agent's DELETE."""
+    route = api.delete(f"/api/workspaces/{WS}/agents/ag-1").respond(204)
+    result = invoke(runner, "workspace", "agents", "deactivate", "ag-1")
+    assert result.exit_code == 0, result.output
+    assert route.called

@@ -85,6 +85,8 @@ def count(repositories: Repositories, workspace_id: str, resource: LimitedResour
         return repositories.invites.count_pending(workspace_id)
     if resource is LimitedResource.WEBHOOKS:
         return repositories.github.count_endpoints(workspace_id), 0
+    if resource is LimitedResource.AGENTS:
+        return repositories.memberships.count_agents(workspace_id), 0
     return repositories.api_keys.count_live_for_tenant(workspace_id), 0
 
 

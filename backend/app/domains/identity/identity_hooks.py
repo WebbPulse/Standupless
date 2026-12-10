@@ -12,7 +12,7 @@ from typing import Any
 
 from webbpulse.identity import E2E_USER_ATTRIBUTE, AuthenticationRefused
 
-from app.common.db.dynamo.users import User, UserRepository
+from app.common.db.dynamo.users import APP_KIND, User, UserRepository
 
 REFUSAL_MESSAGE = "This account may not sign in."
 
@@ -69,11 +69,17 @@ class StanduplessIdentityHooks:
         An unconfirmed address signs in: its token carries `email_verified` false,
         and `authz` refuses every route but the caller's own account with
         `EMAIL_NOT_VERIFIED` until the link is opened.
+
+        An agent's account never signs in interactively, on any method: it acts only
+        through the API keys a workspace admin mints for it, which this hook does not
+        gate.
         """
         if any(user.get(field) for field in DELETION_MARKS):
             raise AuthenticationRefused(REFUSAL_MESSAGE, error_code="ACCOUNT_DELETED")
         if user.get("disabled"):
             raise AuthenticationRefused(REFUSAL_MESSAGE, error_code="ACCOUNT_DISABLED")
+        if user.get("kind") == APP_KIND:
+            raise AuthenticationRefused(REFUSAL_MESSAGE, error_code="ACCOUNT_IS_AGENT")
 
     def claims_for(self, user: Mapping[str, Any]) -> Mapping[str, Any]:
         """This product's claims: the roles list, the display name and `two_factor`.
