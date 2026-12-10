@@ -6,17 +6,14 @@
 
 import { reactConfig } from '@webbpulse/eslint-config/react';
 import reactDom from 'eslint-plugin-react-dom';
-import reactHooks from 'eslint-plugin-react-hooks';
-import reactRefresh from 'eslint-plugin-react-refresh';
 import reactX from 'eslint-plugin-react-x';
 
 export default [
   ...reactConfig({
     project: ['./tsconfig.app.json'],
     tsconfigRootDir: import.meta.dirname,
+    prettier: true,
     plugins: {
-      'react-refresh': reactRefresh,
-      'react-hooks': reactHooks,
       'react-x': reactX,
       'react-dom': reactDom,
     },
