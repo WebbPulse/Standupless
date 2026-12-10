@@ -8,12 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from webbpulse.email_layout import EmailLink
-from webbpulse.identity.email import EmailMessage
+from webbpulse.identity.email import EmailMessage, SesV2EmailSender
 from webbpulse.security import create_token
 
 from app.common.core.config import settings
 from app.common.db.dynamo.notify_digests import DigestEntry
-from app.common.email.delivery import ReplyToSesSender, with_reply_to
+from app.common.email.delivery import with_reply_to
 from app.common.email.invite import render_invite
 from app.common.email_unsubscribe import (
     ISSUE,
@@ -328,7 +328,7 @@ def test_the_headers_reach_ses_with_and_without_a_reply_address(https_api: None)
     assert replyable.headers == message.headers
 
     client = _Client()
-    sender = ReplyToSesSender(client, from_address="no-reply@example.com")
+    sender = SesV2EmailSender(client, from_address="no-reply@example.com")
     sender.send(replyable)
     sender.send(message)
     expected = [{"Name": name, "Value": value} for name, value in message.headers.items()]

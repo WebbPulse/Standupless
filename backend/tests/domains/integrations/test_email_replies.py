@@ -12,13 +12,14 @@ from email.message import EmailMessage
 from typing import Any, Iterator
 
 import pytest
-from webbpulse.identity.email import RecordingEmailSender
+from webbpulse.identity.email import EmailMessage as OutboundEmail
+from webbpulse.identity.email import RecordingEmailSender, SesV2EmailSender
 
 from app.common.change_source import EMAIL
 from app.common.db.dynamo.comments import Comment, build_comment
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.notify_digests import DigestEntry
-from app.common.email import ReplyableEmail, reset_email_sender
+from app.common.email import reset_email_sender, with_reply_to
 from app.common.email_replies import (
     TOKEN_LENGTH,
     mint_reply_address,
@@ -248,7 +249,7 @@ def test_a_member_who_lost_access_gets_one_notice_and_no_comment(
 
     assert _comments(repositories, hidden_issue) == []
     assert [message.to for message in recorder.sent] == ["guest@example.com"]
-    assert not getattr(recorder.sent[0], "reply_to", "")
+    assert recorder.sent[0].reply_to == ()
 
 
 def test_an_expired_reply_from_a_machine_is_never_answered(
@@ -297,21 +298,20 @@ def test_a_single_issue_email_carries_a_reply_address_and_a_digest_does_not(
 ) -> None:
     """One notification is replyable and says so; a grouped digest stays no-reply."""
     single = _compose(repositories, WORKSPACE, MEMBER, [_entry(issue, "n1", "c1")], check_inbox=False)
-    assert isinstance(single, ReplyableEmail)
-    [token] = reply_tokens([single.reply_to], DOMAIN)
+    assert single is not None
+    [token] = reply_tokens(single.reply_to, DOMAIN)
     row = verify_reply_token(repositories.inbox.email_replies, token)
     assert row is not None and row.comment_id == "c1"
     assert REPLY_HINT in single.text
 
     digest = _compose(repositories, WORKSPACE, MEMBER, [_entry(issue, "n1"), _entry(issue, "n2")], check_inbox=False)
     assert digest is not None
-    assert not getattr(digest, "reply_to", "")
+    assert digest.reply_to == ()
     assert REPLY_HINT not in digest.text
 
 
 def test_the_sender_adds_the_reply_to_header() -> None:
     """SES gets `ReplyToAddresses` only for a message that names one."""
-    from app.common.email.delivery import ReplyToSesSender
 
     class Client:
         """Records each SendEmail request."""
@@ -326,8 +326,9 @@ def test_the_sender_adds_the_reply_to_header() -> None:
             return {"MessageId": "m"}
 
     client = Client()
-    sender = ReplyToSesSender(client, from_address="no-reply@example.com")
-    sender.send(ReplyableEmail(to="a@example.com", subject="s", text="t", html="h", reply_to="reply-x@example.com"))
-    sender.send(ReplyableEmail(to="a@example.com", subject="s", text="t", html="h"))
+    sender = SesV2EmailSender(client, from_address="no-reply@example.com")
+    message = OutboundEmail(to="a@example.com", subject="s", text="t", html="h")
+    sender.send(with_reply_to(message, "reply-x@example.com"))
+    sender.send(with_reply_to(message, ""))
     assert client.requests[0]["ReplyToAddresses"] == ["reply-x@example.com"]
     assert "ReplyToAddresses" not in client.requests[1]
