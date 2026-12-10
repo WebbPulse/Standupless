@@ -14,8 +14,11 @@ export const dateLabel = (value: string | null | undefined): string => {
 };
 
 /** How a key's kind reads in the interface. */
-export const kindLabel = (kind: ApiKeyKind): string =>
-  kind === 'workspace' ? 'Workspace key' : 'Personal key';
+export const kindLabel = (kind: ApiKeyKind): string => {
+  if (kind === 'workspace') return 'Workspace key';
+  if (kind === 'agent') return 'Agent key';
+  return 'Personal key';
+};
 
 /** How a share target's kind reads in the interface. */
 export const targetTypeLabel = (targetType: ShareTargetType): string => {

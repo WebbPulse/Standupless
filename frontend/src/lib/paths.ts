@@ -367,6 +367,10 @@ export const apiKeysPath = (slug: string): string =>
 export const connectedAppsPath = (slug: string): string =>
   `${settingsPath(slug)}/connected-apps`;
 
+/** The admin only settings page where a workspace's agents and their keys are managed. */
+export const agentsSettingsPath = (slug: string): string =>
+  `${settingsPath(slug)}/agents`;
+
 /** The caller's private agent profiles, the settings page every role may open. */
 export const agentProfilesPath = (slug: string): string =>
   `${settingsPath(slug)}/agent-profiles`;

@@ -713,6 +713,18 @@ export const apiKeysKey = (workspaceId: string, scope: string): QueryKey => [
   scope,
 ];
 
+/** One workspace's agents. */
+export const agentsKey = (workspaceId: string): QueryKey => [
+  'agents',
+  workspaceId,
+];
+
+/** The keys that act as one agent of a workspace. */
+export const agentApiKeysKey = (
+  workspaceId: string,
+  agentId: string
+): QueryKey => ['agents', workspaceId, agentId, 'api-keys'];
+
 /** One workspace's share links, which vary on the target filter applied. */
 export const shareLinksKey = (
   workspaceId: string,
