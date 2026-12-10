@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.planning import cycle_key, project_key
@@ -100,6 +101,45 @@ def test_a_redelivered_record_does_not_count_twice(client: TestClient, repositor
     handle_record(repositories, record)
 
     assert _counts(repositories, cycle_key(TEAM, cycle["cycle_id"]))["todo"] == 1
+
+
+def test_a_redelivery_after_a_failed_second_row_moves_each_row_once(
+    client: TestClient, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record that moved its first row before failing on the second never moves the first again."""
+    sign_in(client, MEMBER)
+    first = seed_cycle(client, workspace, name="First")
+    second = seed_cycle(client, workspace, name="Second")
+    backlog = _status_ids(repositories)["backlog"]
+    base = {"workspace_id": WORKSPACE, "team_id": TEAM, "issue_id": ISSUE, "status_id": backlog}
+    joined, left = sorted([cycle_key(TEAM, first["cycle_id"]), cycle_key(TEAM, second["cycle_id"])])
+    joined_id, left_id = joined.rsplit("#", 1)[-1], left.rsplit("#", 1)[-1]
+    handle_record(repositories, _record("INSERT", new=_image(**base, cycle_id=left_id)))
+    move = _record(
+        "MODIFY",
+        new=_image(**base, cycle_id=joined_id),
+        old=_image(**base, cycle_id=left_id),
+        event_id="2",
+    )
+    real_move = repositories.planning.move_cycle_counts
+    failures = [left]
+
+    def flaky_move(workspace_id: str, planning_key: str, deltas: "dict[str, int]") -> Any:
+        """Fail the second row's first write, then behave."""
+        if planning_key in failures:
+            failures.remove(planning_key)
+            raise RuntimeError("dynamo is unhappy")
+        return real_move(workspace_id, planning_key, deltas)
+
+    monkeypatch.setattr(repositories.planning, "move_cycle_counts", flaky_move)
+
+    with pytest.raises(RuntimeError):
+        handle_record(repositories, move)
+    handle_record(repositories, move)
+    handle_record(repositories, move)
+
+    assert _counts(repositories, joined)["todo"] == 1
+    assert _counts(repositories, left)["todo"] == 0
 
 
 def test_a_status_move_shifts_the_issue_between_buckets(client: TestClient, repositories: Any, workspace: str) -> None:

@@ -7,9 +7,9 @@ status categories while attached to one, so most records are read and dropped.
 A cycle's counts move through an atomic `ADD` rather than a recount, because there
 is no index from a cycle back to every team's issues and its history snapshots
 read the move itself. `ADD` is not idempotent, so each such record claims its own
-`eventID` in the `idempotency` table first: a record redelivered after a partial
-batch failure finds its claim taken and does nothing, which is what keeps a retry
-from double counting.
+`eventID` and the row it moves in the `idempotency` table first: a record redelivered
+after a partial batch failure finds the claim of every row it already moved taken and
+moves only the rest, which is what keeps a retry from double counting.
 
 A project's counts, and its milestones', are recounted instead. A project spans
 teams and an issue can change team, status, project, milestone or archived state
@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from fastapi import APIRouter
-from webbpulse.events import deserialize_image, record_id, register_stream_consumer
+from webbpulse.events import deserialize_image, register_stream_consumer
 
 from app.common import pulse
 from app.common.api.dependencies.repositories import Repositories
@@ -590,13 +590,65 @@ def workspace_of(record: Mapping[str, Any]) -> str:
     return ""
 
 
+def _move_once(
+    repositories: Repositories,
+    workspace_id: str,
+    event_id: str,
+    planning_key: str,
+    delta: Mapping[str, int],
+    day: str,
+) -> bool:
+    """Move one planning row's counters for one stream record, at most once.
+
+    The claim is keyed on the record's `eventID` and the row together, so a record
+    that touches two rows and fails on the second keeps the first row's claim: its
+    redelivery moves only the row that did not move, never the first one twice. A
+    failed write releases its own row's claim and re-raises, so the redelivery
+    retries exactly that row.
+
+    Args:
+        repositories: The consumer's repository bundle.
+        workspace_id: The workspace the record belongs to.
+        event_id: The stream record's `eventID`, stable across redeliveries.
+        planning_key: The cycle or project row the delta applies to.
+        delta: The signed counter changes to `ADD` to the row.
+        day: The day the record happened on, for the cycle's snapshot.
+
+    Returns:
+        Whether the row existed and its counters moved.
+
+    Raises:
+        Exception: Whatever the counter write raised, after the claim is released.
+    """
+    claim_key = f"{event_id}#{planning_key}"
+    if not repositories.idempotency.claim(
+        workspace_id,
+        IDEMPOTENCY_SCOPE,
+        claim_key,
+        ttl_seconds=CLAIM_TTL_SECONDS,
+    ):
+        return False
+    try:
+        if parse_cycle_key(planning_key) is None:
+            return repositories.planning.move_counts(workspace_id, planning_key, delta)
+        after = repositories.planning.move_cycle_counts(workspace_id, planning_key, delta)
+    except Exception:
+        repositories.idempotency.release(workspace_id, IDEMPOTENCY_SCOPE, claim_key)
+        raise
+    if after is None:
+        return False
+    snapshot_cycle(repositories, workspace_id, planning_key, delta, after, day)
+    return True
+
+
 def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None:
     """Move every counter one stream record made stale, once.
 
     Raising puts this record alone into `batchItemFailures`, so a transient failure
-    retries the record rather than the whole batch. The claim is released when no
-    counter moved, so a record whose work was skipped does not hold a key that a
-    genuine redelivery would then find taken. The issue ids of a carry-over are
+    retries the record rather than the whole batch. Each row's move is claimed on
+    the record's `eventID` and that row, and a failed write releases only its own
+    claim, so the redelivery moves the rows that did not move and skips the ones
+    that did. The issue ids of a carry-over are
     added before the claim, since a string set `ADD` is safe to repeat. The
     automatic cycles trigger runs the sweep and nothing else. Projects are
     recounted before the cycle moves, and need no claim because a recount is
@@ -637,34 +689,14 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
         ):
             repositories.planning.record_carried_issue(workspace_id, planning_key, attribute, issue_id)
 
-    event_id = record_id(record)
-    if not event_id:
-        return
-    if not repositories.idempotency.claim(
-        workspace_id,
-        IDEMPOTENCY_SCOPE,
-        event_id,
-        ttl_seconds=CLAIM_TTL_SECONDS,
-    ):
+    event_id = record.get("eventID")
+    if not isinstance(event_id, str) or not event_id:
         return
 
-    moved_cycles: list[tuple[str, Mapping[str, Any]]] = []
-    try:
-        moved = 0
-        for planning_key in sorted(moves):
-            if parse_cycle_key(planning_key) is not None:
-                after = repositories.planning.move_cycle_counts(workspace_id, planning_key, moves[planning_key])
-                if after is not None:
-                    moved += 1
-                    moved_cycles.append((planning_key, after))
-            elif repositories.planning.move_counts(workspace_id, planning_key, moves[planning_key]):
-                moved += 1
-    except Exception:
-        repositories.idempotency.release(workspace_id, IDEMPOTENCY_SCOPE, event_id)
-        raise
-
-    for planning_key, after in moved_cycles:
-        snapshot_cycle(repositories, workspace_id, planning_key, moves[planning_key], after, day)
+    moved = 0
+    for planning_key in sorted(moves):
+        if _move_once(repositories, workspace_id, event_id, planning_key, moves[planning_key], day):
+            moved += 1
 
     _log.info(
         "Moved planning rollup counts.",
