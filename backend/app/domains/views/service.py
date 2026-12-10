@@ -43,7 +43,7 @@ def query_too_short() -> HTTPException:
 
 def is_team_admin(repositories: Repositories, context: AuthzContext, team_id: str) -> bool:
     """Whether the caller administers one team."""
-    if context.is_workspace_admin:
+    if context.acts_as_workspace_admin:
         return True
     return team_role(repositories, context, team_id) == "admin"
 

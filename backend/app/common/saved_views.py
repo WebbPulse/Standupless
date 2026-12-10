@@ -125,16 +125,16 @@ def require_view_writer(repositories: Repositories, context: AuthzContext, view:
     """
     if view.owner_id == context.user_id:
         return
-    if view.scope == "workspace" and context.is_workspace_admin:
+    if view.scope == "workspace" and context.acts_as_workspace_admin:
         return
-    if view.team_id and (context.is_workspace_admin or team_role(repositories, context, view.team_id) == "admin"):
+    if view.team_id and (context.acts_as_workspace_admin or team_role(repositories, context, view.team_id) == "admin"):
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FORBIDDEN)
 
 
 def may_change_owner(context: AuthzContext, view: SavedView) -> bool:
     """Whether the caller may hand a view to someone else: its owner or a workspace admin."""
-    return view.owner_id == context.user_id or context.is_workspace_admin
+    return view.owner_id == context.user_id or context.acts_as_workspace_admin
 
 
 def check_new_owner(

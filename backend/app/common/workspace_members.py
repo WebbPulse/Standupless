@@ -309,7 +309,7 @@ def remove_member(repositories: Repositories, context: AuthzContext, user_id: st
     agent is removed through the agents routes instead, which free its agent slot.
     """
     removing_self = user_id == context.user_id
-    if not removing_self and not context.is_workspace_admin:
+    if not removing_self and not context.acts_as_workspace_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=OWNER_ONLY)
 
     existing = repositories.memberships.get(context.workspace_id, user_id)

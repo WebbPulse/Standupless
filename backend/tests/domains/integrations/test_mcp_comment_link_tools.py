@@ -133,7 +133,7 @@ def test_a_team_admin_deletes_someone_elses_comment(client: TestClient, reposito
     answer(
         tool(
             client,
-            mint_for(repositories, ADMIN, COMMENT_SCOPES),
+            mint_for(repositories, ADMIN, (*COMMENT_SCOPES, "admin")),
             "delete_comment",
             {"issue_id": issue.issue_id, "comment_id": comment["comment_id"]},
         )
@@ -303,7 +303,7 @@ def test_only_the_adder_or_an_admin_changes_a_link(client: TestClient, repositor
         )
     )
     guest = mint_for(repositories, GUEST, LINK_SCOPES)
-    admin = mint_for(repositories, ADMIN, LINK_SCOPES)
+    admin = mint_for(repositories, ADMIN, (*LINK_SCOPES, "admin"))
     target = {"issue_id": "ABC-1", "link_id": created["link_id"]}
 
     refusal(tool(client, guest, "update_issue_link", {**target, "title": "Hijacked"}))

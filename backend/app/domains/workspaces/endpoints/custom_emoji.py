@@ -133,7 +133,7 @@ def delete_custom_emoji(
     row = repositories.custom_emoji.get(context.workspace_id, name.strip(":").lower())
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
-    if row.created_by != context.user_id and not context.is_workspace_admin:
+    if row.created_by != context.user_id and not context.acts_as_workspace_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DELETE_REFUSED)
     repositories.custom_emoji.delete(context.workspace_id, row.name)
     delete_icon_objects(emoji_owner(context.workspace_id).prefix, only=row.image_key)

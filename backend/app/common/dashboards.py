@@ -58,9 +58,9 @@ def can_edit(repositories: Repositories, context: AuthzContext, dashboard: Dashb
     if dashboard.owner_id == context.user_id:
         return True
     if dashboard.scope == "workspace":
-        return context.is_workspace_admin
+        return context.acts_as_workspace_admin
     if dashboard.scope == "team" and dashboard.team_id:
-        return context.is_workspace_admin or team_role(repositories, context, dashboard.team_id) == "admin"
+        return context.acts_as_workspace_admin or team_role(repositories, context, dashboard.team_id) == "admin"
     return False
 
 

@@ -173,7 +173,9 @@ def test_update_view_is_the_owners_or_a_team_admins(client: TestClient, reposito
     member = refusal(
         tool(client, mint_for(repositories, MEMBER, VIEWS), "update_view", {"view_id": view_id, "name": "X"})
     )
-    admin = answer(tool(client, mint_for(repositories, ADMIN, VIEWS), "update_view", {"view_id": view_id, "name": "A"}))
+    admin = answer(
+        tool(client, mint_for(repositories, ADMIN, (*VIEWS, "admin")), "update_view", {"view_id": view_id, "name": "A"})
+    )
     add_team_member(repositories, WORKSPACE, TEAM, MEMBER, "admin")
     promoted = answer(
         tool(client, mint_for(repositories, MEMBER, VIEWS), "update_view", {"view_id": view_id, "name": "B"})

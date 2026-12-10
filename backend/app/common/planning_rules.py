@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException, status
 
-from app.common.api.dependencies.authz import IMPLIED_TEAM_ROLE, TEAM_ROLES, AuthzContext
+from app.common.api.dependencies.authz import TEAM_ROLES, AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.planning import Cycle, Initiative, Project
 from app.common.db.dynamo.teams import Team
@@ -79,7 +79,7 @@ def team_role(repositories: Repositories, context: AuthzContext, team_id: str) -
     membership = repositories.memberships.get_team_membership(context.workspace_id, team_id, context.user_id)
     if membership is not None and membership.role in TEAM_ROLES:
         return membership.role
-    return IMPLIED_TEAM_ROLE.get(context.role)
+    return context.implied_team_role
 
 
 def require_team_reader(repositories: Repositories, context: AuthzContext, team_id: str) -> None:
@@ -111,7 +111,7 @@ def require_team_admin(repositories: Repositories, context: AuthzContext, team_i
     administrator's call rather than any member's. A retired team refuses it with a 409.
     """
     refuse_if_retired(_readable_team(repositories, context, team_id))
-    if context.is_workspace_admin:
+    if context.acts_as_workspace_admin:
         return
     if team_role(repositories, context, team_id) != "admin":
         raise forbidden()

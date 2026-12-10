@@ -112,7 +112,7 @@ class Rights:
 
     def can_delete(self, parent: Parent, document: Document) -> bool:
         """Whether the caller may delete one document."""
-        if document.author_id == self.context.user_id or self.context.is_workspace_admin:
+        if document.author_id == self.context.user_id or self.context.acts_as_workspace_admin:
             return True
         if parent.kind == "initiative":
             return not self.context.is_guest and self.context.user_id in parent.owners

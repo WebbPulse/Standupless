@@ -369,7 +369,7 @@ def update_initiative(
 
 def can_delete_initiative(context: AuthzContext, initiative: Initiative) -> bool:
     """Whether the caller may delete one initiative: its creator, its owner or a workspace admin."""
-    return context.is_workspace_admin or context.user_id in (initiative.created_by, initiative.owner_id)
+    return context.acts_as_workspace_admin or context.user_id in (initiative.created_by, initiative.owner_id)
 
 
 def delete_initiative(repositories: Repositories, context: AuthzContext, initiative_id: str) -> None:
@@ -472,7 +472,7 @@ def _start_key(cursor: str | None, workspace_id: str, initiative_id: str) -> Map
 
 def can_edit_update(context: AuthzContext, initiative: Initiative, update: InitiativeUpdateRow) -> bool:
     """Whether the caller may edit or delete one update: its author, the initiative's owner or a workspace admin."""
-    if context.is_workspace_admin:
+    if context.acts_as_workspace_admin:
         return True
     return context.user_id in (update.author_id, initiative.owner_id)
 

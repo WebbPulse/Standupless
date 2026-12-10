@@ -295,9 +295,21 @@ class AuthzContext:
         return self.actor is ActorKind.USER or ADMIN_SCOPE in self.scopes
 
     @property
+    def implied_team_role(self) -> Optional[str]:
+        """The team role the caller holds on a team without an explicit membership there.
+
+        A workspace owner or admin implies team admin only while acting as one, so a
+        credential without `admin` is held to the team member its holder's role
+        would otherwise exceed.
+        """
+        if self.is_workspace_admin and not self.acts_as_workspace_admin:
+            return "member"
+        return IMPLIED_TEAM_ROLE.get(self.role)
+
+    @property
     def is_team_admin(self) -> bool:
         """Whether the caller administers the team in the path."""
-        if self.is_workspace_admin:
+        if self.acts_as_workspace_admin:
             return True
         return self.team_role == "admin"
 

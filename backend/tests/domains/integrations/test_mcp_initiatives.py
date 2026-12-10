@@ -121,7 +121,7 @@ def test_the_update_feed_moves_the_initiatives_health(client: TestClient, reposi
     ref = {"initiative_id": initiative_id, "update_id": posted["update_id"]}
     edited = answer(tool(client, writer, "update_initiative_update", {**ref, "health": "off_track"}))
     listed = answer(tool(client, writer, "list_initiative_updates", {"initiative_id": initiative_id}))
-    deleted = answer(tool(client, mint_for(repositories, ADMIN, PROJECTS), "delete_initiative_update", ref))
+    deleted = answer(tool(client, mint_for(repositories, ADMIN, (*PROJECTS, "admin")), "delete_initiative_update", ref))
 
     assert edited["edited_at"] is not None
     assert [row["update_id"] for row in listed["updates"]] == [posted["update_id"]]

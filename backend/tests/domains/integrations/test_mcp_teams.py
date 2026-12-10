@@ -652,7 +652,7 @@ def test_label_writes_hide_a_team_from_a_guest(client: TestClient, repositories:
 
 def test_existing_team_tools_take_a_key_or_name(client: TestClient, repositories: Any, workspace: str) -> None:
     """The reads and the label create name a team the way a person would."""
-    secret = mint_for(repositories, ADMIN, ("teams:read", "statuses:read", "labels:read", "labels:write"))
+    secret = mint_for(repositories, ADMIN, ("teams:read", "statuses:read", "labels:read", "labels:write", "admin"))
 
     team = answer(tool(client, secret, "get_team", {"team_id": "ABC"}))
     statuses = answer(tool(client, secret, "list_statuses", {"team_id": "Abc"}))
@@ -669,7 +669,7 @@ def test_existing_team_tools_take_a_key_or_name(client: TestClient, repositories
 
 def test_label_tools_create_and_move_labels_by_group(client: TestClient, repositories: Any, workspace: str) -> None:
     """A group is created, a label goes in by group name, is named by its path, and an empty group ungroups it."""
-    admin = mint_for(repositories, ADMIN, ("labels:write", "labels:read"))
+    admin = mint_for(repositories, ADMIN, ("labels:write", "labels:read", "admin"))
 
     group = answer(
         tool(client, admin, "create_label", {"team_id": "ABC", "name": "Area", "color": "#ff0000", "is_group": True})
@@ -701,7 +701,7 @@ def test_label_tools_create_and_move_labels_by_group(client: TestClient, reposit
 
 def test_deleting_a_group_by_tool_keeps_its_children(client: TestClient, repositories: Any, workspace: str) -> None:
     """The children stay as plain labels."""
-    admin = mint_for(repositories, ADMIN, ("labels:write", "labels:read"))
+    admin = mint_for(repositories, ADMIN, ("labels:write", "labels:read", "admin"))
     answer(
         tool(client, admin, "create_label", {"team_id": "ABC", "name": "Area", "color": "#ff0000", "is_group": True})
     )

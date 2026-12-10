@@ -77,7 +77,7 @@ def can_edit_update(
     Its author may, and so may a workspace admin or an admin of any of the
     project's teams the caller sees, who moderate what is posted there.
     """
-    if update.author_id == context.user_id or context.is_workspace_admin:
+    if update.author_id == context.user_id or context.acts_as_workspace_admin:
         return True
     return any(team_role(repositories, context, team_id) == "admin" for team_id in teams)
 
