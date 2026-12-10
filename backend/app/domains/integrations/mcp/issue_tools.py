@@ -19,12 +19,12 @@ import logging
 import re
 from typing import Any, cast, get_args
 
+from app.common import agents
 from app.common.api.dependencies.authz import missing_scopes
 from app.common.api.pagination import digest_scope
 from app.common.api.schemas.insights import INSIGHT_DIMENSIONS, INSIGHT_MEASURES
 from app.common.api.schemas.issues import (
     BULK_MAX_ISSUES,
-    ActivityRead,
     IssueBulkUpdate,
     IssueCreate,
     IssueDescriptionVersionRead,
@@ -1067,7 +1067,9 @@ def _list_issue_activity(call: ToolCall) -> Any:
         source=str(source) if source else None,
     )
     return {
-        "activity": [ActivityRead.from_row(row).model_dump(mode="json", by_alias=True) for row in rows],
+        "activity": [
+            read.model_dump(mode="json", by_alias=True) for read in agents.activity_reads(call.repositories, rows)
+        ],
         "next_cursor": next_cursor,
     }
 

@@ -12,7 +12,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Optional
 
-KEY_KINDS: tuple[str, ...] = ("user", "workspace")
+AGENT_KEY_KIND = "agent"
+"""A key whose subject is an agent's user id, minted by an admin from the agent's routes.
+
+It resolves to the agent's own `app` membership like a personal key resolves to its
+person, so deactivating the agent closes it, and nothing it writes is attributed to
+the admin who minted it.
+"""
+
+KEY_KINDS: tuple[str, ...] = ("user", "workspace", AGENT_KEY_KIND)
 
 ADMIN_SCOPE = "admin"
 """The scope that lets a credential exercise its holder's workspace admin role.

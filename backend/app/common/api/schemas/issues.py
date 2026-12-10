@@ -823,18 +823,29 @@ class ActivityRead(BaseModel):
     model_config = {"populate_by_name": True}
 
     @classmethod
-    def from_row(cls, activity: Activity) -> "ActivityRead":
+    def from_row(cls, activity: Activity, app_actors: frozenset[str] = frozenset()) -> "ActivityRead":
         """Build the response shape from a stored activity row.
 
-        A row written with a workspace API key is stored as a user change by the
-        key's `svc#` principal, and reads back as `app` so a client can tell it from
-        a person without resolving the id.
+        A change is stored with the `user` actor kind whoever made it. It reads as
+        `app` when its actor is a workspace API key's `svc#` principal or an agent,
+        so a client can tell automated work from a person's without resolving the
+        id or rewriting the history already stored.
+
+        Args:
+            activity: The stored row.
+            app_actors: The ids among the rows' actors that are agents.
+
+        Returns:
+            The row in the response shape.
         """
+        actor_kind = activity.actor_kind
+        if is_service_subject(activity.actor_id) or (actor_kind == "user" and activity.actor_id in app_actors):
+            actor_kind = "app"
         return cls(
             activity_id=activity.activity_id,
             issue_id=activity.issue_id,
             actor_id=activity.actor_id,
-            actor_kind="app" if is_service_subject(activity.actor_id) else activity.actor_kind,  # pyright: ignore[reportArgumentType]
+            actor_kind=actor_kind,  # pyright: ignore[reportArgumentType]
             kind=activity.kind,  # pyright: ignore[reportArgumentType]
             field=activity.field,
             **{"from": activity.from_value},

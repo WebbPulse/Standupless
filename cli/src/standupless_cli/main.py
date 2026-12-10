@@ -24,9 +24,11 @@ from typer.core import TyperGroup
 
 from standupless_cli import __version__, agent, output
 from standupless_cli._generated.models import (
+    AgentApiKeyCreate,
     AgentCreate,
     AgentRead,
     AgentUpdate,
+    ApiKeyRead,
     ChannelCreate,
     ChannelRead,
     ChannelUpdate,
@@ -1647,10 +1649,88 @@ def workspace_agents_deactivate(
     ctx: typer.Context,
     agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
 ) -> None:
-    """Deactivate an agent. Its slot frees up and its past work keeps its name."""
+    """Deactivate an agent. Its keys are revoked, its slot frees up and its past work keeps its name."""
     context = _state(ctx).context()
     context.client.deactivate_agent(context.workspace_id, agent_id)
     output.success(f"Deactivated agent {agent_id}.")
+
+
+def _agent_key_rows(keys: list[ApiKeyRead]) -> list[list[str]]:
+    """Table rows for an agent's keys: name, prefix, scopes, state and id.
+
+    Args:
+        keys: The keys to show.
+
+    Returns:
+        One row per key.
+    """
+    return [
+        [
+            key["name"],
+            key["prefix"],
+            ",".join(key["scopes"]),
+            "revoked" if key.get("revoked_at") else "active",
+            key["key_id"],
+        ]
+        for key in keys
+    ]
+
+
+AGENT_KEY_HEADERS = ["NAME", "PREFIX", "SCOPES", "STATE", "ID"]
+
+
+@workspace_agent_app.command("key-list")
+def workspace_agents_key_list(
+    ctx: typer.Context,
+    agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """List the keys that act as an agent, revoked ones included."""
+    context = _state(ctx).context()
+    found = context.client.list_agent_api_keys(context.workspace_id, agent_id)
+    if as_json:
+        output.print_json(found)
+        return
+    output.table(AGENT_KEY_HEADERS, _agent_key_rows(found["api_keys"]), "No keys.")
+
+
+@workspace_agent_app.command("key-create")
+def workspace_agents_key_create(
+    ctx: typer.Context,
+    agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
+    name: Annotated[str, typer.Option("--name", help="What the key is for.")],
+    scope: Annotated[list[str], typer.Option("--scope", help="A scope the key carries; repeat for several.")],
+    expires_in_days: Annotated[
+        int | None, typer.Option("--expires-in-days", help="Days until the key expires; it never does without this.")
+    ] = None,
+    team: Annotated[list[str] | None, typer.Option("--team", help="A team id to restrict the key to; repeat.")] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Mint a key that acts as the agent. The secret is shown once, here."""
+    body: AgentApiKeyCreate = {"name": name, "scopes": scope}
+    if expires_in_days is not None:
+        body["expires_in_days"] = expires_in_days
+    if team:
+        body["team_ids"] = team
+    context = _state(ctx).context()
+    created = context.client.create_agent_api_key(context.workspace_id, agent_id, body)
+    if as_json:
+        output.print_json(created)
+        return
+    output.success(f"Created key {created['name']} ({created['key_id']}). Store the secret now; it is not shown again.")
+    typer.echo(created["secret"])
+
+
+@workspace_agent_app.command("key-revoke")
+def workspace_agents_key_revoke(
+    ctx: typer.Context,
+    agent_id: Annotated[str, typer.Argument(help="The agent's id.")],
+    key_id: Annotated[str, typer.Argument(help="The key's id.")],
+) -> None:
+    """Revoke one of the agent's keys."""
+    context = _state(ctx).context()
+    context.client.revoke_agent_api_key(context.workspace_id, agent_id, key_id)
+    output.success(f"Revoked key {key_id}.")
 
 
 SNOOZE_UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}

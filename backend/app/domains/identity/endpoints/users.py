@@ -55,6 +55,7 @@ from app.common.db.dynamo.users import (
     SidebarVisibilityField,
     ThemeField,
     User,
+    UserKind,
     WeekStartField,
     channel_default,
 )
@@ -116,10 +117,12 @@ class UserRead(BaseModel):
     `notifications_paused_until` is the end of a pause still running, null when
     none is, `working_hours` the schedule notifications reach the person in, and
     `urgent_bypasses_pause` whether direct mentions and urgent assignments come
-    through either.
+    through either. `kind` is `app` for an agent, which is how a client holding
+    an agent's API key learns it acts as an agent rather than as a person.
     """
 
     id: str
+    kind: UserKind = "user"
     email: str
     display_name: str
     full_name: str = ""
@@ -330,6 +333,7 @@ def _as_read(user: "Any") -> UserRead:
     """One stored user row in the response shape."""
     return UserRead(
         id=user.id,
+        kind=user.kind,
         email=str(user.email),
         display_name=user.display_name,
         full_name=user.full_name,
@@ -477,9 +481,9 @@ def read_current_user(
     """The account behind the presented token or personal API key.
 
     A personal key answers the person who minted it, which is how a command line
-    client learns who `me` is. A workspace key has no person and is a 403. A
-    verified token whose row is gone reads as 404 rather than 401, so the
-    frontend keeps the session and shows its unavailable state instead of
+    client learns who `me` is. An agent key answers the agent, with `kind` `app`.
+    A workspace key has no person and is a 403. A verified token whose row is
+    gone reads as 404 rather than 401, so the frontend keeps the session and shows its unavailable state instead of
     bouncing to login. A deleted account whose row the purge has not removed yet
     is a 401.
 

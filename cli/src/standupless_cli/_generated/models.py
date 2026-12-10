@@ -45,6 +45,13 @@ ActivityRead = TypedDict(
 )
 
 
+class AgentApiKeyCreate(TypedDict):
+    expires_in_days: NotRequired[int | None]
+    name: str
+    scopes: list[str]
+    team_ids: NotRequired[list[str] | None]
+
+
 class AgentCreate(TypedDict):
     description: NotRequired[str]
     full_name: NotRequired[str]
@@ -140,7 +147,7 @@ class ApiKeyCreated(TypedDict):
     created_by: str
     expires_at: NotRequired[str | None]
     key_id: str
-    kind: Literal["user", "workspace"]
+    kind: Literal["user", "workspace", "agent"]
     last_used_at: NotRequired[str | None]
     name: str
     prefix: str
@@ -155,7 +162,7 @@ class ApiKeyRead(TypedDict):
     created_by: str
     expires_at: NotRequired[str | None]
     key_id: str
-    kind: Literal["user", "workspace"]
+    kind: Literal["user", "workspace", "agent"]
     last_used_at: NotRequired[str | None]
     name: str
     prefix: str
@@ -5795,6 +5802,7 @@ class UserRead(TypedDict):
     id: str
     initiatives_display: NotRequired[InitiativesDisplay]
     initiatives_display_saved: NotRequired[bool]
+    kind: NotRequired[Literal["user", "app"]]
     name_display: NotRequired[Literal["username", "full_name"]]
     notification_preferences: dict[str, NotificationChannels]
     notifications_paused_until: NotRequired[str | None]
