@@ -48,7 +48,7 @@ from app.common.db.dynamo.search_index import SearchQuery, parse_query
 from app.common.db.dynamo.team_config import Status
 from app.common.document_comments import create_document_comment, document_comment_page
 from app.common.documents import get_document
-from app.common.filter_resolution import resolve_issue_filter
+from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.insights import insights_for
 from app.common.issue_activity import activity_page
 from app.common.issue_archive import archive_issue, unarchive_issue
@@ -310,9 +310,13 @@ def _filter_properties(*, with_assignee: bool = True) -> dict[str, Any]:
             "Holding a link of any of these types: blocks, blocked_by, relates_to, duplicate_of"
         ),
         "team_id_in": one_or_many(
-            "In any of these teams, among the teams the list already covers; 'my_teams' is the caller's teams"
+            "In any of these teams, by id or key such as ENG, among the teams the list already covers; "
+            "'my_teams' is the caller's teams; a value naming no team is refused"
         ),
-        "team_id_not": one_or_many("In none of these teams; 'my_teams' is the caller's teams"),
+        "team_id_not": one_or_many(
+            "In none of these teams, by id or key such as ENG; 'my_teams' is the caller's teams; "
+            "a value naming no team is refused"
+        ),
         "creator_id": one_or_many("Created by any of these people; 'me' is the caller"),
         "creator_id_not": one_or_many("Created by none of these people"),
         "subscriber_id": one_or_many("Subscribed to by any of these people; 'me' is the caller"),
@@ -590,7 +594,9 @@ def _search_issues(call: ToolCall) -> Any:
     sort = _sort(call)
     reverse = _reverse(call)
     closest_first = bool(query) and call.optional("sort") is None and not reverse
-    wanted = _build_filter(call, include_archived=True, include_triage=True)
+    wanted = resolve_team_filters(
+        call.repositories, call.context, _build_filter(call, include_archived=True, include_triage=True)
+    )
 
     if team_id:
         require_team_reader(call.repositories, call.context, str(team_id))

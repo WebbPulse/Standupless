@@ -34,7 +34,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import PRIORITY_ORDER, Issue, as_issue
 from app.common.db.dynamo.team_config import STATUS_CATEGORIES, status_order
 from app.common.estimates import estimate_points
-from app.common.filter_resolution import resolve_issue_filter
+from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.issue_filters import IssueFilter, UnknownStatusCategory, build_issue_filter, subscribed_by_caller
 from app.common.issue_keyed_reads import keyed_rows
 from app.common.issue_keys import current_all
@@ -130,8 +130,10 @@ def resolve_scope(
     neither a team nor a view, every active team the caller can see is read,
     and a retired one only when a team filter names it.
     `include_sub_teams` rolls the team's sub-teams in as the issue list does,
-    leaving out any the caller cannot see.
+    leaving out any the caller cannot see. A team filter value may be a team id
+    or a team key.
     """
+    wanted = resolve_team_filters(repositories, context, wanted)
     filters: list[IssueFilter] = [wanted]
     if view_id:
         view = load_visible_view(repositories, context, view_id)
