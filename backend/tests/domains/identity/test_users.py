@@ -44,6 +44,7 @@ def test_the_caller_reads_their_own_row(client: TestClient, repositories: Any) -
     assert response.status_code == 200
     assert response.json() == {
         "id": OWNER,
+        "kind": "user",
         "email": "owner@example.com",
         "display_name": "Owner",
         "full_name": "",
