@@ -33,11 +33,9 @@ jobs:
       contents: read
       checks: read
       pull-requests: read
-    uses: WebbPulse/.github/.github/workflows/release-branch.yml@9bb78135b70adf7610efe4d296d791d7422a4338 # v3.49.0
+    uses: WebbPulse/.github/.github/workflows/release-branch.yml@906d27f3aa8bc14e94539d89a9cb13276df32845 # v3.52.0
     with:
       sha: ${{ inputs.sha }}
       title: ${{ inputs.title }}
       supersede: ${{ inputs.supersede }}
-      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-    secrets:
-      app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      environment: release
