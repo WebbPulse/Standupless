@@ -9,9 +9,11 @@ transport maps to tool errors.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Callable, Collection, Mapping, Optional
+from decimal import Decimal, InvalidOperation
+from typing import Any, Callable, Collection, Mapping, Optional, Union
 
 from boto3.dynamodb.conditions import Attr
 from fastapi import HTTPException, status
@@ -394,10 +396,15 @@ def walk_page(
 ) -> tuple[list[Issue], Optional[str]]:
     """One page of the issues `keep` admits, in `key` order, and the next cursor.
 
-    The cursor holds where the current stretch of the team walk started and how far
-    into its sorted matches the caller got. When the stretch is used up and the
-    budget had stopped the walk, the next cursor starts the following stretch, so
-    a page can come back short or empty while a cursor is still answered. `rows`
+    The cursor holds where the current stretch of the team walk started and the
+    place in the order of the last issue answered, its full sort key ending in a
+    unique tiebreaker, and the next page starts strictly after that place. An
+    issue created or edited between pages therefore moves in the order without
+    repeating a row already answered, where a count of rows into the order would
+    shift by one. A cursor minted before places were recorded still resumes at its
+    offset. When the stretch is used up and the budget had stopped the walk, the
+    next cursor starts the following stretch, so a page can come back short or
+    empty while a cursor is still answered. `rows`
     stands in for the walk when an index other than the team one already holds
     every candidate. `last` holds the rows it admits after every other row, in
     their order, so a reversed sort still lists issues lacking its value last.
@@ -415,10 +422,13 @@ def walk_page(
         ordered = [issue for issue in ordered if not last(issue)] + [issue for issue in ordered if last(issue)]
     if completed_by_recency:
         ordered = closed_by_recency(ordered)
-    window_rows = ordered[offset : offset + limit]
-    next_offset = offset + len(window_rows)
-    if next_offset < len(ordered):
-        next_cursor = encode_start_key({"t": start[0], "b": start[1], "o": next_offset}, scope=scope)
+    placed = _Placing(key=key, descending=descending, last=last, completed_by_recency=completed_by_recency)
+    mark = _decode_place(position.get("p"))
+    begin = placed.index_after(ordered, mark) if mark is not None else offset
+    window_rows = ordered[begin : begin + limit]
+    if window_rows and begin + len(window_rows) < len(ordered):
+        resume = {"t": start[0], "b": start[1], "p": _encode_place(placed.place(window_rows[-1]))}
+        next_cursor = encode_start_key(resume, scope=scope)
     elif end is not None:
         next_cursor = encode_start_key({"t": end[0], "b": end[1], "o": 0}, scope=scope)
     else:
@@ -432,6 +442,174 @@ def _position(payload: dict[str, Any], name: str) -> int:
         return max(int(payload.get(name, 0)), 0)
     except (TypeError, ValueError):
         return 0
+
+
+PlainValue = Union[str, int, float, bool, None, list["PlainValue"], dict[str, "PlainValue"]]
+"""A sort key value as plain JSON, the form a cursor carries it in."""
+
+Place = tuple[int, Any]
+"""Where an issue sits in a walk's order: its segment, then its sort key within the segment."""
+
+OPEN_SEGMENT = 0
+"""The segment of every issue ordered by the requested key."""
+
+UNSET_SEGMENT = 1
+"""The segment of the issues a reversed sort still lists last, for lacking the sorted value."""
+
+CLOSED_SEGMENT = 2
+"""The segment of the closed issues the completed by recency option lists last, newest closed first."""
+
+
+@dataclass(frozen=True)
+class _Placing:
+    """How one walk orders its matches, as places a cursor can record and resume strictly after.
+
+    Attributes:
+        key: The requested sort's key, ending in a value unique to each issue.
+        descending: Whether the key reads highest first.
+        last: Which issues are listed after every other, or `None`.
+        completed_by_recency: Whether closed issues are listed last, newest closed first.
+    """
+
+    key: Callable[[Issue], Any]
+    descending: bool
+    last: Optional[Callable[[Issue], bool]]
+    completed_by_recency: bool
+
+    def place(self, issue: Issue) -> Place:
+        """Where one issue sits in the walk's order.
+
+        Args:
+            issue: An issue the walk admits.
+
+        Returns:
+            Its segment and its sort key within that segment.
+        """
+        closed = closed_at(issue)
+        if self.completed_by_recency and closed is not None:
+            return (CLOSED_SEGMENT, (closed, issue.issue_id))
+        if self.last is not None and self.last(issue):
+            return (UNSET_SEGMENT, self.key(issue))
+        return (OPEN_SEGMENT, self.key(issue))
+
+    def follows(self, candidate: Place, mark: Place) -> bool:
+        """Whether one place comes strictly after another in the walk's order.
+
+        Args:
+            candidate: The place being tested.
+            mark: The place a cursor recorded.
+
+        Returns:
+            True when `candidate` is listed after `mark`.
+        """
+        if candidate[0] != mark[0]:
+            return candidate[0] > mark[0]
+        reads_down = True if candidate[0] == CLOSED_SEGMENT else self.descending
+        return bool(candidate[1] < mark[1]) if reads_down else bool(candidate[1] > mark[1])
+
+    def index_after(self, ordered: list[Issue], mark: Place) -> int:
+        """The index of the first issue strictly after a recorded place, or the length when none is.
+
+        A place whose key cannot be compared with this walk's keys starts from
+        the beginning, as any other unusable cursor does.
+
+        Args:
+            ordered: The walk's matches, in its order.
+            mark: The place a cursor recorded.
+
+        Returns:
+            Where the next page starts in `ordered`.
+        """
+        try:
+            return next(
+                (index for index, issue in enumerate(ordered) if self.follows(self.place(issue), mark)),
+                len(ordered),
+            )
+        except TypeError:
+            return 0
+
+
+def _plain(value: Any) -> PlainValue:
+    """One sort key value as plain JSON, tagging the types JSON cannot hold.
+
+    Args:
+        value: A sort key or one of its parts.
+
+    Returns:
+        The value with tuples as lists, a datetime as `{"at": iso}` and a decimal as `{"dec": text}`.
+
+    Raises:
+        TypeError: When a part is of a type no sort key holds.
+    """
+    if isinstance(value, datetime):
+        return {"at": value.isoformat()}
+    if isinstance(value, Decimal):
+        return {"dec": str(value)}
+    if isinstance(value, (tuple, list)):
+        return [_plain(part) for part in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError(f"a sort key cannot hold {type(value).__name__}")
+
+
+def _thawed(value: PlainValue) -> Any:
+    """A sort key value back from plain JSON, the inverse of `_plain`.
+
+    Args:
+        value: A value `_plain` wrote.
+
+    Returns:
+        The value with lists as tuples and the tagged datetimes and decimals restored.
+
+    Raises:
+        ValueError: When a tagged value is malformed.
+    """
+    if isinstance(value, list):
+        return tuple(_thawed(part) for part in value)
+    if isinstance(value, dict):
+        moment = value.get("at")
+        if isinstance(moment, str):
+            return datetime.fromisoformat(moment)
+        amount = value.get("dec")
+        if isinstance(amount, str):
+            return Decimal(amount)
+        raise ValueError("an unknown tagged sort key value")
+    return value
+
+
+def _encode_place(place: Place) -> str:
+    """A place as the text a walk cursor carries.
+
+    Args:
+        place: Where the last issue answered sits in the walk's order.
+
+    Returns:
+        The place as compact JSON.
+    """
+    return json.dumps([place[0], _plain(place[1])], separators=(",", ":"))
+
+
+def _decode_place(raw: object) -> Optional[Place]:
+    """A place back from a walk cursor, or `None` when the cursor holds none it can use.
+
+    Args:
+        raw: The cursor's place text, if any.
+
+    Returns:
+        The recorded place, or `None` for an absent or malformed one.
+    """
+    if not isinstance(raw, str):
+        return None
+    try:
+        decoded = json.loads(raw)
+        if not isinstance(decoded, list) or len(decoded) != 2:
+            return None
+        segment = decoded[0]
+        if segment not in (OPEN_SEGMENT, UNSET_SEGMENT, CLOSED_SEGMENT) or isinstance(segment, bool):
+            return None
+        return (int(segment), _thawed(decoded[1]))
+    except (ValueError, InvalidOperation):
+        return None
 
 
 def archived_rows(repositories: Repositories, workspace_id: str, teams: list[str], window: int) -> list[Issue]:

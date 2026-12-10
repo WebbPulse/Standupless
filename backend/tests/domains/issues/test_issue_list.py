@@ -7,7 +7,8 @@ and that a cursor walks the whole set without repeating or dropping a row.
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, Callable
 
 import pytest
 from fastapi.testclient import TestClient
@@ -275,3 +276,108 @@ def test_the_limit_is_bounded(client: TestClient, workspace: str, statuses: Any)
 
     assert client.get(f"/api/workspaces/{workspace}/issues", params={"limit": 101}).status_code == 422
     assert client.get(f"/api/workspaces/{workspace}/issues", params={"limit": 0}).status_code == 422
+
+
+def _walk_content_groups(
+    client: TestClient, workspace: str, between: "Callable[[int, list[str]], None]"
+) -> "list[str]":
+    """Every id a nested `content` group query answers, two to a page.
+
+    Args:
+        client: The signed in test client.
+        workspace: The workspace to list.
+        between: Run after each page but the last, with the page index and the ids seen so far.
+
+    Returns:
+        The ids in the order the pages answered them.
+    """
+    groups = json.dumps([{"match": "any", "content": "needle", "groups": [{"content": "haystack"}]}])
+    seen: "list[str]" = []
+    cursor = None
+    for page in range(20):
+        params: "dict[str, Any]" = {"limit": 2, "groups": groups}
+        if cursor:
+            params["cursor"] = cursor
+        body = client.get(f"/api/workspaces/{workspace}/issues", params=params).json()
+        seen.extend(_ids(body))
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+        between(page, seen)
+    assert cursor is None
+    return seen
+
+
+def test_pages_stay_disjoint_when_a_new_match_lands_mid_walk(client: TestClient, workspace: str, statuses: Any) -> None:
+    """An issue created between pages does not push a seen row onto the next page.
+
+    An offset cursor counted rows into a set that had grown at the front, so the
+    last row of one page came back first on the next.
+    """
+    sign_in(client, OWNER)
+    expected = {create_issue(client, workspace, title=f"needle {n}")["id"] for n in range(3)}
+    expected |= {create_issue(client, workspace, title=f"haystack {n}")["id"] for n in range(3)}
+    create_issue(client, workspace, title="Unrelated")
+
+    def add_match(page: int, seen: "list[str]") -> None:
+        """Create one more matching issue after the first page."""
+        if page == 0:
+            create_issue(client, workspace, title="needle late")
+
+    seen = _walk_content_groups(client, workspace, add_match)
+
+    assert len(seen) == len(set(seen))
+    assert expected <= set(seen)
+
+
+def test_pages_stay_disjoint_when_an_unseen_match_is_updated_mid_walk(
+    client: TestClient, workspace: str, statuses: Any
+) -> None:
+    """An issue edited between pages moves in the order without repeating a row or dropping an untouched one."""
+    sign_in(client, OWNER)
+    created = [create_issue(client, workspace, title=f"needle {n}")["id"] for n in range(3)]
+    created += [create_issue(client, workspace, title=f"haystack {n}")["id"] for n in range(3)]
+    edited: "list[str]" = []
+
+    def edit_unseen(page: int, seen: "list[str]") -> None:
+        """Edit the oldest matching issue not yet listed, moving it to the front of the newest first order."""
+        if page == 0:
+            target = next(issue_id for issue_id in created if issue_id not in seen)
+            response = client.patch(f"/api/workspaces/{workspace}/issues/{target}", json={"priority": "high"})
+            assert response.status_code == 200
+            edited.append(target)
+
+    seen = _walk_content_groups(client, workspace, edit_unseen)
+
+    assert len(seen) == len(set(seen))
+    assert set(created) - set(edited) <= set(seen)
+
+
+def test_segmented_orders_page_like_one_page(client: TestClient, workspace: str, statuses: Any) -> None:
+    """A reversed due date sort with closed issues last pages through the same order one big page gives.
+
+    The cursor resumes after a place that names its segment, so the issues a
+    reversed sort lists last and the closed issues listed newest closed first each
+    page in their own order.
+    """
+    sign_in(client, OWNER)
+    for n in range(3):
+        create_issue(client, workspace, title=f"dated {n}", due_date=f"2026-01-0{n + 1}")
+    for n in range(2):
+        create_issue(client, workspace, title=f"undated {n}")
+    for n in range(3):
+        create_issue(client, workspace, title=f"done {n}", status_id=statuses["completed"].status_id)
+    base = f"/api/workspaces/{workspace}/issues"
+    params: "dict[str, Any]" = {"sort": "due_asc", "reverse": True, "completed_by_recency": True}
+    whole = _ids(client.get(base, params={**params, "limit": 50}).json())
+    paged: "list[str]" = []
+    cursor = None
+    for _ in range(20):
+        body = client.get(base, params={**params, "limit": 2, **({"cursor": cursor} if cursor else {})}).json()
+        paged.extend(_ids(body))
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+
+    assert len(whole) == 8
+    assert paged == whole

@@ -508,7 +508,7 @@ class IssueFilter:
     def fingerprint(self) -> str:
         """A short stable digest of the filter, for binding a cursor to it.
 
-        An offset cursor is only meaningful against the set it was cut from, so a
+        A cursor's place is only meaningful against the set it was cut from, so a
         cursor carried over to a different filter must decode as a fresh start.
         """
         encoded = json.dumps(self._canonical(), sort_keys=True).encode("utf-8")
