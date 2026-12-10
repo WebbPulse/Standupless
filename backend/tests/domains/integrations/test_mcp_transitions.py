@@ -122,9 +122,9 @@ def test_update_issue_with_an_unknown_status_lists_the_team_statuses(
     secret = mint_for(repositories, MEMBER, ("issues:write",))
     cancelled = status_id_named(repositories, "Cancelled")
 
-    refused = refusal(tool(client, secret, "update_issue", {"issue_id": "ABC-1", "status_id": "Canceled"}))
+    refused = refusal(tool(client, secret, "update_issue", {"issue_id": "ABC-1", "status_id": "Cancelld"}))
 
-    assert "No such status: Canceled" in refused
+    assert "No such status: Cancelld" in refused
     for row in repositories.team_config.list_statuses(WORKSPACE, TEAM, include_hidden=False):
         assert f"{row.name} ({row.status_id})" in refused
     assert f"Did you mean Cancelled ({cancelled})?" in refused
