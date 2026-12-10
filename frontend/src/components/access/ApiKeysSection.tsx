@@ -53,7 +53,7 @@ import { showErrorToast } from '../../lib/toast';
 import {
   API_KEY_SCOPES,
   type ApiKeyCreatedRead,
-  type ApiKeyKind,
+  type MintableApiKeyKind,
   type ApiKeyListScope,
   type ApiKeyRead,
   type ApiKeyScope,
@@ -109,7 +109,7 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
   const isAdmin = canManageMembers(workspace.role);
   const [scope, setScope] = useState<ApiKeyListScope>('mine');
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<ApiKeyKind>('user');
+  const [kind, setKind] = useState<MintableApiKeyKind>('user');
   const [scopes, setScopes] = useState<ApiKeyScope[]>(['issues:read']);
   const [teamIds, setTeamIds] = useState<string[]>([]);
   const [expiry, setExpiry] = useState('');
@@ -133,7 +133,7 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
     (body: {
       name: string;
       scopes: string[];
-      kind?: ApiKeyKind;
+      kind?: MintableApiKeyKind;
       expires_in_days?: number;
       team_ids?: string[];
     }) => createApiKey(workspace.id, body),
@@ -380,7 +380,7 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
               label="Kind"
               value={kind}
               onChange={(event) => {
-                setKind(event.target.value as ApiKeyKind);
+                setKind(event.target.value as MintableApiKeyKind);
               }}
             >
               <option value="user">Personal key, acts as you</option>

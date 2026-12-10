@@ -99,9 +99,10 @@ describe('the share link liveness', () => {
 });
 
 describe('the wording helpers', () => {
-  it('names the two key kinds', () => {
+  it('names the three key kinds', () => {
     expect(kindLabel('user')).toBe('Personal key');
     expect(kindLabel('workspace')).toBe('Workspace key');
+    expect(kindLabel('agent')).toBe('Agent key');
   });
 
   it('names the two share targets', () => {

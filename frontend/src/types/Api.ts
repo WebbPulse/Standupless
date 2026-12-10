@@ -4347,11 +4347,15 @@ export const API_KEY_SCOPES = [
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 /**
- * Whether a key acts as the person who minted it or as the workspace itself.
- * A workspace key outlives whoever set it up, which is why only an admin may
- * mint one.
+ * Whether a key acts as the person who minted it, as the workspace itself, or
+ * as one of the workspace's agents. A workspace key outlives whoever set it up,
+ * which is why only an admin may mint one; an agent key is minted only from the
+ * agent's own routes.
  */
-export type ApiKeyKind = 'user' | 'workspace';
+export type ApiKeyKind = 'user' | 'workspace' | 'agent';
+
+/** The key kinds the workspace key route mints; agent keys come from the agent routes. */
+export type MintableApiKeyKind = Exclude<ApiKeyKind, 'agent'>;
 
 /** Which keys a listing asks for: the caller's own, or every key in the workspace. */
 export type ApiKeyListScope = 'mine' | 'workspace';
@@ -4392,9 +4396,45 @@ export interface ApiKeyCreatedRead extends ApiKeyRead {
 export interface ApiKeyCreate {
   name: string;
   scopes: string[];
-  kind?: ApiKeyKind;
+  kind?: MintableApiKeyKind;
   expires_in_days?: number;
   team_ids?: string[];
+}
+
+/** What minting a key for an agent takes: a key minted there is always an agent key. */
+export type AgentApiKeyCreate = Omit<ApiKeyCreate, 'kind'>;
+
+/** Whether an agent acts, or a workspace admin has suspended it. */
+export type AgentStatus = 'active' | 'suspended';
+
+/**
+ * One agent of a workspace: an account software acts in the workspace as. Its
+ * `name` is its handle, the word a mention names it by, and `id` is the user id
+ * its keys act as and its work is attributed to.
+ */
+export interface AgentRead {
+  id: string;
+  name: string;
+  full_name: string;
+  description: string;
+  avatar_url: string | null;
+  status: AgentStatus;
+  joined_at: string;
+  created_at: string;
+}
+
+/** What creating an agent takes. `name` must have a handle's shape. */
+export interface AgentCreate {
+  name: string;
+  full_name?: string;
+  description?: string;
+}
+
+/** What changing an agent takes; fields left out are kept. */
+export interface AgentUpdate {
+  name?: string;
+  full_name?: string;
+  description?: string;
 }
 
 /**
