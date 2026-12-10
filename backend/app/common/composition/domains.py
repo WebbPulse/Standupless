@@ -113,6 +113,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
     from app.domains.teams.endpoints import (
         labels,
         members,
+        oncall_schedules,
         recurring,
         releases,
         statuses,
@@ -132,6 +133,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
         (workspace_workflow.router, "/workspaces", ("teams",)),
         (templates.router, "/workspaces", ("teams",)),
         (recurring.router, "/workspaces", ("teams",)),
+        (oncall_schedules.router, "/workspaces", ("teams",)),
     ]
 
 
