@@ -22,8 +22,5 @@ module "app_secrets" {
         }
       }
     }
-    "stripe-terraform" = {
-      description = "Restricted Stripe key the Terraform run uses for the stripe provider: write access to Products, Prices, Billing meters, Webhook endpoints, Customer portal and Tax rates only. Set out of band by an operator; never read by the app."
-    }
   }
 }

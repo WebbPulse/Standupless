@@ -51,10 +51,11 @@ locals {
   }
 }
 
-ephemeral "aws_secretsmanager_secret_version" "stripe_terraform" {
+ephemeral "aws_ssm_parameter" "stripe_terraform_api_key" {
   count = var.stripe_billing_managed ? 1 : 0
 
-  secret_id = module.app_secrets.arns["stripe-terraform"]
+  arn             = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${local.prefix}/stripe/terraform-api-key"
+  with_decryption = true
 }
 
 module "stripe_billing" {
