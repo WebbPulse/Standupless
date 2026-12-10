@@ -2439,7 +2439,7 @@
         "type": "object"
       },
       "AuthorRead": {
-        "description": "Who wrote a comment, denormalised onto the response.\n\nRendered from one batched user read per page rather than stored on the row, so\na display name change is reflected without rewriting every comment. `kind` is\n`app` when the comment was written with a workspace API key.",
+        "description": "Who wrote a comment, denormalised onto the response.\n\nRendered from one batched user read per page rather than stored on the row, so\na display name change is reflected without rewriting every comment. `kind` is\n`app` when the comment was written by an agent or with a workspace API key.",
         "properties": {
           "avatar_url": {
             "anyOf": [
