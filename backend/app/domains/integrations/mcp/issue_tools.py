@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, cast, get_args
+from typing import Any, Sequence, cast, get_args
 
 from app.common.api.dependencies.authz import missing_scopes
 from app.common.api.pagination import digest_scope
@@ -45,6 +45,7 @@ from app.common.db.dynamo.github import IssueLink
 from app.common.db.dynamo.issues import TRASH_RETENTION_DAYS, Issue
 from app.common.db.dynamo.relations import INVERSE_TYPES
 from app.common.db.dynamo.search_index import SearchQuery, parse_query
+from app.common.db.dynamo.team_config import Status
 from app.common.document_comments import create_document_comment, document_comment_page
 from app.common.documents import get_document
 from app.common.filter_resolution import resolve_issue_filter
@@ -58,7 +59,13 @@ from app.common.issue_keys import current
 from app.common.issue_links import create_link, delete_link, list_links
 from app.common.issue_move import move_issue
 from app.common.issue_privacy import can_see_issue, issue_reader
-from app.common.issue_rules import TRIAGE_STATUS_ID, TRIAGE_STATUS_NAME, require_team_reader, visible_team_ids
+from app.common.issue_rules import (
+    TRIAGE_STATUS_ID,
+    TRIAGE_STATUS_NAME,
+    match_status,
+    require_team_reader,
+    visible_team_ids,
+)
 from app.common.issue_subscribers import list_subscribers, subscribe, unsubscribe
 from app.common.issue_trash import list_trash, restore_issue
 from app.common.issue_writes import (
@@ -1182,7 +1189,9 @@ def _status_ref(call: ToolCall, team: str, value: str) -> str:
     `team` may be a team id, key prefix or name. A team the caller cannot see
     leaves the value as given, so the shared write path answers it as it would.
     `triage`, in any case, is the synthetic triage status and wins over a status
-    of that name, as the clients' pickers list it first.
+    of that name, as the clients' pickers list it first. A name matches in any
+    case and under the US or UK spelling, and a category name stands for the
+    team's one visible status in it.
     """
     if _is_triage(value):
         return TRIAGE_STATUS_ID
@@ -1191,7 +1200,7 @@ def _status_ref(call: ToolCall, team: str, value: str) -> str:
     except ToolError:
         return value
     statuses = call.repositories.team_config.list_statuses(call.context.workspace_id, team_id)
-    return _by_name(statuses, "status_id", value)
+    return _status_id_named(statuses, value)
 
 
 def _label_refs(call: ToolCall, team: str, values: Any) -> Any:
@@ -1229,6 +1238,21 @@ def _label_ref(labels: list[Any], value: str) -> str:
 def _is_triage(value: str) -> bool:
     """Whether a status reference names the synthetic triage status."""
     return value.strip().casefold() == TRIAGE_STATUS_ID
+
+
+def _status_id_named(statuses: Sequence[Status], value: str) -> str:
+    """The id of the one status a reference names, by id, name or category, else the value unchanged.
+
+    Args:
+        statuses: One team's statuses.
+        value: The status id, name or category name a caller sent.
+
+    Returns:
+        The status id, or the value as sent when it names none or several, so the
+        shared write path refuses it with the team's statuses listed.
+    """
+    found = match_status(statuses, value)
+    return found.status_id if found is not None else value
 
 
 def _by_name(rows: list[Any], id_attribute: str, value: str) -> str:
@@ -1308,7 +1332,7 @@ def _bulk_names(call: ToolCall, patch: dict[str, Any], team_id: str | None) -> N
         return
     if patch.get("status_id") and not triage:
         statuses = call.repositories.team_config.list_statuses(workspace_id, team_id)
-        patch["status_id"] = _by_name(statuses, "status_id", str(patch["status_id"]))
+        patch["status_id"] = _status_id_named(statuses, str(patch["status_id"]))
     labels = None
     overlap = set(map(str, patch.get("add_label_ids") or [])) & set(map(str, patch.get("remove_label_ids") or []))
     for name in ("add_label_ids", "remove_label_ids"):

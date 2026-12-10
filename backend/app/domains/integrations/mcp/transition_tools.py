@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from app.common.api.dependencies.authz import Capability, check_capability
 from app.common.db.dynamo.team_config import TRIGGERS
 from app.common.db.dynamo.teams import Team
+from app.common.issue_rules import match_status
 from app.domains.integrations.mcp.toolkit import Tool, ToolCall, object_schema, string, team_ref
 from app.domains.integrations.mcp.transport import ToolError
 from app.domains.integrations.schemas.integrations import TransitionCreate, TransitionRead
@@ -57,13 +58,10 @@ def _status_id(call: ToolCall, statuses: list[Any], value: Any) -> str | None:
     reference = str(value).strip()
     if not reference:
         return None
-    if any(row.status_id == reference for row in statuses):
-        return reference
-    folded = reference.casefold()
-    named = [row for row in statuses if row.name.casefold() == folded]
-    if len(named) != 1:
+    found = match_status(statuses, reference)
+    if found is None:
         raise ToolError(f"No single status of this team is named {reference}")
-    return named[0].status_id
+    return found.status_id
 
 
 def _list_github_transitions(call: ToolCall) -> Any:

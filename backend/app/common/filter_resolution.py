@@ -25,7 +25,7 @@ from app.common.cycle_schedule import RELATIVE_CYCLES, relative_cycle
 from app.common.db.dynamo.planning import Cycle
 from app.common.db.dynamo.team_config import Label, Status
 from app.common.issue_filters import MY_TEAMS, FilterValues, IssueFilter
-from app.common.issue_rules import TRIAGE_STATUS_ID, unknown_status_message
+from app.common.issue_rules import TRIAGE_STATUS_ID, match_status, unknown_status_message
 from app.common.team_time import team_timezone, teams_today
 
 if TYPE_CHECKING:
@@ -111,16 +111,16 @@ def unknown_status(
 def _status_id(value: str, statuses: Sequence[Status]) -> Optional[str]:
     """The one status id a filter value names among `statuses`, or `None` when it names none or several.
 
-    An id names itself, `triage` in any case is the synthetic triage status, and a
-    name, in any case, names the status ids that carry it.
+    An id names itself, `triage` in any case is the synthetic triage status, and
+    otherwise the value resolves as a write's status does: a name in any case and
+    under the US or UK spelling, then a category name its one visible status carries.
     """
     if any(row.status_id == value for row in statuses):
         return value
-    folded = value.casefold()
-    if folded == TRIAGE_STATUS_ID:
+    if value.casefold() == TRIAGE_STATUS_ID:
         return TRIAGE_STATUS_ID
-    named = {row.status_id for row in statuses if row.name.casefold() == folded}
-    return named.pop() if len(named) == 1 else None
+    found = match_status(statuses, value)
+    return found.status_id if found is not None else None
 
 
 def _resolve_statuses(values: FilterValues, statuses: Sequence[Status]) -> FilterValues:
