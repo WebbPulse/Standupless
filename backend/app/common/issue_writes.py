@@ -50,6 +50,7 @@ from app.common.issue_rules import (
     TRIAGE_STATUS_ID,
     changed_fields,
     check_assignee,
+    check_delegate,
     check_estimate,
     check_labels,
     check_parent,
@@ -82,6 +83,7 @@ PATCHABLE_FIELDS: tuple[str, ...] = (
     "status_id",
     "priority",
     "assignee_id",
+    "delegate_id",
     "label_ids",
     "estimate",
     "start_date",
@@ -852,6 +854,10 @@ def apply_patch(
         requested_assignee = resolve_me(context, attributes["assignee_id"])
         if requested_assignee != issue.assignee_id:
             updated.assignee_id = check_assignee(repositories, context.workspace_id, issue.team_id, requested_assignee)
+    if "delegate_id" in attributes:
+        requested_delegate = resolve_me(context, attributes["delegate_id"])
+        if requested_delegate != issue.delegate_id:
+            updated.delegate_id = check_delegate(repositories, context.workspace_id, issue.team_id, requested_delegate)
     if "start_date" in attributes:
         updated.start_date = attributes["start_date"]
     if "due_date" in attributes:

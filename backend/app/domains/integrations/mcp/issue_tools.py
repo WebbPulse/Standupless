@@ -149,6 +149,7 @@ BULK_CLEARABLE: tuple[str, ...] = (
 NULLABLE_FIELDS: tuple[str, ...] = (
     "body",
     "assignee_id",
+    "delegate_id",
     "estimate",
     "start_date",
     "due_date",
@@ -196,6 +197,8 @@ FILTER_ARGUMENTS: tuple[str, ...] = (
     "status_category_not",
     "assignee_id",
     "assignee_id_not",
+    "delegate_id",
+    "delegate_id_not",
     "label_id",
     "label_id_not",
     "priority",
@@ -381,6 +384,10 @@ def _filter_properties(*, with_assignee: bool = True) -> dict[str, Any]:
             ),
         },
     }
+    properties["delegate_id"] = one_or_many(
+        "Delegated to any of these people or agents; 'me' is the caller, 'none' is undelegated"
+    )
+    properties["delegate_id_not"] = one_or_many("Delegated to none of these")
     if with_assignee:
         properties["assignee_id"] = one_or_many("Any of these assignees; 'me' is the caller, 'none' is unassigned")
         properties["assignee_id_not"] = one_or_many("None of these assignees")
@@ -765,6 +772,8 @@ def _update_issue(call: ToolCall) -> Any:
             patch[name] = call.arguments[name]
     if "assignee_id" in patch:
         patch["assignee_id"] = resolve_user(call, patch["assignee_id"])
+    if "delegate_id" in patch:
+        patch["delegate_id"] = resolve_user(call, patch["delegate_id"])
     if "parent_id" in patch:
         patch["parent_id"] = issue_id_ref(call, patch["parent_id"])
     if patch.get("status_id"):
@@ -1569,6 +1578,10 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 ),
                 "priority": enum(PRIORITIES, "A new priority"),
                 "assignee_id": nullable("A new assignee, 'me' for the caller, or null to unassign"),
+                "delegate_id": nullable(
+                    "Who works the issue on the assignee's behalf, 'me' for the caller, or null to take it back; "
+                    "the assignee is unchanged"
+                ),
                 "label_ids": string_list("The full new label set, by id or name"),
                 "estimate": nullable("A new estimate in the team's scale, or null"),
                 "start_date": nullable("A new start date, YYYY-MM-DD, or null"),

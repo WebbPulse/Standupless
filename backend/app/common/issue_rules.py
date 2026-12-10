@@ -221,6 +221,46 @@ def check_assignee(
     return assignee_id
 
 
+def check_delegate(
+    repositories: Repositories,
+    workspace_id: str,
+    team_id: str,
+    delegate_id: str | None,
+) -> str | None:
+    """Hold a delegate to being someone in the workspace who can work the team's issues, or raise a 422.
+
+    The one place that decides who an issue may be delegated to. A delegate works
+    the issue on its assignee's behalf, as Linear's delegate does, so it must be a
+    live member of the issue's workspace who can read the team; a user of another
+    workspace is refused as not a member. Agents are not their own identity yet,
+    so a workspace member user stands in for one until app users can be delegates.
+
+    Args:
+        repositories: The repositories to read through.
+        workspace_id: The issue's workspace.
+        team_id: The issue's team.
+        delegate_id: The requested delegate, or `None` to take the delegation back.
+
+    Returns:
+        The delegate to store, `None` when cleared.
+
+    Raises:
+        HTTPException: A 422 when the delegate is not a member, is suspended or cannot see the team.
+    """
+    if not delegate_id:
+        return None
+    membership = repositories.memberships.get(workspace_id, delegate_id)
+    if membership is None:
+        raise unprocessable("The delegate is not a member of this workspace")
+    if membership.is_suspended:
+        raise unprocessable("The delegate is suspended")
+    if not needs_team_membership(repositories, workspace_id, team_id, membership.role):
+        return delegate_id
+    if repositories.memberships.get_team_membership(workspace_id, team_id, delegate_id) is None:
+        raise unprocessable("The delegate cannot see this team")
+    return delegate_id
+
+
 def check_parent(
     repositories: Repositories,
     workspace_id: str,

@@ -259,6 +259,10 @@ class IssueUpdate(BaseModel):
     status_id: Optional[str] = None
     priority: Optional[PriorityField] = None
     assignee_id: Optional[str] = None
+    delegate_id: Optional[str] = Field(
+        default=None,
+        description="Who works the issue on the assignee's behalf, or null to take the delegation back.",
+    )
     label_ids: Optional[list[str]] = None
     estimate: Optional[str] = None
     start_date: Optional[str] = None
@@ -419,6 +423,9 @@ class IssueRead(BaseModel):
     status_id: str
     priority: PriorityField
     assignee_id: Optional[str] = None
+    delegate_id: Optional[str] = Field(
+        default=None, description="Who works the issue on the assignee's behalf; the assignee stays accountable."
+    )
     label_ids: list[str] = Field(default_factory=list)
     estimate: Optional[str] = None
     start_date: Optional[str] = None
@@ -504,6 +511,7 @@ class IssueRead(BaseModel):
             status_id=issue.status_id,
             priority=issue.priority,  # pyright: ignore[reportArgumentType]
             assignee_id=issue.assignee_id,
+            delegate_id=issue.delegate_id,
             label_ids=list(issue.label_ids),
             estimate=issue.estimate,
             start_date=issue.start_date,

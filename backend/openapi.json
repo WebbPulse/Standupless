@@ -12770,6 +12770,18 @@
             ],
             "title": "Cycle Id"
           },
+          "delegate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who works the issue on the assignee's behalf, or null to take the delegation back.",
+            "title": "Delegate Id"
+          },
           "due_date": {
             "anyOf": [
               {
@@ -32865,6 +32877,18 @@
             ],
             "title": "Cycle Id"
           },
+          "delegate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who works the issue on the assignee's behalf; the assignee stays accountable.",
+            "title": "Delegate Id"
+          },
           "deleted_at": {
             "anyOf": [
               {
@@ -49751,6 +49775,44 @@
                 }
               ],
               "title": "Assignee Id Not"
+            }
+          },
+          {
+            "in": "query",
+            "name": "delegate_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delegate Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "delegate_id_not",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delegate Id Not"
             }
           },
           {

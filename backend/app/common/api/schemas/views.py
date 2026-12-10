@@ -244,6 +244,8 @@ FILTER_FIELDS: frozenset[str] = frozenset(
         "status_id_not",
         "status_category_not",
         "assignee_id_not",
+        "delegate_id",
+        "delegate_id_not",
         "creator_id_not",
         "label_id_not",
         "priority_not",
