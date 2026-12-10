@@ -46,8 +46,6 @@ ROLE_ARN = "arn:aws:iam::123456789012:role/standupless-test-escalation-scheduler
 @pytest.fixture
 def scheduler(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """The mocked Scheduler, with the escalation group made and the settings pointing at it."""
-    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_GROUP", GROUP)
-    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_TARGET_ARN", TARGET_ARN)
     monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_ROLE_ARN", ROLE_ARN)
     monkeypatch.setattr(settings, "AWS_REGION", "us-west-2")
     client = boto3.client("scheduler", region_name="us-west-2")

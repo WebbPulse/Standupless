@@ -41,6 +41,15 @@ ESCALATION_EVENT = "ADVANCE"
 MIN_LEAD = timedelta(seconds=15)
 """How far ahead a schedule is set at the least, so a step already due still fires."""
 
+ROLE_SUFFIX = "-escalation-scheduler"
+"""The scheduler role's name after the shared resource prefix."""
+
+GROUP_SUFFIX = "-escalation"
+"""The schedule group's name after the shared resource prefix."""
+
+TARGET_SUFFIX = "-teams-escalation-consumer"
+"""The consumer function's name after the shared resource prefix."""
+
 RETRY_ATTEMPTS = 3
 """How many times Scheduler retries an invocation that failed to reach the consumer."""
 
@@ -131,12 +140,46 @@ def parse(record: Mapping[str, Any]) -> PendingStep | None:
     return PendingStep(workspace_id, team_id, alert_id, cycle, step_index)
 
 
-def configured() -> bool:
-    """Whether this function is wired to create escalation schedules."""
-    return bool(
-        settings.ESCALATION_SCHEDULE_GROUP
-        and settings.ESCALATION_SCHEDULE_TARGET_ARN
-        and settings.ESCALATION_SCHEDULE_ROLE_ARN
+@dataclass(frozen=True)
+class Wiring:
+    """Where this function makes escalation schedules, and what they invoke."""
+
+    group: str
+    """The schedule group holding one schedule per pending step."""
+
+    target_arn: str
+    """The teams escalation consumer each schedule invokes."""
+
+    role_arn: str
+    """The role EventBridge Scheduler assumes to invoke the consumer."""
+
+
+def wiring() -> Wiring | None:
+    """This function's escalation wiring, derived from the scheduler role it may pass.
+
+    The role, the group and the consumer share one resource prefix, so the role's ARN
+    carries everything else: `arn:<partition>:iam::<account>:role/<prefix>` followed by
+    `ROLE_SUFFIX` names the group `<prefix>` + `GROUP_SUFFIX` and the consumer function
+    `<prefix>` + `TARGET_SUFFIX` in the function's own region. One variable rather than
+    three keeps the merged backend environments under Lambda's 4 KB limit.
+
+    Returns:
+        The wiring, or None when the role is unset or not shaped that way, or the region is unknown.
+    """
+    role_arn = settings.ESCALATION_SCHEDULE_ROLE_ARN
+    region = _region()
+    parts = role_arn.split(":", 5)
+    if len(parts) != 6 or region is None or parts[2] != "iam" or not parts[4]:
+        return None
+    partition, account, resource = parts[1], parts[4], parts[5]
+    name = resource.removeprefix("role/")
+    if name == resource or not name.endswith(ROLE_SUFFIX) or name == ROLE_SUFFIX:
+        return None
+    prefix = name.removesuffix(ROLE_SUFFIX)
+    return Wiring(
+        group=f"{prefix}{GROUP_SUFFIX}",
+        target_arn=f"arn:{partition}:lambda:{region}:{account}:function:{prefix}{TARGET_SUFFIX}",
+        role_arn=role_arn,
     )
 
 
@@ -156,21 +199,22 @@ def schedule(alert: Alert, now: datetime) -> bool:
     """
     step = pending_step(alert)
     run = alert.escalation
-    if step is None or run is None or run.next_escalation_at is None or not configured():
+    wired = wiring()
+    if step is None or run is None or run.next_escalation_at is None or wired is None:
         return False
     fire_at = max(run.next_escalation_at, now + MIN_LEAD)
     try:
         _client().create_schedule(
             Name=step.name,
-            GroupName=settings.ESCALATION_SCHEDULE_GROUP,
+            GroupName=wired.group,
             Description=f"Escalate alert {step.alert_id} past cycle {step.cycle} step {step.step_index}",
             ScheduleExpression=f"at({fire_at.strftime('%Y-%m-%dT%H:%M:%S')})",
             ScheduleExpressionTimezone="UTC",
             FlexibleTimeWindow={"Mode": "OFF"},
             ActionAfterCompletion="DELETE",
             Target={
-                "Arn": settings.ESCALATION_SCHEDULE_TARGET_ARN,
-                "RoleArn": settings.ESCALATION_SCHEDULE_ROLE_ARN,
+                "Arn": wired.target_arn,
+                "RoleArn": wired.role_arn,
                 "Input": json.dumps({"Records": [step.record()]}),
                 "RetryPolicy": {
                     "MaximumEventAgeInSeconds": RETRY_MAX_AGE_SECONDS,
@@ -200,10 +244,11 @@ def cancel(alert: Alert) -> None:
         alert: The alert before the event that stopped its run.
     """
     step = pending_step(alert)
-    if step is None or not configured():
+    wired = wiring()
+    if step is None or wired is None:
         return
     try:
-        _client().delete_schedule(Name=step.name, GroupName=settings.ESCALATION_SCHEDULE_GROUP)
+        _client().delete_schedule(Name=step.name, GroupName=wired.group)
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
             _log_failure("escalation.cancel_failed", step)
@@ -213,9 +258,13 @@ def cancel(alert: Alert) -> None:
 
 def _client() -> EventBridgeSchedulerClient:
     """An EventBridge Scheduler client in the function's region."""
-    return boto3.client(
-        "scheduler", region_name=settings.AWS_REGION if settings.AWS_REGION not in ("", "auto") else None
-    )
+    return boto3.client("scheduler", region_name=_region())
+
+
+def _region() -> str | None:
+    """The function's region, or None when the settings leave it to be discovered."""
+    region = settings.AWS_REGION
+    return region if region and region != "auto" else None
 
 
 def _log_failure(event: str, step: PendingStep) -> None:
