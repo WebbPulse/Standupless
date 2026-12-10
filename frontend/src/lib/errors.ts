@@ -6,6 +6,8 @@
 
 import {
   ApiError,
+  type ErrorMessageOptions,
+  errorMessage as sharedErrorMessage,
   formatApiErrorMessage,
   getErrorCode,
 } from '@webbpulse/api-client';
@@ -44,41 +46,68 @@ const planTitle = (plan: string): string =>
   plan.charAt(0).toUpperCase() + plan.slice(1);
 
 /**
+ * The plan a plan feature refusal names as the one to move to.
+ *
+ * @param body - The refusal's parsed body.
+ * @returns The `details.required_plan` it carried, or null when it named none.
+ */
+const requiredPlan = (body: unknown): string | null => {
+  if (typeof body !== 'object' || body === null || !('details' in body)) {
+    return null;
+  }
+  const details = body.details;
+  if (
+    typeof details !== 'object' ||
+    details === null ||
+    !('required_plan' in details)
+  ) {
+    return null;
+  }
+  const required = details.required_plan;
+  return typeof required === 'string' && required.length > 0 ? required : null;
+};
+
+/**
  * The wording for a plan feature refusal that arrived without its own
  * sentence. It names the plan to move to when the refusal carried one, and
  * never suggests the caller lacks permission, because the plan is the cause.
+ *
+ * @param body - The refusal's parsed body.
+ * @returns The sentence to show.
  */
 const planFeatureMessage = (body: unknown): string => {
-  const details =
-    typeof body === 'object' && body !== null && 'details' in body
-      ? (body as { details?: unknown }).details
-      : undefined;
-  const required =
-    typeof details === 'object' && details !== null
-      ? (details as { required_plan?: unknown }).required_plan
-      : undefined;
-  if (typeof required === 'string' && required.length > 0) {
+  const required = requiredPlan(body);
+  if (required !== null) {
     return `This feature needs the ${planTitle(required)} plan. Upgrade the workspace on the billing page to use it.`;
   }
   return 'This feature is not included in the workspace plan. Upgrade the workspace on the billing page to use it.';
 };
 
 /**
- * Reads a failure into a sentence, falling back to the caller's wording when
- * the failure carried none of its own.
+ * The wording for the plan refusals, which keeps the server's sentence when it
+ * sent one because it names the resource, the number or the plan.
  */
-export const errorMessage = (error: unknown, fallback: string): string => {
-  if (error instanceof ApiError) {
-    if (isPlanLimit(error)) {
-      return formatApiErrorMessage(error.body, PLAN_LIMIT_MESSAGE);
-    }
-    if (isPlanFeatureUnavailable(error)) {
-      return formatApiErrorMessage(error.body, planFeatureMessage(error.body));
-    }
-    return formatApiErrorMessage(error.body, fallback);
-  }
-  return fallback;
+const PLAN_MESSAGE_OPTIONS: ErrorMessageOptions = {
+  overrides: {
+    [PLAN_LIMIT_REACHED]: (body) =>
+      formatApiErrorMessage(body, PLAN_LIMIT_MESSAGE),
+    [PLAN_FEATURE_UNAVAILABLE]: (body) =>
+      formatApiErrorMessage(body, planFeatureMessage(body)),
+  },
 };
+
+/**
+ * Reads a failure into a sentence, falling back to the caller's wording when
+ * the failure carried none of its own. Raw text bodies, network failures and
+ * thrown non API errors all yield the fallback, so runtime text never reaches
+ * the page.
+ *
+ * @param error - Anything a `catch` bound.
+ * @param fallback - The caller's wording, used when the failure carried none.
+ * @returns A sentence that is safe to render.
+ */
+export const errorMessage = (error: unknown, fallback: string): string =>
+  sharedErrorMessage(error, fallback, PLAN_MESSAGE_OPTIONS);
 
 /** Whether a failure came back carrying this HTTP status. */
 export const hasStatus = (error: unknown, status: number): boolean =>
