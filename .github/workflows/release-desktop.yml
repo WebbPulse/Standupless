@@ -195,6 +195,7 @@ jobs:
     concurrency:
       group: release-desktop-channel
       cancel-in-progress: false
+      queue: max
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}

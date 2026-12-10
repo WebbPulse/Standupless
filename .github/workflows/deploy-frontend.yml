@@ -15,6 +15,7 @@ permissions:
 concurrency:
   group: frontend-deploy-workflow-${{ github.ref_name }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   resolve-env:
