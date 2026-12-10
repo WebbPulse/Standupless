@@ -43,7 +43,7 @@ from app.common.cycle_schedule import RELATIVE_CYCLES
 from app.common.db.dynamo.comments import Comment, CommentAnchor
 from app.common.db.dynamo.github import IssueLink
 from app.common.db.dynamo.issues import TRASH_RETENTION_DAYS, Issue
-from app.common.db.dynamo.relations import INVERSE_TYPES
+from app.common.db.dynamo.relations import INVERSE_TYPES, Relation
 from app.common.db.dynamo.search_index import SearchQuery, parse_query
 from app.common.db.dynamo.team_config import Status
 from app.common.document_comments import create_document_comment, document_comment_page
@@ -56,7 +56,7 @@ from app.common.issue_conversion import DUPLICATE_SUB_ISSUES_MAX, duplicate_issu
 from app.common.issue_descriptions import list_description_versions
 from app.common.issue_filters import UnknownStatusCategory, build_issue_filter, subscribed_by_caller
 from app.common.issue_keys import current
-from app.common.issue_links import create_link, delete_link, list_links
+from app.common.issue_links import create_link, delete_link, delete_link_by_id, list_links
 from app.common.issue_move import move_issue
 from app.common.issue_privacy import can_see_issue, issue_reader
 from app.common.issue_rules import (
@@ -1134,14 +1134,25 @@ def _create_issue_relation(call: ToolCall) -> Any:
 
 
 def _delete_issue_relation(call: ToolCall) -> Any:
-    """Remove a relation, both directions, named by its id or by its type and target.
+    """Remove a relation, both directions, named by its id or by its issue, type and target.
 
-    The pair is looked up under the issue's own partition only after the issue has
-    resolved, and an absent pair reaches the shared delete path as an unknown id, so
-    a reader who may not write gets the route's 403 before learning whether it exists.
+    A `relation_id` alone is enough: the relation is found by its id and removed
+    from the side of an issue the caller can see. With `issue_id` as well, it must
+    hang off that issue, or the call is the route's not-found. The type and target
+    form needs `issue_id`, and the pair is looked up under the issue's own
+    partition only after the issue has resolved. An absent pair reaches the shared
+    delete path as an unknown id, so a reader who may not write gets the route's
+    403 before learning whether it exists.
     """
-    issue = issue_ref(call, call.require("issue_id"))
     relation_id = call.optional("relation_id") or call.optional("link_id")
+    if relation_id and not call.optional("issue_id"):
+        return _removed_relation_json(delete_link_by_id(call.repositories, call.context, str(relation_id)))
+    if not relation_id and not call.optional("issue_id"):
+        raise ToolError(
+            "Name either relation_id (the relation_id list_issue_relations answers), "
+            "or issue_id with type and target_issue_id"
+        )
+    issue = issue_ref(call, call.require("issue_id"))
     if relation_id:
         link_id = str(relation_id)
     else:
@@ -1156,7 +1167,18 @@ def _delete_issue_relation(call: ToolCall) -> Any:
         target_id = issue_id_ref(call, target) or ""
         row = call.repositories.relations.get(call.context.workspace_id, issue.issue_id, relation_type, target_id)
         link_id = row.link_id if row is not None else "none"
-    removed = delete_link(call.repositories, call.context, issue.issue_id, link_id)
+    return _removed_relation_json(delete_link(call.repositories, call.context, issue.issue_id, link_id))
+
+
+def _removed_relation_json(removed: Relation) -> dict[str, Any]:
+    """A removed relation as the delete tool answers it.
+
+    Args:
+        removed: The row of the side the relation was removed from.
+
+    Returns:
+        The removal, naming the relation, its issue, type and target.
+    """
     return {
         "deleted": True,
         "relation_id": removed.link_id,
@@ -1895,8 +1917,9 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="delete_issue_relation",
         description=(
-            "Remove a relation between two issues, both directions at once. Name it by relation_id (as "
-            "list_issue_relations answers it), or by type and target_issue_id. The link is lost; the issues are not."
+            "Remove a relation between two issues, both directions at once. Name it by relation_id alone (as "
+            "list_issue_relations answers it), or by issue_id with type and target_issue_id. The link is lost; "
+            "the issues are not."
         ),
         scopes=("issues:write",),
         schema=object_schema(
@@ -1907,7 +1930,6 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "type": enum(STORED_LINK_TYPES, "How issue_id relates to the target, when naming the pair"),
                 "target_issue_id": string("The other issue's id or key, when naming the pair"),
             },
-            required=("issue_id",),
         ),
         handler=_delete_issue_relation,
         destructive=True,
