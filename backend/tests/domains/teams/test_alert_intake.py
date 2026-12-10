@@ -341,11 +341,28 @@ def test_a_working_key_with_a_malformed_body_gets_field_errors(
 
 
 def test_the_intake_still_documents_its_body_and_key(teams: TestClient) -> None:
-    """The OpenAPI operation keeps `AlertEventBody` as its request body and the integration key as its scheme."""
+    """The OpenAPI operation keeps `AlertEventBody` as its request body and declares no identity `security`.
+
+    A declared requirement is what the production e2e authorizer check reads as
+    "behind the identity authorizer", and the intake verifies its integration key
+    before the body instead.
+    """
     document = teams.get(teams.app.openapi_url or "").json()
     operation = document["paths"][INTAKE]["post"]
     body = operation["requestBody"]
     assert body["required"] is True
     assert body["content"]["application/json"]["schema"] == {"$ref": "#/components/schemas/AlertEventBody"}
     assert "AlertEventBody" in document["components"]["schemas"]
-    assert operation["security"] == [{"AlertIntegrationKey": []}]
+    assert not operation.get("security")
+
+
+def test_the_key_is_read_from_any_casing_of_the_bearer_scheme(
+    teams: TestClient, sender: TestClient, workspace: str
+) -> None:
+    """A lowercase `bearer` scheme is accepted, and another scheme is refused as no key."""
+    sign_in(teams, ALICE)
+    secret = _integration(teams, _policy(teams, ALICE))["secret"]
+    accepted = sender.post(INTAKE, json=_event("trigger"), headers={"Authorization": f"bearer {secret}"})
+    assert accepted.status_code == 202, accepted.text
+    refused = sender.post(INTAKE, json=_event("trigger"), headers={"Authorization": f"Basic {secret}"})
+    assert (refused.status_code, refused.json()) == (401, {"error": "invalid_key"})

@@ -79,6 +79,7 @@ PUBLIC_OPERATIONS = {
     ("GET", "/api/scim/v2/Users/{user_id}"),
     ("PATCH", "/api/scim/v2/Users/{user_id}"),
     ("PUT", "/api/scim/v2/Users/{user_id}"),
+    ("POST", "/v1/alerts"),
 }
 """The operations outside `/api/auth` the gateway serves with no identity authorizer."""
 

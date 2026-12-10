@@ -34767,11 +34767,6 @@
       }
     },
     "securitySchemes": {
-      "AlertIntegrationKey": {
-        "description": "An alert integration key, minted on a team's alert integration, presented as a Bearer credential.",
-        "scheme": "bearer",
-        "type": "http"
-      },
       "IdentityBearer": {
         "description": "An identity access token, an MCP token or an API key, presented as a Bearer credential.",
         "scheme": "bearer",
@@ -76474,7 +76469,7 @@
     },
     "/v1/alerts": {
       "post": {
-        "description": "Trigger, acknowledge or resolve an alert by its dedup key.\n\nA trigger with a dedup key that has no open alert opens one and starts the\nescalation policy its severity routes to; with an open alert it appends the\nevent. Acknowledge stops the escalation and resolve closes the alert. Repeating\nan event is safe.",
+        "description": "Trigger, acknowledge or resolve an alert by its dedup key.\n\nThe sender authenticates with a team's alert integration key presented as\n`Authorization: Bearer <key>`.\n\nA trigger with a dedup key that has no open alert opens one and starts the\nescalation policy its severity routes to; with an open alert it appends the\nevent. Acknowledge stops the escalation and resolve closes the alert. Repeating\nan event is safe.",
         "operationId": "post_alert_v1_alerts_post",
         "requestBody": {
           "content": {
@@ -76528,11 +76523,6 @@
             "description": "Request validation failed."
           }
         },
-        "security": [
-          {
-            "AlertIntegrationKey": []
-          }
-        ],
         "summary": "Post Alert",
         "tags": [
           "alerts"

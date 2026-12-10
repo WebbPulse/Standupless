@@ -8,6 +8,13 @@ or 403 `key_revoked` for a key that was revoked or rotated away. The key is chec
 before the body is read, so a caller without a working key never reaches body
 parsing or validation. Rate limiting is the shared middleware's, keyed by the
 presented key.
+
+The key is read from the `Authorization` header inside the handler rather than through
+a FastAPI security scheme, so the OpenAPI operation declares no `security`
+requirement. A declared requirement is what the shared e2e suite reads as "the
+gateway's identity authorizer guards this route", and this route deliberately has
+none: the gateway serves it with `authorization_type` NONE and the key is verified
+here, the same shape as the SCIM, MCP and webhook entry points.
 """
 
 from __future__ import annotations
@@ -19,7 +26,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from fastapi.security import HTTPBearer
+from fastapi.security.utils import get_authorization_scheme_param
 
 from app.common import alert_intake
 from app.common.api.dependencies.repositories import Repositories, get_repositories, repositories_for
@@ -28,11 +35,22 @@ from app.common.db.dynamo.base import utc_now
 
 ALERTS_PATH = "/v1/alerts"
 
-INTEGRATION_KEY = HTTPBearer(
-    auto_error=False,
-    scheme_name="AlertIntegrationKey",
-    description="An alert integration key, minted on a team's alert integration, presented as a Bearer credential.",
-)
+
+def presented_key(request: Request) -> str | None:
+    """The alert integration key a sender presented as its Bearer credential.
+
+    Args:
+        request: The inbound intake request.
+
+    Returns:
+        The credential after `Bearer`, or None when the header is missing, names
+        another scheme or carries no credential.
+    """
+    scheme, credentials = get_authorization_scheme_param(request.headers.get("Authorization"))
+    if scheme.lower() != "bearer" or not credentials:
+        return None
+    return credentials
+
 
 SENDER_STATE = "alert_sender"
 """The `request.state` attribute the authenticated sender is carried on into the handler."""
@@ -80,8 +98,7 @@ class AuthenticateFirstRoute(APIRoute):
             Returns:
                 The refusal for a bad key, else FastAPI's response.
             """
-            credentials = await INTEGRATION_KEY(request)
-            presented = credentials.credentials if credentials else None
+            presented = presented_key(request)
             try:
                 sender = await run_in_threadpool(alert_intake.authenticate, repositories_for(request), presented)
             except alert_intake.IntakeRefused as refused:
@@ -118,7 +135,6 @@ router = APIRouter(route_class=AuthenticateFirstRoute)
     response_model=AlertAccepted,
     status_code=status.HTTP_202_ACCEPTED,
     tags=["alerts"],
-    dependencies=[Depends(INTEGRATION_KEY)],
     responses={
         status.HTTP_401_UNAUTHORIZED: {"model": AlertError, "description": "The key is not an alert integration key."},
         status.HTTP_403_FORBIDDEN: {"model": AlertError, "description": "The key was revoked or rotated away."},
@@ -130,6 +146,9 @@ def post_alert(
     sender: Annotated[alert_intake.Sender, Depends(authenticated_sender)],
 ) -> AlertAccepted:
     """Trigger, acknowledge or resolve an alert by its dedup key.
+
+    The sender authenticates with a team's alert integration key presented as
+    `Authorization: Bearer <key>`.
 
     A trigger with a dedup key that has no open alert opens one and starts the
     escalation policy its severity routes to; with an open alert it appends the
