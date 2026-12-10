@@ -15,7 +15,7 @@
  */
 
 import type { CapacitorConfig } from '@capacitor/cli';
-import { resolveEnvironment } from './src/environment';
+import { resolveEnvironment } from './src/environment.ts';
 
 const env = resolveEnvironment(process.env.STANDUPLESS_MOBILE_ENV);
 
