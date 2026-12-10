@@ -21,6 +21,36 @@
     "auth": "workspace:read",
     "domain": "discussion",
     "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agent-sessions"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agent-sessions/{session_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "PATCH",
+    "path": "/api/workspaces/{workspace_id}/agent-sessions/{session_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agent-sessions/{session_id}/activities"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agent-sessions/{session_id}/activities"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "GET",
     "path": "/api/workspaces/{workspace_id}/attachments"
   },
   {
@@ -142,6 +172,18 @@
     "domain": "discussion",
     "method": "PUT",
     "path": "/api/workspaces/{workspace_id}/documents/{document_id}/subscribers/{user_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/issues/{issue_id}/agent-sessions"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/issues/{issue_id}/agent-sessions"
   },
   {
     "auth": "workspace:read",
@@ -3310,6 +3352,54 @@
     "domain": "workspaces",
     "method": "PATCH",
     "path": "/api/workspaces/{workspace_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "workspaces",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agents"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "DELETE",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "workspaces",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "PATCH",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/api-keys"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/api-keys"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "workspaces",
+    "method": "DELETE",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/api-keys/{key_id}"
   },
   {
     "auth": "workspace:read",

@@ -37,6 +37,10 @@ ISSUES_WRITE = ("issues:write",)
 
 COMMENTS_WRITE = ("comments:write",)
 
+AGENT_SESSIONS_READ = ("agent_sessions:read",)
+
+AGENT_SESSIONS_WRITE = ("agent_sessions:write",)
+
 TEAMS_READ = ("teams:read",)
 
 TEAMS_WRITE = ("teams:write",)
@@ -129,6 +133,14 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/{workspace_id}/members/{user_id}/reactivate"): MEMBERS_WRITE_ADMIN,
     ("PUT", "/{workspace_id}/members/me/status"): MEMBERS_WRITE,
     ("DELETE", "/{workspace_id}/members/me/status"): MEMBERS_WRITE,
+    ("GET", "/{workspace_id}/agents"): MEMBERS_READ,
+    ("POST", "/{workspace_id}/agents"): MEMBERS_WRITE_ADMIN,
+    ("GET", "/{workspace_id}/agents/{agent_id}"): MEMBERS_READ,
+    ("PATCH", "/{workspace_id}/agents/{agent_id}"): MEMBERS_WRITE_ADMIN,
+    ("DELETE", "/{workspace_id}/agents/{agent_id}"): MEMBERS_WRITE_ADMIN,
+    ("GET", "/{workspace_id}/agents/{agent_id}/api-keys"): NO_KEY_ACCESS,
+    ("POST", "/{workspace_id}/agents/{agent_id}/api-keys"): NO_KEY_ACCESS,
+    ("DELETE", "/{workspace_id}/agents/{agent_id}/api-keys/{key_id}"): NO_KEY_ACCESS,
     ("GET", "/{workspace_id}/invites"): MEMBERS_READ_ADMIN,
     ("POST", "/{workspace_id}/invites"): MEMBERS_WRITE,
     ("DELETE", "/{workspace_id}/invites/{invite_id}"): MEMBERS_WRITE,
@@ -321,6 +333,13 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("DELETE", "/{workspace_id}/issues/{issue_id}/subscribers/{user_id}"): ISSUES_WRITE,
     ("GET", "/{workspace_id}/issues/{issue_id}/comments"): ISSUES_READ,
     ("POST", "/{workspace_id}/issues/{issue_id}/comments"): COMMENTS_WRITE,
+    ("GET", "/{workspace_id}/issues/{issue_id}/agent-sessions"): AGENT_SESSIONS_READ,
+    ("POST", "/{workspace_id}/issues/{issue_id}/agent-sessions"): AGENT_SESSIONS_WRITE,
+    ("GET", "/{workspace_id}/agent-sessions"): AGENT_SESSIONS_READ,
+    ("GET", "/{workspace_id}/agent-sessions/{session_id}"): AGENT_SESSIONS_READ,
+    ("PATCH", "/{workspace_id}/agent-sessions/{session_id}"): AGENT_SESSIONS_WRITE,
+    ("GET", "/{workspace_id}/agent-sessions/{session_id}/activities"): AGENT_SESSIONS_READ,
+    ("POST", "/{workspace_id}/agent-sessions/{session_id}/activities"): AGENT_SESSIONS_WRITE,
     ("GET", "/{workspace_id}/comments/{comment_id}"): ISSUES_READ,
     ("PATCH", "/{workspace_id}/comments/{comment_id}"): COMMENTS_WRITE,
     ("DELETE", "/{workspace_id}/comments/{comment_id}"): NO_KEY_ACCESS,

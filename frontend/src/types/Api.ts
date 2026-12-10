@@ -23,6 +23,8 @@ export interface UserRead {
   display_name: string | null;
   /** The person's written name, or an empty string when none is set. */
   full_name?: string;
+  /** `app` for an agent's account, `user` for a person's. */
+  kind?: UserKind;
   email_verified: boolean;
   /** The URL of the person's avatar image, or null when they use their initials. */
   avatar_url?: string | null;
@@ -288,6 +290,12 @@ export interface UserPreferencesUpdate {
 
 /** A role held at the workspace level. */
 export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest';
+
+/** A workspace member's role as the members list answers it: an agent holds `app`, which no role picker offers. */
+export type MemberRole = WorkspaceRole | 'app';
+
+/** Whether an account is a person or an agent acting through its own credentials. */
+export type UserKind = 'user' | 'app';
 
 /** A role held on one team. */
 export type TeamRole = 'admin' | 'member';
@@ -651,7 +659,8 @@ export interface MemberRead {
   user_id: string;
   email: string;
   display_name: string | null;
-  role: WorkspaceRole;
+  /** The member's role; `app` marks an agent. */
+  role: MemberRole;
   joined_at: string;
   /** The URL of the person's avatar image, or null when they use their initials. */
   avatar_url?: string | null;
@@ -1772,8 +1781,8 @@ export interface AuthorRead {
   email: string;
   /** The URL of the person's avatar image, or null when they use their initials. */
   avatar_url?: string | null;
-  /** `app` when the comment was written with a workspace API key rather than by a person. */
-  kind?: 'user' | 'app';
+  /** `app` when the comment was written by an agent or with a workspace API key rather than by a person. */
+  kind?: UserKind;
 }
 
 /** What a reaction may be attached to. */
@@ -4318,6 +4327,8 @@ export const API_KEY_SCOPES = [
   'issues:read',
   'issues:write',
   'comments:write',
+  'agent_sessions:read',
+  'agent_sessions:write',
   'teams:read',
   'teams:write',
   'members:read',
@@ -4347,11 +4358,15 @@ export const API_KEY_SCOPES = [
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 /**
- * Whether a key acts as the person who minted it or as the workspace itself.
- * A workspace key outlives whoever set it up, which is why only an admin may
- * mint one.
+ * Whether a key acts as the person who minted it, as the workspace itself, or
+ * as one of the workspace's agents. A workspace key outlives whoever set it up,
+ * which is why only an admin may mint one; an agent key is minted only from the
+ * agent's own routes.
  */
-export type ApiKeyKind = 'user' | 'workspace';
+export type ApiKeyKind = 'user' | 'workspace' | 'agent';
+
+/** The key kinds the workspace key route mints; agent keys come from the agent routes. */
+export type MintableApiKeyKind = Exclude<ApiKeyKind, 'agent'>;
 
 /** Which keys a listing asks for: the caller's own, or every key in the workspace. */
 export type ApiKeyListScope = 'mine' | 'workspace';
@@ -4392,9 +4407,45 @@ export interface ApiKeyCreatedRead extends ApiKeyRead {
 export interface ApiKeyCreate {
   name: string;
   scopes: string[];
-  kind?: ApiKeyKind;
+  kind?: MintableApiKeyKind;
   expires_in_days?: number;
   team_ids?: string[];
+}
+
+/** What minting a key for an agent takes: a key minted there is always an agent key. */
+export type AgentApiKeyCreate = Omit<ApiKeyCreate, 'kind'>;
+
+/** Whether an agent acts, or a workspace admin has suspended it. */
+export type AgentStatus = 'active' | 'suspended';
+
+/**
+ * One agent of a workspace: an account software acts in the workspace as. Its
+ * `name` is its handle, the word a mention names it by, and `id` is the user id
+ * its keys act as and its work is attributed to.
+ */
+export interface AgentRead {
+  id: string;
+  name: string;
+  full_name: string;
+  description: string;
+  avatar_url: string | null;
+  status: AgentStatus;
+  joined_at: string;
+  created_at: string;
+}
+
+/** What creating an agent takes. `name` must have a handle's shape. */
+export interface AgentCreate {
+  name: string;
+  full_name?: string;
+  description?: string;
+}
+
+/** What changing an agent takes; fields left out are kept. */
+export interface AgentUpdate {
+  name?: string;
+  full_name?: string;
+  description?: string;
 }
 
 /**

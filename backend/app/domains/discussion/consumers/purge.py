@@ -1,4 +1,4 @@
-"""The discussion stage of the team purge: comments, reactions and attachments.
+"""The discussion stage of the team purge: comments, reactions, agent sessions and attachments.
 
 Runs first, because every row it owns is keyed by an issue id and the team's
 issues are how it finds them. It walks the team's issues by number, so the
@@ -22,7 +22,7 @@ PAGE = 25
 
 
 def purge_issue(repositories: Repositories, workspace_id: str, issue_id: str) -> None:
-    """Remove one issue's thread, reactions and attachments, objects first.
+    """Remove one issue's thread, reactions, agent sessions and attachments, objects first.
 
     Objects go before their rows, so a failure part way leaves a row that still
     names its object for the retry rather than an object nothing names. The
@@ -32,6 +32,7 @@ def purge_issue(repositories: Repositories, workspace_id: str, issue_id: str) ->
         repositories.reactions.delete_for_target(workspace_id, comment.comment_id)
     repositories.comments.delete_for_issue(workspace_id, issue_id)
     repositories.reactions.delete_for_target(workspace_id, issue_id)
+    repositories.agent_sessions.delete_for_issue(workspace_id, issue_id)
 
     attachments = repositories.attachments.iter_for_issue(workspace_id, issue_id)
     if not attachments:

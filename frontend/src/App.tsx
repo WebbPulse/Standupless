@@ -122,6 +122,7 @@ import CreateWorkspace from './pages/workspaces/CreateWorkspace';
 import WorkspaceHome from './pages/workspaces/WorkspaceHome';
 import Workspaces from './pages/workspaces/Workspaces';
 import WorkspaceSettings from './pages/workspaces/WorkspaceSettings';
+import AgentsSettings from './pages/workspaces/AgentsSettings';
 import ApiKeysSettings from './pages/workspaces/ApiKeysSettings';
 import BillingSettings from './pages/workspaces/BillingSettings';
 import ConnectedAppsSettings from './pages/workspaces/ConnectedAppsSettings';
@@ -227,6 +228,7 @@ const App: React.FC = () => (
               path="settings/mcp-and-cli"
               element={<McpAndCliSettings />}
             />
+            <Route path="settings/agents" element={<AgentsSettings />} />
             <Route
               path="settings/agent-profiles"
               element={<AgentProfilesSettings />}

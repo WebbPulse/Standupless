@@ -17,9 +17,16 @@ import httpx
 from standupless_cli import __version__
 from standupless_cli._generated.models import (
     ActivityRead,
+    AgentApiKeyCreate,
+    AgentCreate,
+    AgentListRead,
     AgentProfileListRead,
     AgentProfileSnapshotRead,
     AgentProfileVersionListRead,
+    AgentRead,
+    AgentUpdate,
+    ApiKeyCreated,
+    ApiKeyListRead,
     AppCommonApiSchemasIssuesIssueRead,
     ChannelCreate,
     ChannelRead,
@@ -226,6 +233,41 @@ class StanduplessClient:
     def update_workspace(self, workspace_id: str, body: WorkspaceUpdate) -> WorkspaceRead:
         """Rename the workspace or change its accent color, with workspace admin."""
         return cast(WorkspaceRead, self._request("PATCH", f"/api/workspaces/{workspace_id}", json=body))
+
+    def list_agents(self, workspace_id: str) -> AgentListRead:
+        """Every agent of the workspace, suspended ones included."""
+        return cast(AgentListRead, self._request("GET", f"/api/workspaces/{workspace_id}/agents"))
+
+    def create_agent(self, workspace_id: str, body: AgentCreate) -> AgentRead:
+        """Create an agent, with workspace admin."""
+        return cast(AgentRead, self._request("POST", f"/api/workspaces/{workspace_id}/agents", json=body))
+
+    def get_agent(self, workspace_id: str, agent_id: str) -> AgentRead:
+        """One agent of the workspace."""
+        return cast(AgentRead, self._request("GET", f"/api/workspaces/{workspace_id}/agents/{quote(agent_id)}"))
+
+    def update_agent(self, workspace_id: str, agent_id: str, body: AgentUpdate) -> AgentRead:
+        """Change an agent's handle, name or description, with workspace admin."""
+        path = f"/api/workspaces/{workspace_id}/agents/{quote(agent_id)}"
+        return cast(AgentRead, self._request("PATCH", path, json=body))
+
+    def deactivate_agent(self, workspace_id: str, agent_id: str) -> None:
+        """Deactivate an agent, revoking its keys and keeping its account for authorship, with workspace admin."""
+        self._request("DELETE", f"/api/workspaces/{workspace_id}/agents/{quote(agent_id)}")
+
+    def list_agent_api_keys(self, workspace_id: str, agent_id: str) -> ApiKeyListRead:
+        """The keys that act as one agent, revoked ones included, with workspace admin."""
+        path = f"/api/workspaces/{workspace_id}/agents/{quote(agent_id)}/api-keys"
+        return cast(ApiKeyListRead, self._request("GET", path))
+
+    def create_agent_api_key(self, workspace_id: str, agent_id: str, body: AgentApiKeyCreate) -> ApiKeyCreated:
+        """Mint a key that acts as the agent, with workspace admin; the secret is shown only here."""
+        path = f"/api/workspaces/{workspace_id}/agents/{quote(agent_id)}/api-keys"
+        return cast(ApiKeyCreated, self._request("POST", path, json=body))
+
+    def revoke_agent_api_key(self, workspace_id: str, agent_id: str, key_id: str) -> None:
+        """Revoke one of the agent's keys, with workspace admin."""
+        self._request("DELETE", f"/api/workspaces/{workspace_id}/agents/{quote(agent_id)}/api-keys/{quote(key_id)}")
 
     def start_workspace_export(self, workspace_id: str, body: WorkspaceExportCreate) -> WorkspaceExportRead:
         """Queue an export of the whole workspace, with workspace admin."""

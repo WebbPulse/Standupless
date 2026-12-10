@@ -119,10 +119,12 @@ def test_search_finds_an_issue_older_than_the_newest_fifty(
 def test_search_resumes_with_a_cursor_when_the_scan_budget_stops_it(
     client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A spent budget answers a cursor, and following it reaches the oldest match."""
+    """A spent fill bound answers a cursor, and following it reaches the oldest match."""
     from app.common import issue_writes
+    from app.domains.integrations.mcp import issue_tools
 
     monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    monkeypatch.setattr(issue_tools, "SEARCH_FILL_BUDGET", issue_writes.FillBudget(rows=4, seconds=8.0))
     oldest = _seed_many(repositories, workspace, 10, "Quarterly zebra audit")
     secret = mint(repositories, MEMBER, ("issues:read",))
 
@@ -140,6 +142,119 @@ def test_search_resumes_with_a_cursor_when_the_scan_budget_stops_it(
 
     assert seen == [oldest]
     assert cursor is None
+
+
+def _seed_titles(repositories: Any, workspace: str, titles: "list[str]") -> "list[str]":
+    """Put one issue per title straight into one team, numbered upwards from 1, and answer their ids."""
+    statuses = repositories.team_config.list_statuses(workspace, TEAM)
+    ids: "list[str]" = []
+    for number, title in enumerate(titles, start=1):
+        issue_id = new_ulid()
+        repositories.issues.create(
+            Issue(
+                workspace_id=workspace,
+                issue_id=issue_id,
+                team_id=TEAM,
+                key=f"ABC-{number}",
+                number=number,
+                title=title,
+                status_id=statuses[0].status_id,
+                created_by=OWNER,
+            )
+        )
+        ids.append(issue_id)
+    return ids
+
+
+def test_matches_past_the_first_stretch_fill_the_first_page(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A match the first stretch of the walk does not reach still comes back on page one, with no cursor."""
+    from app.common import issue_writes
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    oldest = _seed_many(repositories, workspace, 10, "Quarterly zebra audit")
+    secret = mint(repositories, MEMBER, ("issues:read",))
+
+    page = json.loads(_search(client, secret, query="zebra")["content"][0]["text"])
+
+    assert [row["issue_id"] for row in page["issues"]] == [oldest]
+    assert page["next_cursor"] is None
+    assert page["truncated"] is False
+
+
+def test_a_search_with_no_matches_answers_an_empty_page_and_no_cursor(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing matching anywhere is an empty page without a cursor, not a cursor to follow."""
+    from app.common import issue_writes
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    _seed_many(repositories, workspace, 10, "Quarterly audit")
+    secret = mint(repositories, MEMBER, ("issues:read",))
+
+    page = json.loads(_search(client, secret, query="zebra", status_id_not="triage")["content"][0]["text"])
+
+    assert page == {"issues": [], "next_cursor": None, "truncated": False}
+
+
+def test_a_page_the_fill_bound_stops_is_flagged_truncated(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the row bound runs out before a match is found, the empty page says it is truncated."""
+    from app.common import issue_writes
+    from app.domains.integrations.mcp import issue_tools
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    monkeypatch.setattr(issue_tools, "SEARCH_FILL_BUDGET", issue_writes.FillBudget(rows=4, seconds=8.0))
+    _seed_many(repositories, workspace, 10, "Quarterly zebra audit")
+    secret = mint(repositories, MEMBER, ("issues:read",))
+
+    page = json.loads(_search(client, secret, query="zebra")["content"][0]["text"])
+
+    assert page["issues"] == []
+    assert page["next_cursor"] is not None
+    assert page["truncated"] is True
+
+
+def test_a_spent_time_bound_also_flags_the_page_truncated(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time bound stops the walk as the row bound does, and the page says so."""
+    from app.common import issue_writes
+    from app.domains.integrations.mcp import issue_tools
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    monkeypatch.setattr(issue_tools, "SEARCH_FILL_BUDGET", issue_writes.FillBudget(rows=10_000, seconds=0.0))
+    _seed_many(repositories, workspace, 10, "Quarterly zebra audit")
+    secret = mint(repositories, MEMBER, ("issues:read",))
+
+    page = json.loads(_search(client, secret, query="zebra")["content"][0]["text"])
+
+    assert page["issues"] == []
+    assert page["truncated"] is True
+
+
+def test_a_grown_stretch_pages_through_its_matches_without_repeats(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page after a grown stretch rereads that same stretch, so every match comes back exactly once."""
+    from app.common import issue_writes
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    titles = ["Zebra audit one", "Zebra audit two", "Zebra audit three"] + [f"Routine chore {n}" for n in range(7)]
+    matches = _seed_titles(repositories, workspace, titles)[:3]
+    secret = mint(repositories, MEMBER, ("issues:read",))
+
+    first = json.loads(_search(client, secret, query="zebra", limit=2)["content"][0]["text"])
+    second = json.loads(
+        _search(client, secret, query="zebra", limit=2, cursor=first["next_cursor"])["content"][0]["text"]
+    )
+
+    assert len(first["issues"]) == 2
+    assert first["truncated"] is False
+    assert sorted(row["issue_id"] for row in first["issues"] + second["issues"]) == sorted(matches)
+    assert second["next_cursor"] is None
 
 
 def test_search_finds_an_issue_by_its_key(client: TestClient, workspace: str, repositories: Any) -> None:

@@ -51,6 +51,7 @@ import { appendComments, listComments } from '../../api/discussion';
 import { appendActivity, listActivity } from '../../api/issues';
 import { updatePreferences } from '../../api/notifications';
 import { useAuth } from '../../hooks/useAuth';
+import { useMentionAgents } from '../../contexts/MentionMembersContextDefinition';
 import { usePassageThreads } from '../../contexts/PassageThreadsContextDefinition';
 import { useCursorPages, type CursorPage } from '../../hooks/useCursorPages';
 import { useLinkedComment } from '../../hooks/useLinkedComment';
@@ -65,7 +66,12 @@ import {
 } from '../../lib/activityDisplay';
 import { errorMessage } from '../../lib/errors';
 import { viaLabel } from '../../lib/changeSource';
-import { actorLabel, avatarOf, type Assignable } from '../../lib/issuePeople';
+import {
+  actorLabel,
+  avatarOf,
+  withAgents,
+  type Assignable,
+} from '../../lib/issuePeople';
 import {
   anchoredThreads,
   buildTimeline,
@@ -622,6 +628,12 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
 
   useLinkedComment(comments.rows);
 
+  const agents = useMentionAgents();
+  const actors = useMemo(
+    () => withAgents(context.people, agents),
+    [context.people, agents]
+  );
+
   const loading = commentsOnly
     ? comments.isLoading
     : activity.isLoading || comments.isLoading;
@@ -695,7 +707,7 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
                   <EventRow
                     key={item.id}
                     event={item}
-                    people={context.people}
+                    people={actors}
                     linker={linker}
                   />
                 );
@@ -716,7 +728,7 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
                   <GroupRow
                     key={item.id}
                     group={item}
-                    people={context.people}
+                    people={actors}
                     linker={linker}
                   />
                 );

@@ -131,6 +131,23 @@ describe('rankSettings', () => {
     expect(titles).toEqual(['API keys', 'API keys']);
   });
 
+  it('lands an admin on the Agents page and keeps Agent profiles findable', () => {
+    const [top] = rankSettings(indexFor('admin'), 'agents');
+
+    expect(top?.id).toBe('workspace:agents');
+    expect(top?.to).toBe('/w/mine/settings/agents');
+    expect(rankSettings(indexFor('admin'), 'agent profiles')[0]?.id).toBe(
+      'workspace:agent-profiles'
+    );
+  });
+
+  it('never offers a member the Agents page', () => {
+    const ids = rankSettings(indexFor('member'), 'agents').map((row) => row.id);
+
+    expect(ids).not.toContain('workspace:agents');
+    expect(ids).toContain('workspace:mcp-and-cli');
+  });
+
   it('ranks the same way every time', () => {
     const first = rankSettings(indexFor('owner'), 'slas').map((row) => row.id);
     const second = rankSettings(indexFor('owner'), 'slas').map((row) => row.id);
@@ -145,6 +162,7 @@ describe('buildSettingsIndex', () => {
     'workspace:workspace',
     'workspace:security',
     'workspace:integrations',
+    'workspace:agents',
     'workspace:export',
     'workspace:import',
     'workspace:audit-log',

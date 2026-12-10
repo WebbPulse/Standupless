@@ -13,6 +13,7 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, Path, Query
 from webbpulse.http import CursorPage
 
+from app.common import agents
 from app.common.api.dependencies.authz import AuthzContext, Capability, require
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.api.schemas.issues import (
@@ -51,7 +52,7 @@ def list_activity(
     """
     rows, next_cursor = activity_page(repositories, context, issue_id, cursor=cursor, limit=limit, source=source)
     return ActivityListRead(
-        items=[ActivityRead.from_row(row) for row in rows],
+        items=agents.activity_reads(repositories, rows),
         next_cursor=next_cursor,
     )
 

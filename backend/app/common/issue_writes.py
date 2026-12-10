@@ -10,6 +10,7 @@ transport maps to tool errors.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -109,6 +110,25 @@ filtering and sorting then run over everything read. When the budget stops the
 walk, the page carries a cursor that resumes it where it stopped, so no issue is
 dropped, and the sort holds within each stretch the budget covers.
 """
+
+
+@dataclass(frozen=True)
+class FillBudget:
+    """How far a walk may read past its first stretch to fill a page before it answers.
+
+    A search reads stretch after stretch of `TEAM_SCAN_BUDGET` issues until the
+    page holds its limit of matches, every team is read to its end, `rows` issues
+    have been read, or `seconds` have passed, whichever comes first. The row bound
+    keeps each request's DynamoDB read cost fixed, and the time bound keeps it
+    inside the function's timeout however slow the reads run.
+    """
+
+    rows: int
+    seconds: float
+
+
+SEARCH_FILL_BUDGET = FillBudget(rows=5 * TEAM_SCAN_BUDGET, seconds=8.0)
+"""The fill bound `search_issues` walks under, so an agent's first page holds its matches."""
 
 
 StatusRanks = dict[tuple[str, str], tuple[int, int]]
@@ -395,6 +415,7 @@ def walk_page(
     budget: Optional[int] = None,
     last: Optional[Callable[[Issue], bool]] = None,
     completed_by_recency: bool = False,
+    fill: Optional[FillBudget] = None,
 ) -> tuple[list[Issue], Optional[str]]:
     """One page of the issues `keep` admits, in `key` order, and the next cursor.
 
@@ -412,24 +433,42 @@ def walk_page(
     their order, so a reversed sort still lists issues lacking its value last.
     `completed_by_recency` then moves the closed issues after the open ones,
     newest closed first.
+
+    `fill` lets a stretch that starts a page grow, stretch by stretch, until the
+    page holds `limit` matches or the fill bound is spent, so a page comes back
+    short with a cursor only when the bound stopped the walk. The cursor then
+    records how many issues its stretch covered, so a later page of the same
+    stretch rereads exactly those issues and its order holds.
     """
     position = resume_key(cursor, scope) or {}
     start = (_position(position, "t"), _position(position, "b"))
     offset = _position(position, "o")
+    mark = _decode_place(position.get("p"))
+    step = budget or TEAM_SCAN_BUDGET
+    stretch = _position(position, "r") or step
     end: Optional[tuple[int, int]] = None
     if rows is None:
-        rows, end = walk_teams(repositories, workspace_id, teams, start, budget or TEAM_SCAN_BUDGET)
-    ordered = merge_sorted([issue for issue in rows if keep(issue)], key, descending=descending)
+        rows, end = walk_teams(repositories, workspace_id, teams, start, stretch)
+    kept = [issue for issue in rows if keep(issue)]
+    if fill is not None and offset == 0 and mark is None:
+        deadline = time.monotonic() + fill.seconds
+        while end is not None and len(kept) < limit and stretch < fill.rows and time.monotonic() < deadline:
+            grow = min(step, fill.rows - stretch)
+            more, end = walk_teams(repositories, workspace_id, teams, end, grow)
+            stretch += grow
+            kept.extend(issue for issue in more if keep(issue))
+    ordered = merge_sorted(kept, key, descending=descending)
     if last is not None:
         ordered = [issue for issue in ordered if not last(issue)] + [issue for issue in ordered if last(issue)]
     if completed_by_recency:
         ordered = closed_by_recency(ordered)
     placed = _Placing(key=key, descending=descending, last=last, completed_by_recency=completed_by_recency)
-    mark = _decode_place(position.get("p"))
     begin = placed.index_after(ordered, mark) if mark is not None else offset
     window_rows = ordered[begin : begin + limit]
     if window_rows and begin + len(window_rows) < len(ordered):
         resume = {"t": start[0], "b": start[1], "p": _encode_place(placed.place(window_rows[-1]))}
+        if stretch != step:
+            resume["r"] = stretch
         next_cursor = encode_start_key(resume, scope=scope)
     elif end is not None:
         next_cursor = encode_start_key({"t": end[0], "b": end[1], "o": 0}, scope=scope)

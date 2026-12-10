@@ -41,13 +41,15 @@ release has to be held, and it should say why.
 
 ### Backend
 
+The private `webbpulse` package comes from org CodeArtifact. uv authenticates
+through the `keyrings.codeartifact` keyring backend: set
+`UV_KEYRING_PROVIDER=subprocess` and point your keyringrc at the
+`WebbPulse-Artifacts/AgentToolkit` profile. Never put a CodeArtifact token on a
+command line.
+
 ```bash
 cd backend
-UV_INDEX_CODEARTIFACT_USERNAME=aws \
-UV_INDEX_CODEARTIFACT_PASSWORD="$(aws codeartifact get-authorization-token \
-  --domain webbpulse --domain-owner 432410731887 --region us-west-2 \
-  --query authorizationToken --output text)" \
-  uv sync
+uv sync
 docker compose up -d
 DYNAMODB_ENDPOINT_URL=http://localhost:8001 uv run python scripts/create_local_tables.py
 uv run uvicorn app.common.composition.app:app --reload
@@ -84,6 +86,9 @@ uv run python scripts/grant_admin.py --stage production --user-id <id> --apply
 ### Frontend
 
 ```bash
+aws codeartifact login --tool npm --domain webbpulse --domain-owner 432410731887 \
+  --repository npm --namespace webbpulse --region us-west-2 \
+  --profile WebbPulse-Artifacts/AgentToolkit >/dev/null 2>&1
 cd frontend
 npm ci
 npm run dev

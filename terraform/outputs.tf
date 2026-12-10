@@ -213,3 +213,8 @@ output "backend_deferred_functions" {
   description = "Domain functions the backend does not host yet and that stay on their own container functions: the team purge consumers, whose queue URLs push the events worker past Lambda's 4 KB environment because lambda-api merges every worker's environment over the API's."
   value       = local.backend_enabled ? local.backend_deferred_functions : []
 }
+
+output "e2e_identity_route_keys" {
+  description = "JSON array of the METHOD /path route keys the staging access gate requires an identity access token on (null when the gate is off). Value for E2E_IDENTITY_ROUTE_KEYS on the staging GitHub Environment, which Platform publishes; an empty array means the gate enforces no route."
+  value       = length(module.staging_access_gate) == 0 ? null : jsonencode(module.staging_access_gate[0].identity_jwt_route_keys)
+}

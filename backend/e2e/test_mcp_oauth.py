@@ -113,6 +113,8 @@ EXPECTED_TOOLS = frozenset(
         "get_team_github_sync",
         "get_triage_summary",
         "get_workspace",
+        "list_agents",
+        "get_agent",
         "get_workspace_export",
         "get_workspace_import",
         "import_linear_workspace",

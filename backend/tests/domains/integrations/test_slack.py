@@ -700,6 +700,30 @@ def test_a_destination_from_another_slack_team_is_gone(
     assert "chat.postMessage" not in slack.methods()
 
 
+def test_a_reinstall_over_a_live_connection_keeps_channels_and_refreshes_scopes(
+    slack_client: TestClient, installed: SlackInstallation, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reconnecting the same Slack team keeps its channels and install date and stores the new scopes."""
+    destination = _slack_destination(repositories)
+    repositories.github.slack.put(installed.model_copy(update={"scopes": ["chat:write"]}))
+    sign_in(slack_client, ADMIN)
+    link = slack_client.get(f"/api/workspaces/{WORKSPACE}/slack/install-url")
+    assert link.status_code == 200
+    monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE)
+
+    _, query = _callback(slack_client, code="a-code", state=state)
+
+    assert query["slack"] == ["installed"]
+    reinstalled = repositories.github.slack.get(WORKSPACE)
+    assert reinstalled is not None
+    assert reinstalled.installed_at == installed.installed_at
+    assert reinstalled.scopes == list(api.BOT_SCOPES)
+    assert repositories.github.slack.bound_workspace(SLACK_TEAM) == WORKSPACE
+    stored = repositories.github.channels.get(WORKSPACE, destination.channel_id)
+    assert stored is not None and stored.enabled is True
+
+
 def test_disconnecting_revokes_the_token_and_turns_off_bot_channels(
     slack_client: TestClient, installed: SlackInstallation, repositories: Any, slack: FakeSlack
 ) -> None:

@@ -104,7 +104,7 @@ def reaction_key(value: str) -> str:
 
 
 AuthorKind = Literal["user", "app"]
-"""Whether an author is a person or the workspace acting through a workspace API key."""
+"""Whether an author is a person, or an agent or the workspace acting through an API key."""
 
 WORKSPACE_AUTHOR_FALLBACK_NAME = "Workspace"
 """The name a workspace-key author renders under when its workspace cannot be read."""
@@ -115,7 +115,7 @@ class AuthorRead(BaseModel):
 
     Rendered from one batched user read per page rather than stored on the row, so
     a display name change is reflected without rewriting every comment. `kind` is
-    `app` when the comment was written with a workspace API key.
+    `app` when the comment was written by an agent or with a workspace API key.
     """
 
     user_id: str
@@ -193,7 +193,8 @@ def authors_for(repositories: Repositories, user_ids: Iterable[str]) -> dict[str
 
     A comment written with a workspace API key is authored as the key's
     `svc#<workspace_id>` principal and renders as the workspace, with `kind`
-    `app`, rather than as a deleted user.
+    `app`, rather than as a deleted user. An agent's comment renders under the
+    agent's own name, with `kind` `app` too.
     """
     wanted = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
     if not wanted:
@@ -220,6 +221,7 @@ def authors_for(repositories: Repositories, user_ids: Iterable[str]) -> dict[str
             display_name=user.display_name,
             email=str(user.email),
             avatar_url=icon_url(user.icon_key),
+            kind="app" if user.is_app else "user",
         )
     return resolved
 

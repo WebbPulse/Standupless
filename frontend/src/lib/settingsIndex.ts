@@ -18,6 +18,7 @@
 import { canManageMembers } from './capabilities';
 import {
   agentProfilesPath,
+  agentsSettingsPath,
   apiKeysPath,
   auditLogSettingsPath,
   billingSettingsPath,
@@ -606,6 +607,16 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         anchor: 'cli',
       },
     ],
+  },
+  {
+    id: 'agents',
+    title: 'Agents',
+    group: 'integrations',
+    scope: 'workspace',
+    paletteLabel: 'Agents',
+    synonyms: ['agents', 'bots', 'agent keys', 'service accounts', 'apps'],
+    path: agentsSettingsPath,
+    adminOnly: true,
   },
   {
     id: 'agent-profiles',

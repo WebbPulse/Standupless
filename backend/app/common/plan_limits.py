@@ -47,6 +47,7 @@ class LimitedResource(StrEnum):
     INVITES = "invites"
     WEBHOOKS = "webhooks"
     API_KEYS = "api_keys"
+    AGENTS = "agents"
 
 
 RESOURCE_NOUNS: Mapping[LimitedResource, str] = {
@@ -55,6 +56,7 @@ RESOURCE_NOUNS: Mapping[LimitedResource, str] = {
     LimitedResource.INVITES: "pending invites",
     LimitedResource.WEBHOOKS: "webhooks",
     LimitedResource.API_KEYS: "live API keys",
+    LimitedResource.AGENTS: "agents",
 }
 
 STORAGE_RESOURCE = "storage"
@@ -68,6 +70,7 @@ FREE_MEMBERS = 10
 FREE_INVITES = 10
 FREE_WEBHOOKS = 2
 FREE_API_KEYS = 5
+FREE_AGENTS = 2
 FREE_STORAGE_BYTES = 2 * GIB
 FREE_GUESTS_PER_SEAT = 0
 
@@ -76,6 +79,7 @@ STANDARD_MEMBERS = 1000
 STANDARD_INVITES = 100
 STANDARD_WEBHOOKS = 20
 STANDARD_API_KEYS = 25
+STANDARD_AGENTS = 25
 STANDARD_STORAGE_BYTES = 100 * GIB
 STANDARD_GUESTS_PER_SEAT = 5
 
@@ -84,6 +88,7 @@ BUSINESS_MEMBERS = 2500
 BUSINESS_INVITES = 250
 BUSINESS_WEBHOOKS = 50
 BUSINESS_API_KEYS = 100
+BUSINESS_AGENTS = 100
 BUSINESS_STORAGE_BYTES = 250 * GIB
 BUSINESS_GUESTS_PER_SEAT = 5
 
@@ -94,6 +99,7 @@ PLAN_LIMITS: dict[str, dict[LimitedResource, int]] = {
         LimitedResource.INVITES: FREE_INVITES,
         LimitedResource.WEBHOOKS: FREE_WEBHOOKS,
         LimitedResource.API_KEYS: FREE_API_KEYS,
+        LimitedResource.AGENTS: FREE_AGENTS,
     },
     Plan.STANDARD: {
         LimitedResource.TEAMS: STANDARD_TEAMS,
@@ -101,6 +107,7 @@ PLAN_LIMITS: dict[str, dict[LimitedResource, int]] = {
         LimitedResource.INVITES: STANDARD_INVITES,
         LimitedResource.WEBHOOKS: STANDARD_WEBHOOKS,
         LimitedResource.API_KEYS: STANDARD_API_KEYS,
+        LimitedResource.AGENTS: STANDARD_AGENTS,
     },
     Plan.BUSINESS: {
         LimitedResource.TEAMS: BUSINESS_TEAMS,
@@ -108,6 +115,7 @@ PLAN_LIMITS: dict[str, dict[LimitedResource, int]] = {
         LimitedResource.INVITES: BUSINESS_INVITES,
         LimitedResource.WEBHOOKS: BUSINESS_WEBHOOKS,
         LimitedResource.API_KEYS: BUSINESS_API_KEYS,
+        LimitedResource.AGENTS: BUSINESS_AGENTS,
     },
 }
 """Each plan's ceiling per resource at launch, from the approved pricing.
@@ -122,6 +130,7 @@ PREVIEW_FREE_LIMITS: dict[LimitedResource, int] = {
     LimitedResource.INVITES: 100,
     LimitedResource.WEBHOOKS: 20,
     LimitedResource.API_KEYS: 25,
+    LimitedResource.AGENTS: 25,
 }
 """The free plan's ceilings while billing is off and nobody can upgrade."""
 

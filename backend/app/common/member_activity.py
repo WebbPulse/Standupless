@@ -19,6 +19,7 @@ from typing import Optional
 
 from webbpulse.dynamodb import encode_start_key
 
+from app.common import agents
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import resume_key
@@ -227,6 +228,9 @@ def _visible(repositories: Repositories, context: AuthzContext, page: list[_Entr
     }
     changes = [entry.activity for entry in page if entry.activity is not None and entry.issue_id in readable]
     rekeyed = {row.activity_id: row for row in with_current_keys(repositories, context.workspace_id, changes)}
+    app_actors = agents.app_user_ids(
+        repositories, (row.actor_id for row in rekeyed.values() if row.actor_kind == "user")
+    )
     items: list[MemberActivityRead] = []
     for entry in page:
         issue = readable.get(entry.issue_id)
@@ -238,7 +242,7 @@ def _visible(repositories: Repositories, context: AuthzContext, page: list[_Entr
             row = rekeyed.get(entry.activity.activity_id, entry.activity)
             if not visible_backlink(context, row):
                 continue
-            activity = ActivityRead.from_row(row)
+            activity = ActivityRead.from_row(row, app_actors)
         elif entry.comment is not None:
             comment = MemberCommentRead(
                 comment_id=entry.comment.comment_id,

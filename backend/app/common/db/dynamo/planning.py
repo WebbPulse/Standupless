@@ -2689,19 +2689,26 @@ class PlanningRepository:
         rows = [as_cycle(item) for item in page.items if is_cycle(item)]
         return sorted(rows, key=lambda row: (row.start_date, row.cycle_id)), page.last_evaluated_key
 
-    def list_projects(self, workspace_id: str, *, max_items: int = 1000) -> list[Project]:
+    def list_projects(self, workspace_id: str) -> list[Project]:
         """Every project of the workspace, by target date ascending, undated last.
 
-        One query under the workspace's project prefix. Projects are a bounded set
-        a workspace plans by hand, so the route reads them whole, filters by what
-        the caller may see and pages over the merged order, rather than paging a
-        key range that visibility would then leave short.
+        One query under the workspace's project prefix, followed across every page.
+        Projects are a bounded set a workspace plans by hand, so the route reads them
+        whole, filters by what the caller may see and pages over the merged order,
+        rather than paging a key range that visibility would then leave short. No
+        row cap applies: ids sort oldest first, so a cap would drop the newest
+        projects once archived and stranded rows filled it.
+
+        Args:
+            workspace_id: The workspace whose projects are read.
+
+        Returns:
+            Every current project, archived ones included, in target date order.
         """
         if not workspace_id:
             return []
         items = self._repository.iter_query(
             Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(PROJECT_KEY_PREFIX),
-            max_items=max_items,
         )
         rows = [as_project(item) for item in items if is_current_project(item)]
         return sorted(rows, key=lambda row: (row.target_date is None, row.target_date or "", row.project_id))

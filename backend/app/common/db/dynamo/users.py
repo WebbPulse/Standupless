@@ -95,6 +95,11 @@ ActivityFilterField = Literal["all", "comments"]
 ACTIVITY_FILTERS: tuple[str, ...] = ("all", "comments")
 """Whether an issue's activity shows every change or only its comments."""
 
+UserKind = Literal["user", "app"]
+"""Whether an account is a person's, or an agent's that a workspace admin created and that never signs in."""
+
+APP_KIND: UserKind = "app"
+
 SidebarItemField = Literal[
     "home",
     "inbox",
@@ -209,10 +214,17 @@ class User(BaseModel):
     route created, under the package's reserved `E2E_USER_ATTRIBUTE`. Only that
     route's `create_user` call sets it, so neither self sign-up nor any profile route
     can write it. Read it with `webbpulse.identity.is_e2e_user`.
+
+    `kind` is `app` for an agent, an account a workspace admin created that acts
+    through credentials and never signs in; its `email` is a synthesized
+    `.invalid` address that nothing mails. `description` says what the agent does,
+    and is empty on a person's account.
     """
 
     id: str = Field(default_factory=new_user_id)
     email: str
+    kind: UserKind = "user"
+    description: str = ""
     display_name: str = ""
     full_name: str = ""
     previous_handles: list[str] = Field(default_factory=list)
@@ -256,6 +268,11 @@ class User(BaseModel):
     purge_workspace_ids: list[str] = Field(default_factory=list)
 
     @property
+    def is_app(self) -> bool:
+        """Whether this account is an agent's rather than a person's."""
+        return self.kind == APP_KIND
+
+    @property
     def is_purging(self) -> bool:
         """Whether the account purge has started."""
         return self.purging_at is not None
@@ -288,8 +305,19 @@ class User(BaseModel):
 
         Stored sparsely: only a switch the person moved away from its default is on
         the row, so a new kind or channel takes its default without a migration. Email also answers to the
-        account wide `email_notifications` switch, which turns every kind off at once.
+        account wide `email_notifications` switch, which turns every kind off at once. An agent has
+        no inbox to be mailed, chatted or pushed at, so it wants the in-app row alone: its synthesized
+        address is never sent to, and a mention of it never fails on delivery.
+
+        Args:
+            kind: The notification kind.
+            channel: The channel, one of `NOTIFICATION_CHANNELS`.
+
+        Returns:
+            Whether the notification goes out on that channel.
         """
+        if self.is_app and channel != "in_app":
+            return False
         if channel == "email" and not self.email_notifications:
             return False
         return bool(self.notification_preferences.get(kind, {}).get(channel, channel_default(kind, channel)))
@@ -357,6 +385,14 @@ class UserRepository:
         """Write a new user row, keyed by id and indexed by lowercased address."""
         self._repository.put(_as_item(user))
         return user
+
+    def create_action(self, user: User) -> dict[str, Any]:
+        """A transaction Put for a new user row, failing its condition when the id is taken.
+
+        Used where an account has to land with the membership it holds, so a
+        partial write cannot leave an agent that belongs to no workspace.
+        """
+        return self._repository.put_action(_as_item(user), condition=Attr("id").not_exists())
 
     def update(self, user_id: str, **attributes: Any) -> User:
         """Apply `attributes` to one user row and return the stored result.

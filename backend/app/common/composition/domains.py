@@ -66,6 +66,7 @@ def _workspaces_routers() -> "Sequence[RouterSpec]":
     the workspace, and which the gateway leaves to that token rather than a session.
     """
     from app.domains.workspaces.endpoints import (
+        agents,
         api_keys,
         approved_domains,
         audit,
@@ -96,6 +97,7 @@ def _workspaces_routers() -> "Sequence[RouterSpec]":
         (workspaces.invites_router, "/invites", ("workspaces",)),
         (invite_links.link_router, "/invites", ("workspaces",)),
         (api_keys.router, "/workspaces", ("workspaces",)),
+        (agents.router, "/workspaces", ("workspaces",)),
         (exports.router, "/workspaces", ("workspaces",)),
         (security.router, "/workspaces", ("workspaces",)),
         (audit.router, "/workspaces", ("workspaces",)),
@@ -279,9 +281,15 @@ _WORKSPACES_REPOSITORIES = (
     "idempotency",
     "audit",
     "custom_emoji",
+    "users",
 )
+"""What the workspaces image writes.
 
-_WORKSPACES_READ_REPOSITORIES = ("users", "teams")
+`users` is written only by the agents routes, which create an agent's account row
+alongside its membership and keep its name, description and avatar.
+"""
+
+_WORKSPACES_READ_REPOSITORIES = ("teams",)
 
 _TEAMS_REPOSITORIES = (
     "teams",
@@ -354,20 +362,21 @@ _VIEWS_READ_REPOSITORIES = (
 
 
 def _discussion_routers() -> "Sequence[RouterSpec]":
-    """The discussion domain: comments, reactions and attachments.
+    """The discussion domain: comments, reactions, attachments and agent sessions.
 
     Nested under a workspace rather than an issue for the two id-addressed groups,
     because a comment and an attachment are reached by their own id while the issue
     that partitions them rides along as a query parameter. Every route still starts
     from an issue, so visibility is decided against one team.
     """
-    from app.domains.discussion.endpoints import attachments, comments, document_comments, reactions
+    from app.domains.discussion.endpoints import agent_sessions, attachments, comments, document_comments, reactions
 
     return [
         (comments.router, "/workspaces", ("discussion",)),
         (document_comments.router, "/workspaces", ("discussion",)),
         (reactions.router, "/workspaces", ("discussion",)),
         (attachments.router, "/workspaces", ("discussion",)),
+        (agent_sessions.router, "/workspaces", ("discussion",)),
     ]
 
 
@@ -461,7 +470,7 @@ def _integrations_unprefixed_routers(settings: "Any") -> "Sequence[APIRouter]":
     ]
 
 
-_DISCUSSION_REPOSITORIES = ("comments", "reactions", "attachments", "subscriptions", "activity")
+_DISCUSSION_REPOSITORIES = ("comments", "reactions", "attachments", "agent_sessions", "subscriptions", "activity")
 
 _DISCUSSION_READ_REPOSITORIES = (
     "memberships",

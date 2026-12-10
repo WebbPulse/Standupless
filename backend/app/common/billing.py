@@ -35,6 +35,7 @@ from webbpulse.integrations.stripe import (
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.core.config import settings
+from app.common.db.dynamo.memberships import APP_ROLE
 from app.common.db.dynamo.workspaces import BillingInterval, Plan, Workspace
 
 if TYPE_CHECKING:
@@ -127,9 +128,10 @@ def get_gateway_factory() -> GatewayFactory:
 
 
 def seat_count(repositories: Repositories, workspace_id: str) -> int:
-    """How many billable seats a workspace has: every active member but guests, and at least one."""
+    """How many billable seats a workspace has: every active member but guests and agents, and at least one."""
     members = repositories.memberships.list_members(workspace_id, limit=5000)
-    return max(1, sum(1 for member in members if member.role != "guest" and not member.is_suspended))
+    unbilled = ("guest", APP_ROLE)
+    return max(1, sum(1 for member in members if member.role not in unbilled and not member.is_suspended))
 
 
 def billing_page_url(workspace: Workspace) -> str:

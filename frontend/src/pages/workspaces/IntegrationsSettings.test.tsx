@@ -429,6 +429,29 @@ describe('the workspace integrations page', () => {
     });
   });
 
+  it('reconnects a connected Slack through the install without disconnecting', async () => {
+    useWorkspaceMock.mockReturnValue(resolved('admin', 'ws-reconnect'));
+    getSlackConnection.mockResolvedValue(installedSlack);
+    getSlackInstallUrl.mockResolvedValue({
+      url: 'https://slack.com/oauth/v2/authorize?state=r',
+      expires_at: '2026-10-09T00:10:00Z',
+    });
+    renderPage();
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Reconnect Slack' })
+    );
+
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith(
+        'https://slack.com/oauth/v2/authorize?state=r'
+      );
+    });
+    expect(getSlackInstallUrl).toHaveBeenCalledWith('ws-reconnect', undefined);
+    expect(deleteSlackConnection).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeEnabled();
+  });
+
   it('lists a workspace channel with the teams it follows', async () => {
     useWorkspaceMock.mockReturnValue(resolved('admin', 'ws-list'));
     getSlackConnection.mockResolvedValue(installedSlack);

@@ -9,6 +9,7 @@ import type {
   MemberRead,
   MemberStatus,
   TeamMemberRead,
+  UserKind,
   UserStatusRead,
 } from '../types/Api';
 
@@ -20,6 +21,29 @@ export type Assignable = Pick<
   status?: MemberStatus;
   /** The person's status while it is in force, when the list carries it. */
   user_status?: UserStatusRead | null;
+  /** `app` when this is an agent rather than a person. */
+  kind?: UserKind;
+};
+
+/** Whether a pickable entry is an agent rather than a person. */
+export const isAgent = (person: Assignable): boolean => person.kind === 'app';
+
+/**
+ * The workspace's agents among its members, marked as apps, for the pickers
+ * that offer them beside a team's people. A suspended agent is left out.
+ */
+export const agentsOf = (members: readonly MemberRead[]): Assignable[] =>
+  members
+    .filter((member) => member.role === 'app' && member.status !== 'suspended')
+    .map((member) => ({ ...member, kind: 'app' }));
+
+/** `people` with every agent not already among them appended, so a picker offers both. */
+export const withAgents = (
+  people: readonly Assignable[],
+  agents: readonly Assignable[]
+): Assignable[] => {
+  const held = new Set(people.map((person) => person.user_id));
+  return [...people, ...agents.filter((agent) => !held.has(agent.user_id))];
 };
 
 /** Whether a person may be offered for new work: anyone not suspended. */
@@ -62,7 +86,11 @@ export const assigneeLabel = (
 /** The name an activity entry reads under when a workspace API key made it. */
 export const WORKSPACE_KEY_ACTOR = 'Workspace API key';
 
-/** Names an activity entry's actor, which may be the product, an integration or a workspace key. */
+/**
+ * Names an activity entry's actor, which may be the product, an integration, an
+ * agent or a workspace key. An `app` actor the page knows is an agent and reads
+ * under its name; any other `app` actor is a workspace key.
+ */
 export const actorLabel = (
   actorKind: string,
   actorId: string,
@@ -70,6 +98,7 @@ export const actorLabel = (
 ): string => {
   if (actorKind === 'github') return 'GitHub';
   if (actorKind === 'system') return 'Standupless';
-  if (actorKind === 'app') return WORKSPACE_KEY_ACTOR;
-  return personLabel(people.find((person) => person.user_id === actorId));
+  const actor = people.find((person) => person.user_id === actorId);
+  if (actorKind === 'app' && actor === undefined) return WORKSPACE_KEY_ACTOR;
+  return personLabel(actor);
 };

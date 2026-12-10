@@ -19,12 +19,12 @@ import logging
 import re
 from typing import Any, cast, get_args
 
+from app.common import agents
 from app.common.api.dependencies.authz import missing_scopes
 from app.common.api.pagination import digest_scope
 from app.common.api.schemas.insights import INSIGHT_DIMENSIONS, INSIGHT_MEASURES
 from app.common.api.schemas.issues import (
     BULK_MAX_ISSUES,
-    ActivityRead,
     IssueBulkUpdate,
     IssueCreate,
     IssueDescriptionVersionRead,
@@ -62,6 +62,7 @@ from app.common.issue_rules import TRIAGE_STATUS_ID, TRIAGE_STATUS_NAME, require
 from app.common.issue_subscribers import list_subscribers, subscribe, unsubscribe
 from app.common.issue_trash import list_trash, restore_issue
 from app.common.issue_writes import (
+    SEARCH_FILL_BUDGET,
     bulk_update_issues,
     create_issue_tree,
     descending,
@@ -566,8 +567,11 @@ def _search_issues(call: ToolCall) -> Any:
     ranks within one stretch of the walk, not across a cursor's later stretches.
     Filtered after the team read rather than through the search index, because the
     filters read live rows and every body is matched whole, where the index covers
-    only each body's opening. Each team is walked through every page up to the list's
-    scan budget, and when the budget stops the walk `next_cursor` resumes it.
+    only each body's opening. The teams are walked stretch after stretch until the
+    page holds `limit` matches or `SEARCH_FILL_BUDGET` is spent, so an empty page
+    means nothing matched. When the bound stops the walk first, `truncated` is
+    true and `next_cursor` resumes it, and a page short of `limit` without it is
+    every match there is.
     Archived issues are found too unless `include_archived` is false, as the app's
     search finds them, and so are issues awaiting triage. `fields` narrows each
     summary, and an unknown name is refused before the walk.
@@ -623,19 +627,25 @@ def _search_issues(call: ToolCall) -> Any:
     scope = digest_scope(f"search:{workspace_id}:{','.join(teams)}:{query}:{order}:{direction}:{wanted.fingerprint()}")
     ranks = status_ranks(call.repositories, workspace_id, teams) if sort == "status_asc" else None
     sorted_by = sort_key(sort, ranks, wanted.customer_index)
+    page_limit = limit(call.optional("limit"))
     found, next_cursor = walk_page(
         call.repositories,
         workspace_id,
         teams,
         cursor=call.optional("cursor"),
         scope=scope,
-        limit=limit(call.optional("limit")),
+        limit=page_limit,
         keep=keep,
         key=(lambda issue: (closeness(issue), sorted_by(issue))) if closest_first else sorted_by,
         descending=descending(sort) != reverse,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
+        fill=SEARCH_FILL_BUDGET,
     )
-    return {"issues": summaries_json(call, found, fields), "next_cursor": next_cursor}
+    return {
+        "issues": summaries_json(call, found, fields),
+        "next_cursor": next_cursor,
+        "truncated": next_cursor is not None and len(found) < page_limit,
+    }
 
 
 PULL_REQUEST_LIMIT = 50
@@ -1057,7 +1067,9 @@ def _list_issue_activity(call: ToolCall) -> Any:
         source=str(source) if source else None,
     )
     return {
-        "activity": [ActivityRead.from_row(row).model_dump(mode="json", by_alias=True) for row in rows],
+        "activity": [
+            read.model_dump(mode="json", by_alias=True) for read in agents.activity_reads(call.repositories, rows)
+        ],
         "next_cursor": next_cursor,
     }
 
@@ -1469,6 +1481,9 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             "Answers summaries with the closest matches first and then the most recently updated, "
             "or in the order of an explicit sort or reverse, "
             "and a next_cursor while more issues remain to search. "
+            "A page is filled with matches before it answers, so an empty page without truncated means "
+            "nothing matched. truncated is true when the scan bound stopped the search before the page filled: "
+            "the page is not every match, so follow next_cursor. "
             "fields narrows each summary to the named fields for a compact page."
         ),
         scopes=("issues:read",),

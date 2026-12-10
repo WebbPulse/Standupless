@@ -119,3 +119,42 @@ describe('email not verified errors', () => {
     expect(isEmailNotVerified(new Error('EMAIL_NOT_VERIFIED'))).toBe(false);
   });
 });
+
+describe('error messages', () => {
+  it('shows the server sentence from the envelope', () => {
+    const body = {
+      success: false,
+      status: 400,
+      message: 'That name is taken.',
+      request_id: 'req-4',
+    };
+    expect(errorMessage(refusal(400, body), 'Could not save.')).toBe(
+      'That name is taken.'
+    );
+  });
+
+  it('joins the validation messages of a 422', () => {
+    const body = {
+      detail: [
+        { loc: ['body', 'name'], msg: 'Name is required', type: 'missing' },
+        { loc: ['body', 'url'], msg: 'URL is invalid', type: 'value_error' },
+      ],
+    };
+    expect(errorMessage(refusal(422, body), 'Could not save.')).toBe(
+      'Name is required. URL is invalid'
+    );
+  });
+
+  it('never shows a raw text body such as a proxy page', () => {
+    expect(
+      errorMessage(refusal(502, '<html>Bad Gateway</html>'), 'Could not save.')
+    ).toBe('Could not save.');
+  });
+
+  it('never shows the text of a network failure or a thrown non error', () => {
+    expect(errorMessage(new TypeError('Failed to fetch'), 'Offline.')).toBe(
+      'Offline.'
+    );
+    expect(errorMessage('boom', 'Offline.')).toBe('Offline.');
+  });
+});

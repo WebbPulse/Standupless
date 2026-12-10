@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, field_validator
 from webbpulse.identity.api_keys import ApiKeyRecord
 
 from app.common.db.dynamo.api_keys import (
+    AGENT_KEY_KIND,
     API_KEY_SCOPES,
     normalise_scopes,
     restricted_team_ids,
@@ -26,6 +27,9 @@ from app.common.db.dynamo.api_keys import (
 )
 
 ApiKeyKindField = Literal["user", "workspace"]
+
+ApiKeyReadKindField = Literal["user", "workspace", "agent"]
+"""Every kind a listing names; an `agent` key is minted only from the agent's routes."""
 
 ApiKeyScopeListField = Literal["mine", "workspace"]
 
@@ -36,12 +40,11 @@ MAX_EXPIRY_DAYS = 365
 MAX_KEY_TEAMS = 100
 
 
-class ApiKeyCreate(BaseModel):
-    """The body `POST /api/workspaces/{workspace_id}/api-keys` takes."""
+class ApiKeyFields(BaseModel):
+    """What every new key is minted with, whichever route mints it."""
 
     name: str = Field(min_length=1, max_length=80)
     scopes: list[str] = Field(min_length=1)
-    kind: ApiKeyKindField = "user"
     expires_in_days: Optional[int] = Field(default=None, ge=MIN_EXPIRY_DAYS, le=MAX_EXPIRY_DAYS)
     team_ids: Optional[list[str]] = Field(
         default=None,
@@ -87,12 +90,25 @@ class ApiKeyCreate(BaseModel):
         return normalised
 
 
+class ApiKeyCreate(ApiKeyFields):
+    """The body `POST /api/workspaces/{workspace_id}/api-keys` takes."""
+
+    kind: ApiKeyKindField = "user"
+
+
+class AgentApiKeyCreate(ApiKeyFields):
+    """The body `POST /api/workspaces/{workspace_id}/agents/{agent_id}/api-keys` takes.
+
+    It carries no kind: a key minted here is always an `agent` key acting as the agent.
+    """
+
+
 class ApiKeyRead(BaseModel):
     """One stored key as a listing renders it. Carries no credential."""
 
     key_id: str
     name: str
-    kind: ApiKeyKindField
+    kind: ApiKeyReadKindField
     prefix: str
     scopes: list[str]
     team_ids: list[str] = Field(
@@ -125,7 +141,7 @@ class ApiKeyRead(BaseModel):
         return cls(
             key_id=row.key_id,
             name=row.name,
-            kind="workspace" if row.kind == "workspace" else "user",
+            kind=_read_kind(row.kind),
             prefix=row.prefix,
             scopes=list(row.scopes),
             team_ids=list(restricted_team_ids(row.metadata) or ()),
@@ -175,3 +191,19 @@ def _as_datetime(stamp: int) -> Optional[datetime]:
     if not stamp:
         return None
     return datetime.fromtimestamp(stamp, tz=timezone.utc)
+
+
+def _read_kind(kind: str) -> ApiKeyReadKindField:
+    """The listing's name for a stored kind, `user` for any kind it does not know.
+
+    Args:
+        kind: The kind stored on the key.
+
+    Returns:
+        The kind the listing shows.
+    """
+    if kind == "workspace":
+        return "workspace"
+    if kind == AGENT_KEY_KIND:
+        return "agent"
+    return "user"

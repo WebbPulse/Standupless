@@ -21,9 +21,9 @@ def resolve_mentions(repositories: Repositories, workspace_id: str, handles: lis
     always wins over a former one, so a rename keeps old mentions pointing at the
     same person without ever taking a handle from someone who holds it now.
 
-    Scoped to the workspace's own members, so a mention can only ever name someone
-    the author could already see, and an unmatched handle is dropped rather than
-    stored as a dangling id.
+    Scoped to the workspace's own members, agents included, so a mention can only
+    ever name someone the author could already see, and an unmatched handle is
+    dropped rather than stored as a dangling id.
     """
     if not handles:
         return []
@@ -52,7 +52,20 @@ def resolve_mentions(repositories: Repositories, workspace_id: str, handles: lis
 
 
 def mentioned_user_ids(repositories: Repositories, workspace_id: str, body: str | None) -> list[str]:
-    """The workspace members a body's `@handle` mentions name, as user ids."""
+    """The workspace members a body's `@handle` mentions name, as user ids.
+
+    An agent holds a workspace membership like a person, so a mention of its handle
+    yields its user id here like anyone else's, for the mention notification and
+    for any hook that reacts to an agent being mentioned.
+
+    Args:
+        repositories: The request's repositories.
+        workspace_id: The workspace whose members the handles are read against.
+        body: The Markdown body, or None.
+
+    Returns:
+        The mentioned user ids, people and agents alike, in the order first written.
+    """
     if not body:
         return []
     return resolve_mentions(repositories, workspace_id, extract_mentions(body))
