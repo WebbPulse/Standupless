@@ -4081,6 +4081,33 @@ export interface GithubIssueLinkRead {
   updated_at: string;
 }
 
+/** What became of the status revert an unlink was asked for. */
+export type PullRequestUnlinkRevert =
+  | 'not_requested'
+  | 'nothing_to_revert'
+  | 'reverted'
+  | 'status_changed_since'
+  | 'prior_status_unknown';
+
+/** A request to unlink one pull request linked to the wrong issue. */
+export interface PullRequestUnlinkCreate {
+  link_id: string;
+  /** Puts back the status the pull request moved the issue from. */
+  revert_status?: boolean;
+}
+
+/**
+ * What one unlink removed, the issue's status after it, and what became of
+ * the revert. The pull request stays unlinked through later syncs.
+ */
+export interface PullRequestUnlinkRead {
+  link: GithubIssueLinkRead;
+  revert: PullRequestUnlinkRevert;
+  status_id: string;
+  restored_status_id?: string | null;
+  removed_cycle_id?: string | null;
+}
+
 /**
  * One pull request a linked issue the caller can see points at, as the `#`
  * reference picker and a pull request chip read it. `issue_keys` names only

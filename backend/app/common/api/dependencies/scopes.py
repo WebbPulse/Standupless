@@ -316,6 +316,7 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/{workspace_id}/issues/{issue_id}/links"): ISSUES_WRITE,
     ("DELETE", "/{workspace_id}/issues/{issue_id}/links/{link_id}"): ISSUES_WRITE,
     ("GET", "/{workspace_id}/issues/{issue_id}/github-links"): ISSUES_READ,
+    ("POST", "/{workspace_id}/issues/{issue_id}/github-links/unlink"): ISSUES_WRITE,
     ("GET", "/{workspace_id}/issues/{issue_id}/subscribers"): ISSUES_READ,
     ("PUT", "/{workspace_id}/issues/{issue_id}/subscribers/{user_id}"): ISSUES_WRITE,
     ("DELETE", "/{workspace_id}/issues/{issue_id}/subscribers/{user_id}"): ISSUES_WRITE,

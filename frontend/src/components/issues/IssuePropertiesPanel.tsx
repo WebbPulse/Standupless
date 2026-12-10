@@ -526,6 +526,7 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
           issueKey={issue.key}
           title={issue.title}
           branchNaming={branchNaming}
+          canUnlink={canEdit}
           {...(canEdit
             ? {
                 branchStart: {

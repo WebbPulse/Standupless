@@ -20113,6 +20113,79 @@
         "title": "PullRequestSummaryRead",
         "type": "object"
       },
+      "PullRequestUnlinkCreate": {
+        "description": "A request to unlink one pull request from one issue.\n\n`link_id` is the link's id as the issue's linked pull requests list it.\n`revert_status` puts back the status the link moved the issue from, and takes\nthe issue out of a cycle an automatic add put it in after that move, as long\nas nobody has changed the status since.",
+        "properties": {
+          "link_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Link Id",
+            "type": "string"
+          },
+          "revert_status": {
+            "default": false,
+            "title": "Revert Status",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "link_id"
+        ],
+        "title": "PullRequestUnlinkCreate",
+        "type": "object"
+      },
+      "PullRequestUnlinkRead": {
+        "description": "What one unlink removed and what became of the status revert.\n\n`revert` is `reverted` when the prior status was put back, `not_requested` or\n`nothing_to_revert` when no revert ran, `status_changed_since` when someone\nmoved the issue after the link did, and `prior_status_unknown` when the status\nbefore the move cannot be found or no longer exists in the team.",
+        "properties": {
+          "link": {
+            "$ref": "#/components/schemas/IssueLinkRead"
+          },
+          "removed_cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Cycle Id"
+          },
+          "restored_status_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored Status Id"
+          },
+          "revert": {
+            "enum": [
+              "not_requested",
+              "nothing_to_revert",
+              "reverted",
+              "status_changed_since",
+              "prior_status_unknown"
+            ],
+            "title": "Revert",
+            "type": "string"
+          },
+          "status_id": {
+            "title": "Status Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link",
+          "revert",
+          "status_id"
+        ],
+        "title": "PullRequestUnlinkRead",
+        "type": "object"
+      },
       "PulseCountRead": {
         "description": "How many of the caller's \"for me\" Pulse entries are unread, capped at 99.",
         "properties": {
@@ -54851,6 +54924,75 @@
           }
         ],
         "summary": "List Issue Links",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/issues/{issue_id}/github-links/unlink": {
+      "post": {
+        "description": "Unlink a pull request that named the wrong issue, and keep it from linking again.\n\nThe link id travels in the body rather than the path because it carries a `#`.\nThe caller must be able to write in the issue's team; a link that is not this\nissue's answers the same 404 an unknown one does.",
+        "operationId": "unlink_issue_pull_request_api_workspaces__workspace_id__issues__issue_id__github_links_unlink_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullRequestUnlinkCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestUnlinkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Unlink Issue Pull Request",
         "tags": [
           "integrations"
         ]

@@ -185,6 +185,36 @@ describe('describeActivity', () => {
     });
   });
 
+  it('names the pull request an unlink removed', () => {
+    const described = describeActivity(
+      entry({
+        field: 'github_pull_request',
+        from: {
+          repository: 'acme/app',
+          number: 7,
+          url: 'https://github.com/acme/app/pull/7',
+          provider: 'github',
+        },
+      }),
+      context
+    );
+    expect(described.text).toBe('unlinked acme/app#7');
+    expect(described.parts.at(-1)).toEqual({
+      type: 'link',
+      id: 'https://github.com/acme/app/pull/7',
+      name: 'acme/app#7',
+      href: 'https://github.com/acme/app/pull/7',
+    });
+  });
+
+  it('describes an unlink whose pull request it cannot name', () => {
+    const described = describeActivity(
+      entry({ field: 'github_pull_request', from: 'PR_x#i-1' }),
+      context
+    );
+    expect(described.text).toBe('unlinked a pull request');
+  });
+
   it('leaves a stored value that is not a repository name unlinked', () => {
     const described = describeActivity(
       entry({ field: 'github_commit', to: 'javascript:alert(1)' }),

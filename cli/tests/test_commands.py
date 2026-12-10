@@ -414,6 +414,49 @@ def test_issue_move_resolves_the_team_and_reports_the_new_key(runner: CliRunner,
     assert "Moved ENG-12 to Operations as OPS-3" in result.stderr
 
 
+def _unlinked(revert: str, status_id: str) -> dict[str, Any]:
+    """The unlink route's answer for pull request 7 on ENG-12."""
+    link = {
+        "link_id": "PR_node#is-12",
+        "issue_id": "is-12",
+        "issue_key": "ENG-12",
+        "repository_full_name": "acme/api",
+        "pr_number": 7,
+        "pr_title": "ENG-12 wrong key",
+        "pr_url": "https://github.com/acme/api/pull/7",
+        "pr_state": "open",
+        "author_login": "someone",
+        "closes_issue": False,
+        "linked_at": "2026-10-01T10:00:00Z",
+        "updated_at": "2026-10-01T10:00:00Z",
+    }
+    return {"link": link, "revert": revert, "status_id": status_id}
+
+
+def test_issue_unlink_pr_sends_the_link_and_reports_it(runner: CliRunner, api: respx.MockRouter) -> None:
+    """The link id travels in the body, with no revert unless asked for."""
+    api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())
+    route = api.post(f"/api/workspaces/{WS}/issues/is-12/github-links/unlink").respond(
+        json=_unlinked("not_requested", "st-todo")
+    )
+    result = invoke(runner, "issue", "unlink-pr", "ENG-12", "PR_node#is-12")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"link_id": "PR_node#is-12", "revert_status": False}
+    assert "Unlinked acme/api#7 from ENG-12" in result.stderr
+
+
+def test_issue_unlink_pr_reverts_the_status_when_asked(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--revert-status` asks for the revert and names the status the issue went back to."""
+    api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue(status_id="st-done"))
+    route = api.post(f"/api/workspaces/{WS}/issues/is-12/github-links/unlink").respond(
+        json=_unlinked("reverted", "st-todo")
+    )
+    result = invoke(runner, "issue", "unlink-pr", "ENG-12", "PR_node#is-12", "--revert-status")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"link_id": "PR_node#is-12", "revert_status": True}
+    assert "Moved ENG-12 back to Todo" in result.stderr
+
+
 def test_issue_subscribe_defaults_to_the_caller(runner: CliRunner, api: respx.MockRouter) -> None:
     """With no `--user` the request names `me`, so a key needs no user lookup."""
     api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())

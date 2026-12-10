@@ -119,6 +119,8 @@ def handle(repositories: Repositories, payload: Mapping[str, Any], event_at: dat
         _prefixes,
         _reachable_teams,
         _resolve_issues,
+        prior_status,
+        without_unlinked,
     )
 
     workspace_id = str(payload.get("workspace_id", "") or "")
@@ -181,6 +183,7 @@ def handle(repositories: Repositories, payload: Mapping[str, Any], event_at: dat
     found = linking.extract(prefixes, branch=branch, title=title, body=description)
     issues = _resolve_issues(repositories, workspace_id, found)
     issues = {key: issue for key, issue in issues.items() if issue.team_id in reachable}
+    issues = without_unlinked(repositories, workspace_id, node, issues)
 
     user = body.get("user")
     actor = str(user.get("username", "") or "") if isinstance(user, Mapping) else ""
@@ -225,6 +228,7 @@ def handle(repositories: Repositories, payload: Mapping[str, Any], event_at: dat
                 moves_status=moves,
                 holds_on_merge=match.holds_on_merge if settled is None else settled.holds_on_merge,
                 applied_status_id=previous.applied_status_id if previous is not None else None,
+                prior_status_id=previous.prior_status_id if previous is not None else None,
                 pr_updated_ms=pr_updated_ms,
                 provider=PROVIDER,
                 head_ref=branch,
@@ -255,7 +259,9 @@ def handle(repositories: Repositories, payload: Mapping[str, Any], event_at: dat
             source=SYSTEM,
         )
         if applied is not None:
-            repositories.github.update_link(workspace_id, link_id, applied_status_id=applied)
+            repositories.github.update_link(
+                workspace_id, link_id, applied_status_id=applied, prior_status_id=prior_status(previous, issue)
+            )
 
     wanted = {f"{node}#{issue.issue_id}" for issue in issues.values()}
     for link in repositories.github.list_links_for_pr(workspace_id, node):

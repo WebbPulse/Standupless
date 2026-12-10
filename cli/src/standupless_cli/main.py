@@ -948,6 +948,40 @@ def issue_move(
     output.success(f"Moved {issue['key']} to {target['name']} as {moved['key']}.")
 
 
+@issue_app.command("unlink-pr")
+def issue_unlink_pr(
+    ctx: typer.Context,
+    key: Annotated[str, typer.Argument(help="Issue key, such as ENG-12.")],
+    link_id: Annotated[
+        str, typer.Argument(help="The pull request link's id, as the issue lists it under pull_requests.")
+    ],
+    revert_status: Annotated[
+        bool,
+        typer.Option("--revert-status", help="Put back the status the pull request moved the issue from."),
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Unlink a pull request linked to the wrong issue. Later syncs neither relink it nor move the issue."""
+    context = _state(ctx).context()
+    issue = context.issue(key)
+    result = context.client.unlink_pull_request(context.workspace_id, issue["id"], link_id, revert_status)
+    if as_json:
+        output.print_json(result)
+        return
+    link = result["link"]
+    output.success(f"Unlinked {link['repository_full_name']}#{link['pr_number']} from {issue['key']}.")
+    if not revert_status:
+        return
+    revert = result["revert"]
+    if revert == "reverted":
+        status = context.status_names(issue["team_id"]).get(result["status_id"], result["status_id"])
+        output.success(f"Moved {issue['key']} back to {status}.")
+    elif revert == "status_changed_since":
+        output.hint(f"Kept {issue['key']}'s status: it changed after the pull request moved it.")
+    elif revert == "prior_status_unknown":
+        output.hint(f"Kept {issue['key']}'s status: the status before the pull request moved it is unknown.")
+
+
 @issue_app.command("activity")
 def issue_activity(
     ctx: typer.Context,

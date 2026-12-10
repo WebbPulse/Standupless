@@ -54,6 +54,8 @@ from standupless_cli._generated.models import (
     OverrideUpdate,
     ProjectRead,
     ProjectUpdate,
+    PullRequestUnlinkCreate,
+    PullRequestUnlinkRead,
     RecurringCreate,
     RecurringListRead,
     RecurringRead,
@@ -570,6 +572,14 @@ class StanduplessClient:
         path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/move"
         body: IssueMove = {"team_id": team_id}
         return cast(Issue, self._request("POST", path, json=body))
+
+    def unlink_pull_request(
+        self, workspace_id: str, issue_id: str, link_id: str, revert_status: bool = False
+    ) -> PullRequestUnlinkRead:
+        """Unlink a pull request linked to the wrong issue, keeping it unlinked through later syncs."""
+        path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/github-links/unlink"
+        body: PullRequestUnlinkCreate = {"link_id": link_id, "revert_status": revert_status}
+        return cast(PullRequestUnlinkRead, self._request("POST", path, json=body))
 
     def list_activity(
         self, workspace_id: str, issue_id: str, source: str | None = None, limit: int | None = None

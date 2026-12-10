@@ -455,6 +455,7 @@ def _handle_pull_request(
     issues = _resolve_issues(repositories, workspace_id, found)
     if reachable is not None:
         issues = {key: issue for key, issue in issues.items() if issue.team_id in reachable}
+    issues = without_unlinked(repositories, workspace_id, node_id, issues)
     if not issues:
         _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=False)
         pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, [])
@@ -535,6 +536,7 @@ def _handle_pull_request(
                 moves_status=moves,
                 holds_on_merge=holds,
                 applied_status_id=previous.applied_status_id if previous is not None else None,
+                prior_status_id=previous.prior_status_id if previous is not None else None,
                 comment_id=previous.comment_id if previous is not None else None,
                 check_run_id=previous.check_run_id if previous is not None else None,
                 pr_updated_ms=pr_updated_ms,
@@ -565,7 +567,9 @@ def _handle_pull_request(
                 event_at=event_at,
             )
             if applied is not None:
-                repositories.github.update_link(workspace_id, link_id, applied_status_id=applied)
+                repositories.github.update_link(
+                    workspace_id, link_id, applied_status_id=applied, prior_status_id=prior_status(previous, issue)
+                )
 
     if tracked is not None:
         pr_status.propagate(repositories, workspace_id, tracked)
@@ -577,6 +581,53 @@ def _handle_pull_request(
     pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, link_ids)
     refresh_for_pr(repositories, workspace_id, node_id)
     return True
+
+
+def without_unlinked(
+    repositories: Repositories, workspace_id: str, node_id: str, issues: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The resolved issues less those a person unlinked this pull request from.
+
+    An unlink leaves a tombstone, and every delivery about the pull request reads it
+    here, before any link is written or any rule is applied, so an edit, a merge or a
+    resync of a mislinked pull request neither links the issue again nor moves it.
+
+    Args:
+        repositories: The repositories, for the tombstone rows.
+        workspace_id: The workspace the delivery resolved to.
+        node_id: The pull request's node id, which keys its links and tombstones.
+        issues: The issues the pull request names, keyed by issue key.
+
+    Returns:
+        The issues still open to linking, keyed as given.
+    """
+    unlinked = repositories.github.unlinked_issue_ids(workspace_id, node_id) if issues else set()
+    if unlinked:
+        _log.info(
+            "Skipped issues a person unlinked from this pull request.",
+            extra={"event": "integrations.link_unlinked_skipped", "issues": len(unlinked)},
+        )
+    return {key: issue for key, issue in issues.items() if issue.issue_id not in unlinked}
+
+
+def prior_status(previous: IssueLink | None, issue: Any) -> str | None:
+    """The status to remember as the one a link's first move left.
+
+    The first move of a link records the issue's status before it; later moves of
+    the same link keep that first one, so unlinking restores the status the issue
+    had before the pull request touched it. A link that moved the issue before the
+    field existed keeps `None`, and its unlink reads the move from the history.
+
+    Args:
+        previous: The link as stored before this delivery, or `None` for a new link.
+        issue: The issue about to be moved, still holding its current status.
+
+    Returns:
+        The status id to store as the link's `prior_status_id`.
+    """
+    if previous is None or previous.applied_status_id is None:
+        return issue.status_id
+    return previous.prior_status_id
 
 
 def _settle_merge(

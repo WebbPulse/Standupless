@@ -1,6 +1,7 @@
 """The pull requests linked to one issue, read by anyone who can read the issue.
 
-Linking is decided by the consumer, so there is no write route here. A merged or
+Linking is decided by the consumer, so the one write here is the unlink a team
+member makes when a pull request named the wrong issue. A merged or
 closed pull request still showing running checks queues one read of them back
 from GitHub, which is how a row whose last check result was lost repairs itself. The read is
 the `ws_issue-link-index` query, which is why the link row carries the workspace
@@ -22,7 +23,12 @@ from app.common.db.dynamo.github import IssueLink
 from app.common.issue_keys import current
 from app.common.issue_privacy import can_see_issue
 from app.domains.integrations import pr_status
-from app.domains.integrations.schemas.integrations import IssueLinkRead
+from app.domains.integrations.pr_unlink import unlink_pull_request, unlinked_read
+from app.domains.integrations.schemas.integrations import (
+    IssueLinkRead,
+    PullRequestUnlinkCreate,
+    PullRequestUnlinkRead,
+)
 from app.domains.integrations.service import link_reads, not_found
 
 router = APIRouter()
@@ -69,3 +75,20 @@ def list_issue_links(
         items=link_reads(links),
         next_cursor=encode_start_key(page.last_evaluated_key, scope=scope),
     )
+
+
+@router.post("/{workspace_id}/issues/{issue_id}/github-links/unlink", response_model=PullRequestUnlinkRead)
+def unlink_issue_pull_request(
+    payload: PullRequestUnlinkCreate,
+    issue_id: Annotated[str, Path(min_length=1)],
+    context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+) -> PullRequestUnlinkRead:
+    """Unlink a pull request that named the wrong issue, and keep it from linking again.
+
+    The link id travels in the body rather than the path because it carries a `#`.
+    The caller must be able to write in the issue's team; a link that is not this
+    issue's answers the same 404 an unknown one does.
+    """
+    outcome = unlink_pull_request(repositories, context, issue_id, payload.link_id, revert_status=payload.revert_status)
+    return unlinked_read(repositories, outcome)
