@@ -22,6 +22,7 @@ permissions:
 concurrency:
   group: backend-images-${{ github.ref_name }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   deploy:
@@ -256,6 +257,7 @@ jobs:
     concurrency:
       group: slack-config-token
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write

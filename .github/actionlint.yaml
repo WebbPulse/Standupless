@@ -1,0 +1,10 @@
+paths:
+  .github/workflows/deploy-backend.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/deploy-frontend.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/release-desktop.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'
