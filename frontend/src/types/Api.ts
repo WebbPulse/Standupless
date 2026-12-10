@@ -1147,6 +1147,11 @@ export interface IssueRead {
   status_id: string;
   priority: IssuePriority;
   assignee_id: string | null;
+  /**
+   * The agent working the issue on the assignee's behalf. Optional so a row
+   * read before delegation existed reads as none.
+   */
+  delegate_id?: string | null;
   label_ids: string[];
   estimate: string | null;
   start_date: string | null;
@@ -1663,6 +1668,8 @@ export interface IssueUpdate {
   status_id?: string;
   priority?: IssuePriority;
   assignee_id?: string | null;
+  /** The agent to delegate the issue to, or null to take it back. */
+  delegate_id?: string | null;
   label_ids?: string[];
   estimate?: string | null;
   start_date?: string | null;
