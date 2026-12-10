@@ -114,6 +114,8 @@ def export_issues(
     groups: Annotated[Optional[str], Query(max_length=8000)] = None,
     include_archived: Annotated[bool, Query()] = False,
     archived_only: Annotated[bool, Query()] = False,
+    include_triage: Annotated[bool, Query()] = False,
+    triage_only: Annotated[bool, Query()] = False,
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_ROWS)] = DEFAULT_ROWS,
 ) -> IssueExportRead:
@@ -125,6 +127,10 @@ def export_issues(
     workspace, and `include_sub_teams` adds the named team's visible sub-teams as
     the rolled-up list shows them. Rows come in team order, then by issue number, whatever the list's
     sort, because that order is what lets each page continue a key-bounded read.
+
+    Issues awaiting triage are left out unless `include_triage` is set, as the
+    list leaves them out, and `triage_only` exports nothing but them. A triage
+    issue's row shows the synthetic Triage status rather than its hidden one.
     """
     try:
         wanted = build_issue_filter(
@@ -176,6 +182,8 @@ def export_issues(
             q=q,
             include_archived=include_archived,
             archived_only=archived_only,
+            include_triage=include_triage,
+            triage_only=triage_only,
             is_blocked=is_blocked,
             is_blocking=is_blocking,
             has_relation=has_relation,

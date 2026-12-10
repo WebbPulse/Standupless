@@ -583,10 +583,12 @@ def issue_export(
     archived: Annotated[bool, typer.Option("--archived", help="Include archived issues.")] = False,
     out: Annotated[Path | None, typer.Option("--output", "-o", help="Write the CSV here instead of stdout.")] = None,
 ) -> None:
-    """Export issues as CSV, every status unless --open or --status narrows it.
+    """Export issues as CSV, every status and triage unless --open or --status narrows it.
 
     Without --team or --view the export spans every team you can see. --view starts
-    from the saved view's own filters, and any other option given narrows them further.
+    from the saved view's own filters, its triage setting included, and any other
+    option given narrows them further. --status triage exports only the issues
+    waiting in triage, and --open leaves them out.
     """
     context = _state(ctx).context()
     params: dict[str, Any] = {}
@@ -616,6 +618,10 @@ def issue_export(
     )
     if archived:
         params["include_archived"] = True
+    if open_only:
+        params.pop("include_triage", None)
+    elif not view:
+        params["include_triage"] = True
     pages = context.client.export_issues(context.workspace_id, params)
     if out is None:
         for page in pages:
