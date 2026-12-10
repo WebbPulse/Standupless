@@ -80,6 +80,23 @@ def webhook_url(workspace_id: str, connection_id: str) -> str:
     return f"{settings.api_base_url}/api/gitlab/webhooks/{workspace_id}/{connection_id}"
 
 
+def _connection_scoped(connection_id: str, delivery: str) -> str:
+    """The key a delivery id is claimed under, scoped to the connection it reached.
+
+    GitLab can send one `X-Gitlab-Event-UUID` to a group hook and a project hook
+    that belong to different connections, so a global claim would drop the second.
+    An absent id stays absent, so the body digest alone is claimed.
+
+    Args:
+        connection_id: The connection the delivery is addressed to.
+        delivery: GitLab's id for the delivery, or `""`.
+
+    Returns:
+        `"<connection_id>:<delivery>"`, or `""` when there is no id.
+    """
+    return f"{connection_id}:{delivery}" if delivery else ""
+
+
 def _read(connection: GitlabConnection) -> GitlabConnectionRead:
     """The response body for one connection, without its token or secret digest."""
     return GitlabConnectionRead(
@@ -272,7 +289,7 @@ async def receive_gitlab_webhook(
     413 before the token is compared, the token is compared before the body is
     parsed, an unknown connection is answered exactly as a wrong token is so the
     route confirms nothing, and only a merge request event is claimed, by its id and
-    by its body digest. A failed enqueue releases both claims, so GitLab's retry does
+    by its body digest, both scoped to the connection. A failed enqueue releases both claims, so GitLab's retry does
     the work rather than being dropped as a replay.
 
     Args:
@@ -307,12 +324,13 @@ async def receive_gitlab_webhook(
         return _answer({"accepted": False, "reason": "ignored"}, status.HTTP_200_OK)
 
     delivery = (x_gitlab_event_uuid or "")[:128]
+    claimed_delivery = _connection_scoped(connection_id, delivery)
     digest = f"{connection_id}:{body_digest(body)}"
     if not claim_delivery(
         repositories,
         delivery_scope=DELIVERY_SCOPE,
         body_scope=BODY_SCOPE,
-        delivery=delivery,
+        delivery=claimed_delivery,
         digest=digest,
         delivery_ttl_seconds=DELIVERY_TTL_SECONDS,
     ):
@@ -343,7 +361,11 @@ async def receive_gitlab_webhook(
         )
     except Exception:
         release_delivery(
-            repositories, delivery_scope=DELIVERY_SCOPE, body_scope=BODY_SCOPE, delivery=delivery, digest=digest
+            repositories,
+            delivery_scope=DELIVERY_SCOPE,
+            body_scope=BODY_SCOPE,
+            delivery=claimed_delivery,
+            digest=digest,
         )
         raise
     return _answer({"accepted": True}, status.HTTP_202_ACCEPTED)
