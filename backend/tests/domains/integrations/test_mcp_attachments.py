@@ -31,7 +31,7 @@ from app.domains.integrations.mcp.attachment_tools import (
     MAX_INLINE_UPLOAD_BYTES,
     embed_markdown,
 )
-from tests.domains.helpers import GUEST, MEMBER, OWNER, make_team, make_workspace
+from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, make_team, make_workspace
 from tests.domains.integrations.conftest import OTHER_WORKSPACE, TEAM, WORKSPACE, seed_issue
 from tests.domains.integrations.test_mcp import tool
 from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
@@ -640,3 +640,92 @@ def test_the_embed_is_what_the_editor_writes(title: str, content_type: str, expe
     path = content_path(WORKSPACE, attachment.issue_id, attachment.attachment_id)
 
     assert embed_markdown(attachment) == expected.replace("PATH", path)
+
+
+def uploaded_by_member(client: TestClient, repositories: Any) -> dict[str, Any]:
+    """One small PNG a member uploaded inline, answering the upload."""
+    return answer(tool(client, mint_for(repositories, MEMBER, WRITE), "upload_attachment", inline_upload()))
+
+
+def test_the_uploader_deletes_an_attachment_and_its_object(
+    client: TestClient, repositories: Any, issue: Issue, attachments_bucket: str
+) -> None:
+    """The row, the stored object and the storage it counted are all gone."""
+    uploaded = uploaded_by_member(client, repositories)
+    assert bucket_keys()
+
+    deleted = answer(
+        tool(
+            client,
+            mint_for(repositories, MEMBER, WRITE),
+            "delete_attachment",
+            {"issue_id": "ABC-1", "attachment_id": uploaded["attachment_id"]},
+        )
+    )
+
+    assert deleted == {"deleted": True, "attachment_id": uploaded["attachment_id"], "issue_id": issue.issue_id}
+    assert repositories.attachments.get(WORKSPACE, issue.issue_id, uploaded["attachment_id"]) is None
+    assert bucket_keys() == []
+    assert repositories.attachments.storage_used(WORKSPACE) == 0
+
+
+def test_a_team_admin_deletes_someone_else_s_attachment(
+    client: TestClient, repositories: Any, issue: Issue, attachments_bucket: str
+) -> None:
+    """A workspace admin may remove a file another member uploaded."""
+    uploaded = uploaded_by_member(client, repositories)
+
+    answer(
+        tool(
+            client,
+            mint_for(repositories, ADMIN, WRITE),
+            "delete_attachment",
+            {"issue_id": "ABC-1", "attachment_id": uploaded["attachment_id"]},
+        )
+    )
+
+    assert repositories.attachments.get(WORKSPACE, issue.issue_id, uploaded["attachment_id"]) is None
+    assert bucket_keys() == []
+
+
+def test_someone_who_neither_uploaded_nor_administers_is_refused(
+    client: TestClient, repositories: Any, issue: Issue, attachments_bucket: str
+) -> None:
+    """Another team member cannot delete the file, and the row and object stay."""
+    uploaded = uploaded_by_member(client, repositories)
+
+    refusal(
+        tool(
+            client,
+            mint_for(repositories, GUEST, WRITE),
+            "delete_attachment",
+            {"issue_id": "ABC-1", "attachment_id": uploaded["attachment_id"]},
+        )
+    )
+
+    assert repositories.attachments.get(WORKSPACE, issue.issue_id, uploaded["attachment_id"]) is not None
+    assert len(bucket_keys()) == 1
+
+
+def test_deleting_an_attachment_needs_issues_write(
+    client: TestClient, repositories: Any, issue: Issue, attachments_bucket: str
+) -> None:
+    """A read-only key cannot delete even the file its own user uploaded."""
+    uploaded = uploaded_by_member(client, repositories)
+
+    response = tool(
+        client,
+        mint_for(repositories, MEMBER, READ),
+        "delete_attachment",
+        {"issue_id": "ABC-1", "attachment_id": uploaded["attachment_id"]},
+    )
+
+    assert "issues:write" in json.dumps(response.json())
+    assert repositories.attachments.get(WORKSPACE, issue.issue_id, uploaded["attachment_id"]) is not None
+
+
+def test_delete_attachment_is_flagged_destructive() -> None:
+    """A client asks before running it."""
+    from app.domains.integrations.mcp.tools import TOOLS_BY_NAME
+
+    assert TOOLS_BY_NAME["delete_attachment"].destructive is True

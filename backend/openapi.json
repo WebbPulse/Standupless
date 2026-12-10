@@ -37117,7 +37117,7 @@
     },
     "/api/workspaces/{workspace_id}/attachments/{attachment_id}": {
       "delete": {
-        "description": "Detach one attachment, leaving its object to the bucket lifecycle rule.\n\nThe uploader or a team admin. The row is what makes an object visible on the\nissue, so removing it is the whole of the delete a reader can observe, and the\nobject is collected by the bucket rather than by a delete this request has to\nget right. The file's bytes are released from the workspace's storage at once.",
+        "description": "Detach one attachment and delete its stored object.\n\nThe uploader or a team admin. The row is what makes an object visible on the\nissue, so it is removed first and the object after it. The file's bytes are\nreleased from the workspace's storage at once.",
         "operationId": "delete_attachment_api_workspaces__workspace_id__attachments__attachment_id__delete",
         "parameters": [
           {
