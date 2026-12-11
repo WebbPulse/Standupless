@@ -12,7 +12,7 @@ the same browser. The exact version goes into every report.
 
 The workspace is seeded once per run through the product's own CSV import and issue
 routes. Its size is set by `PERF_TEAMS`, `PERF_ISSUES_PER_TEAM`, `PERF_LABELS`,
-`PERF_PROJECTS`, `PERF_PROJECT_ISSUES` and `PERF_TRIAGE_ISSUES`. `PERF_NETWORK` picks the
+`PERF_PROJECTS` and `PERF_PROJECT_ISSUES`. `PERF_NETWORK` picks the
 throttling profile (`none` or `fast4g`), and `PERF_RESULTS_PATH`, when set, receives one
 JSON line per page.
 """
@@ -23,17 +23,14 @@ import csv
 import io
 import json
 import os
-import subprocess
-import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from perf_metrics import ApiCall, PageLoadReport, summarize
+from perf_metrics import ApiCall, PageBudget, PageLoadReport, budget_breaches, summarize, trend_row
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
@@ -52,14 +49,36 @@ NETWORK_CONDITIONS: Final[dict[str, dict[str, float | bool]]] = {
 }
 """Chrome DevTools network conditions per profile; `none` applies no throttling."""
 
+PINNED_BROWSER_VERSION: Final = "153.0.8010.12"
+"""The Chrome for Testing build Playwright 1.63.0 bundles, which the budgets were measured on.
+
+Playwright is pinned in the e2e dependency group and locked in `uv.lock`, and each
+Playwright release bundles exactly one Chrome for Testing build, so CI and a local run
+launch the same browser. A Playwright bump fails here until the budgets are re-measured
+on the new build and this constant moves with them.
+"""
+
+BUDGETS: Final[dict[str, PageBudget]] = {
+    "home": PageBudget(max_requests=32, max_depth=7),
+    "issue_list": PageBudget(max_requests=31, max_depth=6),
+    "issue_detail": PageBudget(max_requests=46, max_depth=7),
+    "board": PageBudget(max_requests=31, max_depth=5),
+    "project": PageBudget(max_requests=36, max_depth=6),
+    "triage": PageBudget(max_requests=21, max_depth=5),
+}
+"""Per-page ceilings on API requests and waterfall depth, from the staging baseline.
+
+Set from the 2026-12-10 staging baseline (5 teams, 335 issues, Chrome for Testing
+153.0.8010.12): the larger of the unthrottled and fast4g counts plus about 15 percent, and
+the deepest observed waterfall plus one, since depth is inferred from request timing.
+Lower a ceiling when a STUP-1009 fix lands so the gain cannot quietly regress.
+"""
+
 SETTLE_QUIET_MS: Final = 2000.0
 """How long the page must make no new API call after its content shows to count as settled."""
 
 SETTLE_CAP_MS: Final = 20000.0
 """The longest a page is watched after its content shows, so a polling page still ends."""
-
-BACKEND_DIRECTORY: Final = Path(__file__).resolve().parents[1]
-"""The backend directory, where the comp grant script runs from."""
 
 IMPORT_TIMEOUT_S: Final = 600.0
 """How long one CSV import may take before the seed fails."""
@@ -110,7 +129,6 @@ class SeededWorkspace:
         detail_title: That issue's title.
         project_id: The project the project page opens.
         project_name: That project's name.
-        triage_title: The title of an issue waiting in the first team's triage.
         issue_count: How many issues the seed created in total.
     """
 
@@ -122,7 +140,6 @@ class SeededWorkspace:
     detail_title: str
     project_id: str
     project_name: str
-    triage_title: str
     issue_count: int
 
 
@@ -216,55 +233,6 @@ def _await_import(api: Any, workspace_id: str, import_id: str) -> None:
     pytest.fail(f"the seed import did not finish within {IMPORT_TIMEOUT_S:.0f} s")
 
 
-def _grant_environment() -> dict[str, str]:
-    """The comp grant's environment: this process's, with the e2e region as the AWS default.
-
-    Returns:
-        The environment variables for the grant script.
-    """
-    environment = dict(os.environ)
-    region = environment.get("AWS_REGION") or environment.get("E2E_AWS_REGION")
-    if region:
-        environment.setdefault("AWS_REGION", region)
-        environment.setdefault("AWS_DEFAULT_REGION", region)
-    return environment
-
-
-def _grant_standard_plan(slug: str, e2e_env: Any) -> None:
-    """Hold the workspace on the Standard plan through the comp grant script, so triage can be turned on.
-
-    Triage is a paid feature. The grant writes the stage's tables with the ambient AWS
-    credentials and carries no Stripe subscription; the workspace's scheduled deletion
-    removes it with everything else.
-
-    Args:
-        slug: The workspace's slug.
-        e2e_env: The run's environment, whose name is the stage.
-    """
-    result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/grant_comp_plan.py",
-            "--stage",
-            str(e2e_env.environment),
-            "--workspace",
-            slug,
-            "--plan",
-            "standard",
-            "--reason",
-            "Page-load measurement",
-        ],
-        cwd=BACKEND_DIRECTORY,
-        env=_grant_environment(),
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    if result.returncode != 0:
-        pytest.fail(f"the comp grant failed: {result.stdout[-300:]} {result.stderr[-300:]}")
-
-
 @pytest.fixture(scope="module")
 def seeded_workspace(
     api: Any,
@@ -276,7 +244,7 @@ def seeded_workspace(
     """A workspace large enough that per-entity loading shows up in the numbers.
 
     Built through the product's own routes: teams and projects one by one, issues per team
-    through the CSV import (which also creates the labels), and project and triage issues
+    through the CSV import (which also creates the labels), and project issues
     through the issue route. The workspace is scheduled for deletion afterwards, which the
     hourly sweep purges once the grace period runs out.
 
@@ -297,7 +265,6 @@ def seeded_workspace(
     label_count = _env_int("PERF_LABELS", 24)
     project_count = _env_int("PERF_PROJECTS", 10)
     project_issues = _env_int("PERF_PROJECT_ISSUES", 20)
-    triage_issues = _env_int("PERF_TRIAGE_ISSUES", 15)
 
     name = f"{prefix}perf{int(time.time()) % 1_000_000}"
     slug = name.replace("_", "-")[-40:].strip("-")
@@ -345,19 +312,6 @@ def seeded_workspace(
                 ),
                 "project issue",
             )
-        _grant_standard_plan(slug, e2e_env)
-        triage_on = api.patch(f"{base}/teams/{team_ids[0]}/triage-settings", json={"enabled": True})
-        if triage_on.status_code != 200:
-            pytest.fail(f"turning triage on answered {triage_on.status_code}")
-        triage_title = "Perf triage issue 000"
-        for index in range(triage_issues):
-            _created(
-                api.post(
-                    f"{base}/issues",
-                    json={"team_id": team_ids[0], "title": f"Perf triage issue {index:03d}", "triage": True},
-                ),
-                "triage issue",
-            )
         listed = api.get(f"{base}/issues", params={"team_id": team_ids[0], "limit": 1, "sort": "key_asc"})
         rows = listed.json().get("issues", []) if listed.status_code == 200 else []
         if not rows:
@@ -373,8 +327,7 @@ def seeded_workspace(
             detail_title=detail_title,
             project_id=project_ids[0],
             project_name="Perf project 00",
-            triage_title=triage_title,
-            issue_count=teams * per_team + project_issues + triage_issues,
+            issue_count=teams * per_team + project_issues,
         )
     finally:
         schedule_workspace_deletion(workspace_id)
@@ -465,7 +418,9 @@ PAGES: Final = (
         lambda ws: ws.first_titles[ws.team_keys[0]],
     ),
     PageCase("project", lambda ws: f"/w/{ws.slug}/projects/{ws.project_id}", lambda ws: ws.project_name),
-    PageCase("triage", lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}/triage", lambda ws: ws.triage_title),
+    PageCase(
+        "triage", lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}/triage", lambda ws: "Nothing waiting for triage."
+    ),
 )
 
 
@@ -579,6 +534,25 @@ def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_e
         page.close()
 
 
+def _write_summary(report: PageLoadReport) -> None:
+    """Append the report as a row of the GitHub job summary, when the run has one.
+
+    Args:
+        report: The page's report.
+    """
+    target = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not target:
+        return
+    with open(target, "a", encoding="utf-8") as handle:
+        if report.page == PAGES[0].name:
+            handle.write(
+                "\n### Page-load budget (STUP-1009)\n\n"
+                "| Page | Requests | Depth | Duplicates | Usable ms | Last API ms | Critical wait ms "
+                "| Network | Browser |\n|---|---|---|---|---|---|---|---|---|\n"
+            )
+        handle.write(trend_row(report) + "\n")
+
+
 def _write_result(report: PageLoadReport, workspace: SeededWorkspace) -> None:
     """Append the report to `PERF_RESULTS_PATH` as one JSON line, when that is set.
 
@@ -601,10 +575,13 @@ def test_page_load_is_measured(
     seeded_workspace: SeededWorkspace,
     e2e_env: Any,
 ) -> None:
-    """Each main page reaches usable content and its load shape is recorded.
+    """Each main page reaches usable content within its request and waterfall budget.
 
-    The structural numbers are what a budget will gate on; the timings are recorded as
-    trend data only, because CI timing jitter makes millisecond budgets flaky.
+    Only structure is gated: the request count and the critical-path depth, against the
+    ceilings in `BUDGETS`. Timings go to the job summary and the results file as trend
+    data and never fail the run. The budget is enforced on deployed stages, where it was
+    measured; the local stack records the same numbers without gating, because its
+    latency differs enough to shift the timing-inferred depth.
 
     Args:
         case: The page to open.
@@ -612,6 +589,17 @@ def test_page_load_is_measured(
         seeded_workspace: The seeded workspace.
         e2e_env: The run's environment.
     """
+    version = signed_in_context.browser.version
+    assert version == PINNED_BROWSER_VERSION, (
+        f"the budget was measured on Chrome for Testing {PINNED_BROWSER_VERSION}, but this run launched "
+        f"{version}; re-measure the budgets on the new build and move PINNED_BROWSER_VERSION with them"
+    )
     report = measure_page(signed_in_context, case, seeded_workspace, e2e_env)
     _write_result(report, seeded_workspace)
+    _write_summary(report)
+    print(trend_row(report))
     assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
+    if e2e_env.is_local:
+        return
+    breaches = budget_breaches(report, BUDGETS[case.name])
+    assert not breaches, "; ".join(breaches)

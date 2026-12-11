@@ -2964,6 +2964,7 @@ dev = [
     { name = "uvicorn" },
 ]
 e2e = [
+    { name = "playwright" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -3007,6 +3008,7 @@ dev = [
     { name = "uvicorn", specifier = ">=0.55.0" },
 ]
 e2e = [
+    { name = "playwright", specifier = "==1.63.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-cov", specifier = ">=7.1.0" },
