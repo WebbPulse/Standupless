@@ -2,7 +2,7 @@
   "name": "standupless-mobile",
   "productName": "Standupless",
   "description": "The Standupless iOS and Android apps.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "WebbPulse",
