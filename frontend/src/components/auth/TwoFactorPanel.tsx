@@ -12,7 +12,7 @@ import { qrCodeSvgPath } from '@webbpulse/qrcode';
 import { LuShieldCheck, LuSmartphone } from 'react-icons/lu';
 import { ConfirmationAlert, ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
-import Input from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import {
   getIdentityClient,
   type IdentityClient,

@@ -41,7 +41,7 @@ import {
   STATE_CHIPS,
   visibleActivities,
 } from '../../lib/agentSessionDisplay';
-import { cn } from '@webbpulse/ui';
+import { cn, Textarea } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import {
   personAvatar,
@@ -52,7 +52,6 @@ import { showErrorToast } from '../../lib/toast';
 import Avatar from '../ui/avatar';
 import { Badge } from '../ui/badge';
 import Button from '../ui/button';
-import { Textarea } from '../ui/input';
 import Markdown from '../ui/markdown';
 import RelativeTime from '../ui/relative-time';
 import AgentBadge from './AgentBadge';

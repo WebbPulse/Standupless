@@ -9,7 +9,7 @@
 
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import { useCustomEmoji } from '../../lib/customEmoji';
 import {
   loadEmojiCatalog,
@@ -23,7 +23,6 @@ import {
   reactionName,
 } from '../../lib/reactions';
 import { ReactionEmoji } from '../ui/custom-emoji';
-import { Input } from '../ui/input';
 
 /** Props for EmojiPicker: what to do with a pick and which the reader holds. */
 export interface EmojiPickerProps {

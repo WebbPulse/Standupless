@@ -128,7 +128,6 @@ import {
   MenuShortcut,
 } from '../../components/ui/menu';
 import EmptyState from '../../components/ui/empty-state';
-import { CONTROL_CLASS } from '../../components/ui/input';
 import Spinner from '../../components/ui/spinner';
 import Tooltip from '../../components/ui/tooltip';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
@@ -142,7 +141,7 @@ import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { REVEAL_PX, useSwipeActions } from '../../hooks/useSwipeActions';
 import PullIndicator from '../../components/ui/PullIndicator';
 import { viaLabel } from '../../lib/changeSource';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import { copyText, issueUrl } from '../../lib/copyIssue';
 import { errorMessage, m3ErrorMessage } from '../../lib/errors';
 import { timestampLabel } from '../../lib/issueDisplay';
@@ -2193,14 +2192,14 @@ export const Inbox: React.FC = () => {
                 aria-hidden="true"
                 className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-text-faint"
               />
-              <input
+              <Input
                 ref={searchRef}
                 type="search"
                 autoFocus
                 aria-label="Search notifications"
                 placeholder="Search"
                 value={search}
-                className={cn(CONTROL_CLASS, 'h-7 w-40 pl-7 sm:w-56')}
+                className="h-7 w-40 pl-7 sm:w-56"
                 onChange={(event) => {
                   setSearch(event.target.value);
                 }}

@@ -56,7 +56,7 @@ import {
 import { ErrorAlert } from '../ui/alert';
 import { Badge } from '../ui/badge';
 import Button, { IconButton } from '../ui/button';
-import { Input, Textarea } from '../ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 import Label from '../ui/label';
 import { Select } from '../ui/select';
 import type { TemplateEditorActions } from './TemplateEditor';

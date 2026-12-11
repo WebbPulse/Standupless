@@ -17,7 +17,7 @@ import type {
 } from '../../types/Api';
 import Button, { IconButton } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { Input } from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import { Select } from '../ui/select';
 
 /** The most questions a form takes, as the server holds it. */

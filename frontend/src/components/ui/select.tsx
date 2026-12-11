@@ -7,8 +7,7 @@
 
 import type React from 'react';
 import { LuChevronDown } from 'react-icons/lu';
-import { cn } from '@webbpulse/ui';
-import { CONTROL_CLASS } from './input';
+import { cn, inputVariants } from '@webbpulse/ui';
 import Label from './label';
 
 /** Props for Select: the native select props. */
@@ -18,7 +17,7 @@ export type SelectProps = React.SelectHTMLAttributes<HTMLSelectElement>;
 export const Select: React.FC<SelectProps> = ({ className = '', ...props }) => (
   <span className={cn('relative inline-block w-full min-w-0', className)}>
     <select
-      className={cn(CONTROL_CLASS, 'h-8 cursor-pointer appearance-none pr-7')}
+      className={cn(inputVariants(), 'cursor-pointer appearance-none pr-7')}
       {...props}
     />
     <LuChevronDown

@@ -52,7 +52,7 @@ import type {
 } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button, { IconButton } from '../ui/button';
-import { Input } from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
 import OncallTimeline from './OncallTimeline';
