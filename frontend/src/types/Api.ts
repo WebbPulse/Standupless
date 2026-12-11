@@ -668,6 +668,8 @@ export interface MemberRead {
   full_name?: string;
   /** Handles the person gave up in a rename, which old mentions still use. */
   previous_handles?: string[];
+  /** Extra handles an agent answers to, which mentions and autocomplete use. */
+  aliases?: string[];
   /** Whether the member is active, suspended or only invited. */
   status?: MemberStatus;
   /** When the member was suspended, or null while active. */
@@ -4435,6 +4437,8 @@ export interface AgentRead {
   name: string;
   full_name: string;
   description: string;
+  /** Extra handles a mention names the agent by, besides `name`. */
+  aliases?: string[];
   avatar_url: string | null;
   status: AgentStatus;
   joined_at: string;
@@ -4446,6 +4450,8 @@ export interface AgentCreate {
   name: string;
   full_name?: string;
   description?: string;
+  /** Extra handles a mention names the agent by, each shaped like a handle. */
+  aliases?: string[];
 }
 
 /** What changing an agent takes; fields left out are kept. */
@@ -4453,6 +4459,8 @@ export interface AgentUpdate {
   name?: string;
   full_name?: string;
   description?: string;
+  /** The full new set of aliases; an empty list removes them all. */
+  aliases?: string[];
 }
 
 /**

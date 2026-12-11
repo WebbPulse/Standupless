@@ -80,6 +80,7 @@ class AgentApiKeyCreate(TypedDict):
 
 
 class AgentCreate(TypedDict):
+    aliases: NotRequired[list[str]]
     description: NotRequired[str]
     full_name: NotRequired[str]
     name: str
@@ -135,6 +136,7 @@ class AgentProfileVersionRead(TypedDict):
 
 
 class AgentRead(TypedDict):
+    aliases: NotRequired[list[str]]
     avatar_url: NotRequired[str | None]
     created_at: str
     description: NotRequired[str]
@@ -151,6 +153,7 @@ class AgentSessionCreate(TypedDict):
 
 
 class AgentUpdate(TypedDict):
+    aliases: NotRequired[list[str] | None]
     description: NotRequired[str | None]
     full_name: NotRequired[str | None]
     name: NotRequired[str | None]
@@ -5289,6 +5292,7 @@ class MemberProfileRead(TypedDict):
 
 
 class MemberRead(TypedDict):
+    aliases: NotRequired[list[str]]
     avatar_url: NotRequired[str | None]
     display_name: str
     email: str

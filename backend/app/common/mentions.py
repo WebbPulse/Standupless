@@ -9,17 +9,19 @@ from __future__ import annotations
 from webbpulse.messages import extract_mentions
 
 from app.common.api.dependencies.repositories import Repositories
-from app.common.handles import current_handles
+from app.common.handles import primary_handles
 
 
 def resolve_mentions(repositories: Repositories, workspace_id: str, handles: list[str]) -> list[str]:
     """The workspace members the `@handle` mentions in a body name, as user ids.
 
-    A handle is matched against a member's current handles, their display name
-    with spaces removed and the local part of their email, and then against the
-    handles they gave up in a rename, all case insensitively. A current handle
-    always wins over a former one, so a rename keeps old mentions pointing at the
-    same person without ever taking a handle from someone who holds it now.
+    A handle is matched against a member's primary handles, their display name
+    with spaces removed and the local part of their email, then against the
+    aliases an agent was given, and then against the handles they gave up in a
+    rename, all case insensitively. An earlier kind always wins over a later one,
+    so an alias never takes a handle another member holds by name or email, and
+    a rename keeps old mentions pointing at the same person without ever taking a
+    handle from someone who holds it now.
 
     Scoped to the workspace's own members, agents included, so a mention can only
     ever name someone the author could already see, and an unmatched handle is
@@ -36,8 +38,12 @@ def resolve_mentions(repositories: Repositories, workspace_id: str, handles: lis
 
     by_handle: dict[str, str] = {}
     for user in present:
-        for handle in current_handles(user):
+        for handle in primary_handles(user):
             by_handle.setdefault(handle, user.id)
+    for user in present:
+        for handle in user.aliases:
+            if handle:
+                by_handle.setdefault(handle, user.id)
     for user in present:
         for handle in user.previous_handles:
             if handle:

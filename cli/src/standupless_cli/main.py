@@ -1618,11 +1618,16 @@ def workspace_agents_create(
     name: Annotated[str, typer.Argument(help="The agent's handle, used to mention it.")],
     full_name: Annotated[str, typer.Option("--full-name", help="The name shown beside the handle.")] = "",
     description: Annotated[str, typer.Option("--description", help="What the agent is for.")] = "",
+    alias: Annotated[
+        list[str] | None, typer.Option("--alias", help="An extra handle a mention names the agent by; repeat.")
+    ] = None,
     as_json: JsonFlag = False,
 ) -> None:
     """Create an agent. It takes no seat, and the plan caps how many a workspace has."""
     context = _state(ctx).context()
     body: AgentCreate = {"name": name, "full_name": full_name, "description": description}
+    if alias:
+        body["aliases"] = alias
     created = context.client.create_agent(context.workspace_id, body)
     if as_json:
         output.print_json(created)
@@ -1637,9 +1642,14 @@ def workspace_agents_update(
     name: Annotated[str | None, typer.Option("--name", help="A new handle.")] = None,
     full_name: Annotated[str | None, typer.Option("--full-name", help="A new display name.")] = None,
     description: Annotated[str | None, typer.Option("--description", help="A new description.")] = None,
+    alias: Annotated[
+        list[str] | None,
+        typer.Option("--alias", help="An extra handle a mention names the agent by; repeat. Replaces them all."),
+    ] = None,
+    clear_aliases: Annotated[bool, typer.Option("--clear-aliases", help="Remove every alias.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
-    """Change an agent's handle, name or description."""
+    """Change an agent's handle, name, description or mention aliases."""
     patch: AgentUpdate = {}
     if name is not None:
         patch["name"] = name
@@ -1647,8 +1657,14 @@ def workspace_agents_update(
         patch["full_name"] = full_name
     if description is not None:
         patch["description"] = description
+    if alias and clear_aliases:
+        raise ConfigError("Pass --alias or --clear-aliases, not both.")
+    if alias:
+        patch["aliases"] = alias
+    if clear_aliases:
+        patch["aliases"] = []
     if not patch:
-        raise ConfigError("Nothing to change. Pass --name, --full-name or --description.")
+        raise ConfigError("Nothing to change. Pass --name, --full-name, --description, --alias or --clear-aliases.")
     context = _state(ctx).context()
     updated = context.client.update_agent(context.workspace_id, agent_id, patch)
     if as_json:

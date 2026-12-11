@@ -320,6 +320,8 @@ class MemberRead(BaseModel):
 
     `display_name` is the member's handle. `previous_handles` are the handles they
     gave up, so a client can render a mention written under one as the current name.
+    `aliases` are the extra handles an agent answers to, so the mention
+    autocomplete can offer them.
     `status` is `suspended` for a member who keeps their history but holds no
     access, and `invited` for a pending invite, which then carries `invite_id`,
     answers the invite id as `user_id` and the invite's sent time as `joined_at`.
@@ -335,6 +337,7 @@ class MemberRead(BaseModel):
     display_name: str
     full_name: str = ""
     previous_handles: list[str] = Field(default_factory=list)
+    aliases: list[str] = Field(default_factory=list)
     avatar_url: Optional[str] = None
     role: MemberRoleField
     joined_at: datetime
@@ -369,6 +372,7 @@ class MemberRead(BaseModel):
             display_name=display_name_for(user),
             full_name=user.full_name if user is not None else "",
             previous_handles=list(user.previous_handles) if user is not None else [],
+            aliases=list(user.aliases) if user is not None else [],
             avatar_url=icon_url(user.icon_key) if user is not None else None,
             role=membership.role,  # pyright: ignore[reportArgumentType]
             joined_at=membership.joined_at,

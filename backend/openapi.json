@@ -460,6 +460,14 @@
       "AgentCreate": {
         "description": "The body `POST /api/workspaces/{workspace_id}/agents` takes.",
         "properties": {
+          "aliases": {
+            "description": "Extra handles a mention may name the agent by, such as a short form.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "description": {
             "default": "",
             "maxLength": 500,
@@ -833,8 +841,15 @@
         "type": "object"
       },
       "AgentRead": {
-        "description": "One agent of the workspace.\n\n`id` is the agent's user id, the subject its credentials act as and the id its\nwork is attributed to. `status` is `suspended` while a workspace admin has\npaused it through the members routes.",
+        "description": "One agent of the workspace.\n\n`id` is the agent's user id, the subject its credentials act as and the id its\nwork is attributed to. `status` is `suspended` while a workspace admin has\npaused it through the members routes. `aliases` are the extra handles a\nmention names it by besides `name`.",
         "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "avatar_url": {
             "anyOf": [
               {
@@ -1117,6 +1132,21 @@
       "AgentUpdate": {
         "description": "The body `PATCH /api/workspaces/{workspace_id}/agents/{agent_id}` takes; absent fields are kept.",
         "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The full new set of extra handles; an empty list removes them all.",
+            "title": "Aliases"
+          },
           "description": {
             "anyOf": [
               {
@@ -15965,8 +15995,15 @@
         "type": "object"
       },
       "MemberRead": {
-        "description": "One workspace member, joined with the user row for a renderable identity.\n\n`display_name` is the member's handle. `previous_handles` are the handles they\ngave up, so a client can render a mention written under one as the current name.\n`status` is `suspended` for a member who keeps their history but holds no\naccess, and `invited` for a pending invite, which then carries `invite_id`,\nanswers the invite id as `user_id` and the invite's sent time as `joined_at`.\n`user_status` is the member's own away status while it is in force, and null\nwhen they have none, it has ended, or the caller is a guest outside their teams.\n`last_active_at` is when the member last made an authenticated request here, to\nwithin a quarter hour, answered only to a workspace admin and null otherwise or\nwhen they were never seen. An agent answers with the role `app`.",
+        "description": "One workspace member, joined with the user row for a renderable identity.\n\n`display_name` is the member's handle. `previous_handles` are the handles they\ngave up, so a client can render a mention written under one as the current name.\n`aliases` are the extra handles an agent answers to, so the mention\nautocomplete can offer them.\n`status` is `suspended` for a member who keeps their history but holds no\naccess, and `invited` for a pending invite, which then carries `invite_id`,\nanswers the invite id as `user_id` and the invite's sent time as `joined_at`.\n`user_status` is the member's own away status while it is in force, and null\nwhen they have none, it has ended, or the caller is a guest outside their teams.\n`last_active_at` is when the member last made an authenticated request here, to\nwithin a quarter hour, answered only to a workspace admin and null otherwise or\nwhen they were never seen. An agent answers with the role `app`.",
         "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "avatar_url": {
             "anyOf": [
               {
@@ -38227,7 +38264,7 @@
         ]
       },
       "post": {
-        "description": "Create an agent: its account row and its membership, in one transaction within the agent cap.\n\nArgs:\n    payload: The agent's handle, name and description.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n\nReturns:\n    The new agent.\n\nRaises:\n    HTTPException: 409 when the handle clashes with a member's, or the plan's\n        403 when the workspace holds its plan's limit of agents.",
+        "description": "Create an agent: its account row and its membership, in one transaction within the agent cap.\n\nArgs:\n    payload: The agent's handle, name, description and aliases.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n\nReturns:\n    The new agent.\n\nRaises:\n    HTTPException: 409 when the handle or an alias clashes with a member's, or the plan's\n        403 when the workspace holds its plan's limit of agents.",
         "operationId": "create_agent_api_workspaces__workspace_id__agents_post",
         "parameters": [
           {
@@ -38393,7 +38430,7 @@
         ]
       },
       "patch": {
-        "description": "Change an agent's handle, name or description, audited only when something changed.\n\nArgs:\n    payload: The fields to change; absent ones are kept.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent after the change.\n\nRaises:\n    HTTPException: 404 for an unknown agent, 409 when a new handle clashes.",
+        "description": "Change an agent's handle, name, description or aliases, audited only when something changed.\n\nArgs:\n    payload: The fields to change; absent ones are kept, and `aliases` replaces the whole set.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent after the change.\n\nRaises:\n    HTTPException: 404 for an unknown agent, 409 when a new handle or alias clashes.",
         "operationId": "update_agent_api_workspaces__workspace_id__agents__agent_id__patch",
         "parameters": [
           {

@@ -2115,6 +2115,30 @@ def test_workspace_agents_update_sends_only_what_changed(runner: CliRunner, api:
     assert route.call_count == 1
 
 
+def test_workspace_agents_update_sets_and_clears_aliases(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Repeated --alias replaces the whole set, --clear-aliases empties it, and both at once is refused."""
+    route = api.patch(f"/api/workspaces/{WS}/agents/ag-1").respond(json={**AGENT, "aliases": ["omni"]})
+    result = invoke(runner, "workspace", "agents", "update", "ag-1", "--alias", "omni", "--alias", "om")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"aliases": ["omni", "om"]}
+
+    cleared = invoke(runner, "workspace", "agents", "update", "ag-1", "--clear-aliases")
+    assert cleared.exit_code == 0, cleared.output
+    assert _json(route) == {"aliases": []}
+
+    both = invoke(runner, "workspace", "agents", "update", "ag-1", "--alias", "omni", "--clear-aliases")
+    assert both.exit_code == 1
+    assert route.call_count == 2
+
+
+def test_workspace_agents_create_sends_aliases(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Creating an agent with --alias sends the aliases beside its handle."""
+    route = api.post(f"/api/workspaces/{WS}/agents").respond(201, json=AGENT)
+    result = invoke(runner, "workspace", "agents", "create", "omnissiah", "--alias", "omni")
+    assert result.exit_code == 0, result.output
+    assert _json(route)["aliases"] == ["omni"]
+
+
 def test_workspace_agents_deactivate_deletes_the_agent(runner: CliRunner, api: respx.MockRouter) -> None:
     """Deactivating calls the agent's DELETE."""
     route = api.delete(f"/api/workspaces/{WS}/agents/ag-1").respond(204)
