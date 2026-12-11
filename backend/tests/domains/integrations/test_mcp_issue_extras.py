@@ -646,3 +646,136 @@ def test_bulk_update_only_if_estimate_skips_a_peer_write_in_between(
     stored = repositories.issues.get(WORKSPACE, issue.issue_id)
     assert stored.estimate == "L"
     assert stored.priority == "none"
+
+
+def test_delete_issue_relation_by_relation_id_alone_removes_both_directions(
+    client: TestClient, repositories: Any, issue: Issue, second: Issue
+) -> None:
+    """The id `list_issue_relations` answers is enough without the issue it was listed from."""
+    link_id = _link(repositories, issue, "blocks", second)
+    secret = mint_for(repositories, MEMBER, WRITE)
+
+    removed = answer(tool(client, secret, "delete_issue_relation", {"relation_id": link_id}))
+
+    assert removed["deleted"] is True
+    assert removed["relation_id"] == link_id
+    assert repositories.relations.list_for_issue(WORKSPACE, issue.issue_id) == []
+    assert repositories.relations.list_for_issue(WORKSPACE, second.issue_id) == []
+
+
+def test_delete_issue_relation_by_link_id_alone(
+    client: TestClient, repositories: Any, issue: Issue, second: Issue
+) -> None:
+    """The deprecated `link_id` alone names the relation as `relation_id` does."""
+    link_id = _link(repositories, issue, "relates_to", second)
+    secret = mint_for(repositories, MEMBER, WRITE)
+
+    answer(tool(client, secret, "delete_issue_relation", {"link_id": link_id}))
+
+    assert repositories.relations.list_for_issue(WORKSPACE, second.issue_id) == []
+
+
+def test_delete_issue_relation_refuses_an_id_off_another_issue(
+    client: TestClient, repositories: Any, issue: Issue, second: Issue
+) -> None:
+    """A relation_id that does not hang off the named issue is the route's not-found, and the link stays."""
+    third = seed_issue(repositories, WORKSPACE, TEAM, THIRD, "ABC", 3)
+    link_id = _link(repositories, second, "relates_to", third)
+    secret = mint_for(repositories, MEMBER, WRITE)
+
+    text = refusal(tool(client, secret, "delete_issue_relation", {"issue_id": issue.issue_id, "relation_id": link_id}))
+
+    assert "Not found" in text
+    assert len(repositories.relations.list_for_issue(WORKSPACE, second.issue_id)) == 1
+
+
+def test_delete_issue_relation_by_id_alone_hides_an_invisible_link(
+    client: TestClient, repositories: Any, hidden_issue: Issue
+) -> None:
+    """A guest outside both issues' team gets the same not-found an unknown id gets."""
+    target = seed_issue(repositories, WORKSPACE, OTHER_TEAM, THIRD, "XYZ", 2)
+    link_id = _link(repositories, hidden_issue, "relates_to", target)
+    secret = mint_for(repositories, GUEST, WRITE)
+
+    hidden = refusal(tool(client, secret, "delete_issue_relation", {"relation_id": link_id}))
+    unknown = refusal(tool(client, secret, "delete_issue_relation", {"relation_id": "01JB00000000000000000NOPE1"}))
+
+    assert "Not found" in hidden
+    assert "Not found" in unknown
+    assert len(repositories.relations.list_for_issue(WORKSPACE, hidden_issue.issue_id)) == 1
+
+
+def test_delete_issue_relation_by_id_alone_refuses_a_reader_who_may_not_write(
+    client: TestClient, repositories: Any, hidden_issue: Issue
+) -> None:
+    """A viewer who can see both issues gets the route's 403, and the link stays."""
+    add_team_member(repositories, WORKSPACE, OTHER_TEAM, GUEST, "viewer")
+    target = seed_issue(repositories, WORKSPACE, OTHER_TEAM, THIRD, "XYZ", 2)
+    link_id = _link(repositories, hidden_issue, "relates_to", target)
+    secret = mint_for(repositories, GUEST, WRITE)
+
+    text = refusal(tool(client, secret, "delete_issue_relation", {"relation_id": link_id}))
+
+    assert "may not write" in text
+    assert len(repositories.relations.list_for_issue(WORKSPACE, hidden_issue.issue_id)) == 1
+
+
+def test_delete_issue_relation_by_id_alone_leaves_another_workspaces_link(
+    client: TestClient, repositories: Any, issue: Issue, foreign_link: str
+) -> None:
+    """A foreign workspace's relation id alone removes nothing."""
+    secret = mint_for(repositories, OWNER, WRITE)
+
+    text = refusal(tool(client, secret, "delete_issue_relation", {"relation_id": foreign_link}))
+
+    assert "Not found" in text
+    assert len(repositories.relations.list_for_issue(OTHER_WORKSPACE, FOREIGN_SOURCE)) == 1
+
+
+def test_delete_issue_relation_type_and_target_still_need_issue_id(
+    client: TestClient, repositories: Any, issue: Issue, second: Issue
+) -> None:
+    """Naming the pair without the issue it hangs off is refused, and the link stays."""
+    _link(repositories, issue, "blocks", second)
+    secret = mint_for(repositories, MEMBER, WRITE)
+
+    text = refusal(
+        tool(client, secret, "delete_issue_relation", {"type": "blocks", "target_issue_id": second.issue_id})
+    )
+
+    assert "issue_id" in text
+    assert len(repositories.relations.list_for_issue(WORKSPACE, issue.issue_id)) == 1
+
+
+def test_delete_issue_relation_advertises_no_required_argument() -> None:
+    """The schema requires nothing, since relation_id alone or issue_id with the pair each suffice."""
+    relation_tool = TOOLS_BY_NAME["delete_issue_relation"]
+
+    assert not relation_tool.schema.get("required")
+    assert not relation_tool.descriptor()["inputSchema"].get("required")
+    assert {"issue_id", "relation_id", "type", "target_issue_id"} <= set(relation_tool.schema["properties"])
+
+
+def test_finding_a_relation_by_id_reads_full_pages(
+    repositories: Any, issue: Issue, second: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding a link among many reads the workspace in full pages, not two filtered items at a time."""
+    for _ in range(40):
+        _link(repositories, issue, "relates_to", second)
+    link_id = _link(repositories, second, "blocks", issue)
+    table = repositories.relations._repository
+    sent = table.query
+    limits: list[int | None] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        """Record each page's limit and send it on."""
+        limits.append(kwargs.get("limit"))
+        return sent(*args, **kwargs)
+
+    monkeypatch.setattr(table, "query", counted)
+
+    rows = repositories.relations.rows_of_link(WORKSPACE, link_id)
+
+    assert sorted(row.issue_id for row in rows) == sorted([issue.issue_id, second.issue_id])
+    assert len(limits) <= 2
+    assert all(limit is None or limit > 2 for limit in limits)

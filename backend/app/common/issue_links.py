@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from fastapi import HTTPException, status
+
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.issues import LinkCreate, LinkRead, LinkStatusRead
@@ -175,3 +177,40 @@ def delete_link(repositories: Repositories, context: AuthzContext, issue_id: str
     recount_relations(repositories, context.workspace_id, issue_id)
     recount_relations(repositories, context.workspace_id, removed.target_issue_id)
     return removed
+
+
+def delete_link_by_id(repositories: Repositories, context: AuthzContext, link_id: str) -> Relation:
+    """Remove a link named by its id alone, both directions at once, answering the removed row.
+
+    The link is removed from the side of an issue the caller can see, preferring a
+    side whose team the caller may write in. An unknown id and a link between
+    issues the caller cannot see are the same 404, so the refusal reveals nothing
+    a caller could not already read from `list_links`.
+
+    Args:
+        repositories: The request's repository bundle.
+        context: The caller.
+        link_id: The id both rows of the link share.
+
+    Returns:
+        The removed row of the side the link was removed from.
+
+    Raises:
+        HTTPException: 404 when no visible issue holds the link, 403 when the caller
+            may write on neither side.
+    """
+    visible: list[Relation] = []
+    for row in repositories.relations.rows_of_link(context.workspace_id, link_id):
+        issue = repositories.issues.get(context.workspace_id, row.issue_id)
+        if issue is not None and can_see_issue(repositories, context, issue):
+            visible.append(row)
+    if not visible:
+        raise not_found()
+    *others, last = visible
+    for row in others:
+        try:
+            return delete_link(repositories, context, row.issue_id, link_id)
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_403_FORBIDDEN:
+                raise
+    return delete_link(repositories, context, last.issue_id, link_id)
