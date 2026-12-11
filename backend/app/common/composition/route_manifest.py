@@ -172,6 +172,7 @@ ROUTE_TEMPLATES: Mapping[str, Tuple[str, ...]] = {
         "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/on-call",
         "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/overrides",
         "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/overrides/{override_id}",
+        "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/timeline",
         "/api/workspaces/{workspace_id}/teams/{team_id}/parent-auto-close-settings",
         "/api/workspaces/{workspace_id}/teams/{team_id}/recurring-issues",
         "/api/workspaces/{workspace_id}/teams/{team_id}/recurring-issues/{recurring_id}",

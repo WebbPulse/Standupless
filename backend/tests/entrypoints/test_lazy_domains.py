@@ -160,7 +160,9 @@ def test_the_manifest_matches_the_routes_each_domain_serves(expected_templates: 
     if os.environ.get("REGENERATE_ROUTE_MANIFEST"):
         MANIFEST.write_text(_render(expected_templates))
         pytest.skip("route manifest regenerated")
-    assert dict(ROUTE_TEMPLATES) == expected_templates
+    assert dict(ROUTE_TEMPLATES) == expected_templates, (
+        "Routes changed: run `REGENERATE_ROUTE_MANIFEST=1 uv run pytest tests/entrypoints/test_lazy_domains.py`"
+    )
 
 
 def test_every_route_claims_exactly_its_own_domain(expected_templates: Dict[str, Tuple[str, ...]]) -> None:
