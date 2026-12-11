@@ -754,3 +754,28 @@ def test_delete_issue_relation_advertises_no_required_argument() -> None:
     assert not relation_tool.schema.get("required")
     assert not relation_tool.descriptor()["inputSchema"].get("required")
     assert {"issue_id", "relation_id", "type", "target_issue_id"} <= set(relation_tool.schema["properties"])
+
+
+def test_finding_a_relation_by_id_reads_full_pages(
+    repositories: Any, issue: Issue, second: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding a link among many reads the workspace in full pages, not two filtered items at a time."""
+    for _ in range(40):
+        _link(repositories, issue, "relates_to", second)
+    link_id = _link(repositories, second, "blocks", issue)
+    table = repositories.relations._repository
+    sent = table.query
+    limits: list[int | None] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        """Record each page's limit and send it on."""
+        limits.append(kwargs.get("limit"))
+        return sent(*args, **kwargs)
+
+    monkeypatch.setattr(table, "query", counted)
+
+    rows = repositories.relations.rows_of_link(WORKSPACE, link_id)
+
+    assert sorted(row.issue_id for row in rows) == sorted([issue.issue_id, second.issue_id])
+    assert len(limits) <= 2
+    assert all(limit is None or limit > 2 for limit in limits)
