@@ -30,6 +30,8 @@ from tests.domains.integrations.conftest import (
     sqs_record,
 )
 
+FORK_REPOSITORY_ID = 9090
+
 
 def pull_request_event(
     *,
@@ -44,6 +46,7 @@ def pull_request_event(
     base: str = "main",
     author_association: str = "MEMBER",
     author_id: int = 4242,
+    author_type: str = "User",
     head_repository: str = REPOSITORY_FULL_NAME,
     number: int = 7,
     node_id: str = "PR_node",
@@ -62,9 +65,16 @@ def pull_request_event(
         "merged": merged,
         "draft": draft,
         "html_url": "https://github.com/WebbPulse/standupless/pull/7",
-        "head": {"ref": branch, "sha": "deadbeef", "repo": {"full_name": head_repository}},
+        "head": {
+            "ref": branch,
+            "sha": "deadbeef",
+            "repo": {
+                "id": int(REPOSITORY_ID) if head_repository == REPOSITORY_FULL_NAME else FORK_REPOSITORY_ID,
+                "full_name": head_repository,
+            },
+        },
         "base": {"ref": base, "sha": "cafebabe"},
-        "user": {"login": "someone", "id": author_id},
+        "user": {"login": "someone", "id": author_id, "type": author_type},
         "author_association": author_association,
     }
     if updated_at is not None:
@@ -1391,6 +1401,8 @@ def test_a_merged_promotion_still_moves_an_issue_forward_after_its_fix_merged(
 
 FORK_AUTHOR_ID = 7070
 
+BOT_AUTHOR_ID = 8080
+
 MEMBER_GITHUB_ID = 5151
 
 
@@ -1457,8 +1469,86 @@ def test_no_untrusted_association_links_anything(
     """Only owners, organization members and collaborators are trusted without a linked account."""
     events.handle_record(
         repositories,
-        sqs_record(pull_request_event(author_association=association, author_id=FORK_AUTHOR_ID)),
+        sqs_record(
+            pull_request_event(
+                author_association=association, author_id=FORK_AUTHOR_ID, head_repository="outsider/standupless"
+            )
+        ),
     )
+
+    assert links_of(repositories, issue) == []
+    assert enqueued == []
+
+
+def test_a_bot_pull_request_from_a_same_repository_branch_links_and_moves_its_issue(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    hidden_issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A GitHub App bot has no association, but its branch in the base repository vouches for it."""
+    repositories.memberships.set_team_private(WORKSPACE, OTHER_TEAM, True)
+
+    events.handle_record(
+        repositories,
+        sqs_record(
+            pull_request_event(
+                title="ABC-1 and XYZ-1",
+                author_association="NONE",
+                author_id=BOT_AUTHOR_ID,
+                author_type="Bot",
+            )
+        ),
+    )
+
+    assert len(links_of(repositories, issue)) == 1
+    assert links_of(repositories, hidden_issue) == []
+    assert repositories.issues.get(WORKSPACE, issue.issue_id).status_id == status_ids["started"]
+
+
+def test_a_bot_pull_request_from_a_fork_links_nothing(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A bot author earns nothing from a fork's branch, so the fork protection still holds."""
+    before = repositories.issues.get(WORKSPACE, issue.issue_id).status_id
+
+    events.handle_record(
+        repositories,
+        sqs_record(
+            pull_request_event(
+                author_association="NONE",
+                author_id=BOT_AUTHOR_ID,
+                author_type="Bot",
+                head_repository="outsider/standupless",
+            )
+        ),
+    )
+
+    assert links_of(repositories, issue) == []
+    assert repositories.issues.get(WORKSPACE, issue.issue_id).status_id == before
+    assert enqueued == []
+
+
+def test_a_fork_whose_head_repository_was_deleted_links_nothing(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """GitHub reports a deleted fork's head repository as null, which is never the base repository."""
+    record = pull_request_event(author_association="NONE", author_id=BOT_AUTHOR_ID, author_type="Bot")
+    record["body"]["pull_request"]["head"]["repo"] = None
+
+    events.handle_record(repositories, sqs_record(record))
 
     assert links_of(repositories, issue) == []
     assert enqueued == []
