@@ -40,6 +40,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import Project, new_planning_id, normalise_project_status, project_key
 from app.common.db.dynamo.workspaces import WorkspaceFeature
+from app.common.description_editor_writes import stamp_editor
 from app.common.initiative_writes import require_initiative_access, require_initiative_target
 from app.common.issue_rules import COMPLETED_CATEGORIES, require_team_member
 from app.common.issue_writes import apply_patch, store_patch
@@ -385,6 +386,7 @@ def create_project(repositories: Repositories, context: AuthzContext, payload: P
         sort_order=first,
         created_by=context.user_id,
     )
+    project = stamp_editor(repositories, context, None, project, project.created_at)
     try:
         created = repositories.planning.create_project(project)
     except ConditionFailed as exc:
@@ -571,6 +573,7 @@ def update_project(
 
     now = utc_now()
     updated = existing.model_copy(update={**fields, "updated_at": now, "updated_by": context.user_id})
+    updated = stamp_editor(repositories, context, existing.description, updated, now)
     if new_initiatives is not None:
         updated = updated.with_initiatives(new_initiatives)
     check_project_dates(updated.start_date, updated.target_date)

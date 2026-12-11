@@ -296,3 +296,29 @@ def test_posting_an_update_hints_at_the_one_just_posted(client: TestClient, repo
     assert "At risk" in second["hints"][0]
     ref = {"initiative_id": initiative_id, "update_id": second["update_id"]}
     assert answer(tool(client, writer, "update_initiative_update", {**ref, "health": "at_risk"}))["report"] == []
+
+
+def test_an_initiative_names_who_last_wrote_its_description(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """The tools answer the description's version and editor, and a stale save is refused."""
+    secret = mint_for(repositories, MEMBER, PROJECTS)
+    created = answer(tool(client, secret, "create_initiative", {"name": "One", "description": "First"}))
+    answer(tool(client, secret, "update_initiative", {"initiative_id": "One", "description": "Second"}))
+
+    stale = tool(
+        client,
+        secret,
+        "update_initiative",
+        {"initiative_id": "One", "description": "Mine", "base_body_version": created["body_version"]},
+    )
+    listed = answer(tool(client, secret, "list_initiatives", {}))
+
+    assert created["description_updated_by"] == MEMBER
+    assert created["description_updated_by_kind"] == "user"
+    assert created["description_updated_source"] == "mcp"
+    assert created["description_updated_at"] is not None
+    assert "Second" in refusal(stale)
+    [row] = listed["initiatives"]
+    assert row["description"] == "Second"
+    assert row["description_updated_by"] == MEMBER

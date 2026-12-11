@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid
 
 from app.common.bulk_import import IMPORT_BATCH_ATTRIBUTE
+from app.common.change_source import ChangeSource
 from app.common.db.dynamo.base import build_repository, delete_partition, utc_now
 from app.common.db.dynamo.tables import PLANNING
 from app.common.db.dynamo.update_threads import INITIATIVE_THREADS, UpdateThreadStore
@@ -239,6 +240,18 @@ CYCLE_HISTORY = "cycle_history"
 
 PROJECT_HISTORY = "project_history"
 """The kind of one daily scope snapshot of a project."""
+
+EditorKind = Literal["user", "app"]
+"""Whether a description's editor is a person's account or an agent's: an app account or a workspace key."""
+
+DESCRIPTION_EDITOR_FIELDS: tuple[str, ...] = (
+    "description_updated_by",
+    "description_updated_at",
+    "description_editor_kind",
+    "description_updated_source",
+    "description_digest",
+)
+"""The attributes naming who last wrote a description, absent on a row whose description no one was recorded writing."""
 
 PROJECT_HISTORY_KEY_PREFIX = "projecthist#"
 """Where a project's daily snapshots are filed, one row per day it moved.
@@ -621,6 +634,9 @@ class Project(BaseModel):
     `initiative_ids` are the initiatives the project belongs to, in the order
     they were joined, and `initiative_id` is always the first of them or None,
     the single value a row held before a project could sit in several.
+    The `description_*` attributes name who last wrote the description, their
+    kind, the client and a digest of the text they left, so a later write that
+    changed the text without naming its writer reads as an unknown author.
     """
 
     workspace_id: str
@@ -654,6 +670,11 @@ class Project(BaseModel):
     completed_at: datetime | None = None
     sort_order: str | None = None
     archived_at: datetime | None = None
+    description_updated_by: str | None = None
+    description_updated_at: datetime | None = None
+    description_editor_kind: EditorKind | None = None
+    description_updated_source: ChangeSource | None = None
+    description_digest: str | None = None
     created_by: str
     updated_by: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
@@ -717,6 +738,8 @@ class Initiative(BaseModel):
     ordering puts last. `updated_by` is the person whose edit last changed the
     initiative, None on a row only its creator or a background write touched, so
     the notify consumer can tell a new owner who handed it to them.
+    The `description_*` attributes name who last wrote the description, as a
+    project's do.
     """
 
     workspace_id: str
@@ -737,6 +760,11 @@ class Initiative(BaseModel):
     last_update_at: datetime | None = None
     update_interval_days: int | None = None
     sort_order: str | None = None
+    description_updated_by: str | None = None
+    description_updated_at: datetime | None = None
+    description_editor_kind: EditorKind | None = None
+    description_updated_source: ChangeSource | None = None
+    description_digest: str | None = None
     created_by: str
     updated_by: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
@@ -1100,6 +1128,7 @@ PROJECT_OPTIONAL_FIELDS: tuple[str, ...] = (
     "archived_at",
     "import_batch_id",
     "updated_by",
+    *DESCRIPTION_EDITOR_FIELDS,
 )
 """The project attributes a null or empty value removes from the row rather than storing."""
 
@@ -1118,6 +1147,7 @@ INITIATIVE_OPTIONAL_FIELDS: tuple[str, ...] = (
     "sort_order",
     "import_batch_id",
     "updated_by",
+    *DESCRIPTION_EDITOR_FIELDS,
 )
 """The initiative attributes a null value removes from the row rather than storing."""
 
@@ -1922,14 +1952,18 @@ class PlanningRepository:
         self._repository.put(as_initiative_item(initiative), condition=Attr("planning_key").not_exists())
         return initiative
 
-    def replace_initiative(self, initiative: Initiative, *, keep_import_batch: bool = False) -> Initiative:
+    def replace_initiative(
+        self, initiative: Initiative, *, keep_import_batch: bool = False, condition: Any = None
+    ) -> Initiative:
         """Write one initiative's fields over an existing row, raising `ConditionFailed` when it is gone.
 
-        The bulk import marker is cleared unless `keep_import_batch` says this is
-        the importer's own re-run.
+        `condition` is ANDed onto the write, so a description save guarded on the
+        text it read leaves the row alone once the text moved on. The bulk import
+        marker is cleared unless `keep_import_batch` says this is the importer's
+        own re-run.
         """
         item = _marked(as_initiative_item(initiative), keep_import_batch)
-        stored = self._replace_fields(item, INITIATIVE_OPTIONAL_FIELDS)
+        stored = self._replace_fields(item, INITIATIVE_OPTIONAL_FIELDS, condition=condition)
         return as_initiative(stored)
 
     def set_project_initiatives(self, workspace_id: str, project_id: str, initiative_ids: list[str]) -> Project | None:
