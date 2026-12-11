@@ -228,3 +228,59 @@ def summarize(
         server_wait_ms=round(sum(max(call.wait_ms, 0.0) for call in calls), 1),
         critical_wait_ms=round(sum(max(call.wait_ms, 0.0) for call in chain), 1),
     )
+
+
+@dataclass(frozen=True)
+class PageBudget:
+    """The structural ceilings one page's load may not exceed.
+
+    Only structure is budgeted. Timings vary with the runner and the network, so they are
+    reported as trend data and never fail a run.
+
+    Attributes:
+        max_requests: The most API requests the page may make before it settles.
+        max_depth: The deepest critical-path waterfall the page may build.
+    """
+
+    max_requests: int
+    max_depth: int
+
+
+def budget_breaches(report: PageLoadReport, budget: PageBudget) -> list[str]:
+    """Each way the report exceeds its budget, as a sentence naming the page and the numbers.
+
+    Args:
+        report: One page's measured load.
+        budget: That page's ceilings.
+
+    Returns:
+        One message per exceeded ceiling; empty when the page is within budget.
+    """
+    breaches: list[str] = []
+    if report.request_count > budget.max_requests:
+        breaches.append(
+            f"{report.page} made {report.request_count} API requests, over its budget of {budget.max_requests}"
+        )
+    if report.waterfall_depth > budget.max_depth:
+        chain = " > ".join(report.critical_path)
+        breaches.append(
+            f"{report.page} built a waterfall {report.waterfall_depth} deep, over its budget of "
+            f"{budget.max_depth}: {chain}"
+        )
+    return breaches
+
+
+def trend_row(report: PageLoadReport) -> str:
+    """One Markdown table row of the report's structure and timings, for a run summary.
+
+    Args:
+        report: One page's measured load.
+
+    Returns:
+        The row, without a trailing newline.
+    """
+    return (
+        f"| {report.page} | {report.request_count} | {report.waterfall_depth} | "
+        f"{sum(report.duplicates.values())} | {report.time_to_usable_ms:.0f} | "
+        f"{report.last_api_response_ms:.0f} | {report.critical_wait_ms:.0f} | {report.network} | {report.browser} |"
+    )

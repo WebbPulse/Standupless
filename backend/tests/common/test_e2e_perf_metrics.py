@@ -105,3 +105,34 @@ def test_summarize_reports_structure_then_timings() -> None:
     assert report.last_api_response_ms == pytest.approx(800)
     assert report.server_wait_ms == pytest.approx(500)
     assert report.critical_wait_ms == pytest.approx(500)
+
+
+def _home_report() -> object:
+    """A two-call home report whose calls chain, for the budget tests.
+
+    Returns:
+        The report: two requests, a waterfall two deep.
+    """
+    calls = [_call("/home", 1000, 1500), _call("/projects", 1520, 1700)]
+    return pm.summarize("home", calls, navigation_start_ms=900, usable_ms=1800, browser="CfT", network="none")
+
+
+def test_budget_breaches_is_empty_at_the_ceiling() -> None:
+    """A page exactly at its ceilings is within budget."""
+    assert pm.budget_breaches(_home_report(), pm.PageBudget(max_requests=2, max_depth=2)) == []
+
+
+def test_budget_breaches_names_each_exceeded_ceiling_and_the_chain() -> None:
+    """Exceeding both ceilings reports both, with the critical path spelled out."""
+    breaches = pm.budget_breaches(_home_report(), pm.PageBudget(max_requests=1, max_depth=1))
+    assert len(breaches) == 2
+    assert "2 API requests, over its budget of 1" in breaches[0]
+    assert "2 deep, over its budget of 1" in breaches[1]
+    assert breaches[1].endswith("/home > GET /api/workspaces/{id}/projects")
+
+
+def test_trend_row_carries_structure_and_timings() -> None:
+    """The summary row leads with the page, count and depth and carries the timings."""
+    row = pm.trend_row(_home_report())
+    assert row.startswith("| home | 2 | 2 | 0 | 900 | 800 |")
+    assert row.endswith("| none | CfT |")
