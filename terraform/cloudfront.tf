@@ -72,7 +72,7 @@ locals {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.64.1"
+  version = "2.76.0"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"

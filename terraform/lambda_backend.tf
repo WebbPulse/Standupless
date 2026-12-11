@@ -35,47 +35,22 @@ locals {
   }
 }
 
-data "archive_file" "backend_bootstrap" {
-  count = local.backend_enabled ? 1 : 0
-
-  type             = "zip"
-  output_path      = "${path.module}/.terraform/standupless-backend-bootstrap.zip"
-  output_file_mode = "0755"
-
-  source {
-    filename = "run.sh"
-    content  = "#!/bin/sh\nexec python3 -m http.server \"$${AWS_LWA_PORT:-8080}\" --bind 127.0.0.1\n"
-  }
-}
-
-resource "aws_s3_object" "backend_bootstrap" {
-  count = local.backend_enabled ? 1 : 0
-
-  bucket      = local.backend_artifact_bucket
-  key         = "${local.backend_artifact_prefix}/bootstrap.zip"
-  source      = data.archive_file.backend_bootstrap[0].output_path
-  source_hash = data.archive_file.backend_bootstrap[0].output_base64sha256
-
-  lifecycle {
-    ignore_changes = [source, source_hash]
-  }
-}
-
 module "backend" {
   count = local.backend_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.64.1"
+  version = "2.76.0"
 
   name        = local.prefix
   description = "Standupless ${var.environment} API, every HTTP domain in one function behind the Lambda Web Adapter"
 
   artifact = {
-    s3_bucket         = aws_s3_object.backend_bootstrap[0].bucket
-    s3_key            = aws_s3_object.backend_bootstrap[0].key
-    s3_object_version = aws_s3_object.backend_bootstrap[0].version_id
-    source_code_hash  = data.archive_file.backend_bootstrap[0].output_base64sha256
+    s3_bucket = local.backend_artifact_bucket
+    s3_key    = "${local.backend_artifact_prefix}/bootstrap.zip"
   }
+
+  code_delivery     = "ci"
+  bootstrap_package = "placeholder"
 
   deploy_artifact_s3_prefix = local.backend_artifact_prefix
 

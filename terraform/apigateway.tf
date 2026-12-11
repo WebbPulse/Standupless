@@ -309,7 +309,7 @@ locals {
 module "api" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
 
-  version = "2.64.1"
+  version = "2.76.0"
 
   name        = "${local.prefix}-api"
   description = "Standupless ${var.environment} API (Lambda proxy)"
@@ -374,7 +374,7 @@ module "api" {
     signing_public_keys = module.identity.signing_public_keys_pem
   } : null
 
-  identity_jwt_depends_on = local.identity_jwt_native_enforced ? [module.lambda_domain["identity"]] : []
+  identity_jwt_depends_on = local.identity_jwt_native_enforced ? [module.lambda_domain["identity"].function_arn, module.lambda_domain["identity"].version] : []
 
   domain_name        = local.custom_domain ? "api.${local.domain_name}" : null
   certificate_arn    = module.api_certificate.certificate_arn
