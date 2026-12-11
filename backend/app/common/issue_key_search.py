@@ -152,8 +152,14 @@ _REFERENCE_PATTERN = _word_pattern(REFERENCE_WORDS)
 _RELATED_PATTERN = _word_pattern(RELATED_WORDS)
 
 
-_LIST_SEPARATOR = re.compile(r"\s*(?:,\s*(?:and\s+|&\s*)?|\s+and\s+|\s*&\s*)")
-"""What joins one key to the next in a list a single word governs, as in `Fixes A-1, A-2 and A-3`."""
+_LIST_SEPARATOR = re.compile(r"\s++and\s++|\s*+(?:,\s*+(?:and\s++|&\s*+)?|&\s*+)")
+"""What joins one key to the next in a list a single word governs, as in `Fixes A-1, A-2 and A-3`.
+
+Every quantifier is possessive, so a run of whitespace is consumed one way only
+and a match costs time linear in the text it scans, which matters because the
+text comes from pull requests anyone can open. The joiners differ on their first
+non-space character, so the order of the alternatives changes no match.
+"""
 
 
 def _key_at(text: str, position: int, prefixes: Prefixes) -> tuple[tuple[str, int], int] | None:
