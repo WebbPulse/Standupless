@@ -861,8 +861,8 @@ resource "aws_iam_role_policy" "lambda_domain" {
         {
           Sid      = "InvokeTheWorkspacesAgentsConsumer"
           Effect   = "Allow"
-          Action   = "lambda:InvokeFunction"
-          Resource = module.lambda_domain["workspaces-agents-consumer"].function_arn
+          Action   = ["lambda:InvokeFunction"]
+          Resource = [module.lambda_domain["workspaces-agents-consumer"].function_arn]
         },
       ] : [],
       each.key == "workspaces-export-consumer" ? [
