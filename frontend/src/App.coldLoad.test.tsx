@@ -10,8 +10,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createAuthClient } from '@webbpulse/auth';
-import { AuthProvider } from '@webbpulse/auth/react';
+import {
+  createAuthWrapper,
+  createStubAuthClient,
+} from '@webbpulse/auth/testing';
 import type { AuthContextType } from './contexts/AuthContextDefinition';
 
 const WORKSPACE_ID = 'ws-1';
@@ -157,16 +159,9 @@ const answer = (url: URL): unknown => {
 
 const gets: string[] = [];
 
-const authClient = createAuthClient({ baseUrl: 'http://localhost' });
-vi.spyOn(authClient, 'getState').mockReturnValue({
-  status: 'authenticated',
-  user: { id: USER_ID },
-  hasAccessToken: true,
-  error: null,
-  sessionEnded: null,
-  pendingMfa: null,
-  settled: true,
-});
+const AuthWrapper = createAuthWrapper(
+  createStubAuthClient({ user: { id: USER_ID } })
+);
 
 vi.mock('@webbpulse/auth/react', async () => {
   const actual = await vi.importActual<typeof import('@webbpulse/auth/react')>(
@@ -247,11 +242,11 @@ describe('cold workspace load', () => {
     const { default: App } = await import('./App');
     render(
       <StrictMode>
-        <AuthProvider client={authClient} initializeOnMount={false}>
+        <AuthWrapper>
           <MemoryRouter initialEntries={['/w/acme']}>
             <App />
           </MemoryRouter>
-        </AuthProvider>
+        </AuthWrapper>
       </StrictMode>
     );
 
