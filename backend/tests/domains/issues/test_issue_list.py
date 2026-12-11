@@ -381,3 +381,21 @@ def test_segmented_orders_page_like_one_page(client: TestClient, workspace: str,
 
     assert len(whole) == 8
     assert paged == whole
+
+
+def test_team_id_in_takes_a_team_key_and_refuses_one_naming_no_team(
+    client: TestClient, workspace: str, statuses: Any
+) -> None:
+    """`team_id_in=XYZ` lists what the team's id lists, and an unknown key is a 400 naming it."""
+    sign_in(client, OWNER)
+    create_issue(client, workspace, title="Here")
+    there = create_issue(client, workspace, team_id=OTHER_TEAM, title="There")
+
+    by_key = client.get(f"/api/workspaces/{workspace}/issues", params={"team_id_in": "XYZ"})
+    by_id = client.get(f"/api/workspaces/{workspace}/issues", params={"team_id_in": OTHER_TEAM})
+    unknown = client.get(f"/api/workspaces/{workspace}/issues", params={"team_id_in": "NOPE"})
+
+    assert _ids(by_key.json()) == _ids(by_id.json()) == [there["id"]]
+    assert unknown.status_code == 400
+    assert unknown.json()["error_code"] == "UNKNOWN_TEAM"
+    assert "NOPE" in unknown.json()["message"]

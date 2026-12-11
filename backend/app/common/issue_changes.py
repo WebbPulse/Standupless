@@ -25,7 +25,7 @@ from app.common.customer_index import require_customer_list_reader
 from app.common.db.dynamo.activity import TOMBSTONE_RETENTION
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
-from app.common.filter_resolution import resolve_issue_filter
+from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.issue_filters import IssueFilter
 from app.common.issue_keys import current_all
 from app.common.issue_privacy import issue_reader
@@ -97,6 +97,7 @@ def list_issue_changes(
     since = normalize(since)
     if since < utc_now() - TOMBSTONE_RETENTION + SYNC_OVERLAP:
         return IssueChanges(synced_at=since, resync_required=True)
+    wanted = resolve_team_filters(repositories, context, wanted)
 
     teams = listed_teams(
         repositories, context, team_id, include_sub_teams=include_sub_teams, named=wanted.named_team_ids

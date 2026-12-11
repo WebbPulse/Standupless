@@ -22,7 +22,7 @@ from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import digest_scope, resume_key
 from app.common.customer_index import require_customer_list_reader
 from app.common.db.dynamo.issues import Issue
-from app.common.filter_resolution import resolve_issue_filter
+from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.issue_filters import IssueFilter
 from app.common.issue_keys import current
 from app.common.issue_rules import TRIAGE_STATUS_CATEGORY, TRIAGE_STATUS_NAME
@@ -236,8 +236,9 @@ def export_page(
     than `limit` issues, even none, when it stops at the read or size budget; only
     a missing `next_cursor` means the export is finished. `include_sub_teams`
     rolls the named team's sub-teams in as the issue list does, leaving out any
-    the caller cannot see.
+    the caller cannot see. A team filter value may be a team id or a team key.
     """
+    wanted = resolve_team_filters(repositories, context, wanted)
     teams = listed_teams(repositories, context, team_id, include_sub_teams=include_sub_teams)
 
     scope = digest_scope(f"export:{context.workspace_id}:{','.join(teams)}:{wanted.fingerprint()}")
