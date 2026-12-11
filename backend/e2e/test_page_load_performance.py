@@ -23,9 +23,12 @@ import csv
 import io
 import json
 import os
+import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
@@ -54,6 +57,9 @@ SETTLE_QUIET_MS: Final = 2000.0
 
 SETTLE_CAP_MS: Final = 20000.0
 """The longest a page is watched after its content shows, so a polling page still ends."""
+
+BACKEND_DIRECTORY: Final = Path(__file__).resolve().parents[1]
+"""The backend directory, where the comp grant script runs from."""
 
 IMPORT_TIMEOUT_S: Final = 600.0
 """How long one CSV import may take before the seed fails."""
@@ -158,7 +164,8 @@ def _identifier(body: dict[str, Any], *names: str) -> str:
 def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str) -> tuple[str, str]:
     """A generic-preset CSV of `count` issues and the title of its first row.
 
-    Every third issue is assigned to the run's user so the home page has a focus list, and
+    Every third issue is assigned to the run's user and in progress, so the home page has a
+    focus list that spans every team, and
     each row carries two labels so the label set is large.
 
     Args:
@@ -172,13 +179,14 @@ def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str
     """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(["Title", "Description", "Priority", "Labels", "Assignee Email", "Estimate"])
+    writer.writerow(["Title", "Description", "Status", "Priority", "Labels", "Assignee Email", "Estimate"])
     priorities = ["urgent", "high", "medium", "low", "none"]
     for index in range(count):
         writer.writerow(
             [
                 f"Perf {team_key} issue {index:04d}",
                 f"Seeded issue {index} for page-load measurement.",
+                "In Progress" if index % 3 == 0 else "Backlog",
                 priorities[index % len(priorities)],
                 f"{labels[index % len(labels)]},{labels[(index * 7 + 3) % len(labels)]}",
                 assignee_email if index % 3 == 0 else "",
@@ -206,6 +214,55 @@ def _await_import(api: Any, workspace_id: str, import_id: str) -> None:
             pytest.fail(f"the seed import ended {status}: {str(job.get('error'))[:200]}")
         time.sleep(3)
     pytest.fail(f"the seed import did not finish within {IMPORT_TIMEOUT_S:.0f} s")
+
+
+def _grant_environment() -> dict[str, str]:
+    """The comp grant's environment: this process's, with the e2e region as the AWS default.
+
+    Returns:
+        The environment variables for the grant script.
+    """
+    environment = dict(os.environ)
+    region = environment.get("AWS_REGION") or environment.get("E2E_AWS_REGION")
+    if region:
+        environment.setdefault("AWS_REGION", region)
+        environment.setdefault("AWS_DEFAULT_REGION", region)
+    return environment
+
+
+def _grant_standard_plan(slug: str, e2e_env: Any) -> None:
+    """Hold the workspace on the Standard plan through the comp grant script, so triage can be turned on.
+
+    Triage is a paid feature. The grant writes the stage's tables with the ambient AWS
+    credentials and carries no Stripe subscription; the workspace's scheduled deletion
+    removes it with everything else.
+
+    Args:
+        slug: The workspace's slug.
+        e2e_env: The run's environment, whose name is the stage.
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/grant_comp_plan.py",
+            "--stage",
+            str(e2e_env.environment),
+            "--workspace",
+            slug,
+            "--plan",
+            "standard",
+            "--reason",
+            "Page-load measurement",
+        ],
+        cwd=BACKEND_DIRECTORY,
+        env=_grant_environment(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if result.returncode != 0:
+        pytest.fail(f"the comp grant failed: {result.stdout[-300:]} {result.stderr[-300:]}")
 
 
 @pytest.fixture(scope="module")
@@ -242,8 +299,9 @@ def seeded_workspace(
     project_issues = _env_int("PERF_PROJECT_ISSUES", 20)
     triage_issues = _env_int("PERF_TRIAGE_ISSUES", 15)
 
-    slug = f"{prefix}perf".replace("_", "-")[-40:].strip("-")
-    workspace = _created(api.post("/api/workspaces", json={"name": f"{prefix}perf", "slug": slug}), "workspace")
+    name = f"{prefix}perf{int(time.time()) % 1_000_000}"
+    slug = name.replace("_", "-")[-40:].strip("-")
+    workspace = _created(api.post("/api/workspaces", json={"name": name, "slug": slug}), "workspace")
     workspace_id = _identifier(workspace, "id", "workspace_id")
     base = f"/api/workspaces/{workspace_id}"
     try:
@@ -287,6 +345,7 @@ def seeded_workspace(
                 ),
                 "project issue",
             )
+        _grant_standard_plan(slug, e2e_env)
         triage_on = api.patch(f"{base}/teams/{team_ids[0]}/triage-settings", json={"enabled": True})
         if triage_on.status_code != 200:
             pytest.fail(f"turning triage on answered {triage_on.status_code}")
