@@ -73,7 +73,7 @@ import {
   openIssueCount,
 } from '../../hooks/useCloseProjectPrompt';
 import { useStoredSet } from '../../hooks/useStoredSet';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { slotIndex } from '../../lib/dropSlot';
 import type { Assignable } from '../../lib/issuePeople';
 import { projectPath } from '../../lib/paths';

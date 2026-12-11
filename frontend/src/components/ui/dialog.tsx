@@ -10,7 +10,7 @@
 import type React from 'react';
 import { useEffect, useId, useRef } from 'react';
 import { LuX } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { IconButton } from './button';
 
 /** Props for Dialog: whether it is open, how to close it, and its content. */

@@ -19,7 +19,7 @@ import {
   updateParentAutoCloseSettings,
 } from '../../api/teams';
 import type { ParentAutoCloseSettingsUpdate } from '../../types/Api';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';

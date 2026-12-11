@@ -18,7 +18,7 @@ import { useCopy } from '../../hooks/useCopy';
 import Button from '../../components/ui/button';
 import { TextLink } from '../../components/ui/link';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   CLI_INSTALL_PIPX,
   CLI_INSTALL_PIP,

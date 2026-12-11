@@ -16,7 +16,7 @@ import {
   LuRepeat,
   LuTrash2,
 } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { SLASH_COMMANDS, type SlashCommand } from './slashCommands';
 
 /** The slash commands Turn into offers, in the `/` menu's order. */

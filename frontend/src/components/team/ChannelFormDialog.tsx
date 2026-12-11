@@ -22,7 +22,7 @@ import { LuChevronDown } from 'react-icons/lu';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { listDiscordChannels, listSlackChannels } from '../../api/integrations';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { discordChannelsKey, slackChannelsKey } from '../../lib/queryKeys';
 import {

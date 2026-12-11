@@ -19,7 +19,7 @@ import {
   LuSquareKanban,
 } from 'react-icons/lu';
 import type { IconType } from 'react-icons';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   CLOSED_WINDOWS,
   CLOSED_WINDOW_LABELS,

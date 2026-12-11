@@ -13,7 +13,7 @@ import { useImperativeHandle, useRef, useState } from 'react';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { useShortcut } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { validateTitle } from '../../lib/validation';
 import { ErrorAlert } from '../ui/alert';
 import {

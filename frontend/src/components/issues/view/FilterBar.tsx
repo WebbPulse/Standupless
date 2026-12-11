@@ -99,7 +99,7 @@ import {
   TRIAGE_STATUS_ID,
   TRIAGE_STATUS_NAME,
 } from '../../../lib/triageStatus';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { isApplePlatform } from '../../../lib/platform';
 import type { LinkType } from '../../../types/Api';
 import { estimateChoices } from '../../../lib/validation';

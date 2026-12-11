@@ -11,7 +11,7 @@
 
 import type React from 'react';
 import type { LinkType, LinkTypeRead } from '../../types/Api';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props every relation glyph takes: any SVG attribute plus a class. */
 export type RelationGlyphProps = React.SVGAttributes<SVGElement> & {

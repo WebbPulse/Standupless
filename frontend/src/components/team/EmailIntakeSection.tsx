@@ -24,7 +24,7 @@ import {
 } from '../../api/integrations';
 import { listTeamTemplates } from '../../api/templates';
 import type { EmailIntakeRead, TemplateRead } from '../../types/Api';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';

@@ -16,7 +16,7 @@ import {
   linkHost,
   openAttachment,
 } from '../../lib/attachments';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { sizeLabel } from '../../lib/uploads';
 import type { AttachmentRead } from '../../types/Api';
 import { IconButton } from '../ui/button';

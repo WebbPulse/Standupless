@@ -77,7 +77,7 @@ import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
 import { canWriteIssues } from '../../lib/capabilities';
 import { isFeatureOn } from '../../lib/features';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { COPY_ISSUE_URL_KEYS, copyText } from '../../lib/copyIssue';
 import { errorMessage } from '../../lib/errors';
 import { descendantIds, parentCandidates } from '../../lib/initiativeTree';

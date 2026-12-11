@@ -23,7 +23,7 @@ import {
   PILL_SECONDARY,
   PUBLIC_CONTAINER,
 } from '../../components/layout/publicStyles';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   currentDesktopPlatform,
   DESKTOP_BUILDS,

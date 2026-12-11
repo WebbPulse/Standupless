@@ -10,7 +10,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { LuCircleAlert, LuCircleCheck, LuInfo, LuX } from 'react-icons/lu';
 import { useSearchParams } from 'react-router-dom';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { IconButton } from '../ui/button';
 import type { ReturnOutcome } from './returnOutcome';
 

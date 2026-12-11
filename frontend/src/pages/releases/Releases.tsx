@@ -78,7 +78,7 @@ import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { canWriteIssues } from '../../lib/capabilities';
 import { useWritable } from '../../hooks/useOffline';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { personAvatar, personLabel } from '../../lib/issuePeople';
 import { releasePath, teamSettingsPath } from '../../lib/paths';

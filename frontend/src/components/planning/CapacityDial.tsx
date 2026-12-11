@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import { capacityLabel, type CycleCapacity } from '../../lib/planningModel';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { Tooltip } from '../ui/tooltip';
 import ProgressRing from './ProgressRing';
 

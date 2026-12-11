@@ -110,7 +110,7 @@ import { useTeam } from '../../hooks/useTeam';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { canWriteIssues, isTeamAdmin } from '../../lib/capabilities';
 import { useWritable } from '../../hooks/useOffline';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { endTodayMessage, startTodayMessage } from '../../lib/cycleActions';
 import { cycleTitle } from '../../lib/cycleBreakdown';
 import { readRolledUpCycles, rollUpCycles } from '../../lib/cycleRollUp';

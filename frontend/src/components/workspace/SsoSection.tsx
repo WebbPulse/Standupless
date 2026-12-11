@@ -31,7 +31,7 @@ import {
 } from '../../api/workspaces';
 import { useAuth } from '../../hooks/useAuth';
 import { useCopy } from '../../hooks/useCopy';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorCode, errorMessage } from '../../lib/errors';
 import { workspaceSsoKey } from '../../lib/queryKeys';
 import {

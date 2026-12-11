@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { LuChevronDown } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { CONTROL_CLASS } from './input';
 import Label from './label';
 

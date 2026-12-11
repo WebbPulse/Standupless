@@ -30,7 +30,7 @@ import { createTeam, updateTeam } from '../../api/teams';
 import { useOffline } from '../../hooks/useOffline';
 import { errorMessage, hasStatus, CONFLICT } from '../../lib/errors';
 import { teamsKey } from '../../lib/queryKeys';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { teamTree } from '../../lib/teamOrder';
 import { activeTeams } from '../../lib/teamRetirement';
 import { keyPrefixFromName, validateKeyPrefix } from '../../lib/validation';

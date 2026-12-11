@@ -47,7 +47,7 @@ import Avatar from '../ui/avatar';
 import { PriorityGlyph } from '../ui/glyphs';
 import { ContextMenu, MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 import type { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { PRIORITY_LABELS } from '../../lib/issueDisplay';
 import {

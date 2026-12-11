@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { useState } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for Avatar: the name to abbreviate, an optional image and the size. */
 export interface AvatarProps {

@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import type { OncallTimelineRead, OncallTimelineSpan } from '../../types/Api';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   dayStarts,
   placeSpan,

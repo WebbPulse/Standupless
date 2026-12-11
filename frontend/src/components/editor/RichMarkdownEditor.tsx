@@ -65,7 +65,7 @@ import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useKeyboardFocus } from '../../hooks/useKeyboardFocus';
 import { useReferenceResults } from '../../hooks/useReferenceResults';
 import { filesFrom, normalizeLinkUrl } from '../../lib/attachments';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   isAgent,
   personAvatar,

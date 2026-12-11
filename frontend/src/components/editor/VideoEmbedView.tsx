@@ -9,7 +9,7 @@ import type { ReactNodeViewProps } from '@tiptap/react';
 import { NodeViewWrapper } from '@tiptap/react';
 import type React from 'react';
 import { LuEllipsis, LuExternalLink, LuLink } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { parseVideoEmbed } from '../../lib/videoEmbeds';
 import { VideoEmbedFrame } from '../media/VideoEmbedFrame';
 import { Button, IconButton } from '../ui/button';

@@ -11,7 +11,7 @@ import { useEffect, useId, useSyncExternalStore } from 'react';
 import { LuX } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { useShortcut } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   currentToasts,
   dismissAllToasts,

@@ -46,7 +46,7 @@ import { useCommentDraft } from '../../hooks/useCommentDraft';
 import type { QuoteRequest } from '../../hooks/useQuoteRequest';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { dragHasFiles, filesFrom } from '../../lib/attachments';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import type { Assignable } from '../../lib/issuePeople';
 import {

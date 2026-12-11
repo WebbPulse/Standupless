@@ -33,7 +33,7 @@ import { Menu, MenuItem, MenuSeparator } from '../../components/ui/menu';
 import { SkeletonRows } from '../../components/ui/skeleton';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   dashboardLocation,
   refreshDashboards,

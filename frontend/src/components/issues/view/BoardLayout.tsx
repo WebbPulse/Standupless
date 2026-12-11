@@ -37,7 +37,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LuChevronRight, LuEllipsis, LuEyeOff, LuPlus } from 'react-icons/lu';
 import type { OrderedIssueRead } from '../../../api/issues';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   groupIssues,
   hiddenColumnKey,

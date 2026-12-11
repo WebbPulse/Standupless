@@ -38,7 +38,7 @@ import {
   usagePercent,
 } from '../../lib/billing';
 import { canManageMembers } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import type {
   BillingInterval,

@@ -34,7 +34,7 @@
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import { LuDiamond, LuX } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { BreakdownField } from '../../lib/cycleBreakdown';
 import type { IssueContext } from '../../lib/issueView';
 import {

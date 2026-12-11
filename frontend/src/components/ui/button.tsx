@@ -10,7 +10,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import Tooltip from './tooltip';
 import { OFFLINE_WRITE_HINT, useOffline } from '../../hooks/useOffline';
 

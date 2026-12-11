@@ -4,7 +4,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { TruncatedText } from './truncated-text';
 
 /** The tints a badge can take. */

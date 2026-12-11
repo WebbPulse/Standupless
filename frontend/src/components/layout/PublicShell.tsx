@@ -22,7 +22,7 @@ import { LuArrowRight } from 'react-icons/lu';
 import { Link, NavLink } from 'react-router-dom';
 import { Wordmark } from '../../brand';
 import { useAuth } from '../../hooks/useAuth';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { isAppShell } from '../../lib/shell';
 import {
   CONTACT_PATH,

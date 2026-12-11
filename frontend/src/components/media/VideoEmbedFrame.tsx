@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import { LuExternalLink } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { VIDEO_PROVIDER_LABELS, type VideoEmbed } from '../../lib/videoEmbeds';
 
 /** Props for VideoEmbedFrame. */

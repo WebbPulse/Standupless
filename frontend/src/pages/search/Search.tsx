@@ -65,7 +65,7 @@ import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { m3ErrorMessage } from '../../lib/errors';
 import { personLabel } from '../../lib/issuePeople';
 import {

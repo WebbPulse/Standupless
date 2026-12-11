@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for ProgressBar: the whole percent filled, and the track's width. */
 export interface ProgressBarProps {

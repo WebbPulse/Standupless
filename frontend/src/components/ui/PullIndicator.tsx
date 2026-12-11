@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { LuArrowDown } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { PULL_THRESHOLD_PX } from '../../hooks/usePullToRefresh';
 
 /** The height the indicator holds while a refresh shows. */

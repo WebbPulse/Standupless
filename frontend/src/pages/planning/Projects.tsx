@@ -163,7 +163,7 @@ import {
 } from '../../lib/projectPropertyFilters';
 import { isFeatureOn } from '../../lib/features';
 import { canWriteIssues, isTeamAdmin } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { slotIndex } from '../../lib/dropSlot';
 import { errorMessage } from '../../lib/errors';
 import { sharedChange, viewVisibility } from '../../lib/issueView';

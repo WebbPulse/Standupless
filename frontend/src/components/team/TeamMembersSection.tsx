@@ -21,7 +21,7 @@ import {
 } from '../../api/teams';
 import { listMembers } from '../../api/workspaces';
 import { roleLabel } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { membersKey, teamMembersKey } from '../../lib/queryKeys';
 import { showToast } from '../../lib/toast';

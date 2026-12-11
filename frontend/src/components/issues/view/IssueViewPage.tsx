@@ -63,7 +63,7 @@ import {
   releaseContext,
   useReleaseIndex,
 } from '../../../hooks/useReleaseIndex';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../../lib/errors';
 import { FOCUS_SAVE_REFUSED } from '../../../lib/focusGrouping';
 import {

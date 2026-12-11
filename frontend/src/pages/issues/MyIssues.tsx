@@ -39,7 +39,7 @@ import { useShortcut, type ShortcutDefinition } from '../../hooks/useShortcuts';
 import { useTeam } from '../../hooks/useTeam';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { canWriteIssues } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { FOCUS_FIELD } from '../../lib/focusGrouping';
 import {

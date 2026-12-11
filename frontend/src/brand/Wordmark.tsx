@@ -3,7 +3,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../lib/cn';
+import { cn } from '@webbpulse/ui';
 import Logo from './Logo';
 
 /** Props for Wordmark: a class for placement and the mark size. */

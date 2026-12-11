@@ -26,7 +26,7 @@ import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { pulseCountKey, pulseFollowKey, pulseKey } from '../../lib/queryKeys';
 import { dayHeading, localDay } from '../../lib/relativeTime';

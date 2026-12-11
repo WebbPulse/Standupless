@@ -49,7 +49,7 @@ import {
 } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { NONE, type OrderedIssueRead } from '../../../api/issues';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   foldedParentKey,
   parentRefOf,

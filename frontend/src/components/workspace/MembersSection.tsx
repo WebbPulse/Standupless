@@ -45,7 +45,7 @@ import {
   canManageMembers,
   roleLabel,
 } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { toCsv } from '../../lib/csv';
 import { downloadText, fileSlug, todayStamp } from '../../lib/download';
 import { memberPath } from '../../lib/paths';
