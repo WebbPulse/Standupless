@@ -59,8 +59,8 @@ describe('Wordmark', () => {
 
   it('sets the name in the display stack', () => {
     render(<Wordmark />);
-    expect(screen.getByText('Standupless')).toHaveStyle({
-      fontFamily: 'var(--brand-font-display)',
-    });
+    expect(screen.getByText('Standupless').style.fontFamily).toBe(
+      'var(--brand-font-display)'
+    );
   });
 });
