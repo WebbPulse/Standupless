@@ -88,6 +88,12 @@ NOT_FOUND_DETAIL = {"error_code": "NOT_FOUND", "message": "Resource not found"}
 
 FORBIDDEN_DETAIL = {"error_code": "FORBIDDEN", "message": "Not allowed"}
 
+TEAM_ADMIN_REQUIRED_DETAIL = {
+    "error_code": "FORBIDDEN",
+    "message": "This needs the team admin role on this team, or the workspace owner or admin role.",
+}
+"""The refusal for a team-admin route, naming the role the caller lacks."""
+
 
 UNVERIFIED_ALLOWED_ROUTES = ("/api/auth", "/api/users/me")
 """The route trees a session whose address is still unconfirmed may reach.
@@ -987,6 +993,8 @@ def _check_team(
     team_ids: tuple[str, ...],
     private_team_ids: tuple[str, ...] = (),
     key_team_ids: Optional[tuple[str, ...]] = None,
+    *,
+    scope_stands_in_for_team_admin: bool = False,
 ) -> Optional[str]:
     """Decide a team-scoped capability, answering the caller's team role.
 
@@ -995,6 +1003,26 @@ def _check_team(
     answers a workspace member outside it the same way; a workspace owner or
     admin still reaches its settings and members to administer it. An API key
     restricted to other teams gets that 404 whatever its holder's role.
+
+    Args:
+        repositories: The bundle the team membership is read from.
+        capability: The team-scoped capability the route declares.
+        workspace_id: The workspace the team belongs to.
+        user_id: The caller's subject.
+        role: The caller's workspace role.
+        team_id: The team the route acts on.
+        team_ids: The teams the caller is an explicit member of.
+        private_team_ids: The workspace's private teams.
+        key_team_ids: The teams an API key is restricted to, or `None` when it is not.
+        scope_stands_in_for_team_admin: Whether the route's own write scope satisfies
+            `TEAM_ADMIN`, which `require` decides for a workspace key alone.
+
+    Returns:
+        The caller's team role, or `None` when they hold none.
+
+    Raises:
+        HTTPException: A 404 for a team the caller may not see, or a 403 naming the
+            team admin role when the capability needs it and the caller lacks it.
     """
     if key_team_ids is not None and team_id not in key_team_ids:
         raise team_not_found(team_id)
@@ -1010,11 +1038,97 @@ def _check_team(
     if team_role is None:
         team_role = IMPLIED_TEAM_ROLE.get(role)
 
-    if capability is Capability.TEAM_ADMIN and role not in ("owner", "admin"):
+    if capability is Capability.TEAM_ADMIN and role not in ("owner", "admin") and not scope_stands_in_for_team_admin:
         if team_role != "admin":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FORBIDDEN_DETAIL)
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=TEAM_ADMIN_REQUIRED_DETAIL)
 
     return team_role
+
+
+STAND_IN_REFUSED_SCOPES = frozenset({"members:write"})
+"""Write scopes that never stand in for team admin, because they hand out team roles.
+
+A key that may set team roles could make anyone a team admin, so it would grant
+the admin power a credential without `admin` may not hold.
+"""
+
+
+def _is_plain_write_requirement(required: Optional[tuple[str, ...]]) -> bool:
+    """Whether a route's scope requirement is one or more `*:write` scopes and nothing else.
+
+    `NO_KEY_ACCESS`, a missing entry and any pair carrying `admin` are not, so a
+    route an admin decided no key or only an admin key may reach keeps that rule.
+    Nor is a requirement naming a scope in `STAND_IN_REFUSED_SCOPES`.
+
+    Args:
+        required: The route's entry in `ROUTE_SCOPES`, or `None` when it has none.
+
+    Returns:
+        True when every required scope is a write scope and there is at least one.
+    """
+    if not required:
+        return False
+    return all(scope.endswith(":write") and scope not in STAND_IN_REFUSED_SCOPES for scope in required)
+
+
+def _team_admin_stand_in_scopes(request: Request, capability: Capability, user_id: str) -> Optional[tuple[str, ...]]:
+    """The route scopes that stand in for `TEAM_ADMIN` for a workspace key, or `None`.
+
+    A workspace key acts as the service principal with the fixed `member` role and
+    no team membership, so the team-admin role check alone would refuse it on every
+    team-admin route whatever scopes it carries. Only a workspace owner or admin can
+    mint one, so its write scope is already an admin's deliberate grant, and for a
+    route whose `ROUTE_SCOPES` entry is a plain write scope that scope stands in for
+    team admin. `require` then holds the key to carrying those scopes literally,
+    not through a legacy alias, and a key restricted to other teams is still
+    refused by `_check_team`. Personal keys, tokens and sessions keep the
+    team-admin rule.
+
+    Args:
+        request: The request, whose matched route names its scope requirement.
+        capability: The capability the route declares.
+        user_id: The caller's subject.
+
+    Returns:
+        The route's required scopes for a workspace key on a `TEAM_ADMIN` route with a
+        plain write scope, otherwise `None`.
+    """
+    from app.common.api.dependencies.scopes import scopes_for_route
+    from app.common.db.dynamo.api_keys import is_service_subject
+
+    if capability is not Capability.TEAM_ADMIN or not is_service_subject(user_id):
+        return None
+    route = request.scope.get("route")
+    required = scopes_for_route(request.method, getattr(route, "path", None))
+    if required is None or not _is_plain_write_requirement(required):
+        return None
+    return required
+
+
+def _require_literal_stand_in_scopes(
+    context: AuthzContext, required: tuple[str, ...], repositories: RepositoryBundle
+) -> None:
+    """Hold a workspace key to carrying the stand-in scopes themselves.
+
+    A legacy alias lets `issues:write` satisfy `labels:write` for an old key's
+    ordinary scope check. Standing in for team admin is a wider grant than that
+    alias was made for, so only a key minted with the route's own scope gets it.
+
+    Args:
+        context: The resolved workspace key context.
+        required: The route's plain write scopes.
+        repositories: The bundle the refusal's grant links are read from.
+
+    Raises:
+        HTTPException: A 403 `INSUFFICIENT_SCOPE` naming the scopes the key lacks.
+    """
+    held = set(context.scopes)
+    missing = sorted({scope for scope in required if scope not in held})
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_as_http_detail(insufficient_scope_detail(context, missing, repositories)),
+        )
 
 
 def require(
@@ -1065,6 +1179,7 @@ def require(
 
         team_id: Optional[str] = None
         team_role: Optional[str] = None
+        stand_in_scopes = _team_admin_stand_in_scopes(request, capability, user_id) if needs_team else None
         if needs_team:
             team_id = str(request.path_params.get(team_param, "") or "").strip()
             if not team_id:
@@ -1084,6 +1199,7 @@ def require(
                 team_ids,
                 private_team_ids,
                 key_team_ids,
+                scope_stands_in_for_team_admin=stand_in_scopes is not None,
             )
             if not allow_retired and request.method not in SAFE_METHODS:
                 refuse_if_retired(team)
@@ -1108,6 +1224,8 @@ def require(
             key_team_ids=key_team_ids,
         )
         _enforce_route_scopes(request, context, repositories)
+        if stand_in_scopes is not None:
+            _require_literal_stand_in_scopes(context, stand_in_scopes, repositories)
         _check_permission_setting(repositories, context, capability)
         _check_workspace_features(request, repositories, workspace_id)
         return context
