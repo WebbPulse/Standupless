@@ -337,6 +337,15 @@ class Settings(BaseServiceSettings):
         ),
     )
 
+    ESCALATION_SCHEDULE_ROLE_ARN: str = Field(
+        default="",
+        description=(
+            "The role EventBridge Scheduler assumes to invoke the escalation consumer. The schedule group "
+            "and the consumer are named from the same prefix as the role. Empty means no schedule is made "
+            "and an alert stays on the step it triggered at."
+        ),
+    )
+
     WORKSPACE_EXPORT_QUEUE_URL: str = Field(
         default="",
         description=(

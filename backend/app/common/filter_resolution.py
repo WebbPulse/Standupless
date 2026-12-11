@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Iterable, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException, status
 
@@ -24,11 +24,13 @@ from app.common.cycle_added import cycle_start_instant
 from app.common.cycle_schedule import RELATIVE_CYCLES, relative_cycle
 from app.common.db.dynamo.planning import Cycle
 from app.common.db.dynamo.team_config import Label, Status
-from app.common.issue_filters import MY_TEAMS, FilterValues, IssueFilter
-from app.common.issue_rules import TRIAGE_STATUS_ID, unknown_status_message
+from app.common.issue_filters import MY_TEAMS, FilterValues, IssueFilter, parse_groups
+from app.common.issue_rules import TRIAGE_STATUS_ID, match_status, unknown_status_message
+from app.common.team_refs import find_team
 from app.common.team_time import team_timezone, teams_today
 
 if TYPE_CHECKING:
+    from app.common.api.dependencies.authz import AuthzContext
     from app.common.api.dependencies.repositories import Repositories
 
 NO_CYCLE_MATCH = "\x00no-cycle"
@@ -46,6 +48,97 @@ TEAM_CYCLE_LIMIT = 500
 
 SUBSCRIPTION_READ_CAP = 5000
 """The most subscribed issue ids one person's read takes for a subscriber filter."""
+
+
+TEAM_FILTER_KEYS = ("team_id_in", "team_id_not")
+"""The filter keys whose values name teams, each a team id, a key prefix such as ENG, or `my_teams`."""
+
+
+def unknown_team(value: str) -> HTTPException:
+    """The 400 a team filter value naming no team the caller can see answers, naming the value."""
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail={
+            "error_code": "UNKNOWN_TEAM",
+            "message": f"No team {value} in this workspace. Pass a team id, a team key such as ENG, or my_teams.",
+            "value": value,
+        },
+    )
+
+
+def team_filter_value(repositories: Repositories, context: AuthzContext, value: str) -> str:
+    """The team id one team filter value names, refusing a value that names no team.
+
+    `my_teams` is kept for `resolve_issue_filter` to swap out. An id is kept when
+    a team holds it, seen by the caller or not, so a shared view naming a private
+    team still lists for someone outside it; an id is not guessable, so that
+    tells a guest nothing. A key prefix resolves only to a team the caller can
+    see, so a guest cannot probe for the keys of teams outside their reach.
+
+    Raises:
+        HTTPException: A 400 `UNKNOWN_TEAM` naming the value.
+    """
+    if value == MY_TEAMS:
+        return value
+    team = find_team(repositories.teams, context.workspace_id, value)
+    if team is None:
+        raise unknown_team(value)
+    if team.team_id != value.strip() and not context.can_see_team(team.team_id):
+        raise unknown_team(value)
+    return team.team_id
+
+
+def _team_values(repositories: Repositories, context: AuthzContext, values: FilterValues) -> FilterValues:
+    """One team set with each value resolved to the id it names."""
+    return frozenset(value if value is None else team_filter_value(repositories, context, value) for value in values)
+
+
+def resolve_team_filters(repositories: Repositories, context: AuthzContext, wanted: IssueFilter) -> IssueFilter:
+    """The filter with every `team_id_in` and `team_id_not` value, groups included, resolved to a team id.
+
+    A team key such as ENG is what an issue key shows and what a person or an
+    agent writes, so it resolves here once, before the filter fans out, rather
+    than matching no issue's team id and answering an empty list. A filter
+    naming no team comes back as it went in and costs no read.
+
+    Raises:
+        HTTPException: A 400 `UNKNOWN_TEAM` for a value naming no team.
+    """
+    if not wanted.team_ids and not wanted.team_ids_not and not wanted.groups:
+        return wanted
+    return replace(
+        wanted,
+        team_ids=_team_values(repositories, context, wanted.team_ids),
+        team_ids_not=_team_values(repositories, context, wanted.team_ids_not),
+        groups=tuple(resolve_team_filters(repositories, context, group) for group in wanted.groups),
+    )
+
+
+def resolve_stored_team_filters(
+    repositories: Repositories, context: AuthzContext, stored: Mapping[str, Any]
+) -> dict[str, Any]:
+    """A saved filter with each team value, groups included, stored as the team id it names.
+
+    A view stores ids rather than keys, so renaming a team's key leaves its
+    views listing the same team.
+
+    Raises:
+        HTTPException: A 400 `UNKNOWN_TEAM` for a value naming no team.
+    """
+    resolved = dict(stored)
+    for name in TEAM_FILTER_KEYS:
+        raw = resolved.get(name)
+        if raw is None:
+            continue
+        items = [raw] if isinstance(raw, str) else list(raw)
+        resolved[name] = [
+            team_filter_value(repositories, context, str(item).strip()) for item in items if str(item).strip()
+        ]
+    if resolved.get("groups"):
+        resolved["groups"] = [
+            resolve_stored_team_filters(repositories, context, group) for group in parse_groups(resolved["groups"])
+        ]
+    return resolved
 
 
 def unknown_cycle(value: str) -> HTTPException:
@@ -111,16 +204,16 @@ def unknown_status(
 def _status_id(value: str, statuses: Sequence[Status]) -> Optional[str]:
     """The one status id a filter value names among `statuses`, or `None` when it names none or several.
 
-    An id names itself, `triage` in any case is the synthetic triage status, and a
-    name, in any case, names the status ids that carry it.
+    An id names itself, `triage` in any case is the synthetic triage status, and
+    otherwise the value resolves as a write's status does: a name in any case and
+    under the US or UK spelling, then a category name its one visible status carries.
     """
     if any(row.status_id == value for row in statuses):
         return value
-    folded = value.casefold()
-    if folded == TRIAGE_STATUS_ID:
+    if value.casefold() == TRIAGE_STATUS_ID:
         return TRIAGE_STATUS_ID
-    named = {row.status_id for row in statuses if row.name.casefold() == folded}
-    return named.pop() if len(named) == 1 else None
+    found = match_status(statuses, value)
+    return found.status_id if found is not None else None
 
 
 def _resolve_statuses(values: FilterValues, statuses: Sequence[Status]) -> FilterValues:

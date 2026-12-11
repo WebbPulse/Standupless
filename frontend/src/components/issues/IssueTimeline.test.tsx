@@ -21,6 +21,7 @@ import type {
   UserRead,
 } from '../../types/Api';
 import type { ActivityContext } from '../../lib/activityDisplay';
+import type { AgentSession } from '../../api/agentSessions';
 import IssueTimeline from './IssueTimeline';
 
 const listActivity =
@@ -30,6 +31,28 @@ const listComments =
 const updatePreferences =
   vi.fn<(body: UserPreferencesUpdate) => Promise<UserRead>>();
 const login = vi.fn<(user: UserRead) => void>();
+const listIssueAgentSessions = vi.fn<() => Promise<AgentSession[]>>();
+
+vi.mock('../../api/agentSessions', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../api/agentSessions')
+  >('../../api/agentSessions');
+  return {
+    ...actual,
+    listIssueAgentSessions: () => listIssueAgentSessions(),
+    listAllAgentActivities: () => Promise.resolve([]),
+    listWorkspaceAgents: () =>
+      Promise.resolve([
+        {
+          id: 'agent-1',
+          name: 'claude',
+          full_name: 'Claude',
+          avatar_url: null,
+          status: 'active',
+        },
+      ]),
+  };
+});
 
 vi.mock('../../api/issues', async () => {
   const actual =
@@ -174,6 +197,8 @@ beforeEach(() => {
   listComments.mockReset();
   updatePreferences.mockReset();
   login.mockReset();
+  listIssueAgentSessions.mockReset();
+  listIssueAgentSessions.mockResolvedValue([]);
   listActivity.mockResolvedValue({
     activity: [
       change('ac-1', '2026-09-17T01:00:00Z'),
@@ -355,5 +380,48 @@ describe('long stretches of history', () => {
       within(timeline).queryByRole('button', { name: /more events/ })
     ).toBe(null);
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(8);
+  });
+});
+
+describe('agent sessions', () => {
+  it('draws a session as a card among the comments, in time order', async () => {
+    listIssueAgentSessions.mockResolvedValue([
+      {
+        id: 'ses-1',
+        workspace_id: 'ws-1',
+        issue_id: 'iss-1',
+        agent_id: 'agent-1',
+        creator_id: 'user-2',
+        source_comment_id: null,
+        state: 'complete',
+        plan: [],
+        external_urls: [],
+        created_at: '2026-09-17T02:30:00Z',
+        updated_at: '2026-09-17T02:30:00Z',
+        started_at: null,
+        ended_at: null,
+      },
+    ]);
+    listComments.mockResolvedValue({
+      comments: [
+        comment('c-1', 'Looks good to me', '2026-09-17T02:00:00Z'),
+        comment('c-2', 'Thanks for the fix', '2026-09-17T04:00:00Z'),
+      ],
+      next_cursor: null,
+    });
+    renderTimeline();
+
+    const card = await screen.findByRole('article', {
+      name: 'Claude session',
+    });
+    expect(within(card).getByTestId('session-state')).toHaveTextContent('Done');
+    const timeline = screen.getByRole('list', { name: 'Timeline' });
+    const text = timeline.textContent ?? '';
+    expect(text.indexOf('Looks good to me')).toBeLessThan(
+      text.indexOf('Claude')
+    );
+    expect(text.indexOf('Claude')).toBeLessThan(
+      text.indexOf('Thanks for the fix')
+    );
   });
 });

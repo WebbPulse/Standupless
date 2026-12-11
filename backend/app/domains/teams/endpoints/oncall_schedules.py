@@ -24,6 +24,7 @@ from app.common.api.schemas.oncall import (
     ScheduleListRead,
     ScheduleRead,
     ScheduleUpdate,
+    TimelineRead,
 )
 
 router = APIRouter()
@@ -98,6 +99,21 @@ def read_on_call(
     instant: datetime
     instant, resolved = oncall_schedules.on_call(repositories, context, str(context.team_id), schedule_id, at)
     return OnCallRead.from_resolution(schedule_id, instant, resolved)
+
+
+@router.get(f"{ONE_SCHEDULE}/timeline", response_model=TimelineRead)
+def read_oncall_timeline(
+    schedule_id: Annotated[str, Path(min_length=1)],
+    context: Annotated[AuthzContext, Depends(require(Capability.TEAM_READ))],
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+    start: Annotated[Optional[AwareDatetime], Query(alias="from")] = None,
+    end: Annotated[Optional[AwareDatetime], Query(alias="to")] = None,
+) -> TimelineRead:
+    """Who is on call for the schedule from `from` (now) to `to` (14 days on), at most 31 days."""
+    schedule, starts_at, ends_at, resolved = oncall_schedules.timeline(
+        repositories, context, str(context.team_id), schedule_id, start, end
+    )
+    return TimelineRead.from_timeline(schedule, starts_at, ends_at, resolved)
 
 
 @router.get(f"{ONE_SCHEDULE}/overrides", response_model=OverrideListRead)

@@ -62,7 +62,7 @@ def test_a_team_admin_overrides_an_inherited_label(client: TestClient, repositor
 
 def test_a_team_status_takes_no_override(client: TestClient, repositories: Any, workspace: str) -> None:
     """Only inherited records can be hidden or renamed."""
-    secret = mint_for(repositories, ADMIN, ("statuses:write",))
+    secret = mint_for(repositories, ADMIN, ("statuses:write", "admin"))
     message = refusal(
         tool(client, secret, "override_team_status", {"team_id": "ABC", "status": "Done", "hidden": True})
     )

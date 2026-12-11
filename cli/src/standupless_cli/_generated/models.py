@@ -80,6 +80,7 @@ class AgentApiKeyCreate(TypedDict):
 
 
 class AgentCreate(TypedDict):
+    aliases: NotRequired[list[str]]
     description: NotRequired[str]
     full_name: NotRequired[str]
     name: str
@@ -135,6 +136,7 @@ class AgentProfileVersionRead(TypedDict):
 
 
 class AgentRead(TypedDict):
+    aliases: NotRequired[list[str]]
     avatar_url: NotRequired[str | None]
     created_at: str
     description: NotRequired[str]
@@ -151,9 +153,31 @@ class AgentSessionCreate(TypedDict):
 
 
 class AgentUpdate(TypedDict):
+    aliases: NotRequired[list[str] | None]
     description: NotRequired[str | None]
     full_name: NotRequired[str | None]
     name: NotRequired[str | None]
+
+
+class AgentWebhookRead(TypedDict):
+    agent_id: str
+    consecutive_failures: NotRequired[int]
+    created_at: str
+    created_by: str
+    disabled_at: NotRequired[str | None]
+    disabled_reason: NotRequired[str | None]
+    enabled: bool
+    last_delivery_at: NotRequired[str | None]
+    last_status: NotRequired[int | None]
+    secret: NotRequired[str | None]
+    secret_hint: str
+    updated_at: str
+    url: str
+
+
+class AgentWebhookWrite(TypedDict, closed=True):
+    enabled: NotRequired[bool | None]
+    url: NotRequired[str | None]
 
 
 class AlertAccepted(TypedDict):
@@ -3604,6 +3628,15 @@ class ThreadResolution(TypedDict):
     resolved_by: str
 
 
+class TimelineSpanRead(TypedDict):
+    ends_at: str
+    layer_id: NotRequired[str | None]
+    override_id: NotRequired[str | None]
+    source: Literal["override", "layer"]
+    starts_at: str
+    user_id: str
+
+
 class TransitionCreate(TypedDict, closed=True):
     branch_pattern: NotRequired[str | None]
     status_id: NotRequired[str | None]
@@ -5239,6 +5272,12 @@ class LayerRead(TypedDict):
     starts_on: str
 
 
+class LayerTimelineRead(TypedDict):
+    layer_id: str
+    name: str
+    spans: list[TimelineSpanRead]
+
+
 class LinearImportPreviewRead(TypedDict):
     teams: list[LinearPreviewTeamRead]
 
@@ -5289,6 +5328,7 @@ class MemberProfileRead(TypedDict):
 
 
 class MemberRead(TypedDict):
+    aliases: NotRequired[list[str]]
     avatar_url: NotRequired[str | None]
     display_name: str
     email: str
@@ -5738,6 +5778,16 @@ class TemplateUpdate(TypedDict):
     status_id: NotRequired[str | None]
     sub_issues: NotRequired[list[IssueTemplateItem] | None]
     title: NotRequired[str | None]
+
+
+class TimelineRead(TypedDict):
+    ends_at: str
+    layers: list[LayerTimelineRead]
+    overrides: list[TimelineSpanRead]
+    schedule_id: str
+    spans: list[TimelineSpanRead]
+    starts_at: str
+    timezone: str
 
 
 class TriageRuleBody(TypedDict):

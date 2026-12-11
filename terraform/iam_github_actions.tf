@@ -134,7 +134,7 @@ locals {
 
 module "github_actions_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "2.56.0"
+  version = "2.64.1"
 
   role_name = "${local.prefix}-github-actions-deploy"
   subjects  = ["repo:WebbPulse@185014056/Standupless@1375434030:environment:${var.environment}"]
@@ -181,7 +181,7 @@ module "github_actions_role" {
 
 module "github_actions_ci_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "2.56.0"
+  version = "2.64.1"
 
   role_name        = "${local.prefix}-github-actions-ci"
   role_description = "Read only CodeArtifact access for pull request CI in WebbPulse/Standupless. Deploy permissions live on the separate github-actions-deploy role."
@@ -194,6 +194,7 @@ module "github_actions_ci_role" {
     "repo:WebbPulse@185014056/Standupless@1375434030:ref:refs/heads/staging",
     "repo:WebbPulse@185014056/Standupless@1375434030:ref:refs/heads/main",
     "repo:WebbPulse@185014056/Standupless@1375434030:ref:refs/tags/desktop-v*",
+    "repo:WebbPulse@185014056/Standupless@1375434030:environment:signing",
   ]
   allow_wildcard_subjects = true
 

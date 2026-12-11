@@ -33,7 +33,7 @@ jobs:
       contents: read
       checks: read
       pull-requests: read
-    uses: WebbPulse/.github/.github/workflows/release-branch.yml@906d27f3aa8bc14e94539d89a9cb13276df32845 # v3.52.0
+    uses: WebbPulse/.github/.github/workflows/release-branch.yml@v3
     with:
       sha: ${{ inputs.sha }}
       title: ${{ inputs.title }}

@@ -4,7 +4,7 @@ locals {
 
 module "alarms" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/api-alarms"
-  version = "2.56.0"
+  version = "2.64.1"
 
   name_prefix         = local.prefix
   notification_emails = ["tyler@webbpulse.com"]

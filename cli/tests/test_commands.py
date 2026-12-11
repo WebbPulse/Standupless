@@ -163,6 +163,20 @@ def test_issue_view_json_and_comments(runner: CliRunner, api: respx.MockRouter) 
     assert data["comments"][0]["body"] == "Looks good"
 
 
+def test_issue_view_reads_the_latest_comments_first(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--newest --comment-limit` asks the server for the thread's tail, newest first."""
+    api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())
+    route = api.get(f"/api/workspaces/{WS}/issues/is-12/comments").respond(
+        json={"comments": [{"comment_id": "c9", "body": "Latest", "author": {"user_id": "u-me"}}], "next_cursor": "c"}
+    )
+    result = invoke(runner, "issue", "view", "ENG-12", "--comments", "--newest", "--comment-limit", "1", "--json")
+    assert result.exit_code == 0, result.output
+    assert [row["body"] for row in json.loads(result.stdout)["comments"]] == ["Latest"]
+    assert _query(route)["order"] == ["newest"]
+    assert _query(route)["limit"] == ["1"]
+    assert route.call_count == 1
+
+
 def test_issue_view_labels_comments_made_through_a_client(runner: CliRunner, api: respx.MockRouter) -> None:
     """A comment made over MCP says so, and a web comment carries no label."""
     api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue())
@@ -2113,6 +2127,30 @@ def test_workspace_agents_update_sends_only_what_changed(runner: CliRunner, api:
     empty = invoke(runner, "workspace", "agents", "update", "ag-1")
     assert empty.exit_code == 1
     assert route.call_count == 1
+
+
+def test_workspace_agents_update_sets_and_clears_aliases(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Repeated --alias replaces the whole set, --clear-aliases empties it, and both at once is refused."""
+    route = api.patch(f"/api/workspaces/{WS}/agents/ag-1").respond(json={**AGENT, "aliases": ["omni"]})
+    result = invoke(runner, "workspace", "agents", "update", "ag-1", "--alias", "omni", "--alias", "om")
+    assert result.exit_code == 0, result.output
+    assert _json(route) == {"aliases": ["omni", "om"]}
+
+    cleared = invoke(runner, "workspace", "agents", "update", "ag-1", "--clear-aliases")
+    assert cleared.exit_code == 0, cleared.output
+    assert _json(route) == {"aliases": []}
+
+    both = invoke(runner, "workspace", "agents", "update", "ag-1", "--alias", "omni", "--clear-aliases")
+    assert both.exit_code == 1
+    assert route.call_count == 2
+
+
+def test_workspace_agents_create_sends_aliases(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Creating an agent with --alias sends the aliases beside its handle."""
+    route = api.post(f"/api/workspaces/{WS}/agents").respond(201, json=AGENT)
+    result = invoke(runner, "workspace", "agents", "create", "omnissiah", "--alias", "omni")
+    assert result.exit_code == 0, result.output
+    assert _json(route)["aliases"] == ["omni"]
 
 
 def test_workspace_agents_deactivate_deletes_the_agent(runner: CliRunner, api: respx.MockRouter) -> None:

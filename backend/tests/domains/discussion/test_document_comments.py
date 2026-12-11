@@ -331,3 +331,20 @@ def test_a_guest_outside_the_team_cannot_react(client: TestClient, planning_clie
     )
 
     assert response.status_code == 404
+
+
+def test_a_document_thread_reads_newest_first_on_request(
+    client: TestClient, planning_client: TestClient, workspace: str
+) -> None:
+    """A document's thread pages newest first with `order=newest`, cursor and all."""
+    document_id = seed_document(planning_client, workspace, MEMBER)
+    sign_in(client, MEMBER)
+    for index in range(3):
+        post(client, workspace, document_id, f"Note {index}")
+    path = f"{_base(workspace)}/documents/{document_id}/comments"
+
+    first = client.get(path, params={"order": "newest", "limit": 2}).json()
+    second = client.get(path, params={"order": "newest", "limit": 2, "cursor": first["next_cursor"]}).json()
+
+    assert [row["body"] for row in first["comments"]] == ["Note 2", "Note 1"]
+    assert [row["body"] for row in second["comments"]] == ["Note 0"]

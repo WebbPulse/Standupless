@@ -422,6 +422,30 @@
   {
     "auth": "workspace:admin",
     "domain": "integrations",
+    "method": "DELETE",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
+    "method": "PUT",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/rotate"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
     "method": "GET",
     "path": "/api/workspaces/{workspace_id}/app-approvals"
   },
@@ -2392,6 +2416,12 @@
     "domain": "teams",
     "method": "DELETE",
     "path": "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/overrides/{override_id}"
+  },
+  {
+    "auth": "team:read",
+    "domain": "teams",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/timeline"
   },
   {
     "auth": "team:read",

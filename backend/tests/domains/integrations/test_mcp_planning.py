@@ -261,7 +261,10 @@ def test_delete_cycle_needs_a_team_admin(client: TestClient, repositories: Any, 
     )
     deleted = answer(
         tool(
-            client, mint_for(repositories, ADMIN, CYCLES), "delete_cycle", {"team_id": "ABC", "cycle_id": "Home cycle"}
+            client,
+            mint_for(repositories, ADMIN, (*CYCLES, "admin")),
+            "delete_cycle",
+            {"team_id": "ABC", "cycle_id": "Home cycle"},
         )
     )
 
@@ -509,7 +512,12 @@ def test_delete_project_needs_a_team_admin(client: TestClient, repositories: Any
         tool(client, mint_for(repositories, MEMBER, PROJECTS), "delete_project", {"project_id": planning["project_id"]})
     )
     deleted = answer(
-        tool(client, mint_for(repositories, OWNER, PROJECTS), "delete_project", {"project_id": "Home Project"})
+        tool(
+            client,
+            mint_for(repositories, OWNER, (*PROJECTS, "admin")),
+            "delete_project",
+            {"project_id": "Home Project"},
+        )
     )
 
     assert refused.startswith("This credential may not write there")
@@ -609,7 +617,7 @@ def test_update_project_update_refuses_another_member(
 def test_delete_project_update_as_an_admin(client: TestClient, repositories: Any, planning: dict[str, str]) -> None:
     """An admin deletes someone else's update on a project named by name."""
     update_id = post_update(repositories, planning["project_id"], MEMBER)
-    secret = mint_for(repositories, ADMIN, PROJECTS)
+    secret = mint_for(repositories, ADMIN, (*PROJECTS, "admin"))
 
     deleted = answer(
         tool(client, secret, "delete_project_update", {"project_id": "home project", "update_id": update_id})
@@ -774,7 +782,7 @@ def test_cycle_tools_answer_the_renamed_key(
 ) -> None:
     """After a team key change, the cycle tools take the old key and answer the new one."""
     seed_issue(repositories, WORKSPACE, TEAM, SECOND_ISSUE, "ABC", 2)
-    admin = mint_for(repositories, ADMIN, ("teams:write",))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "admin"))
     answer(tool(client, admin, "update_team", {"team_id": "ABC", "key_prefix": "ALP"}))
     secret = mint_for(repositories, MEMBER, ISSUES)
 

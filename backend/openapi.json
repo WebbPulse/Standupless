@@ -460,6 +460,14 @@
       "AgentCreate": {
         "description": "The body `POST /api/workspaces/{workspace_id}/agents` takes.",
         "properties": {
+          "aliases": {
+            "description": "Extra handles a mention may name the agent by, such as a short form.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "description": {
             "default": "",
             "maxLength": 500,
@@ -833,8 +841,15 @@
         "type": "object"
       },
       "AgentRead": {
-        "description": "One agent of the workspace.\n\n`id` is the agent's user id, the subject its credentials act as and the id its\nwork is attributed to. `status` is `suspended` while a workspace admin has\npaused it through the members routes.",
+        "description": "One agent of the workspace.\n\n`id` is the agent's user id, the subject its credentials act as and the id its\nwork is attributed to. `status` is `suspended` while a workspace admin has\npaused it through the members routes. `aliases` are the extra handles a\nmention names it by besides `name`.",
         "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "avatar_url": {
             "anyOf": [
               {
@@ -1117,6 +1132,21 @@
       "AgentUpdate": {
         "description": "The body `PATCH /api/workspaces/{workspace_id}/agents/{agent_id}` takes; absent fields are kept.",
         "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The full new set of extra handles; an empty list removes them all.",
+            "title": "Aliases"
+          },
           "description": {
             "anyOf": [
               {
@@ -1156,6 +1186,146 @@
           }
         },
         "title": "AgentUpdate",
+        "type": "object"
+      },
+      "AgentWebhookRead": {
+        "description": "The webhook an agent's session events are sent to.\n\n`secret` is populated only when the webhook is first set up and when it is\nrotated; every other read carries just the last four characters in\n`secret_hint`. `disabled_reason` is set when repeated failures turned it off.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled At"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Reason"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "last_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "secret_hint": {
+            "title": "Secret Hint",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "url",
+          "enabled",
+          "secret_hint",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AgentWebhookRead",
+        "type": "object"
+      },
+      "AgentWebhookWrite": {
+        "additionalProperties": false,
+        "description": "Set up an agent's webhook, or change it, leaving unset fields alone.\n\nSetting one up needs `url`. Turning `enabled` back on also clears a failure run\nand any auto-disable notice.",
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "AgentWebhookWrite",
         "type": "object"
       },
       "AlertAccepted": {
@@ -15089,6 +15259,33 @@
         "title": "LayerRead",
         "type": "object"
       },
+      "LayerTimelineRead": {
+        "description": "What one layer alone puts on call over the window, before overrides and higher layers.",
+        "properties": {
+          "layer_id": {
+            "title": "Layer Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSpanRead"
+            },
+            "title": "Spans",
+            "type": "array"
+          }
+        },
+        "required": [
+          "layer_id",
+          "name",
+          "spans"
+        ],
+        "title": "LayerTimelineRead",
+        "type": "object"
+      },
       "LinearImportPreviewRead": {
         "description": "What a Linear import would create in each team, computed without writing anything.",
         "properties": {
@@ -15965,8 +16162,15 @@
         "type": "object"
       },
       "MemberRead": {
-        "description": "One workspace member, joined with the user row for a renderable identity.\n\n`display_name` is the member's handle. `previous_handles` are the handles they\ngave up, so a client can render a mention written under one as the current name.\n`status` is `suspended` for a member who keeps their history but holds no\naccess, and `invited` for a pending invite, which then carries `invite_id`,\nanswers the invite id as `user_id` and the invite's sent time as `joined_at`.\n`user_status` is the member's own away status while it is in force, and null\nwhen they have none, it has ended, or the caller is a guest outside their teams.\n`last_active_at` is when the member last made an authenticated request here, to\nwithin a quarter hour, answered only to a workspace admin and null otherwise or\nwhen they were never seen. An agent answers with the role `app`.",
+        "description": "One workspace member, joined with the user row for a renderable identity.\n\n`display_name` is the member's handle. `previous_handles` are the handles they\ngave up, so a client can render a mention written under one as the current name.\n`aliases` are the extra handles an agent answers to, so the mention\nautocomplete can offer them.\n`status` is `suspended` for a member who keeps their history but holds no\naccess, and `invited` for a pending invite, which then carries `invite_id`,\nanswers the invite id as `user_id` and the invite's sent time as `joined_at`.\n`user_status` is the member's own away status while it is in force, and null\nwhen they have none, it has ended, or the caller is a guest outside their teams.\n`last_active_at` is when the member last made an authenticated request here, to\nwithin a quarter hour, answered only to a workspace admin and null otherwise or\nwhen they were never seen. An agent answers with the role `app`.",
         "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "avatar_url": {
             "anyOf": [
               {
@@ -29310,6 +29514,118 @@
         "title": "ThreadResolution",
         "type": "object"
       },
+      "TimelineRead": {
+        "description": "A schedule resolved over a window.\n\n`spans` is who is actually on call, a gap meaning nobody; `layers` is each\nlayer's own rotation in rising priority; `overrides` is every override that\nmeets the window, clipped to it.",
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/LayerTimelineRead"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSpanRead"
+            },
+            "title": "Overrides",
+            "type": "array"
+          },
+          "schedule_id": {
+            "title": "Schedule Id",
+            "type": "string"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSpanRead"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "timezone",
+          "starts_at",
+          "ends_at",
+          "spans",
+          "layers",
+          "overrides"
+        ],
+        "title": "TimelineRead",
+        "type": "object"
+      },
+      "TimelineSpanRead": {
+        "description": "One stretch of a timeline: who covers it, from when until when, and what put them there.",
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "layer_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer Id"
+          },
+          "override_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Id"
+          },
+          "source": {
+            "enum": [
+              "override",
+              "layer"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "user_id",
+          "source"
+        ],
+        "title": "TimelineSpanRead",
+        "type": "object"
+      },
       "TransitionCreate": {
         "additionalProperties": false,
         "description": "Add a rule for a trigger and target branch pattern that has none.",
@@ -38227,7 +38543,7 @@
         ]
       },
       "post": {
-        "description": "Create an agent: its account row and its membership, in one transaction within the agent cap.\n\nArgs:\n    payload: The agent's handle, name and description.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n\nReturns:\n    The new agent.\n\nRaises:\n    HTTPException: 409 when the handle clashes with a member's, or the plan's\n        403 when the workspace holds its plan's limit of agents.",
+        "description": "Create an agent: its account row and its membership, in one transaction within the agent cap.\n\nArgs:\n    payload: The agent's handle, name, description and aliases.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n\nReturns:\n    The new agent.\n\nRaises:\n    HTTPException: 409 when the handle or an alias clashes with a member's, or the plan's\n        403 when the workspace holds its plan's limit of agents.",
         "operationId": "create_agent_api_workspaces__workspace_id__agents_post",
         "parameters": [
           {
@@ -38393,7 +38709,7 @@
         ]
       },
       "patch": {
-        "description": "Change an agent's handle, name or description, audited only when something changed.\n\nArgs:\n    payload: The fields to change; absent ones are kept.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent after the change.\n\nRaises:\n    HTTPException: 404 for an unknown agent, 409 when a new handle clashes.",
+        "description": "Change an agent's handle, name, description or aliases, audited only when something changed.\n\nArgs:\n    payload: The fields to change; absent ones are kept, and `aliases` replaces the whole set.\n    context: The authorized workspace admin.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent after the change.\n\nRaises:\n    HTTPException: 404 for an unknown agent, 409 when a new handle or alias clashes.",
         "operationId": "update_agent_api_workspaces__workspace_id__agents__agent_id__patch",
         "parameters": [
           {
@@ -38645,6 +38961,241 @@
         "summary": "Revoke Agent Api Key",
         "tags": [
           "workspaces"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook": {
+      "delete": {
+        "description": "Stop sending an agent its session events, forgetting its webhook and delivery log.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    An empty 204.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "delete_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Delete Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "get": {
+        "description": "The webhook an agent's session events are sent to, without its secret.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "get_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentWebhookRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Get Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "put": {
+        "description": "Set up an agent's webhook, or change its URL or whether it is enabled.\n\nSetting one up returns its secret, which is never shown again; a change\nreturns the webhook without it.\n\nArgs:\n    payload: The URL, required when setting one up, and the enabled flag.\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook, with its secret only when this call set it up.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent; 409 when another\n        request set it up first; 422 for a missing, non-https or unsafe URL.",
+        "operationId": "put_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentWebhookWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentWebhookRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Put Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/rotate": {
+      "post": {
+        "description": "Mint a new secret for an agent's webhook, invalidating the old one at once.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook with its new secret, shown this once.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "rotate_agent_webhook_secret_api_workspaces__workspace_id__agents__agent_id__webhook_rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentWebhookRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Rotate Agent Webhook Secret",
+        "tags": [
+          "integrations"
         ]
       }
     },
@@ -43826,7 +44377,7 @@
     },
     "/api/workspaces/{workspace_id}/documents/{document_id}/comments": {
       "get": {
-        "description": "One page of a document's thread, oldest first.",
+        "description": "One page of a document's thread, oldest first, or newest first on request.",
         "operationId": "list_document_comments_api_workspaces__workspace_id__documents__document_id__comments_get",
         "parameters": [
           {
@@ -43875,6 +44426,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
@@ -55754,7 +56319,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}/comments": {
       "get": {
-        "description": "One page of an issue's thread, oldest first so it reads in order.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
+        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
         "operationId": "list_comments_api_workspaces__workspace_id__issues__issue_id__comments_get",
         "parameters": [
           {
@@ -55803,6 +56368,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
@@ -68379,6 +68958,99 @@
           }
         ],
         "summary": "Delete Oncall Override",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/timeline": {
+      "get": {
+        "description": "Who is on call for the schedule from `from` (now) to `to` (14 days on), at most 31 days.",
+        "operationId": "read_oncall_timeline_api_workspaces__workspace_id__teams__team_id__oncall_schedules__schedule_id__timeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Oncall Timeline",
         "tags": [
           "teams"
         ]

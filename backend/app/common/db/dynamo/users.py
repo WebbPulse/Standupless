@@ -100,6 +100,9 @@ UserKind = Literal["user", "app"]
 
 APP_KIND: UserKind = "app"
 
+AGENT_FIELDS: tuple[str, ...] = ("display_name", "full_name", "description", "aliases")
+"""The attributes of an agent's row that changing the agent may write, and nothing else."""
+
 SidebarItemField = Literal[
     "home",
     "inbox",
@@ -168,7 +171,9 @@ class User(BaseModel):
     `display_name` is the person's handle, the word an `@mention` names them by.
     `full_name` is their name as they write it. `previous_handles` keeps every handle
     they have given up, normalised, so a mention written under an old one still
-    resolves to them after a rename.
+    resolves to them after a rename. `aliases` are the extra handles an agent
+    answers to, normalised, which a workspace admin sets so a short word such as
+    `omni` summons it like its main handle; a person's account holds none.
 
     `home_view`, `week_start`, `name_display` and `font_size` are the interface
     preferences that follow the person to every device. They default to the values
@@ -228,6 +233,7 @@ class User(BaseModel):
     display_name: str = ""
     full_name: str = ""
     previous_handles: list[str] = Field(default_factory=list)
+    aliases: list[str] = Field(default_factory=list)
     icon_key: Optional[str] = None
     email_verified: bool = False
     email_notifications: bool = True
@@ -428,6 +434,54 @@ class UserRepository:
             expression_names=names,
             return_values="ALL_NEW",
         )
+        if item is None:
+            raise KeyError(user_id)
+        return _as_user(item)
+
+    def update_agent_fields(self, user_id: str, **attributes: Any) -> User:
+        """Apply an agent's display fields to its row, refusing any row that is not an agent's.
+
+        Only `AGENT_FIELDS` may be set, and the write carries a condition that the
+        stored row's `kind` is `app`. A credential that names a person's id therefore
+        changes nothing, even where the caller is trusted to write the table.
+
+        Args:
+            user_id: The agent's user id.
+            **attributes: The agent fields to set, by attribute name.
+
+        Returns:
+            The stored row after the change.
+
+        Raises:
+            ValueError: When an attribute outside `AGENT_FIELDS` is named.
+            KeyError: When no agent row has this id.
+        """
+        unknown = sorted(set(attributes) - set(AGENT_FIELDS))
+        if unknown:
+            raise ValueError(f"not an agent field: {', '.join(unknown)}")
+        if not attributes:
+            stored = self.get(user_id)
+            if stored is None or stored.kind != APP_KIND:
+                raise KeyError(user_id)
+            return stored
+
+        names = {"#kind": "kind", **{f"#n{index}": key for index, key in enumerate(attributes)}}
+        expression_values = {
+            ":app": APP_KIND,
+            **{f":v{index}": value for index, value in enumerate(attributes.values())},
+        }
+        assignments = ", ".join(f"#n{index} = :v{index}" for index in range(len(attributes)))
+        try:
+            item = self._repository.update(
+                {"id": user_id},
+                update_expression=f"SET {assignments}",
+                expression_values=expression_values,
+                expression_names=names,
+                condition="#kind = :app",
+                return_values="ALL_NEW",
+            )
+        except ConditionFailed as exc:
+            raise KeyError(user_id) from exc
         if item is None:
             raise KeyError(user_id)
         return _as_user(item)

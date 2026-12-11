@@ -219,6 +219,31 @@ def enqueued(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
     return sent
 
 
+@pytest.fixture(autouse=True)
+def agents_consumer(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> list[dict[str, Any]]:
+    """Run the workspaces agents consumer in process wherever MCP would invoke it.
+
+    The payload goes through a JSON round trip, as it does on the wire, and the
+    consumer serves from its own narrowed grant, so a test fails the way the deployed
+    function's IAM policy would. Each invocation is recorded, bearer included, for the
+    tests that assert the write left this function.
+    """
+    from app.common import agent_updates
+    from app.common.composition.consumers import CONSUMERS
+
+    invocations: list[dict[str, Any]] = []
+
+    def invoke(payload: Any) -> Any:
+        """Hand the payload to the consumer's handler against the test's tables."""
+        event = json.loads(json.dumps(payload))
+        invocations.append(event)
+        bundle = CONSUMERS["workspaces-agents-consumer"].narrow(request.getfixturevalue("repositories"))
+        return agent_updates.handle_invocation(bundle, event)
+
+    monkeypatch.setattr(agent_updates, "invoke_consumer", invoke)
+    return invocations
+
+
 @pytest.fixture
 def client(repositories: Any, github_env: None) -> Iterator[TestClient]:
     """A client for the integrations application, bound to the mocked tables."""

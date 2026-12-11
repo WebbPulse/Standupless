@@ -133,7 +133,7 @@ def test_a_team_admin_deletes_someone_elses_comment(client: TestClient, reposito
     answer(
         tool(
             client,
-            mint_for(repositories, ADMIN, COMMENT_SCOPES),
+            mint_for(repositories, ADMIN, (*COMMENT_SCOPES, "admin")),
             "delete_comment",
             {"issue_id": issue.issue_id, "comment_id": comment["comment_id"]},
         )
@@ -303,7 +303,7 @@ def test_only_the_adder_or_an_admin_changes_a_link(client: TestClient, repositor
         )
     )
     guest = mint_for(repositories, GUEST, LINK_SCOPES)
-    admin = mint_for(repositories, ADMIN, LINK_SCOPES)
+    admin = mint_for(repositories, ADMIN, (*LINK_SCOPES, "admin"))
     target = {"issue_id": "ABC-1", "link_id": created["link_id"]}
 
     refusal(tool(client, guest, "update_issue_link", {**target, "title": "Hijacked"}))
@@ -357,3 +357,23 @@ def test_comment_tools_need_the_comments_scope(client: TestClient, repositories:
         assert "error" in body or body["result"]["isError"] is True, (name, body)
 
     assert repositories.comments.get(WORKSPACE, issue.issue_id, comment["comment_id"]).body == "Scoped"
+
+
+def test_list_comments_reads_an_issue_thread_newest_first(client: TestClient, repositories: Any, issue: Issue) -> None:
+    """`order: newest` reads the latest comment first; the default stays oldest first."""
+    secret = mint_for(repositories, MEMBER, COMMENT_SCOPES)
+    for index in range(3):
+        _comment(client, secret, f"Comment {index}")
+
+    newest = answer(tool(client, secret, "list_comments", {"issue_id": "ABC-1", "order": "newest", "limit": 2}))
+    default = answer(tool(client, secret, "list_comments", {"issue_id": "ABC-1", "limit": 2}))
+
+    assert [row["body"] for row in newest["comments"]] == ["Comment 2", "Comment 1"]
+    assert [row["body"] for row in default["comments"]] == ["Comment 0", "Comment 1"]
+
+
+def test_list_comments_refuses_an_unknown_order(client: TestClient, repositories: Any, issue: Issue) -> None:
+    """An order other than oldest or newest is refused by name."""
+    secret = mint_for(repositories, MEMBER, COMMENT_SCOPES)
+
+    assert "order" in refusal(tool(client, secret, "list_comments", {"issue_id": "ABC-1", "order": "random"}))

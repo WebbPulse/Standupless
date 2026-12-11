@@ -9,6 +9,7 @@ and a favorite folder by its id or its name.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, get_args
 
 from app.common.api.dependencies.authz import Capability, check_capability
@@ -110,7 +111,7 @@ def _ref(call: ToolCall, entry: Any) -> FavoriteRef:
     """One favorite reference from a reorder entry, its target resolved like the add tool's."""
     if not isinstance(entry, dict):
         raise ToolError("each order entry is an object with kind and target")
-    nested = ToolCall(context=call.context, repositories=call.repositories, arguments=entry)
+    nested = replace(call, arguments=entry)
     kind = _kind(nested)
     target_id = _target_id(nested, kind, nested.require("target"))
     return FavoriteRef.model_validate({"kind": kind, "target_id": target_id, **_placement(nested)})

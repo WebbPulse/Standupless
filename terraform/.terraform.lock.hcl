@@ -7,6 +7,7 @@ provider "registry.terraform.io/hashicorp/archive" {
   hashes = [
     "h1:KfIRyazppfpvRKIW5URe4sIVRPPdcbtt4ddkYd1Bw3Y=",
     "h1:TKUVBhC4A1uEerXrssAgudziMw3ybiecKswVsH3aDAA=",
+    "h1:W+SKtC8w0d/RNYlYc0Pz7IHotwlVXXiccFQ3Vs/Ykm8=",
     "h1:aLNmq6dc3cDcqZc8s/8eKtn0I+UQXyJMGrmo4rRFtNw=",
     "zh:03de290604114a89fcd45c2e5bc7787d5a1ebfc5f964fb5989306bea7a4c79ec",
     "zh:0a7d69dc9fbbc48960bc2f04588c8fb1bd92c78a8f306566b7fb17fc4a4f2058",
@@ -28,6 +29,7 @@ provider "registry.terraform.io/hashicorp/aws" {
   version     = "6.66.0"
   constraints = ">= 5.100.0, >= 6.0.0, >= 6.32.1, >= 6.46.0, ~> 6.46, >= 6.50.0, < 7.0.0"
   hashes = [
+    "h1:5t1vkYwqDYRN27RliDkyWRmQfQCnNHFqWxC2UDVCK78=",
     "h1:OnLj4nhqJnEcUzyyRKUjp1FgWG00Y8maikJEYSf9Zjw=",
     "h1:hBEaeBm9nm7A/u1nnD0nfolTPP55/BoKRFWk8zG8/fk=",
     "h1:mIolsCn33slp3F7Zd4KCTScXAWuUQsjtIzA/a6TFG6Q=",
@@ -54,6 +56,7 @@ provider "registry.terraform.io/hashicorp/random" {
   version     = "3.9.1"
   constraints = ">= 3.0.0, >= 3.9.0, < 4.0.0"
   hashes = [
+    "h1:PYbnOqRuGn4c0/Ae1f7yOS/0zvmXNHFJRZjuF4KECnM=",
     "h1:PlW+UZ4EElQF3NQwf41KQwavFujab3Czc51zu9dyVM8=",
     "h1:g40qr7yDmIpaur4SsK5BcOda3HSo1RJ6zHVMqN4EJ+0=",
     "h1:nozfr4CZq73d4HjubKJundX/8A+Mj282oS/hyNfjUPU=",
@@ -79,6 +82,7 @@ provider "registry.terraform.io/hashicorp/tls" {
   hashes = [
     "h1:1Zk4TqZwWmUZHfGTtM/vw8EKoWecYboMRqwhNaoTopc=",
     "h1:WOqocV4RLbVA6NX+7Pw3Y4FShzAKSBtEQHHMs+0JSuQ=",
+    "h1:jnHf8pgCbG6kX0CVzpZ78XW0sE9V4+5LjlldrlONqOE=",
     "h1:x0sq38+DvTpCH55KdhERVDgNjHL036y4i+DITul45TA=",
     "zh:0855f9a980426a0af2c4415fb23cccbbb88c2d1dd40d83da6f45622c075b398b",
     "zh:189227fdae28e547b1d988f5d83c4280fce02e3152d8b62aa810047e2f9f7e59",
@@ -93,5 +97,30 @@ provider "registry.terraform.io/hashicorp/tls" {
     "zh:debc830ec123f27944c6170d76cb4ea3542845896960bb9fc530702774df328e",
     "zh:f300fcc909014550fd74b2b751665dcc049f874e7a475903f65671baf2c2d86d",
     "zh:f569b65999264a9416862bca5cd2a6177d94ccb0424f3a4ef424428912b9cb3c",
+  ]
+}
+
+provider "registry.terraform.io/stripe/stripe" {
+  version     = "0.4.0"
+  constraints = "0.4.0"
+  hashes = [
+    "h1:2mLgS4iQ3iqI1t9zbBUSfQc3ffu/BXzLFomvwlYbSRs=",
+    "h1:4px9FCBjpeWNtGhGLBkev/ArVgkJyueHdjQKlFarfCM=",
+    "h1:NJr/bZVEp/OxV2uHxAl1OJ4Gz9WZMYAykYvThrBvE18=",
+    "h1:fPq9yIxewIbk0fHy26O5G0L3XOxSlYiuuv/3VCQ4xSE=",
+    "zh:0c0f411686b5c444f94709917c461d98c857bfdecd1313bb5767c9690c70933d",
+    "zh:2ffa630cb85e03cd4728929cf2894a9d2fbbf576340e9ed50555c39f47662cfb",
+    "zh:3e24c207cb43a85988bac194f83853cca627114e989e80b6c1bf4a74195b22d4",
+    "zh:4825898ddfea8213abb764b51bbdc176ff28393778f30301da063e550c31c490",
+    "zh:5aea31ecbb5f9d97dc6b0ee17a191c942d224ea90e0ccb6dc1f9d591fb14483e",
+    "zh:6651cc924318fb6bb10ce21782a7dfdd85f61d2c7e136f0a1b26147902af29de",
+    "zh:6adf598052cb8450f4fbdf7591233f773941f005f47e741001766d1f58d30a7d",
+    "zh:72500a011c1db17a540b690a0d8a08997878333693ef1a81e8afc2d0f7206fa5",
+    "zh:8bc8f61e496e96c81c46e1aa59bf2155b6acc80db1ea462f2ddd665748fcda7f",
+    "zh:8d146fc841f383aff454682ade761150c0c2d23e0a1562f1af215094a3e9702a",
+    "zh:90748db29a64d845c5480bf8e5188328281a6d056b11b27e501168785aadee68",
+    "zh:cdfcc10fd52714c4c9bb3d2c95cae9ef1b480358604732cceefe0ba4ed1ca4c7",
+    "zh:f1cacbdf289d3b47494859a9dd0e9dff64d1fc9abcb5f79fd99dd9c8123b75cf",
+    "zh:f345ed6ab2858b29ea4209cb882ce1087d6a49570a21eff8afb4ccf5a3ab8ed4",
   ]
 }

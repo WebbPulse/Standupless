@@ -36,7 +36,7 @@ from app.common.update_thread_rules import (
 
 def _may_moderate(repositories: Repositories, context: AuthzContext, teams: list[str], author_id: str) -> bool:
     """Whether the caller wrote the row or moderates the project's teams."""
-    if author_id == context.user_id or context.is_workspace_admin:
+    if author_id == context.user_id or context.acts_as_workspace_admin:
         return True
     return any(team_role(repositories, context, team_id) == "admin" for team_id in teams)
 

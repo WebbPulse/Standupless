@@ -317,6 +317,7 @@ _ISSUES_REPOSITORIES = (
     "planning",
     "team_config",
     "comments",
+    "agent_sessions",
 )
 """What the issues image writes.
 
@@ -324,6 +325,9 @@ _ISSUES_REPOSITORIES = (
 
 `planning` is for a move adding the target team to the issue's project, and
 `team_config` for the recurring issue sweep moving each schedule to its next run.
+
+`agent_sessions` is for delegating an issue to an agent, or mentioning one in its
+description, opening that agent's session.
 """
 
 _ISSUES_READ_REPOSITORIES = (
@@ -396,6 +400,7 @@ def _integrations_routers() -> "Sequence[RouterSpec]":
     would have to know every team.
     """
     from app.domains.integrations.endpoints import (
+        agent_webhooks,
         app_approvals,
         asana_imports,
         channels,
@@ -428,6 +433,7 @@ def _integrations_routers() -> "Sequence[RouterSpec]":
         (slack_intake.router, "/workspaces", ("integrations",)),
         (slack_status_posts.router, "/workspaces", ("integrations",)),
         (webhooks.router, "/workspaces", ("integrations",)),
+        (agent_webhooks.router, "/workspaces", ("integrations",)),
         (transitions.router, "/workspaces", ("integrations",)),
         (links.router, "/workspaces", ("integrations",)),
         (reviews.router, "/workspaces", ("integrations",)),
@@ -497,6 +503,7 @@ _INTEGRATIONS_REPOSITORIES = (
     "comments",
     "reactions",
     "attachments",
+    "agent_sessions",
     "counters",
     "activity",
     "planning",
@@ -513,6 +520,7 @@ _INTEGRATIONS_REPOSITORIES = (
     "inbox",
     "audit",
     "agent_profiles",
+    "agent_sessions",
 )
 """What the integrations image writes.
 

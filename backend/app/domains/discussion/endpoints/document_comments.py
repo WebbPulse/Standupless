@@ -17,6 +17,7 @@ from webbpulse.http import CursorPage
 from app.common.api.dependencies.authz import AuthzContext, Capability, require
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.api.schemas.issues import SubscribersRead
+from app.common.comment_writes import CommentOrder
 from app.common.document_comments import (
     create_document_comment,
     delete_document_comment,
@@ -57,9 +58,12 @@ def list_document_comments(
     repositories: Repos,
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    order: Annotated[CommentOrder, Query()] = "oldest",
 ) -> CursorPage[CommentRead]:
-    """One page of a document's thread, oldest first."""
-    rows, next_cursor = document_comment_page(repositories, context, document_id, cursor=cursor, limit=limit)
+    """One page of a document's thread, oldest first, or newest first on request."""
+    rows, next_cursor = document_comment_page(
+        repositories, context, document_id, cursor=cursor, limit=limit, order=order
+    )
     return CommentListRead(
         items=_render(repositories, context, rows, reply_counts=_counts(repositories, context, document_id)),
         next_cursor=next_cursor,

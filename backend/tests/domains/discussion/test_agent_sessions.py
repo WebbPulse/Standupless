@@ -231,7 +231,7 @@ def test_a_source_comment_must_be_on_the_issue(
 ) -> None:
     """A comment on the issue is recorded as the source; an unknown one is a 422."""
     as_person(client, MEMBER)
-    comment = client.post(f"{base(workspace)}/issues/{issue.issue_id}/comments", json={"body": "@bot take this"})
+    comment = client.post(f"{base(workspace)}/issues/{issue.issue_id}/comments", json={"body": "Someone take this"})
     assert comment.status_code == 201, comment.text
     url = f"{base(workspace)}/issues/{issue.issue_id}/agent-sessions"
 

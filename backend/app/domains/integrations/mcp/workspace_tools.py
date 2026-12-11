@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.common import agents, approved_domains, team_writes, workspace_members
+from app.common import agent_updates, agents, approved_domains, team_writes, workspace_members
 from app.common.api.dependencies.authz import Capability, check_capability
-from app.common.api.schemas.agents import AgentRead
+from app.common.api.schemas.agents import AgentRead, AgentUpdate
 from app.common.api.schemas.teams import WorkspaceDisplayDefaultsRead, WorkspaceDisplayDefaultsUpdate
 from app.common.api.schemas.workspaces import (
     InviteCreate,
@@ -36,6 +36,7 @@ from app.domains.integrations.mcp.toolkit import (
     one_or_many,
     projects_display_schema,
     string,
+    string_list,
     user_ref,
 )
 from app.domains.integrations.mcp.transport import ToolError
@@ -193,6 +194,23 @@ def _get_agent(call: ToolCall) -> Any:
     return AgentRead.from_rows(membership, user).model_dump(mode="json")
 
 
+AGENT_UPDATE_FIELDS: tuple[str, ...] = ("name", "full_name", "description", "aliases")
+
+
+def _update_agent(call: ToolCall) -> Any:
+    """Change an agent's handle, name, description or aliases under the agents route's admin and clash rules.
+
+    This function only reads `users`, so the write runs in the workspaces agents
+    consumer, which verifies the caller's own bearer and applies the same rules.
+    """
+    check_capability(call.repositories, call.context, Capability.WORKSPACE_ADMIN)
+    payload = AgentUpdate.model_validate(
+        {field: call.arguments[field] for field in AGENT_UPDATE_FIELDS if call.present(field)}
+    )
+    updated = agent_updates.update_agent_through_members(call.bearer, call.require("agent_id"), payload)
+    return updated.model_dump(mode="json")
+
+
 def _list_invites(call: ToolCall) -> Any:
     """Every outstanding invite, without any token."""
     check_capability(call.repositories, call.context, Capability.WORKSPACE_ADMIN)
@@ -347,6 +365,25 @@ WORKSPACE_TOOLS: tuple[Tool, ...] = (
         scopes=("members:read",),
         schema=object_schema({"agent_id": string("The agent's user id")}, required=("agent_id",)),
         handler=_get_agent,
+    ),
+    Tool(
+        name="update_agent",
+        description="Change an agent's handle (name), display name, description or mention aliases. aliases "
+        "replaces the whole set: extra handles such as a short form that an @mention resolves to the agent "
+        "exactly like its handle, notifying and waking it the same way; an empty list removes them. A handle "
+        "or alias another member answers to is refused. Needs a workspace admin.",
+        scopes=("members:write", "admin"),
+        schema=object_schema(
+            {
+                "agent_id": string("The agent's user id"),
+                "name": string("A new handle, the word a mention names the agent by"),
+                "full_name": string("A new display name"),
+                "description": string("A new description of what the agent does"),
+                "aliases": string_list("The full new set of mention aliases, each shaped like a handle"),
+            },
+            required=("agent_id",),
+        ),
+        handler=_update_agent,
     ),
     Tool(
         name="update_member_role",

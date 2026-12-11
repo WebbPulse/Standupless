@@ -23,6 +23,8 @@ export type Assignable = Pick<
   user_status?: UserStatusRead | null;
   /** `app` when this is an agent rather than a person. */
   kind?: UserKind;
+  /** Extra handles an agent answers to, when the list carries them. */
+  aliases?: string[];
 };
 
 /** Whether a pickable entry is an agent rather than a person. */

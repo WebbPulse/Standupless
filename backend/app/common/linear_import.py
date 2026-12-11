@@ -52,6 +52,7 @@ from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.csv_import import RowProblem, parse_datetime
 from app.common.date_resolution import DateEdge, DateResolution, snap
 from app.common.db.dynamo.base import utc_now
+from app.common.db.dynamo.team_config import CATEGORY_BY_STATE_TYPE
 from app.common.linear_api import (
     CUSTOMERS_QUERY,
     CYCLES_QUERY,
@@ -125,17 +126,6 @@ COUNT_NAMES: tuple[str, ...] = (
 """The tallies a Linear import keeps, which the status read and the summary show."""
 
 PRIORITY_BY_NUMBER: dict[int, str] = {0: "none", 1: "urgent", 2: "high", 3: "medium", 4: "low"}
-
-CATEGORY_BY_STATE_TYPE: dict[str, str] = {
-    "triage": "backlog",
-    "backlog": "backlog",
-    "unstarted": "unstarted",
-    "started": "started",
-    "completed": "completed",
-    "canceled": "cancelled",
-    "cancelled": "cancelled",
-}
-"""Linear's workflow state types as the status categories a Standupless team groups its statuses in."""
 
 PROJECT_STATUS_BY_TYPE: dict[str, str] = {
     "backlog": "backlog",

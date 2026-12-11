@@ -18,7 +18,6 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
-from webbpulse.audit import changed_fields
 from webbpulse.dynamodb import TransactionCanceled
 from webbpulse.identity.api_keys import ApiKeyRecord
 
@@ -29,17 +28,11 @@ from app.common.api.schemas.agents import AgentCreate, AgentListRead, AgentRead,
 from app.common.db.dynamo.api_keys import AGENT_KEY_KIND
 from app.common.db.dynamo.memberships import APP_ROLE, Membership, workspace_member_key
 from app.common.db.dynamo.users import APP_KIND, User, new_user_id
-from app.common.handles import all_handles, normalise_handle
 from app.common.plan_limits import LimitedResource
 from app.domains.workspaces.endpoints.api_keys import NOT_FOUND, mint_key, revoke_key
 from app.domains.workspaces.schemas.api_key import AgentApiKeyCreate, ApiKeyCreated, ApiKeyListRead, ApiKeyRead
 
 router = APIRouter()
-
-HANDLE_TAKEN = {
-    "error_code": "HANDLE_TAKEN",
-    "message": "Someone in this workspace already answers to that name. Choose another.",
-}
 
 AGENT_EMAIL_DOMAIN = "agents.standupless.invalid"
 """The reserved domain an agent's synthesized address sits under, which nothing can mail."""
@@ -83,7 +76,7 @@ def create_agent(
     """Create an agent: its account row and its membership, in one transaction within the agent cap.
 
     Args:
-        payload: The agent's handle, name and description.
+        payload: The agent's handle, name, description and aliases.
         context: The authorized workspace admin.
         repositories: The request's repositories.
 
@@ -91,10 +84,10 @@ def create_agent(
         The new agent.
 
     Raises:
-        HTTPException: 409 when the handle clashes with a member's, or the plan's
+        HTTPException: 409 when the handle or an alias clashes with a member's, or the plan's
             403 when the workspace holds its plan's limit of agents.
     """
-    _refuse_taken_handle(repositories, context.workspace_id, payload.name, None)
+    agents.refuse_taken_handles(repositories, context.workspace_id, [payload.name, *payload.aliases], None)
     agent_id = new_user_id()
     user = User(
         id=agent_id,
@@ -105,6 +98,7 @@ def create_agent(
         description=payload.description,
         email_notifications=False,
     )
+    user = user.model_copy(update={"aliases": agents.own_aliases(user, payload.aliases)})
     membership = Membership(
         workspace_id=context.workspace_id,
         member_key=workspace_member_key(agent_id),
@@ -124,7 +118,12 @@ def create_agent(
         target_type="agent",
         target_id=agent_id,
         target_label=user.display_name,
-        after={"name": user.display_name, "full_name": user.full_name, "description": user.description},
+        after={
+            "name": user.display_name,
+            "full_name": user.full_name,
+            "description": user.description,
+            "aliases": list(user.aliases),
+        },
     )
     return AgentRead.from_rows(membership, user)
 
@@ -159,10 +158,10 @@ def update_agent(
     repositories: Annotated[Repositories, Depends(get_repositories)],
     agent_id: str = Path(..., min_length=1),
 ) -> AgentRead:
-    """Change an agent's handle, name or description, audited only when something changed.
+    """Change an agent's handle, name, description or aliases, audited only when something changed.
 
     Args:
-        payload: The fields to change; absent ones are kept.
+        payload: The fields to change; absent ones are kept, and `aliases` replaces the whole set.
         context: The authorized workspace admin.
         repositories: The request's repositories.
         agent_id: The agent's user id.
@@ -171,34 +170,9 @@ def update_agent(
         The agent after the change.
 
     Raises:
-        HTTPException: 404 for an unknown agent, 409 when a new handle clashes.
+        HTTPException: 404 for an unknown agent, 409 when a new handle or alias clashes.
     """
-    membership, user = agents.find_agent(repositories, context.workspace_id, agent_id)
-    before = {"name": user.display_name, "full_name": user.full_name, "description": user.description}
-    changes: dict[str, str] = {}
-    if payload.name is not None and payload.name != user.display_name:
-        _refuse_taken_handle(repositories, context.workspace_id, payload.name, agent_id)
-        changes["display_name"] = payload.name
-    if payload.full_name is not None and payload.full_name != user.full_name:
-        changes["full_name"] = payload.full_name
-    if payload.description is not None and payload.description != user.description:
-        changes["description"] = payload.description
-    if not changes:
-        return AgentRead.from_rows(membership, user)
-    updated = repositories.users.update(agent_id, **changes)
-    after = {"name": updated.display_name, "full_name": updated.full_name, "description": updated.description}
-    changed_before, changed_after = changed_fields(before, after)
-    audit.record(
-        repositories,
-        context,
-        "agent.updated",
-        target_type="agent",
-        target_id=agent_id,
-        target_label=updated.display_name,
-        before=changed_before,
-        after=changed_after,
-    )
-    return AgentRead.from_rows(membership, updated)
+    return agents.update_agent(repositories, context, agent_id, payload)
 
 
 @router.delete("/{workspace_id}/agents/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -363,21 +337,3 @@ def _agent_keys(repositories: Repositories, workspace_id: str, agent_id: str) ->
         The agent's keys, in storage order.
     """
     return [row for row in repositories.api_keys.list_for_tenant(workspace_id) if row.user_id == agent_id]
-
-
-def _refuse_taken_handle(repositories: Repositories, workspace_id: str, handle: str, agent_id: str | None) -> None:
-    """Refuse a handle another member of the workspace answers to, so a mention keeps naming one account.
-
-    Args:
-        repositories: The request's repositories.
-        workspace_id: The agent's workspace.
-        handle: The handle being taken.
-        agent_id: The agent taking it, left out of the comparison, or `None` for a new one.
-
-    Raises:
-        HTTPException: 409 when another member answers to the handle.
-    """
-    wanted = normalise_handle(handle)
-    others = [m.user_id for m in repositories.memberships.list_members(workspace_id) if m.user_id != agent_id]
-    if any(wanted in all_handles(other) for other in repositories.users.get_many(others).values()):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=HANDLE_TAKEN)

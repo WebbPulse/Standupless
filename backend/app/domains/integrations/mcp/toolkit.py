@@ -9,7 +9,7 @@ errors, so the mapping is what lets a tool reuse them without catching each one.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable, Mapping, Optional
 
 from fastapi import HTTPException
@@ -93,11 +93,17 @@ class Tool:
 
 @dataclass(frozen=True)
 class ToolCall:
-    """Everything one tool invocation needs, resolved once by the transport."""
+    """Everything one tool invocation needs, resolved once by the transport.
+
+    `bearer` is the credential the request presented, kept only so a tool whose write
+    belongs to another function can hand that function the caller's own credential to
+    verify. It never appears in the dataclass's repr.
+    """
 
     context: AuthzContext
     repositories: Repositories
     arguments: Mapping[str, Any]
+    bearer: str = field(default="", repr=False)
 
     def require(self, name: str) -> Any:
         """One required argument, or a tool error naming it."""
@@ -288,7 +294,7 @@ def resolve_team_arguments(call: ToolCall, *, administer: bool = False, writes: 
         arguments["team_ids"] = [
             team_id_ref(call, item) if isinstance(item, str) and item.strip() else item for item in values
         ]
-    return ToolCall(context=call.context, repositories=call.repositories, arguments=arguments)
+    return replace(call, arguments=arguments)
 
 
 def ambiguous(kind: str, reference: str) -> ToolError:

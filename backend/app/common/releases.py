@@ -65,7 +65,7 @@ from app.common.db.dynamo.releases import (
 from app.common.issue_key_search import find_keys, moving_commit_keys
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_privacy import can_see_issue
-from app.common.issue_rules import load_visible_issue, status_categories, visible_team_ids
+from app.common.issue_rules import load_visible_issue, match_status, status_categories, visible_team_ids
 from app.common.planning_rules import (
     not_found,
     require_team_admin,
@@ -773,16 +773,12 @@ def _stage_id(name: str, taken: set[str]) -> str:
 
 
 def _stage_status(statuses: Sequence[Any], reference: str | None) -> str | None:
-    """The id of the team status a stage names by id or name, or a 422 listing the statuses."""
+    """The id of the team status a stage names by id, name or category, or a 422 listing the statuses."""
     if not reference:
         return None
-    folded = reference.casefold()
-    for status in statuses:
-        if status.status_id == reference:
-            return str(status.status_id)
-    for status in statuses:
-        if str(status.name).casefold() == folded:
-            return str(status.status_id)
+    found = match_status(statuses, reference)
+    if found is not None:
+        return found.status_id
     names = ", ".join(str(status.name) for status in statuses)
     raise unprocessable(f"No such status: {reference}. This team's statuses are: {names}")
 

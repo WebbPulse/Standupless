@@ -678,7 +678,7 @@ def test_a_team_admin_deletes_someone_else_s_attachment(
     answer(
         tool(
             client,
-            mint_for(repositories, ADMIN, WRITE),
+            mint_for(repositories, ADMIN, (*WRITE, "admin")),
             "delete_attachment",
             {"issue_id": "ABC-1", "attachment_id": uploaded["attachment_id"]},
         )

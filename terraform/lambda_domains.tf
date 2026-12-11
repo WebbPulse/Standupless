@@ -25,7 +25,7 @@ locals {
       secrets     = false
       ses         = false
       memory      = 512
-      tables      = ["issues", "relations", "activity", "counters", "subscriptions", "planning", "team_config", "comments", "rate-limits"]
+      tables      = ["issues", "relations", "activity", "counters", "subscriptions", "planning", "team_config", "comments", "attachments", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "api-keys"]
     }
     views = {
@@ -34,6 +34,20 @@ locals {
       memory      = 512
       tables      = ["views", "inbox", "search_index", "share-tokens", "audit", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "team_config", "issues", "comments", "subscriptions", "planning", "counters", "api-keys", "activity", "relations"]
+    }
+    workspaces-agents-consumer = {
+      secrets     = true
+      ses         = false
+      memory      = 512
+      tables      = ["users", "audit", "rate-limits"]
+      read_tables = ["memberships", "workspaces", "teams", "api-keys"]
+    }
+    teams-escalation-consumer = {
+      secrets     = false
+      ses         = false
+      memory      = 512
+      tables      = ["alerts", "rate-limits"]
+      read_tables = ["team_config"]
     }
     views-notify-consumer = {
       secrets     = true
@@ -128,8 +142,10 @@ locals {
     planning-purge-consumer        = "planning"
     issues-purge-consumer          = "issues"
     teams-purge-consumer           = "teams"
+    teams-escalation-consumer      = "teams"
     workspaces-purge-consumer      = "workspaces"
     workspaces-export-consumer     = "workspaces"
+    workspaces-agents-consumer     = "workspaces"
     integrations-import-consumer   = "integrations"
     integrations-email-consumer    = "integrations"
   }
@@ -148,8 +164,10 @@ locals {
     planning-purge-consumer        = ["python", "-m", "app.domains.planning.consumers.purge_entrypoint"]
     issues-purge-consumer          = ["python", "-m", "app.domains.issues.consumers.purge_entrypoint"]
     teams-purge-consumer           = ["python", "-m", "app.domains.teams.consumers.purge_entrypoint"]
+    teams-escalation-consumer      = ["python", "-m", "app.domains.teams.consumers.escalation_entrypoint"]
     workspaces-purge-consumer      = ["python", "-m", "app.domains.workspaces.consumers.purge_entrypoint"]
     workspaces-export-consumer     = ["python", "-m", "app.domains.workspaces.consumers.export_entrypoint"]
+    workspaces-agents-consumer     = ["python", "-m", "app.domains.workspaces.agents_entrypoint"]
     integrations-import-consumer   = ["python", "-m", "app.domains.integrations.consumers.import_entrypoint"]
     integrations-email-consumer    = ["python", "-m", "app.domains.integrations.consumers.email_entrypoint"]
   }
@@ -321,6 +339,8 @@ locals {
         TEAM_PURGE_DISCUSSION_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["discussion"].queue_url : ""
       } : {},
 
+      contains(local.escalation_schedule_users, name) ? local.escalation_schedule_environment : {},
+
       name == "identity" ? {
         TEAM_PURGE_WORKSPACES_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["workspaces"].queue_url : ""
       } : {},
@@ -339,8 +359,12 @@ locals {
         EMAIL_INTAKE_DOMAIN        = local.email_intake_enabled ? local.email_intake_domain : ""
       } : {},
 
-      contains(["issues", "planning"], name) ? {
+      contains(["discussion", "issues", "planning"], name) ? {
         WEBHOOK_DISPATCH_QUEUE_URL = local.github_queues_enabled ? module.webhook_dispatch_queue[0].queue_url : ""
+      } : {},
+
+      name == "workspaces-agents-consumer" ? {
+        IDENTITY_MCP_RESOURCE_URL = local.identity_mcp_resource_url
       } : {},
 
       startswith(name, "integrations") ? {
@@ -634,7 +658,7 @@ module "lambda_domain" {
   for_each = local.lambda_domains
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-function"
-  version = "2.56.0"
+  version = "2.64.1"
 
   function_name = "${local.prefix}-${each.key}"
   role_name     = "${local.prefix}-lambda-${each.key}"
@@ -834,6 +858,12 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Action   = ["s3:GetObject", "s3:PutObject"]
           Resource = ["${module.attachments_bucket.bucket_arn}/workspaces/*"]
         },
+        {
+          Sid      = "InvokeTheWorkspacesAgentsConsumer"
+          Effect   = "Allow"
+          Action   = ["lambda:InvokeFunction"]
+          Resource = [module.lambda_domain["workspaces-agents-consumer"].function_arn]
+        },
       ] : [],
       each.key == "workspaces-export-consumer" ? [
         {
@@ -856,4 +886,13 @@ resource "aws_iam_role_policy" "lambda_domain" {
       ] : [],
     )
   })
+}
+
+resource "aws_lambda_permission" "workspaces_agents_consumer" {
+  count = local.domain_functions_enabled ? 1 : 0
+
+  statement_id  = "AllowTheIntegrationsFunction"
+  action        = "lambda:InvokeFunction"
+  function_name = module.lambda_domain["workspaces-agents-consumer"].function_name
+  principal     = module.lambda_domain["integrations"].role_arn
 }

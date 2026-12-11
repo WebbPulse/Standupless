@@ -20,6 +20,7 @@ from boto3.dynamodb.conditions import Attr
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import ConditionFailed, encode_start_key
 
+from app.common.agent_session_triggers import on_issue_written
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import digest_scope, merge_sorted, resume_key
@@ -41,7 +42,7 @@ from app.common.db.dynamo.planning import Project
 from app.common.db.dynamo.team_config import STATUS_CATEGORIES, Label
 from app.common.db.dynamo.team_templates import IssueTemplate
 from app.common.estimates import estimate_points, is_unestimated
-from app.common.filter_resolution import resolve_issue_filter
+from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.issue_archive import archive_issue, unarchive_issue
 from app.common.issue_descriptions import get_description_version, record_description_version, seal_latest_version
 from app.common.issue_filters import ME, NONE, IssueFilter, estimate_value
@@ -325,8 +326,11 @@ def list_issues(
     rolls the named team's visible sub-teams into the list, and `reverse` turns the
     sort around, issues lacking the sorted value still last. `completed_by_recency`
     lists the closed issues after the open ones, newest closed first. With no team
-    named, retired teams are left out unless the team filter asks for one.
+    named, retired teams are left out unless the team filter asks for one. A team
+    filter value may be a team id, a team key or `my_teams`, and one naming no
+    team is refused with a 400.
     """
+    wanted = resolve_team_filters(repositories, context, wanted)
     teams = listed_teams(
         repositories, context, team_id, include_sub_teams=include_sub_teams, named=wanted.named_team_ids
     )
@@ -967,6 +971,7 @@ def _create_one(
     subscribe_touched(repositories, created, None)
     record_description_version(repositories, context, None, created)
     record_issue_mentions(repositories, context, created, None, created.body, place="description")
+    on_issue_written(repositories, context, None, created)
     return created, template, payload
 
 
@@ -1176,6 +1181,7 @@ def store_patch(
     if issue.body != stored.body:
         record_description_version(repositories, context, issue, stored)
         record_issue_mentions(repositories, context, stored, issue.body, stored.body, place="description")
+    on_issue_written(repositories, context, issue, stored)
     if stored.in_triage and not issue.in_triage:
         from app.common.triage_rules import run_triage_rules
 

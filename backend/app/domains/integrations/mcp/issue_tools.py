@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, cast, get_args
+from typing import Any, Sequence, cast, get_args
 
 from app.common import agents
 from app.common.api.dependencies.authz import missing_scopes
@@ -37,17 +37,18 @@ from app.common.api.schemas.issues import (
 from app.common.change_source import CHANGE_SOURCES
 from app.common.comment_anchors import ANCHOR_QUOTE_MAX, anchor_from_quote
 from app.common.comment_drafts import clear_posted_draft
-from app.common.comment_writes import comment_page, create_comment
+from app.common.comment_writes import COMMENT_ORDERS, CommentOrder, comment_page, create_comment
 from app.common.customer_index import require_customer_list_reader
 from app.common.cycle_schedule import RELATIVE_CYCLES
 from app.common.db.dynamo.comments import Comment, CommentAnchor
 from app.common.db.dynamo.github import IssueLink
 from app.common.db.dynamo.issues import TRASH_RETENTION_DAYS, Issue
-from app.common.db.dynamo.relations import INVERSE_TYPES
+from app.common.db.dynamo.relations import INVERSE_TYPES, Relation
 from app.common.db.dynamo.search_index import SearchQuery, parse_query
+from app.common.db.dynamo.team_config import Status
 from app.common.document_comments import create_document_comment, document_comment_page
 from app.common.documents import get_document
-from app.common.filter_resolution import resolve_issue_filter
+from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.insights import insights_for
 from app.common.issue_activity import activity_page
 from app.common.issue_archive import archive_issue, unarchive_issue
@@ -55,10 +56,16 @@ from app.common.issue_conversion import DUPLICATE_SUB_ISSUES_MAX, duplicate_issu
 from app.common.issue_descriptions import list_description_versions
 from app.common.issue_filters import UnknownStatusCategory, build_issue_filter, subscribed_by_caller
 from app.common.issue_keys import current
-from app.common.issue_links import create_link, delete_link, list_links
+from app.common.issue_links import create_link, delete_link, delete_link_by_id, list_links
 from app.common.issue_move import move_issue
 from app.common.issue_privacy import can_see_issue, issue_reader
-from app.common.issue_rules import TRIAGE_STATUS_ID, TRIAGE_STATUS_NAME, require_team_reader, visible_team_ids
+from app.common.issue_rules import (
+    TRIAGE_STATUS_ID,
+    TRIAGE_STATUS_NAME,
+    match_status,
+    require_team_reader,
+    visible_team_ids,
+)
 from app.common.issue_subscribers import list_subscribers, subscribe, unsubscribe
 from app.common.issue_trash import list_trash, restore_issue
 from app.common.issue_writes import (
@@ -303,9 +310,13 @@ def _filter_properties(*, with_assignee: bool = True) -> dict[str, Any]:
             "Holding a link of any of these types: blocks, blocked_by, relates_to, duplicate_of"
         ),
         "team_id_in": one_or_many(
-            "In any of these teams, among the teams the list already covers; 'my_teams' is the caller's teams"
+            "In any of these teams, by id or key such as ENG, among the teams the list already covers; "
+            "'my_teams' is the caller's teams; a value naming no team is refused"
         ),
-        "team_id_not": one_or_many("In none of these teams; 'my_teams' is the caller's teams"),
+        "team_id_not": one_or_many(
+            "In none of these teams, by id or key such as ENG; 'my_teams' is the caller's teams; "
+            "a value naming no team is refused"
+        ),
         "creator_id": one_or_many("Created by any of these people; 'me' is the caller"),
         "creator_id_not": one_or_many("Created by none of these people"),
         "subscriber_id": one_or_many("Subscribed to by any of these people; 'me' is the caller"),
@@ -583,7 +594,9 @@ def _search_issues(call: ToolCall) -> Any:
     sort = _sort(call)
     reverse = _reverse(call)
     closest_first = bool(query) and call.optional("sort") is None and not reverse
-    wanted = _build_filter(call, include_archived=True, include_triage=True)
+    wanted = resolve_team_filters(
+        call.repositories, call.context, _build_filter(call, include_archived=True, include_triage=True)
+    )
 
     if team_id:
         require_team_reader(call.repositories, call.context, str(team_id))
@@ -1018,8 +1031,28 @@ def _add_document_comment(call: ToolCall) -> Any:
     return _comment_json(created, include_body=wants_body(call))
 
 
+def _comment_order(call: ToolCall) -> CommentOrder:
+    """The order a thread is read in, `oldest` unless the caller asked for `newest`.
+
+    Args:
+        call: The tool call carrying the optional `order` argument.
+
+    Returns:
+        The order to read the thread in.
+
+    Raises:
+        ToolError: When `order` is neither `oldest` nor `newest`.
+    """
+    order = call.optional("order", "oldest")
+    if order == "newest":
+        return "newest"
+    if order == "oldest":
+        return "oldest"
+    raise ToolError(f"order must be one of: {', '.join(COMMENT_ORDERS)}")
+
+
 def _list_document_comments(call: ToolCall) -> Any:
-    """One page of a document's comments, oldest first, for a credential that may read documents."""
+    """One page of a document's comments, in the order asked, for a credential that may read documents."""
     if missing_scopes(call.context.scopes, ("projects:read",)):
         raise ToolError("Missing scope: projects:read")
     rows, next_cursor = document_comment_page(
@@ -1028,12 +1061,13 @@ def _list_document_comments(call: ToolCall) -> Any:
         str(call.require("document_id")),
         cursor=call.optional("cursor"),
         limit=limit(call.optional("limit")),
+        order=_comment_order(call),
     )
     return {"comments": [_comment_json(row) for row in rows], "next_cursor": next_cursor}
 
 
 def _list_comments(call: ToolCall) -> Any:
-    """One page of an issue's or a document's comments, oldest first, replies carrying their parent.
+    """One page of an issue's or a document's comments, oldest or newest first, replies carrying their parent.
 
     Each issue comment lists the files it embeds under `attachments`.
     """
@@ -1046,6 +1080,7 @@ def _list_comments(call: ToolCall) -> Any:
         issue.issue_id,
         cursor=call.optional("cursor"),
         limit=limit(call.optional("limit")),
+        order=_comment_order(call),
     )
     embedded = embedded_attachments(call, issue, [row.body for row in rows])
     return {
@@ -1127,14 +1162,25 @@ def _create_issue_relation(call: ToolCall) -> Any:
 
 
 def _delete_issue_relation(call: ToolCall) -> Any:
-    """Remove a relation, both directions, named by its id or by its type and target.
+    """Remove a relation, both directions, named by its id or by its issue, type and target.
 
-    The pair is looked up under the issue's own partition only after the issue has
-    resolved, and an absent pair reaches the shared delete path as an unknown id, so
-    a reader who may not write gets the route's 403 before learning whether it exists.
+    A `relation_id` alone is enough: the relation is found by its id and removed
+    from the side of an issue the caller can see. With `issue_id` as well, it must
+    hang off that issue, or the call is the route's not-found. The type and target
+    form needs `issue_id`, and the pair is looked up under the issue's own
+    partition only after the issue has resolved. An absent pair reaches the shared
+    delete path as an unknown id, so a reader who may not write gets the route's
+    403 before learning whether it exists.
     """
-    issue = issue_ref(call, call.require("issue_id"))
     relation_id = call.optional("relation_id") or call.optional("link_id")
+    if relation_id and not call.optional("issue_id"):
+        return _removed_relation_json(delete_link_by_id(call.repositories, call.context, str(relation_id)))
+    if not relation_id and not call.optional("issue_id"):
+        raise ToolError(
+            "Name either relation_id (the relation_id list_issue_relations answers), "
+            "or issue_id with type and target_issue_id"
+        )
+    issue = issue_ref(call, call.require("issue_id"))
     if relation_id:
         link_id = str(relation_id)
     else:
@@ -1149,7 +1195,18 @@ def _delete_issue_relation(call: ToolCall) -> Any:
         target_id = issue_id_ref(call, target) or ""
         row = call.repositories.relations.get(call.context.workspace_id, issue.issue_id, relation_type, target_id)
         link_id = row.link_id if row is not None else "none"
-    removed = delete_link(call.repositories, call.context, issue.issue_id, link_id)
+    return _removed_relation_json(delete_link(call.repositories, call.context, issue.issue_id, link_id))
+
+
+def _removed_relation_json(removed: Relation) -> dict[str, Any]:
+    """A removed relation as the delete tool answers it.
+
+    Args:
+        removed: The row of the side the relation was removed from.
+
+    Returns:
+        The removal, naming the relation, its issue, type and target.
+    """
     return {
         "deleted": True,
         "relation_id": removed.link_id,
@@ -1209,7 +1266,9 @@ def _status_ref(call: ToolCall, team: str, value: str) -> str:
     `team` may be a team id, key prefix or name. A team the caller cannot see
     leaves the value as given, so the shared write path answers it as it would.
     `triage`, in any case, is the synthetic triage status and wins over a status
-    of that name, as the clients' pickers list it first.
+    of that name, as the clients' pickers list it first. A name matches in any
+    case and under the US or UK spelling, and a category name stands for the
+    team's one visible status in it.
     """
     if _is_triage(value):
         return TRIAGE_STATUS_ID
@@ -1218,7 +1277,7 @@ def _status_ref(call: ToolCall, team: str, value: str) -> str:
     except ToolError:
         return value
     statuses = call.repositories.team_config.list_statuses(call.context.workspace_id, team_id)
-    return _by_name(statuses, "status_id", value)
+    return _status_id_named(statuses, value)
 
 
 def _label_refs(call: ToolCall, team: str, values: Any) -> Any:
@@ -1256,6 +1315,21 @@ def _label_ref(labels: list[Any], value: str) -> str:
 def _is_triage(value: str) -> bool:
     """Whether a status reference names the synthetic triage status."""
     return value.strip().casefold() == TRIAGE_STATUS_ID
+
+
+def _status_id_named(statuses: Sequence[Status], value: str) -> str:
+    """The id of the one status a reference names, by id, name or category, else the value unchanged.
+
+    Args:
+        statuses: One team's statuses.
+        value: The status id, name or category name a caller sent.
+
+    Returns:
+        The status id, or the value as sent when it names none or several, so the
+        shared write path refuses it with the team's statuses listed.
+    """
+    found = match_status(statuses, value)
+    return found.status_id if found is not None else value
 
 
 def _by_name(rows: list[Any], id_attribute: str, value: str) -> str:
@@ -1335,7 +1409,7 @@ def _bulk_names(call: ToolCall, patch: dict[str, Any], team_id: str | None) -> N
         return
     if patch.get("status_id") and not triage:
         statuses = call.repositories.team_config.list_statuses(workspace_id, team_id)
-        patch["status_id"] = _by_name(statuses, "status_id", str(patch["status_id"]))
+        patch["status_id"] = _status_id_named(statuses, str(patch["status_id"]))
     labels = None
     overlap = set(map(str, patch.get("add_label_ids") or [])) & set(map(str, patch.get("remove_label_ids") or []))
     for name in ("add_label_ids", "remove_label_ids"):
@@ -1697,15 +1771,19 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="list_comments",
         description=(
-            "One page of an issue's or a document's comments, oldest first; name issue_id or document_id. "
-            "Replies carry parent_comment_id. A document also needs projects:read. Each issue comment lists the "
-            "files it embeds under attachments; read one with get_attachment."
+            "One page of an issue's or a document's comments, oldest first, or newest first with order newest; "
+            "name issue_id or document_id. Replies carry parent_comment_id. A document also needs projects:read. "
+            "Each issue comment lists the files it embeds under attachments; read one with get_attachment."
         ),
         scopes=("issues:read",),
         schema=object_schema(
             {
                 "issue_id": string(ISSUE_REF),
                 "document_id": string("A document to read the thread of, instead of an issue"),
+                "order": enum(
+                    COMMENT_ORDERS,
+                    "oldest first, the default, or newest first so a small limit reads the latest comments",
+                ),
                 **page_properties(),
             }
         ),
@@ -1871,8 +1949,9 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="delete_issue_relation",
         description=(
-            "Remove a relation between two issues, both directions at once. Name it by relation_id (as "
-            "list_issue_relations answers it), or by type and target_issue_id. The link is lost; the issues are not."
+            "Remove a relation between two issues, both directions at once. Name it by relation_id alone (as "
+            "list_issue_relations answers it), or by issue_id with type and target_issue_id. The link is lost; "
+            "the issues are not."
         ),
         scopes=("issues:write",),
         schema=object_schema(
@@ -1883,7 +1962,6 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
                 "type": enum(STORED_LINK_TYPES, "How issue_id relates to the target, when naming the pair"),
                 "target_issue_id": string("The other issue's id or key, when naming the pair"),
             },
-            required=("issue_id",),
         ),
         handler=_delete_issue_relation,
         destructive=True,

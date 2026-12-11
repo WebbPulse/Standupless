@@ -13,6 +13,7 @@ two links that disagree about which issue is the duplicate.
 from __future__ import annotations
 
 from datetime import datetime
+from itertools import islice
 from typing import Any, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
@@ -193,6 +194,28 @@ class RelationRepository:
         )
         relations = [_as_relation(item) for item in items]
         return sorted(relations, key=lambda row: (row.created_at, row.relation_key))
+
+    def rows_of_link(self, workspace_id: str, link_id: str) -> list[Relation]:
+        """Both stored rows of one link, found by its id alone, or none when it is unknown.
+
+        The table has no index on `link_id`, so this reads the workspace's link rows in
+        full pages and keeps the ones carrying it, stopping once both directions are
+        found. A `max_items` bound would shrink every filtered page to two items.
+
+        Args:
+            workspace_id: The workspace the link lives in.
+            link_id: The id both rows of the link share.
+
+        Returns:
+            The link's rows, at most two, one under each issue it joins.
+        """
+        if not workspace_id or not link_id:
+            return []
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("relation_key").begins_with("issue#"),
+            filter_expression=Attr("link_id").eq(link_id),
+        )
+        return [_as_relation(item) for item in islice(items, 2)]
 
     def issue_ids_by_type(self, workspace_id: str, *, max_items: int = 20000) -> dict[str, frozenset[str]]:
         """Every issue id holding at least one link of each type, keyed by the type.

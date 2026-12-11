@@ -725,6 +725,12 @@ export const agentApiKeysKey = (
   agentId: string
 ): QueryKey => ['agents', workspaceId, agentId, 'api-keys'];
 
+/** One agent's webhook. */
+export const agentWebhookKey = (
+  workspaceId: string,
+  agentId: string
+): QueryKey => ['agents', workspaceId, agentId, 'webhook'];
+
 /** One workspace's share links, which vary on the target filter applied. */
 export const shareLinksKey = (
   workspaceId: string,
@@ -948,3 +954,21 @@ export const cycleKey = (
   teamId: string,
   cycleId: string
 ): QueryKey => ['cycle', workspaceId, teamId, cycleId];
+
+/** One team's on-call schedules. */
+export const oncallSchedulesKey = (teamId: string): QueryKey => [
+  'oncall-schedules',
+  teamId,
+];
+
+/** One on-call schedule's overrides. */
+export const oncallOverridesKey = (scheduleId: string): QueryKey => [
+  'oncall-overrides',
+  scheduleId,
+];
+
+/** One on-call schedule's resolved timeline. */
+export const oncallTimelineKey = (scheduleId: string): QueryKey => [
+  'oncall-timeline',
+  scheduleId,
+];

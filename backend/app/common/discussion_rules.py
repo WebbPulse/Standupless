@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from fastapi import HTTPException, status
 
-from app.common.api.dependencies.authz import IMPLIED_TEAM_ROLE, AuthzContext
+from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.comments import Comment
 from app.common.db.dynamo.issues import Issue
@@ -76,7 +76,7 @@ def team_role(repositories: Repositories, context: AuthzContext, team_id: str) -
     membership = repositories.memberships.get_team_membership(context.workspace_id, team_id, context.user_id)
     if membership is not None:
         return membership.role
-    return IMPLIED_TEAM_ROLE.get(context.role)
+    return context.implied_team_role
 
 
 def require_team_member(repositories: Repositories, context: AuthzContext, team_id: str) -> None:
@@ -97,7 +97,7 @@ def is_team_admin(repositories: Repositories, context: AuthzContext, team_id: st
     Answered rather than raised, because the contract's delete rules are each an
     author-or-admin disjunction and reading them as one condition hid a case.
     """
-    if context.is_workspace_admin:
+    if context.acts_as_workspace_admin:
         return True
     return team_role(repositories, context, team_id) == "admin"
 

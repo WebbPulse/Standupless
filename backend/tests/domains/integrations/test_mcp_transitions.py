@@ -44,7 +44,7 @@ def test_a_team_on_the_defaults_lists_them(client: TestClient, repositories: Any
 
 def test_an_admin_sets_the_preset_by_status_name(client: TestClient, repositories: Any, workspace: str) -> None:
     """Statuses resolve by name, case-insensitively, and the set reads back as stored."""
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     saved = answer(tool(client, secret, "set_github_transitions", {"team_id": TEAM, "rules": PRESET}))
     listed = answer(tool(client, secret, "list_github_transitions", {"team_id": TEAM}))
@@ -60,7 +60,7 @@ def test_an_admin_sets_the_preset_by_status_name(client: TestClient, repositorie
 
 def test_an_empty_set_restores_the_defaults(client: TestClient, repositories: Any, workspace: str) -> None:
     """Clearing the rules goes back to the design section 4 behaviour."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
     answer(tool(client, secret, "set_github_transitions", {"team_id": TEAM, "rules": PRESET}))
 
     restored = answer(tool(client, secret, "set_github_transitions", {"team_id": TEAM, "rules": []}))
@@ -82,7 +82,7 @@ def test_an_unknown_status_or_a_bad_branch_writes_nothing(
     client: TestClient, repositories: Any, workspace: str
 ) -> None:
     """A status the team lacks and a branch no git ref could be are refused before any write."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     unknown = refusal(
         tool(
@@ -122,9 +122,9 @@ def test_update_issue_with_an_unknown_status_lists_the_team_statuses(
     secret = mint_for(repositories, MEMBER, ("issues:write",))
     cancelled = status_id_named(repositories, "Cancelled")
 
-    refused = refusal(tool(client, secret, "update_issue", {"issue_id": "ABC-1", "status_id": "Canceled"}))
+    refused = refusal(tool(client, secret, "update_issue", {"issue_id": "ABC-1", "status_id": "Cancelld"}))
 
-    assert "No such status: Canceled" in refused
+    assert "No such status: Cancelld" in refused
     for row in repositories.team_config.list_statuses(WORKSPACE, TEAM, include_hidden=False):
         assert f"{row.name} ({row.status_id})" in refused
     assert f"Did you mean Cancelled ({cancelled})?" in refused

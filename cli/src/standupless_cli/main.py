@@ -17,16 +17,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, cast, get_args, get_type_hints
+from typing import Annotated, Any, Literal, cast, get_args, get_type_hints
 
 import typer
 from typer.core import TyperGroup
 
 from standupless_cli import __version__, agent, output
 from standupless_cli._generated.models import (
+    ActivityContent,
+    AgentActivityCreate,
+    AgentActivityRead,
     AgentApiKeyCreate,
     AgentCreate,
     AgentRead,
+    AgentSessionCreate,
+    AgentSessionRead,
+    AgentSessionUpdate,
     AgentUpdate,
     ApiKeyRead,
     ChannelCreate,
@@ -36,6 +42,7 @@ from standupless_cli._generated.models import (
     CycleSettingsUpdate,
     DocumentCreate,
     DocumentPatch,
+    ExternalUrl,
     FormFieldBlueprint,
     InitiativeCreate,
     InitiativeUpdate,
@@ -47,6 +54,7 @@ from standupless_cli._generated.models import (
     OverrideUpdate,
     PipelineStageRead,
     PipelineStageWrite,
+    PlanStep,
     ProjectUpdate,
     ReleaseBackfill,
     ReleaseCreate,
@@ -160,6 +168,11 @@ agent_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(agent_app, name="agent")
+session_app = typer.Typer(
+    help="Agent sessions: an agent's record of working an issue, its plan and its activity.",
+    no_args_is_help=True,
+)
+app.add_typer(session_app, name="agent-session")
 
 
 class Source(StrEnum):
@@ -715,6 +728,10 @@ def issue_view(
     key: Annotated[str, typer.Argument(help="Issue key, such as ENG-12.")],
     web: Annotated[bool, typer.Option("--web", help="Open the issue in the browser.")] = False,
     comments: Annotated[bool, typer.Option("--comments", help="Include the comments.")] = False,
+    newest: Annotated[bool, typer.Option("--newest", help="With --comments, list the latest comments first.")] = False,
+    comment_limit: Annotated[
+        int | None, typer.Option("--comment-limit", min=1, help="With --comments, include at most this many.")
+    ] = None,
     as_json: JsonFlag = False,
 ) -> None:
     """Show an issue, or open it in the browser with --web."""
@@ -723,7 +740,13 @@ def issue_view(
         _open(context.issue_url(key))
         return
     issue = context.issue(key)
-    thread = context.client.list_comments(context.workspace_id, issue["id"]) if comments else []
+    thread = (
+        context.client.list_comments(
+            context.workspace_id, issue["id"], limit=comment_limit, order="newest" if newest else "oldest"
+        )
+        if comments
+        else []
+    )
     if as_json:
         output.print_json({**issue, "comments": thread} if comments else issue)
         return
@@ -1605,11 +1628,16 @@ def workspace_agents_create(
     name: Annotated[str, typer.Argument(help="The agent's handle, used to mention it.")],
     full_name: Annotated[str, typer.Option("--full-name", help="The name shown beside the handle.")] = "",
     description: Annotated[str, typer.Option("--description", help="What the agent is for.")] = "",
+    alias: Annotated[
+        list[str] | None, typer.Option("--alias", help="An extra handle a mention names the agent by; repeat.")
+    ] = None,
     as_json: JsonFlag = False,
 ) -> None:
     """Create an agent. It takes no seat, and the plan caps how many a workspace has."""
     context = _state(ctx).context()
     body: AgentCreate = {"name": name, "full_name": full_name, "description": description}
+    if alias:
+        body["aliases"] = alias
     created = context.client.create_agent(context.workspace_id, body)
     if as_json:
         output.print_json(created)
@@ -1624,9 +1652,14 @@ def workspace_agents_update(
     name: Annotated[str | None, typer.Option("--name", help="A new handle.")] = None,
     full_name: Annotated[str | None, typer.Option("--full-name", help="A new display name.")] = None,
     description: Annotated[str | None, typer.Option("--description", help="A new description.")] = None,
+    alias: Annotated[
+        list[str] | None,
+        typer.Option("--alias", help="An extra handle a mention names the agent by; repeat. Replaces them all."),
+    ] = None,
+    clear_aliases: Annotated[bool, typer.Option("--clear-aliases", help="Remove every alias.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
-    """Change an agent's handle, name or description."""
+    """Change an agent's handle, name, description or mention aliases."""
     patch: AgentUpdate = {}
     if name is not None:
         patch["name"] = name
@@ -1634,8 +1667,14 @@ def workspace_agents_update(
         patch["full_name"] = full_name
     if description is not None:
         patch["description"] = description
+    if alias and clear_aliases:
+        raise ConfigError("Pass --alias or --clear-aliases, not both.")
+    if alias:
+        patch["aliases"] = alias
+    if clear_aliases:
+        patch["aliases"] = []
     if not patch:
-        raise ConfigError("Nothing to change. Pass --name, --full-name or --description.")
+        raise ConfigError("Nothing to change. Pass --name, --full-name, --description, --alias or --clear-aliases.")
     context = _state(ctx).context()
     updated = context.client.update_agent(context.workspace_id, agent_id, patch)
     if as_json:
@@ -4403,6 +4442,317 @@ def agent_pull(
     for change in pending:
         agent.write(change)
     output.success(f"Restored {len(pending)} files from {snapshot['name']} version {snapshot['version']}.")
+
+
+ActivityTypeName = Literal["thought", "action", "elicitation", "response", "error", "prompt"]
+
+SignalName = Literal["stop", "auth", "select", "continue"]
+
+PlanStatusName = Literal["pending", "in_progress", "completed", "canceled"]
+
+
+class SessionState(StrEnum):
+    """Agent session states as the API spells them."""
+
+    pending = "pending"
+    active = "active"
+    awaiting_input = "awaiting_input"
+    error = "error"
+    complete = "complete"
+
+
+class ActivityType(StrEnum):
+    """Agent activity types as the API spells them."""
+
+    thought = "thought"
+    action = "action"
+    elicitation = "elicitation"
+    response = "response"
+    error = "error"
+    prompt = "prompt"
+
+
+class ActivitySignal(StrEnum):
+    """The signals an activity can carry: stop or continue on a prompt, auth or select on an elicitation."""
+
+    stop = "stop"
+    proceed = "continue"
+    auth = "auth"
+    select = "select"
+
+
+ACTIVITY_TYPES: dict[ActivityType, ActivityTypeName] = {
+    ActivityType.thought: "thought",
+    ActivityType.action: "action",
+    ActivityType.elicitation: "elicitation",
+    ActivityType.response: "response",
+    ActivityType.error: "error",
+    ActivityType.prompt: "prompt",
+}
+
+ACTIVITY_SIGNALS: dict[ActivitySignal, SignalName] = {
+    ActivitySignal.stop: "stop",
+    ActivitySignal.proceed: "continue",
+    ActivitySignal.auth: "auth",
+    ActivitySignal.select: "select",
+}
+
+PLAN_STATUSES: dict[str, PlanStatusName] = {
+    "pending": "pending",
+    "in_progress": "in_progress",
+    "completed": "completed",
+    "canceled": "canceled",
+}
+
+SESSION_HEADERS = ["ID", "ISSUE", "AGENT", "STATE", "UPDATED"]
+
+
+def _session_rows(context: Context, sessions: list[AgentSessionRead]) -> list[list[str]]:
+    """Table rows for agent sessions: id, issue, agent, state and when it last changed.
+
+    Args:
+        context: The resolved context, for the agents' names.
+        sessions: The sessions to show.
+
+    Returns:
+        One row per session.
+    """
+    names = context.member_names()
+    return [
+        [
+            session["id"],
+            session["issue_id"],
+            names.get(session["agent_id"], session["agent_id"]),
+            session["state"],
+            session["updated_at"],
+        ]
+        for session in sessions
+    ]
+
+
+def _activity_line(activity: AgentActivityRead) -> str:
+    """One activity as a line of text: its type, then its body or its action, parameter and result.
+
+    Args:
+        activity: The activity.
+
+    Returns:
+        The line.
+    """
+    content = activity["content"]
+    if content["type"] == "action":
+        text = f"{content.get('action') or ''} {content.get('parameter') or ''}".strip()
+        result = content.get("result")
+        if result:
+            text = f"{text} -> {result}"
+    else:
+        text = content.get("body") or ""
+    signal = activity.get("signal")
+    marks = "".join([f" [{signal}]" if signal else "", " (ephemeral)" if activity["ephemeral"] else ""])
+    return f"{activity['created_at']}  {content['type']:<11} {text}{marks}"
+
+
+@issue_app.command("sessions")
+def issue_sessions(
+    ctx: typer.Context,
+    key: Annotated[str, typer.Argument(help="Issue key, such as ENG-12.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """List the agent sessions on an issue, oldest first."""
+    context = _state(ctx).context()
+    issue = context.issue(key)
+    found = context.client.list_issue_agent_sessions(context.workspace_id, issue["id"])
+    if as_json:
+        output.print_json(found)
+        return
+    output.table(SESSION_HEADERS, _session_rows(context, found), f"No agent sessions on {issue['key']}.")
+
+
+@session_app.command("list")
+def agent_session_list(
+    ctx: typer.Context,
+    agent_ref: Annotated[
+        str | None, typer.Option("--agent", help="Only this agent's sessions: `me`, an id, an email or a name.")
+    ] = None,
+    state: Annotated[SessionState | None, typer.Option("--state", help="Only sessions in this state.")] = None,
+    limit: Annotated[int, typer.Option("--limit", "-L", min=1, help="Most sessions to fetch.")] = 50,
+    as_json: JsonFlag = False,
+) -> None:
+    """List the workspace's agent sessions, most recently updated first."""
+    context = _state(ctx).context()
+    params: dict[str, str] = {}
+    if agent_ref is not None:
+        params["agent_id"] = context.user_id(agent_ref)
+    if state is not None:
+        params["state"] = state.value
+    found = context.client.list_agent_sessions(context.workspace_id, params, limit=limit)
+    if as_json:
+        output.print_json(found)
+        return
+    output.table(SESSION_HEADERS, _session_rows(context, found), "No agent sessions.")
+
+
+@session_app.command("create")
+def agent_session_create(
+    ctx: typer.Context,
+    key: Annotated[str, typer.Argument(help="Issue key, such as ENG-12.")],
+    agent_ref: Annotated[
+        str | None,
+        typer.Option("--agent", help="The agent the session is for; left out, an agent key opens its own."),
+    ] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Open an agent session on an issue, or show the one the agent already has open there."""
+    context = _state(ctx).context()
+    issue = context.issue(key)
+    body: AgentSessionCreate = {}
+    if agent_ref is not None:
+        body["agent_id"] = context.user_id(agent_ref)
+    created = context.client.create_agent_session(context.workspace_id, issue["id"], body)
+    if as_json:
+        output.print_json(created)
+        return
+    output.success(f"Agent session {created['id']} on {issue['key']} is {created['state']}.")
+
+
+@session_app.command("view")
+def agent_session_view(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument(help="The agent session's id.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """Show an agent session: its state, plan, links and activities, oldest first."""
+    context = _state(ctx).context()
+    session = context.client.get_agent_session(context.workspace_id, session_id)
+    activities = context.client.list_agent_activities(context.workspace_id, session_id)
+    if as_json:
+        output.print_json({**session, "activities": activities})
+        return
+    output.table(SESSION_HEADERS, _session_rows(context, [session]), "No agent session.")
+    for step in session["plan"]:
+        typer.echo(f"  [{step['status']}] {step['content']}")
+    for link in session["external_urls"]:
+        typer.echo(f"  {link['label']}: {link['url']}")
+    if not activities:
+        output.success("No activity yet.")
+    for activity in activities:
+        typer.echo(_activity_line(activity))
+
+
+@session_app.command("activity")
+def agent_session_activity(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument(help="The agent session's id.")],
+    activity_type: Annotated[
+        ActivityType,
+        typer.Option(
+            "--type", help="thought, action, elicitation, response and error are the agent's; prompt a person's."
+        ),
+    ],
+    body: Annotated[str | None, typer.Option("--body", "-b", help="The text, for every type but action.")] = None,
+    body_file: Annotated[
+        Path | None, typer.Option("--body-file", "-F", help="Read the body from a file, or - for stdin.")
+    ] = None,
+    action: Annotated[str | None, typer.Option("--action", help="For an action: what was done.")] = None,
+    parameter: Annotated[str | None, typer.Option("--parameter", help="For an action: what it was done to.")] = None,
+    result: Annotated[str | None, typer.Option("--result", help="For an action: what came of it.")] = None,
+    signal: Annotated[
+        ActivitySignal | None,
+        typer.Option("--signal", help="stop or continue on a prompt; auth or select on an elicitation."),
+    ] = None,
+    ephemeral: Annotated[
+        bool, typer.Option("--ephemeral", help="A thought or action shown only until the next activity.")
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Record an activity in an agent session, which moves the session's state."""
+    content: ActivityContent = {"type": ACTIVITY_TYPES[activity_type]}
+    text = _read_body(body, body_file)
+    if text is not None:
+        content["body"] = text
+    if action is not None:
+        content["action"] = action
+    if parameter is not None:
+        content["parameter"] = parameter
+    if result is not None:
+        content["result"] = result
+    payload: AgentActivityCreate = {"content": content, "ephemeral": ephemeral}
+    if signal is not None:
+        payload["signal"] = ACTIVITY_SIGNALS[signal]
+    context = _state(ctx).context()
+    created = context.client.create_agent_activity(context.workspace_id, session_id, payload)
+    if as_json:
+        output.print_json(created)
+        return
+    output.success(f"Recorded a {activity_type.value} in agent session {session_id}.")
+
+
+def _plan_step(raw: str) -> PlanStep:
+    """One `--step STATUS:TEXT` option as a plan step.
+
+    Args:
+        raw: The option's value.
+
+    Returns:
+        The step.
+
+    Raises:
+        ConfigError: When the status is not one the API knows or the text is empty.
+    """
+    name, _, text = raw.partition(":")
+    status = PLAN_STATUSES.get(name.strip())
+    if status is None or not text.strip():
+        raise ConfigError(f"A step looks like STATUS:TEXT, STATUS one of {', '.join(PLAN_STATUSES)}.")
+    return {"status": status, "content": text.strip()}
+
+
+def _external_url(raw: str) -> ExternalUrl:
+    """One `--url LABEL=URL` option as an external link.
+
+    Args:
+        raw: The option's value.
+
+    Returns:
+        The link.
+
+    Raises:
+        ConfigError: When either side is empty.
+    """
+    label, _, url = raw.partition("=")
+    if not label.strip() or not url.strip():
+        raise ConfigError("A link looks like LABEL=URL.")
+    return {"label": label.strip(), "url": url.strip()}
+
+
+@session_app.command("update")
+def agent_session_update(
+    ctx: typer.Context,
+    session_id: Annotated[str, typer.Argument(help="The agent session's id.")],
+    step: Annotated[
+        list[str] | None,
+        typer.Option("--step", help="A plan step as STATUS:TEXT; repeat in order. Replaces the whole plan."),
+    ] = None,
+    url: Annotated[
+        list[str] | None, typer.Option("--url", help="A link as LABEL=URL; repeat for several. Replaces them all.")
+    ] = None,
+    clear_plan: Annotated[bool, typer.Option("--clear-plan", help="Remove every plan step.")] = False,
+    clear_urls: Annotated[bool, typer.Option("--clear-urls", help="Remove every link.")] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Replace an agent session's plan or links, as the session's agent."""
+    patch: AgentSessionUpdate = {}
+    if step or clear_plan:
+        patch["plan"] = [_plan_step(raw) for raw in step or []]
+    if url or clear_urls:
+        patch["external_urls"] = [_external_url(raw) for raw in url or []]
+    if not patch:
+        raise ConfigError("Nothing to change. Pass --step, --url, --clear-plan or --clear-urls.")
+    context = _state(ctx).context()
+    updated = context.client.update_agent_session(context.workspace_id, session_id, patch)
+    if as_json:
+        output.print_json(updated)
+        return
+    output.success(f"Updated agent session {updated['id']}.")
 
 
 def run() -> None:

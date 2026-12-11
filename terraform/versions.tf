@@ -10,5 +10,9 @@ terraform {
       source  = "hashicorp/archive"
       version = "~> 2.7"
     }
+    stripe = {
+      source  = "stripe/stripe"
+      version = "0.4.0"
+    }
   }
 }

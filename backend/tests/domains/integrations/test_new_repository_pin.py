@@ -71,7 +71,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
 
 def pin(client: TestClient, repositories: Any, reference: str) -> Any:
     """Pin `reference` to the test team through the MCP tool, answering the raw response."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
     return tool(client, secret, "pin_team_repository", {"team_id": TEAM, "repository": reference})
 
 

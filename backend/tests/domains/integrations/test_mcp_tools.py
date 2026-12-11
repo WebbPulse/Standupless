@@ -548,7 +548,7 @@ def test_list_teams_and_statuses(client: TestClient, repositories: Any, workspac
 
 def test_labels_list_and_create(client: TestClient, repositories: Any, planning: dict[str, str]) -> None:
     """An admin adds a label, a member may not, and the listing carries it."""
-    admin = mint_for(repositories, ADMIN, ("issues:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("issues:write", "teams:read", "admin"))
     member = mint_for(repositories, MEMBER, ("issues:write",))
 
     created = answer(tool(client, admin, "create_label", {"team_id": TEAM, "name": "Bug", "color": "#ff0000"}))

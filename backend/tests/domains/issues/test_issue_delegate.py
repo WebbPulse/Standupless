@@ -12,6 +12,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.base import utc_now
+from app.common.db.dynamo.users import APP_KIND, User
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OUTSIDER, OWNER, add_member, make_workspace, sign_in
 from tests.domains.issues.conftest import OTHER_TEAM, TEAM, create_issue
 
@@ -126,3 +127,22 @@ def test_the_list_filters_by_delegate(client: TestClient, workspace: str, status
     assert listed(delegate_id_not=MEMBER) == [plain["id"]]
     sign_in(client, MEMBER)
     assert listed(delegate_id="me") == [delegated["id"]]
+
+
+def test_delegating_to_an_agent_opens_its_session(
+    client: TestClient, repositories: Any, workspace: str, statuses: Any
+) -> None:
+    """The issues image opens the agent's session through its own bundle; a description mention does too, once."""
+    agent_id = "01JB00000000000000000AGNT1"
+    repositories.users.create(User(id=agent_id, email="agent@agents.invalid", display_name="builder", kind=APP_KIND))
+    add_member(repositories, workspace, agent_id, "app")
+    sign_in(client, OWNER)
+    issue = create_issue(client, workspace, body="@builder have a look")
+
+    delegated = _patch(client, workspace, issue["id"], delegate_id=agent_id)
+
+    assert delegated.status_code == 200, delegated.text
+    [session] = repositories.agent_sessions.list_sessions(workspace, issue_id=issue["id"])
+    assert session.agent_id == agent_id
+    assert session.creator_id == OWNER
+    assert session.source_comment_id is None

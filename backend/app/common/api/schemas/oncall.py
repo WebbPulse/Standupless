@@ -14,7 +14,7 @@ from typing import Literal, Optional
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from app.common.db.dynamo.team_oncall import OncallOverride, OncallSchedule
-from app.common.oncall_rotation import OnCall
+from app.common.oncall_rotation import OnCall, Span, Timeline
 
 TIME_PATTERN = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
 
@@ -231,4 +231,91 @@ class OnCallRead(BaseModel):
             source=resolved.source,
             layer_id=resolved.layer_id,
             override_id=resolved.override_id,
+        )
+
+
+class TimelineSpanRead(BaseModel):
+    """One stretch of a timeline: who covers it, from when until when, and what put them there."""
+
+    starts_at: datetime
+    ends_at: datetime
+    user_id: str
+    source: Literal["override", "layer"]
+    layer_id: Optional[str] = None
+    override_id: Optional[str] = None
+
+    @classmethod
+    def from_span(cls, span: Span) -> "TimelineSpanRead":
+        """Build the response shape from a resolved span.
+
+        Args:
+            span: The resolved span.
+
+        Returns:
+            The span as the API returns it.
+        """
+        return cls(
+            starts_at=span.starts_at,
+            ends_at=span.ends_at,
+            user_id=span.user_id,
+            source=span.source,
+            layer_id=span.layer_id,
+            override_id=span.override_id,
+        )
+
+
+class LayerTimelineRead(BaseModel):
+    """What one layer alone puts on call over the window, before overrides and higher layers."""
+
+    layer_id: str
+    name: str
+    spans: list[TimelineSpanRead]
+
+
+class TimelineRead(BaseModel):
+    """A schedule resolved over a window.
+
+    `spans` is who is actually on call, a gap meaning nobody; `layers` is each
+    layer's own rotation in rising priority; `overrides` is every override that
+    meets the window, clipped to it.
+    """
+
+    schedule_id: str
+    timezone: str
+    starts_at: datetime
+    ends_at: datetime
+    spans: list[TimelineSpanRead]
+    layers: list[LayerTimelineRead]
+    overrides: list[TimelineSpanRead]
+
+    @classmethod
+    def from_timeline(
+        cls, schedule: OncallSchedule, starts_at: datetime, ends_at: datetime, timeline: Timeline
+    ) -> "TimelineRead":
+        """Build the response shape from a resolved timeline.
+
+        Args:
+            schedule: The schedule resolved.
+            starts_at: The window's start.
+            ends_at: The window's end.
+            timeline: The resolution.
+
+        Returns:
+            The timeline as the API returns it.
+        """
+        return cls(
+            schedule_id=schedule.schedule_id,
+            timezone=schedule.timezone,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            spans=[TimelineSpanRead.from_span(span) for span in timeline.spans],
+            layers=[
+                LayerTimelineRead(
+                    layer_id=layer.layer_id,
+                    name=layer.name,
+                    spans=[TimelineSpanRead.from_span(span) for span in layer.spans],
+                )
+                for layer in timeline.layers
+            ],
+            overrides=[TimelineSpanRead.from_span(span) for span in timeline.overrides],
         )

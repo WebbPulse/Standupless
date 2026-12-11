@@ -1,9 +1,11 @@
 locals {
   backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "integrations", "admin"]
 
+  backend_standalone_functions = ["workspaces-agents-consumer"]
+
   backend_role_functions = {
     api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domains), name)]
-    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_api_domains, name) || name == "issues"]
+    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_standalone_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
   }
 
   backend_role_write_tables = {
@@ -182,6 +184,7 @@ locals {
             }
           },
         ] : item if length(setintersection(names, keys(local.icon_object_prefixes))) > 0],
+        [for item in local.escalation_schedule_statements : item if length(setintersection(names, local.escalation_schedule_users)) > 0],
         [for item in [
           {
             Sid      = "ServeEveryIconObject"
@@ -279,7 +282,7 @@ locals {
       ] : item if local.github_queues_enabled && length(setintersection(names, ["integrations", "integrations-events-consumer", "integrations-dispatch-consumer", "integrations-stream-consumer"])) > 0],
       [for item in [
         one(module.webhook_dispatch_queue[*].queue_arn),
-      ] : item if local.github_queues_enabled && length(setintersection(names, ["views-notify-consumer", "issues", "planning"])) > 0],
+      ] : item if local.github_queues_enabled && length(setintersection(names, ["views-notify-consumer", "discussion", "issues", "planning"])) > 0],
       [for stage in local.backend_team_purge_queue_stages[role] : module.team_purge_queue[stage].queue_arn],
       [for item in [
         one(module.workspace_export_queue[*].queue_arn),

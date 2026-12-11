@@ -59,12 +59,12 @@ locals {
       "/api/workspaces/{workspace_id}/issues/{issue_id}/customer-requests",
     ]
 
-    # Five of these sit inside another domain's subtree and are reached on
+    # Several of these sit inside another domain's subtree and are reached on
     # specificity, the same way the comment thread is: the literal segments in
     # ".../issues/{issue_id}/github-links" outrank the greedy "{proxy+}" the
-    # issues domain claims, and likewise for the issue sync link and the team
-    # settings and team webhooks paths. The workspace webhooks prefix is an
-    # ordinary sibling.
+    # issues domain claims, and likewise for the issue sync link, the team
+    # settings and webhooks paths and an agent's webhook under the workspaces
+    # domain's agents. The workspace webhooks prefix is an ordinary sibling.
     integrations = [
       "/api/workspaces/{workspace_id}/issues/{issue_id}/github-links",
       "/api/workspaces/{workspace_id}/issues/{issue_id}/github-sync",
@@ -82,6 +82,7 @@ locals {
       "/api/workspaces/{workspace_id}/imports",
       "/api/workspaces/{workspace_id}/reviews",
       "/api/workspaces/{workspace_id}/app-approvals",
+      "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook",
     ]
 
     admin = ["/api/admin"]
@@ -308,7 +309,7 @@ locals {
 module "api" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
 
-  version = "2.56.0"
+  version = "2.64.1"
 
   name        = "${local.prefix}-api"
   description = "Standupless ${var.environment} API (Lambda proxy)"

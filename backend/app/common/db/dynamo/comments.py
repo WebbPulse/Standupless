@@ -398,13 +398,25 @@ class CommentRepository:
         *,
         limit: int = 50,
         start_key: Mapping[str, Any] | None = None,
+        newest_first: bool = False,
     ) -> Page:
-        """One page of an issue's thread, oldest first as the contract says."""
+        """One page of an issue's or a document's thread, oldest first unless `newest_first`.
+
+        Args:
+            workspace_id: The workspace the thread lives in.
+            issue_id: The issue or document the thread hangs off.
+            limit: The most comments to read.
+            start_key: Where the previous page stopped.
+            newest_first: Read from the latest comment backwards.
+
+        Returns:
+            One page of the thread's stored items.
+        """
         return self._repository.query(
             Key("ws_issue").eq(ws_issue(workspace_id, issue_id)),
             limit=limit,
             start_key=dict(start_key) if start_key else None,
-            ascending=True,
+            ascending=not newest_first,
         )
 
     def iter_for_issue(self, workspace_id: str, issue_id: str, *, max_items: int = 1000) -> list[Comment]:

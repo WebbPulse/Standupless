@@ -247,6 +247,55 @@ class WebhookEndpointRead(BaseModel):
     secret: str | None = None
 
 
+class AgentWebhookRead(BaseModel):
+    """The webhook an agent's session events are sent to.
+
+    `secret` is populated only when the webhook is first set up and when it is
+    rotated; every other read carries just the last four characters in
+    `secret_hint`. `disabled_reason` is set when repeated failures turned it off.
+    """
+
+    agent_id: str
+    url: str
+    enabled: bool
+    secret_hint: str
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+    last_status: int | None = None
+    last_delivery_at: datetime | None = None
+    consecutive_failures: int = 0
+    disabled_reason: str | None = None
+    disabled_at: datetime | None = None
+    secret: str | None = None
+
+
+class AgentWebhookWrite(BaseModel):
+    """Set up an agent's webhook, or change it, leaving unset fields alone.
+
+    Setting one up needs `url`. Turning `enabled` back on also clears a failure run
+    and any auto-disable notice.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str | None = Field(default=None, min_length=1, max_length=2048)
+    enabled: bool | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str | None) -> str | None:
+        """Hold the https rule on a URL being set.
+
+        Args:
+            value: The URL, when set.
+
+        Returns:
+            The trimmed URL, or `None` when unset.
+        """
+        return None if value is None else _require_https(value)
+
+
 class WebhookEndpointCreate(BaseModel):
     """Register a webhook to deliver to.
 

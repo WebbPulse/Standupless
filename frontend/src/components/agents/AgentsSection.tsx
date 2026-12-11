@@ -39,6 +39,7 @@ import { Textarea } from '../ui/input';
 import Label from '../ui/label';
 import Spinner from '../ui/spinner';
 import AgentKeysPanel from './AgentKeysPanel';
+import AgentWebhookPanel from './AgentWebhookPanel';
 
 /** Props for AgentsSection: the workspace whose agents are shown. */
 export interface AgentsSectionProps {
@@ -53,10 +54,43 @@ interface AgentDraft {
   name: string;
   fullName: string;
   description: string;
+  /** The aliases as typed, separated by commas or spaces. */
+  aliases: string;
 }
 
 /** An empty draft, for the create form. */
-const EMPTY_DRAFT: AgentDraft = { name: '', fullName: '', description: '' };
+const EMPTY_DRAFT: AgentDraft = {
+  name: '',
+  fullName: '',
+  description: '',
+  aliases: '',
+};
+
+/**
+ * The aliases a draft's text names, lowercased, without a leading `@` and
+ * without repeats, in the order typed.
+ *
+ * @param text - The aliases as typed, separated by commas or spaces.
+ * @returns The aliases.
+ */
+const parseAliases = (text: string): string[] => {
+  const found: string[] = [];
+  for (const part of text.split(/[\s,]+/)) {
+    const alias = part.replace(/^@+/, '').toLowerCase();
+    if (alias !== '' && !found.includes(alias)) found.push(alias);
+  }
+  return found;
+};
+
+/**
+ * Whether two alias lists name the same aliases in the same order.
+ *
+ * @param a - One list.
+ * @param b - The other.
+ * @returns True when they match.
+ */
+const sameAliases = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((alias, index) => alias === b[index]);
 
 /**
  * A draft holding an agent's current values, for the edit form.
@@ -68,6 +102,7 @@ const draftOf = (agent: AgentRead): AgentDraft => ({
   name: agent.name,
   fullName: agent.full_name,
   description: agent.description,
+  aliases: (agent.aliases ?? []).join(', '),
 });
 
 /**
@@ -82,6 +117,9 @@ const createBody = (draft: AgentDraft): AgentCreate => ({
   ...(draft.description.trim() === ''
     ? {}
     : { description: draft.description.trim() }),
+  ...(parseAliases(draft.aliases).length === 0
+    ? {}
+    : { aliases: parseAliases(draft.aliases) }),
 });
 
 /**
@@ -95,10 +133,12 @@ const updateBody = (agent: AgentRead, draft: AgentDraft): AgentUpdate => {
   const name = draft.name.trim();
   const fullName = draft.fullName.trim();
   const description = draft.description.trim();
+  const aliases = parseAliases(draft.aliases);
   return {
     ...(name === agent.name ? {} : { name }),
     ...(fullName === agent.full_name ? {} : { full_name: fullName }),
     ...(description === agent.description ? {} : { description }),
+    ...(sameAliases(aliases, agent.aliases ?? []) ? {} : { aliases }),
   };
 };
 
@@ -110,7 +150,8 @@ interface AgentFieldsProps {
 }
 
 /**
- * The handle, name and description inputs the create and edit forms share.
+ * The handle, name, description and alias inputs the create and edit forms
+ * share.
  *
  * @param props - The id prefix, the values and the change handler.
  * @returns The inputs.
@@ -154,6 +195,16 @@ const AgentFields: React.FC<AgentFieldsProps> = ({
         }}
       />
     </div>
+    <Field
+      id={`${idPrefix}-aliases`}
+      label="Aliases, optional"
+      hint="Extra handles a mention summons the agent by, such as a short form. Separate them with commas."
+      value={draft.aliases}
+      autoComplete="off"
+      onChange={(event) => {
+        onChange({ ...draft, aliases: event.target.value });
+      }}
+    />
   </div>
 );
 
@@ -172,6 +223,7 @@ interface AgentDetailsProps {
 const AgentDetails: React.FC<AgentDetailsProps> = ({ workspaceId, agent }) => (
   <div className="space-y-6 border-t border-line px-3 py-4">
     <AgentKeysPanel workspaceId={workspaceId} agent={agent} />
+    <AgentWebhookPanel workspaceId={workspaceId} agent={agent} />
   </div>
 );
 
@@ -331,6 +383,14 @@ export const AgentsSection: React.FC<AgentsSectionProps> = ({ workspace }) => {
                         {agent.description}
                       </p>
                     )}
+                    {(agent.aliases ?? []).length > 0 && (
+                      <p className="truncate text-xs text-text-muted">
+                        Also answers to{' '}
+                        {(agent.aliases ?? [])
+                          .map((alias) => `@${alias}`)
+                          .join(', ')}
+                      </p>
+                    )}
                     <p className="text-xs text-text-faint">
                       Created {dateLabel(agent.created_at)}
                     </p>
@@ -340,12 +400,12 @@ export const AgentsSection: React.FC<AgentsSectionProps> = ({ workspace }) => {
                       variant="secondary"
                       size="sm"
                       aria-expanded={open}
-                      aria-label={`${open ? 'Hide' : 'Manage'} keys for ${agent.name}`}
+                      aria-label={`${open ? 'Hide' : 'Manage'} settings for ${agent.name}`}
                       onClick={() => {
                         setOpenId(open ? null : agent.id);
                       }}
                     >
-                      {open ? 'Hide keys' : 'Keys'}
+                      {open ? 'Hide settings' : 'Settings'}
                     </Button>
                     <Button
                       variant="ghost"

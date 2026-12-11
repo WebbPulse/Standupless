@@ -388,3 +388,40 @@ def test_a_comment_names_at_most_ten_attachments(client: TestClient, workspace: 
         json={"body": "Too many", "attachment_ids": [f"id{index}" for index in range(11)]},
     )
     assert response.status_code == 422, response.text
+
+
+def test_a_thread_reads_newest_first_on_request(client: TestClient, workspace: str, issue: Any) -> None:
+    """`order=newest` hands back the latest comments first, so a small limit reads the tail."""
+    sign_in(client, MEMBER)
+    for index in range(3):
+        post_comment(client, workspace, issue.issue_id, body=f"Comment {index}")
+    path = f"/api/workspaces/{workspace}/issues/{issue.issue_id}/comments"
+
+    first = client.get(path, params={"order": "newest", "limit": 2}).json()
+    second = client.get(path, params={"order": "newest", "limit": 2, "cursor": first["next_cursor"]}).json()
+
+    assert [row["body"] for row in first["comments"]] == ["Comment 2", "Comment 1"]
+    assert [row["body"] for row in second["comments"]] == ["Comment 0"]
+    assert second["next_cursor"] is None
+
+
+def test_a_cursor_does_not_cross_orders(client: TestClient, workspace: str, issue: Any) -> None:
+    """An oldest-first cursor handed to a newest-first read is dropped, not resumed from."""
+    sign_in(client, MEMBER)
+    for index in range(3):
+        post_comment(client, workspace, issue.issue_id, body=f"Comment {index}")
+    path = f"/api/workspaces/{workspace}/issues/{issue.issue_id}/comments"
+
+    cursor = client.get(path, params={"limit": 1}).json()["next_cursor"]
+    crossed = client.get(path, params={"order": "newest", "cursor": cursor}).json()
+
+    assert [row["body"] for row in crossed["comments"]] == ["Comment 2", "Comment 1", "Comment 0"]
+
+
+def test_an_unknown_order_is_refused(client: TestClient, workspace: str, issue: Any) -> None:
+    """Only `oldest` and `newest` are orders."""
+    sign_in(client, MEMBER)
+
+    response = client.get(f"/api/workspaces/{workspace}/issues/{issue.issue_id}/comments", params={"order": "random"})
+
+    assert response.status_code == 422

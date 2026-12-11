@@ -10,6 +10,12 @@ response `complete`, an error `error`, and a person's prompt sends it back to
 `pending`, reopening a finished session, unless the prompt carries `stop`, which
 completes it. Only the session's agent records agent activity, and only a person
 who can read the issue prompts.
+
+An agent has at most one open session per issue, held by a guard row claimed with
+a conditional put, so a mention and a delegation landing together open one
+session between them. A response or an elicitation is mirrored into the issue's
+discussion as a comment by the agent, a reply in the session's thread or, for a
+session no comment started, a new thread that becomes the session's own.
 """
 
 from __future__ import annotations
@@ -18,11 +24,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
+from fastapi import HTTPException, status
 from webbpulse.dynamodb import encode_start_key
 
+from app.common import agent_session_events
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import decode_offset_cursor, encode_offset_cursor, resume_key
+from app.common.comment_posting import post_comment
 from app.common.db.dynamo.agent_sessions import (
     AGENT_AUTHORED_TYPES,
     CLOSED_STATES,
@@ -40,6 +49,7 @@ from app.common.db.dynamo.agent_sessions import (
 )
 from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.base import utc_now
+from app.common.db.dynamo.comments import Comment
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.memberships import APP_ROLE
 from app.common.discussion_rules import forbidden
@@ -57,6 +67,12 @@ STATE_BY_TYPE: dict[AgentActivityType, AgentSessionState] = {
     "prompt": "pending",
 }
 """The state each activity type leaves a session in, before a prompt's signal is considered."""
+
+MIRRORED_TYPES: frozenset[AgentActivityType] = frozenset({"response", "elicitation"})
+"""The activity types an agent's session also posts into the issue's discussion, as Linear does."""
+
+GUARD_ATTEMPTS = 5
+"""How many times opening a session re-reads the guard after losing a race before giving up."""
 
 
 @dataclass(frozen=True)
@@ -210,7 +226,8 @@ def open_session(
         context: The caller.
         issue_id: The issue the session is for.
         agent_id: The agent, required when a person asks.
-        source_comment_id: The comment that started the session, which must be on the issue.
+        source_comment_id: The comment that started the session, which must be on the issue;
+            the session records the root of its thread.
 
     Returns:
         The session and whether this call created it.
@@ -221,26 +238,64 @@ def open_session(
     """
     issue = _load_issue_for(repositories, context, issue_id)
     target = _target_agent(repositories, context, issue, agent_id)
-    if (
-        source_comment_id is not None
-        and repositories.comments.get(context.workspace_id, issue_id, source_comment_id) is None
-    ):
-        raise unprocessable("source_comment_id names no comment on this issue")
-    existing = repositories.agent_sessions.list_sessions(
-        context.workspace_id, issue_id=issue_id, agent_id=target, states=OPEN_STATES
+    root_id: Optional[str] = None
+    source: Optional[Comment] = None
+    if source_comment_id is not None:
+        source = repositories.comments.get(context.workspace_id, issue_id, source_comment_id)
+        if source is None:
+            raise unprocessable("source_comment_id names no comment on this issue")
+        root_id = source.parent_comment_id or source.comment_id
+    candidate = AgentSession(
+        workspace_id=context.workspace_id,
+        issue_id=issue_id,
+        agent_id=target,
+        creator_id=context.user_id,
+        source_comment_id=root_id,
     )
-    if existing:
-        return OpenedSession(session=existing[0], created=False)
-    session = repositories.agent_sessions.create_session(
-        AgentSession(
-            workspace_id=context.workspace_id,
-            issue_id=issue_id,
-            agent_id=target,
-            creator_id=context.user_id,
-            source_comment_id=source_comment_id,
-        )
+    opened = _claim_session(repositories, candidate)
+    if opened.created:
+        agent_session_events.emit_created(repositories, context, opened.session, issue, source)
+    return opened
+
+
+def _claim_session(repositories: Repositories, candidate: AgentSession) -> OpenedSession:
+    """Store a new session unless its agent already has one open on the issue, whoever races it.
+
+    The session row is written before the guard is claimed, so a racer that reads
+    the guard always finds the session it names. The claim is a compare and swap on
+    what the guard named when read; the loser removes its own row and returns the
+    winner's session.
+
+    Args:
+        repositories: The request's repositories.
+        candidate: The session to open when none is open.
+
+    Returns:
+        The open session and whether this call created it.
+
+    Raises:
+        HTTPException: 409 when the guard keeps moving under every attempt.
+    """
+    store = repositories.agent_sessions
+    workspace_id, agent_id, issue_id = candidate.workspace_id, candidate.agent_id, candidate.issue_id
+    written = False
+    for _ in range(GUARD_ATTEMPTS):
+        held_id = store.guarded_session_id(workspace_id, agent_id, issue_id)
+        held = store.get_session(workspace_id, held_id) if held_id is not None else None
+        if held is not None and held.is_open:
+            if written:
+                store.delete_session(workspace_id, candidate.session_id)
+            return OpenedSession(session=held, created=False)
+        if not written:
+            store.create_session(candidate)
+            written = True
+        if store.claim_guard(workspace_id, agent_id, issue_id, candidate.session_id, replacing=held_id):
+            return OpenedSession(session=candidate, created=True)
+    store.delete_session(workspace_id, candidate.session_id)
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"error_code": "CONFLICT", "message": "Another session is opening for this agent"},
     )
-    return OpenedSession(session=session, created=True)
 
 
 def list_issue_sessions(repositories: Repositories, context: AuthzContext, issue_id: str) -> list[AgentSession]:
@@ -395,6 +450,45 @@ def _session_changes(session: AgentSession, activity: AgentActivity, now: dateti
     return values, removed
 
 
+def _thread_root(repositories: Repositories, session: AgentSession) -> Optional[str]:
+    """The root comment of a session's thread, when the session has one that still exists.
+
+    Args:
+        repositories: The request's repositories.
+        session: The session.
+
+    Returns:
+        The root comment id, or `None` when no comment started the session or it was deleted.
+    """
+    if session.source_comment_id is None:
+        return None
+    source = repositories.comments.get(session.workspace_id, session.issue_id, session.source_comment_id)
+    if source is None:
+        return None
+    return source.parent_comment_id or source.comment_id
+
+
+def _mirror(repositories: Repositories, context: AuthzContext, session: AgentSession, body: str) -> Comment:
+    """Post what the agent said into the issue's discussion as the agent.
+
+    It replies in the session's thread, or starts a new thread when the session
+    has none. It goes through `post_comment`, which reacts to nothing, so the
+    agent's own words never become a prompt.
+
+    Args:
+        repositories: The request's repositories.
+        context: The agent.
+        session: The session.
+        body: What the agent said.
+
+    Returns:
+        The posted comment.
+    """
+    return post_comment(
+        repositories, context, session.issue_id, body, parent_comment_id=_thread_root(repositories, session)
+    )
+
+
 def append_activity(
     repositories: Repositories,
     context: AuthzContext,
@@ -409,7 +503,9 @@ def append_activity(
 
     The session's agent records thoughts, actions, elicitations, responses and
     errors; a person who can read the issue records prompts. Every activity moves
-    the state, ephemeral ones included.
+    the state, ephemeral ones included. A response or an elicitation is also
+    posted as the agent's comment, and the activity records that comment as its
+    source; a session without a thread takes the new comment's thread as its own.
 
     Args:
         repositories: The request's repositories.
@@ -432,6 +528,10 @@ def append_activity(
     if violation is not None:
         raise unprocessable(violation)
     actor_kind = _check_author(context, before, content.type)
+    mirrored: Optional[Comment] = None
+    if content.type in MIRRORED_TYPES and content.body is not None:
+        mirrored = _mirror(repositories, context, before, content.body)
+        source_comment_id = mirrored.comment_id
     now = utc_now()
     activity = repositories.agent_sessions.create_activity(
         AgentActivity(
@@ -448,11 +548,14 @@ def append_activity(
         )
     )
     values, removed = _session_changes(before, activity, now)
+    if mirrored is not None and mirrored.parent_comment_id is None:
+        values["source_comment_id"] = mirrored.comment_id
     after = repositories.agent_sessions.record_activity(
         context.workspace_id, session_id, activity.activity_id, set_values=values, remove_names=removed
     )
     if after is None:
         after = repositories.agent_sessions.get_session(context.workspace_id, session_id) or before
+    agent_session_events.emit_prompted(repositories, context, after, activity)
     return AppendedActivity(before=before, after=after, activity=activity)
 
 

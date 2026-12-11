@@ -124,7 +124,7 @@ def resolve_targets(repositories: Repositories, context: AuthzContext, requests:
 
 def _can_delete_customer(context: AuthzContext, customer: Customer) -> bool:
     """Whether the caller may delete one customer."""
-    return context.is_workspace_admin or customer.created_by == context.user_id
+    return context.acts_as_workspace_admin or customer.created_by == context.user_id
 
 
 def _customer_read(
@@ -208,7 +208,7 @@ def _request_read(
         created_at=request.created_at,
         updated_at=request.updated_at,
         can_edit=can_edit,
-        can_delete=context.is_workspace_admin or request.author_id == context.user_id,
+        can_delete=context.acts_as_workspace_admin or request.author_id == context.user_id,
     )
 
 
@@ -643,8 +643,8 @@ def delete_request(repositories: Repositories, context: AuthzContext, customer_i
     if request is None:
         raise not_found()
     targets = resolve_targets(repositories, context, [request])
-    if targets.get(request) is None and not context.is_workspace_admin:
+    if targets.get(request) is None and not context.acts_as_workspace_admin:
         raise not_found()
-    if not (context.is_workspace_admin or request.author_id == context.user_id):
+    if not (context.acts_as_workspace_admin or request.author_id == context.user_id):
         raise forbidden()
     repositories.customers.delete_request(request)

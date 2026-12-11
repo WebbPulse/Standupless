@@ -24,6 +24,7 @@ locals {
     "discussion",
     "planning",
     "integrations",
+    "workspaces-agents-consumer",
   ]
 
   identity_oauth_link_reader_domains = concat(
@@ -79,7 +80,7 @@ locals {
 module "identity" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
 
-  version = "2.56.0"
+  version = "2.64.1"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer

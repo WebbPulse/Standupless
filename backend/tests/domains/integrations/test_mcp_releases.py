@@ -39,7 +39,7 @@ def test_reads_take_the_read_scope(name: str) -> None:
 
 def test_one_commit_lands_on_one_release(client: TestClient, repositories: Any, issue: Issue) -> None:
     """Recording a sha twice advances the first release and says it was not new."""
-    owner = mint_for(repositories, OWNER, RELEASES)
+    owner = mint_for(repositories, OWNER, (*RELEASES, "admin"))
     stages = [{"name": "Staging", "github_environments": ["staging"]}, {"name": "Production"}]
     answer(tool(client, owner, "set_release_pipeline", {"team_id": "ABC", "stages": stages}))
     secret = mint_for(repositories, MEMBER, RELEASES)
@@ -81,7 +81,7 @@ def test_only_a_team_admin_changes_the_pipeline_or_deletes(
     refusal(tool(client, secret, "set_release_pipeline", {"team_id": "ABC", "stages": [{"name": "Beta"}]}))
     refusal(tool(client, secret, "delete_release", {"team_id": "ABC", "release_id": created["release_id"]}))
 
-    owner = mint_for(repositories, OWNER, RELEASES)
+    owner = mint_for(repositories, OWNER, (*RELEASES, "admin"))
     deleted = answer(tool(client, owner, "delete_release", {"team_id": "ABC", "release_id": "Keep"}))
     assert deleted["deleted"] is True
     assert repositories.releases.get(WORKSPACE, TEAM, created["release_id"]) is None
@@ -97,7 +97,7 @@ def test_a_guest_cannot_reach_a_team_it_is_outside(client: TestClient, repositor
 
 def test_a_stage_carries_its_status_and_publishing(client: TestClient, repositories: Any, workspace: str) -> None:
     """The pipeline tools write and read a stage's status, by name, and its publishing switch."""
-    owner = mint_for(repositories, OWNER, RELEASES)
+    owner = mint_for(repositories, OWNER, (*RELEASES, "admin"))
     stages = [{"name": "Production", "status_id": "Done", "publish_github_release": True}]
 
     pipeline = answer(tool(client, owner, "set_release_pipeline", {"team_id": "ABC", "stages": stages}))
@@ -112,7 +112,7 @@ def test_only_a_team_admin_backfills(client: TestClient, repositories: Any, work
     secret = mint_for(repositories, MEMBER, RELEASES)
     refusal(tool(client, secret, "backfill_releases", {"team_id": "ABC"}))
 
-    owner = mint_for(repositories, OWNER, RELEASES)
+    owner = mint_for(repositories, OWNER, (*RELEASES, "admin"))
     assert "pinned repository" in refusal(tool(client, owner, "backfill_releases", {"team_id": "ABC"}))
 
 

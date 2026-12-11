@@ -142,13 +142,44 @@ def _prefixes(repositories: Repositories, workspace_id: str) -> dict[str, list[s
     return {team.team_id: [team.key_prefix, *aliases.get(team.team_id, [])] for team in teams if team.key_prefix}
 
 
+def _from_same_repository(pull_request: Mapping[str, Any], repository_id: str) -> bool:
+    """Whether a pull request's head branch lives in the repository it targets.
+
+    Pushing a branch to the base repository already takes write access to it, so a
+    same-repository head vouches for its author the way a collaborator's standing
+    does. A fork's head repository differs, and a deleted fork reports none.
+
+    Args:
+        pull_request: The `pull_request` object of a delivery.
+        repository_id: The id of the repository the delivery is about.
+
+    Returns:
+        True when the head repository's id is the base repository's id.
+    """
+    head = pull_request.get("head")
+    head_repository = head.get("repo") if isinstance(head, Mapping) else None
+    head_id = str(head_repository.get("id", "") or "") if isinstance(head_repository, Mapping) else ""
+    return bool(head_id) and head_id == repository_id
+
+
 def _pull_request_author(
-    repositories: Repositories, workspace_id: str, pull_request: Mapping[str, Any]
+    repositories: Repositories, workspace_id: str, pull_request: Mapping[str, Any], repository_id: str
 ) -> tuple[bool, str | None]:
     """Whether a pull request's author may link issues, and the workspace member they linked as.
 
-    Trusted means a linked workspace member, or an author GitHub reports as the
-    repository's owner, an organization member or a collaborator.
+    Trusted means a linked workspace member, an author GitHub reports as the
+    repository's owner, an organization member or a collaborator, or a pull request
+    whose head branch was pushed to the base repository itself, which covers GitHub
+    App bots that GitHub reports with no association.
+
+    Args:
+        repositories: The repository bundle.
+        workspace_id: The workspace the delivery belongs to.
+        pull_request: The `pull_request` object of a delivery.
+        repository_id: The id of the repository the delivery is about.
+
+    Returns:
+        Whether the pull request is trusted, and the linked member's user id or None.
     """
     from app.domains.integrations.issue_sync import _user_for_github
 
@@ -156,7 +187,10 @@ def _pull_request_author(
     github_id = str(user.get("id", "") or "") if isinstance(user, Mapping) else ""
     member = _user_for_github(repositories, workspace_id, github_id)
     association = str(pull_request.get("author_association", "") or "").upper()
-    return member is not None or association in TRUSTED_ASSOCIATIONS, member
+    trusted = (
+        member is not None or association in TRUSTED_ASSOCIATIONS or _from_same_repository(pull_request, repository_id)
+    )
+    return trusted, member
 
 
 def _reachable_teams(
@@ -404,7 +438,8 @@ def _handle_pull_request(
     if not isinstance(pull_request, Mapping) or not isinstance(repository, Mapping):
         return False
 
-    trusted, member = _pull_request_author(repositories, workspace_id, pull_request)
+    repository_id = str(repository.get("id", ""))
+    trusted, member = _pull_request_author(repositories, workspace_id, pull_request, repository_id)
     if not trusted:
         _log.info(
             "Ignored a pull request from an untrusted author.",
@@ -412,7 +447,6 @@ def _handle_pull_request(
         )
         return False
 
-    repository_id = str(repository.get("id", ""))
     reachable = _reachable_teams(repositories, workspace_id, member)
     prefixes = {
         team_id: rows for team_id, rows in _prefixes(repositories, workspace_id).items() if team_id in reachable

@@ -48,6 +48,7 @@ jobs:
     needs: check
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    environment: ${{ github.ref_type == 'tag' && 'signing' || '' }}
     permissions:
       contents: read
       id-token: write

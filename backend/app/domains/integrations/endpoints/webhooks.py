@@ -95,10 +95,11 @@ def _scoped(repositories: Repositories, workspace_id: str, webhook_id: str, team
 
     On a team route a webhook of another team, or one covering every team, is
     answered as absent rather than forbidden, so the route reveals nothing beyond
-    the team the caller administers.
+    the team the caller administers. An agent's endpoint is managed on the agent's
+    own routes and is absent here.
     """
     endpoint = repositories.github.get_endpoint(workspace_id, webhook_id)
-    if endpoint is None or (team_id is not None and endpoint.team_id != team_id):
+    if endpoint is None or endpoint.agent_id is not None or (team_id is not None and endpoint.team_id != team_id):
         raise not_found()
     return endpoint
 

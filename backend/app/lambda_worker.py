@@ -48,6 +48,7 @@ WORKER_ROUTES: Mapping[str, str] = {
     "planning-purge": "app.domains.planning.consumers.purge_entrypoint",
     "issues-purge": "app.domains.issues.consumers.purge_entrypoint",
     "teams-purge": "app.domains.teams.consumers.purge_entrypoint",
+    "teams-escalation": "app.domains.teams.consumers.escalation_entrypoint",
     "workspaces-purge": "app.domains.workspaces.consumers.purge_entrypoint",
 }
 """Worker alias to the entrypoint module whose `build_app` serves that consumer.

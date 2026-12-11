@@ -4,7 +4,8 @@
  * status, that creating one sends its handle and surfaces the plan's agent limit
  * in the server's words, that an edit sends only what changed, that deactivating
  * asks first, and that an agent key's secret is shown exactly once and never in
- * the key list.
+ * the key list, and that an agent's webhook is set up with an https URL, its
+ * signing secret shown once, and can be rotated, disabled and deleted.
  */
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -19,6 +20,8 @@ import type {
   AgentRead,
   AgentUpdate,
   ApiKeyCreatedRead,
+  AgentWebhookRead,
+  AgentWebhookWrite,
   ApiKeyRead,
   WorkspaceRead,
   WorkspaceRole,
@@ -37,6 +40,15 @@ const createAgentApiKey =
   >();
 const revokeAgentApiKey =
   vi.fn<(agentId: string, keyId: string) => Promise<void>>();
+const getAgentWebhook =
+  vi.fn<(agentId: string) => Promise<AgentWebhookRead | null>>();
+const saveAgentWebhook =
+  vi.fn<
+    (agentId: string, body: AgentWebhookWrite) => Promise<AgentWebhookRead>
+  >();
+const rotateAgentWebhookSecret =
+  vi.fn<(agentId: string) => Promise<AgentWebhookRead>>();
+const deleteAgentWebhook = vi.fn<(agentId: string) => Promise<void>>();
 
 vi.mock('../../api/agents', () => ({
   listAgents: () => listAgents(),
@@ -54,6 +66,17 @@ vi.mock('../../api/agents', () => ({
   ) => createAgentApiKey(agentId, body),
   revokeAgentApiKey: (_workspaceId: string, agentId: string, keyId: string) =>
     revokeAgentApiKey(agentId, keyId),
+  getAgentWebhook: (_workspaceId: string, agentId: string) =>
+    getAgentWebhook(agentId),
+  saveAgentWebhook: (
+    _workspaceId: string,
+    agentId: string,
+    body: AgentWebhookWrite
+  ) => saveAgentWebhook(agentId, body),
+  rotateAgentWebhookSecret: (_workspaceId: string, agentId: string) =>
+    rotateAgentWebhookSecret(agentId),
+  deleteAgentWebhook: (_workspaceId: string, agentId: string) =>
+    deleteAgentWebhook(agentId),
 }));
 
 vi.mock('../../hooks/useAuth', () => ({
@@ -147,6 +170,29 @@ const key = (over: Partial<ApiKeyRead> = {}): ApiKeyRead => ({
 });
 
 /**
+ * One agent webhook in the shape the contract answers with.
+ *
+ * @param over - The fields to change.
+ * @returns The webhook.
+ */
+const webhook = (over: Partial<AgentWebhookRead> = {}): AgentWebhookRead => ({
+  agent_id: 'agent-1',
+  url: 'https://agent.example.com/events',
+  enabled: true,
+  secret_hint: 'abcd',
+  created_by: 'user-1',
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+  last_status: null,
+  last_delivery_at: null,
+  consecutive_failures: 0,
+  disabled_reason: null,
+  disabled_at: null,
+  secret: null,
+  ...over,
+});
+
+/**
  * Mounts the page inside a router, which the shell requires.
  *
  * @returns The render result.
@@ -167,6 +213,10 @@ beforeEach(() => {
     listAgentApiKeys,
     createAgentApiKey,
     revokeAgentApiKey,
+    getAgentWebhook,
+    saveAgentWebhook,
+    rotateAgentWebhookSecret,
+    deleteAgentWebhook,
     useWorkspaceMock,
   ]) {
     mock.mockReset();
@@ -182,6 +232,12 @@ beforeEach(() => {
     secret: 'wpk_agent_plaintext',
   });
   revokeAgentApiKey.mockResolvedValue(undefined);
+  getAgentWebhook.mockResolvedValue(null);
+  saveAgentWebhook.mockResolvedValue(webhook());
+  rotateAgentWebhookSecret.mockResolvedValue(
+    webhook({ secret: 'whsec_rotated', secret_hint: 'ated' })
+  );
+  deleteAgentWebhook.mockResolvedValue(undefined);
 });
 
 describe('who reaches the page', () => {
@@ -241,6 +297,23 @@ describe('creating an agent', () => {
     });
   });
 
+  it('sends the aliases typed, lowercased and without a leading @', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('omnissiah');
+
+    await user.type(screen.getByLabelText('Handle'), 'scout');
+    await user.type(screen.getByLabelText('Aliases, optional'), 'Sc, @sct sc');
+    await user.click(screen.getByRole('button', { name: 'Create agent' }));
+
+    await waitFor(() => {
+      expect(createAgent).toHaveBeenCalledWith({
+        name: 'scout',
+        aliases: ['sc', 'sct'],
+      });
+    });
+  });
+
   it('shows the plan limit refusal in the server words', async () => {
     createAgent.mockRejectedValue(
       new ApiError({
@@ -293,6 +366,48 @@ describe('editing and deactivating', () => {
     });
   });
 
+  it('shows the aliases an agent answers to', async () => {
+    listAgents.mockResolvedValue([agent({ aliases: ['omni', 'om'] })]);
+    renderPage();
+
+    expect(
+      await screen.findByText('Also answers to @omni, @om')
+    ).toBeInTheDocument();
+  });
+
+  it('sends the new alias set, and an empty one when they are cleared', async () => {
+    listAgents.mockResolvedValue([agent({ aliases: ['om'] })]);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit omnissiah' })
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const aliases = within(dialog).getByLabelText('Aliases, optional');
+    expect(aliases).toHaveValue('om');
+    await user.clear(aliases);
+    await user.type(aliases, 'om, omni');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(updateAgent).toHaveBeenCalledWith('agent-1', {
+        aliases: ['om', 'omni'],
+      });
+    });
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit omnissiah' })
+    );
+    const again = screen.getByRole('dialog');
+    await user.clear(within(again).getByLabelText('Aliases, optional'));
+    await user.click(within(again).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(updateAgent).toHaveBeenLastCalledWith('agent-1', { aliases: [] });
+    });
+  });
+
   it('asks before deactivating and deactivates on confirm', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -317,7 +432,9 @@ describe("an agent's keys", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(
-      await screen.findByRole('button', { name: 'Manage keys for omnissiah' })
+      await screen.findByRole('button', {
+        name: 'Manage settings for omnissiah',
+      })
     );
 
     const keys = await screen.findByRole('list', {
@@ -349,7 +466,9 @@ describe("an agent's keys", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(
-      await screen.findByRole('button', { name: 'Manage keys for omnissiah' })
+      await screen.findByRole('button', {
+        name: 'Manage settings for omnissiah',
+      })
     );
     await user.click(await screen.findByRole('button', { name: 'Revoke' }));
 
@@ -361,6 +480,117 @@ describe("an agent's keys", () => {
 
     await waitFor(() => {
       expect(revokeAgentApiKey).toHaveBeenCalledWith('agent-1', 'key-1');
+    });
+  });
+});
+
+describe("an agent's webhook", () => {
+  /**
+   * Opens the first agent's settings.
+   *
+   * @returns The user driving the page.
+   */
+  const openSettings = async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Manage settings for omnissiah',
+      })
+    );
+    return user;
+  };
+
+  it('sets one up and shows its secret once', async () => {
+    saveAgentWebhook.mockResolvedValue(webhook({ secret: 'whsec_plaintext' }));
+    const user = await openSettings();
+
+    await user.type(
+      await screen.findByLabelText('Webhook URL'),
+      'https://agent.example.com/events'
+    );
+    await user.click(screen.getByRole('button', { name: 'Set up webhook' }));
+
+    await waitFor(() => {
+      expect(saveAgentWebhook).toHaveBeenCalledWith('agent-1', {
+        url: 'https://agent.example.com/events',
+      });
+    });
+    expect(await screen.findByText('whsec_plaintext')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Copy secret' })
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('whsec_plaintext')).not.toBeInTheDocument();
+  });
+
+  it('refuses a URL that is not https without calling the server', async () => {
+    const user = await openSettings();
+
+    await user.type(
+      await screen.findByLabelText('Webhook URL'),
+      'http://agent.example.com/events'
+    );
+    await user.click(screen.getByRole('button', { name: 'Set up webhook' }));
+
+    expect(await screen.findByText('Enter an https URL.')).toBeInTheDocument();
+    expect(saveAgentWebhook).not.toHaveBeenCalled();
+  });
+
+  it('shows an existing webhook by its hint, never its secret', async () => {
+    getAgentWebhook.mockResolvedValue(webhook());
+    await openSettings();
+
+    expect(await screen.findByText('Secret ending abcd')).toBeInTheDocument();
+    expect(screen.getByText('Enabled')).toBeInTheDocument();
+    expect(screen.getByLabelText('Webhook URL')).toHaveValue(
+      'https://agent.example.com/events'
+    );
+    expect(screen.queryByText(/whsec_/)).not.toBeInTheDocument();
+  });
+
+  it('rotates the secret and shows the new one once', async () => {
+    getAgentWebhook.mockResolvedValue(webhook());
+    const user = await openSettings();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Rotate secret' })
+    );
+
+    await waitFor(() => {
+      expect(rotateAgentWebhookSecret).toHaveBeenCalledWith('agent-1');
+    });
+    expect(await screen.findByText('whsec_rotated')).toBeInTheDocument();
+  });
+
+  it('disables an enabled webhook', async () => {
+    getAgentWebhook.mockResolvedValue(webhook());
+    const user = await openSettings();
+
+    await user.click(await screen.findByRole('button', { name: 'Disable' }));
+
+    await waitFor(() => {
+      expect(saveAgentWebhook).toHaveBeenCalledWith('agent-1', {
+        enabled: false,
+      });
+    });
+  });
+
+  it('asks before deleting and deletes on confirm', async () => {
+    getAgentWebhook.mockResolvedValue(webhook());
+    const user = await openSettings();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Delete webhook' })
+    );
+
+    expect(deleteAgentWebhook).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(deleteAgentWebhook).toHaveBeenCalledWith('agent-1');
     });
   });
 });

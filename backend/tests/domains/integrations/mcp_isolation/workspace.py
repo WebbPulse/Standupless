@@ -79,6 +79,7 @@ def arguments(foreign: dict[str, str], home_issue: str) -> dict[str, dict[str, A
         "list_workspace_members": {},
         "list_agents": {},
         "get_agent": {"agent_id": foreign["agent_id"]},
+        "update_agent": {"agent_id": foreign["agent_id"], "aliases": ["isolated"]},
         "list_invites": {},
         "invite_member": {"email": "isolation@example.com", "role": "member"},
         "update_member_role": {"user": foreign["member_id"], "role": "admin"},

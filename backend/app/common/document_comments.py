@@ -22,7 +22,7 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.pagination import resume_key
 from app.common.api.schemas.issues import SubscribersRead
-from app.common.comment_writes import conflict
+from app.common.comment_writes import CommentOrder, conflict, thread_scope
 from app.common.db.dynamo.comments import Comment, CommentAnchor, ThreadResolution, as_comment, build_comment
 from app.common.db.dynamo.documents import Document
 from app.common.documents import Parent, Rights, load_readable_document
@@ -62,12 +62,29 @@ def document_comment_page(
     *,
     cursor: Optional[str],
     limit: int,
+    order: CommentOrder = "oldest",
 ) -> tuple[list[Comment], Optional[str]]:
-    """One page of a readable document's thread, oldest first, and the next cursor."""
+    """One page of a readable document's thread, and the cursor to the next.
+
+    Args:
+        repositories: The request's repository bundle.
+        context: The caller.
+        document_id: The document whose thread is read.
+        cursor: Where the previous page of the same order stopped.
+        limit: The most comments to answer.
+        order: `oldest` first, the default, or `newest` first.
+
+    Returns:
+        The page's comments in the order asked, and the next cursor or `None`.
+    """
     load_readable_document(repositories, context, document_id)
-    scope = f"comments:{context.workspace_id}:{document_id}"
+    scope = thread_scope(context.workspace_id, document_id, order)
     page = repositories.comments.list_for_issue(
-        context.workspace_id, document_id, limit=limit, start_key=resume_key(cursor, scope)
+        context.workspace_id,
+        document_id,
+        limit=limit,
+        start_key=resume_key(cursor, scope),
+        newest_first=order == "newest",
     )
     rows = [as_comment(item) for item in page.items]
     return [row for row in rows if row.document_id == document_id], encode_start_key(

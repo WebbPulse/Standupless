@@ -33,6 +33,7 @@ from app.common.api.schemas.views import (
 )
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.views import FAVORITES_MAX, FavoriteItem, SavedView, new_view_id, view_key_for
+from app.common.filter_resolution import resolve_stored_team_filters
 from app.common.issue_rules import (
     not_found,
     require_team_member,
@@ -125,16 +126,16 @@ def require_view_writer(repositories: Repositories, context: AuthzContext, view:
     """
     if view.owner_id == context.user_id:
         return
-    if view.scope == "workspace" and context.is_workspace_admin:
+    if view.scope == "workspace" and context.acts_as_workspace_admin:
         return
-    if view.team_id and (context.is_workspace_admin or team_role(repositories, context, view.team_id) == "admin"):
+    if view.team_id and (context.acts_as_workspace_admin or team_role(repositories, context, view.team_id) == "admin"):
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FORBIDDEN)
 
 
 def may_change_owner(context: AuthzContext, view: SavedView) -> bool:
     """Whether the caller may hand a view to someone else: its owner or a workspace admin."""
-    return view.owner_id == context.user_id or context.is_workspace_admin
+    return view.owner_id == context.user_id or context.acts_as_workspace_admin
 
 
 def check_new_owner(
@@ -204,7 +205,9 @@ def create_saved_view(repositories: Repositories, context: AuthzContext, payload
     leave a shared view on a team they cannot write in, and a guest cannot share
     a view with a workspace they only partly see. The owner is the caller. A
     project view stores its projects arrangement and none of the issue display
-    fields, and an issue view refuses a projects arrangement.
+    fields, and an issue view refuses a projects arrangement. An issue view's team
+    filter values are stored as the team ids they name, so a key rename keeps
+    the view on its teams.
     """
     projects = payload.entity == "projects"
     check_filter(payload.filter, payload.entity)
@@ -223,7 +226,7 @@ def create_saved_view(repositories: Repositories, context: AuthzContext, payload
         name=payload.name,
         kind=payload.kind,
         team_id=payload.team_id,
-        filter=dict(payload.filter),
+        filter=resolve_stored_team_filters(repositories, context, payload.filter),
         sort=payload.sort,
         group_by=payload.group_by,
         sub_group_by=payload.sub_group_by,
@@ -291,13 +294,16 @@ def update_saved_view(
     lists, and only a project view takes a projects arrangement, its named fields
     moving and the rest kept. `collapsed_groups` sent as null clears every fold,
     as an empty list does. A new owner is judged against any move to the
-    workspace the same patch makes, and the handover is audited.
+    workspace the same patch makes, and the handover is audited. An issue view's
+    team filter values are stored as the team ids they name.
     """
     view = load_visible_view(repositories, context, view_id)
     check_filter(payload.filter, "projects" if view.lists_projects else "issues")
     require_view_writer(repositories, context, view)
 
     changes = payload.model_dump(exclude_unset=True)
+    if changes.get("filter") is not None and not view.lists_projects:
+        changes["filter"] = resolve_stored_team_filters(repositories, context, changes["filter"])
     shared = changes.pop("shared", None)
     owner = changes.pop("owner_id", None)
     if "projects_display" in changes:

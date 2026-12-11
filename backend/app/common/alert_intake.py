@@ -8,8 +8,9 @@ new one. Repeating an acknowledge or a resolve changes nothing, which makes ever
 event safe for a sender to retry.
 
 The escalation run is recorded on the alert: its policy, its step, who that step
-notifies and when the next step is due. Advancing it when the delay passes is the
-escalation executor's job (STUP-894), not this module's.
+notifies and when the next step is due. A new run gets a one-shot schedule for its
+next step, and an acknowledge or resolve deletes the pending one; advancing the run
+when that schedule fires is the teams escalation consumer's job, not this module's.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from webbpulse.dynamodb import new_ulid
 from webbpulse.identity.api_keys import ApiKeyRecord, hash_key, is_api_key
 from webbpulse.identity.storage import constant_time_equals
 
+from app.common import escalation_schedules
 from app.common.alert_integrations import INTEGRATION_ID_METADATA, TEAM_ID_METADATA
 from app.common.api.dependencies.authz import ALERT_INTEGRATION_KEY_KIND
 from app.common.api.dependencies.repositories import Repositories
@@ -127,6 +129,7 @@ def apply_event(repositories: Repositories, sender: Sender, body: AlertEventBody
             created = _new_alert(repositories, sender, body, now)
             replacing = current.alert_id if current is not None else None
             if repositories.alerts.open_alert(created, replacing=replacing):
+                escalation_schedules.schedule(created, now)
                 return _accepted(created)
             continue
         if open_alert is None:
@@ -136,6 +139,8 @@ def apply_event(repositories: Repositories, sender: Sender, body: AlertEventBody
             return _accepted(open_alert)
         stored = repositories.alerts.replace_alert(changed)
         if stored is not None:
+            if body.event_action != "trigger":
+                escalation_schedules.cancel(open_alert)
             return _accepted(stored)
     raise conflict("The alert changed while this event was applied; retry it")
 

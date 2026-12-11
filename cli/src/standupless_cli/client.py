@@ -9,7 +9,7 @@ holds every path and method below to the published document.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import quote
 
 import httpx
@@ -17,6 +17,8 @@ import httpx
 from standupless_cli import __version__
 from standupless_cli._generated.models import (
     ActivityRead,
+    AgentActivityCreate,
+    AgentActivityRead,
     AgentApiKeyCreate,
     AgentCreate,
     AgentListRead,
@@ -24,6 +26,10 @@ from standupless_cli._generated.models import (
     AgentProfileSnapshotRead,
     AgentProfileVersionListRead,
     AgentRead,
+    AgentSessionCreate,
+    AgentSessionIssueListRead,
+    AgentSessionRead,
+    AgentSessionUpdate,
     AgentUpdate,
     ApiKeyCreated,
     ApiKeyListRead,
@@ -669,15 +675,69 @@ class StanduplessClient:
         path = f"/api/workspaces/{workspace_id}/teams/{team_id}/triage-settings"
         return cast(TriageSettingsRead, self._request("PATCH", path, json=body))
 
-    def list_comments(self, workspace_id: str, issue_id: str, limit: int | None = None) -> list[CommentRead]:
-        """An issue's comments, oldest first as the server orders them."""
+    def list_comments(
+        self,
+        workspace_id: str,
+        issue_id: str,
+        limit: int | None = None,
+        order: Literal["oldest", "newest"] = "oldest",
+    ) -> list[CommentRead]:
+        """An issue's comments, oldest first, or newest first so a small limit reads the latest.
+
+        Args:
+            workspace_id: The workspace the issue lives in.
+            issue_id: The issue whose thread is read.
+            limit: The most comments to answer, or every one when `None`.
+            order: `oldest` first, the default, or `newest` first.
+
+        Returns:
+            The comments in the order asked.
+        """
         path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/comments"
-        return list(self._pages(path, "comments", {}, limit))
+        return list(self._pages(path, "comments", {"order": order}, limit))
 
     def create_comment(self, workspace_id: str, issue_id: str, body: CommentCreate) -> CommentRead:
         """Post a comment on an issue."""
         path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/comments"
         return cast(CommentRead, self._request("POST", path, json=body))
+
+    def list_issue_agent_sessions(self, workspace_id: str, issue_id: str) -> list[AgentSessionRead]:
+        """Every agent session on an issue, oldest first."""
+        path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/agent-sessions"
+        return cast(AgentSessionIssueListRead, self._request("GET", path))["items"]
+
+    def list_agent_sessions(
+        self, workspace_id: str, params: Mapping[str, str], limit: int | None = None
+    ) -> list[AgentSessionRead]:
+        """The workspace's agent sessions, most recently updated first, narrowed by `agent_id` or `state`."""
+        return list(self._pages(f"/api/workspaces/{workspace_id}/agent-sessions", "items", params, limit))
+
+    def create_agent_session(self, workspace_id: str, issue_id: str, body: AgentSessionCreate) -> AgentSessionRead:
+        """Open an agent session on an issue, or answer the one the agent already has open there."""
+        path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/agent-sessions"
+        return cast(AgentSessionRead, self._request("POST", path, json=body))
+
+    def get_agent_session(self, workspace_id: str, session_id: str) -> AgentSessionRead:
+        """One agent session."""
+        path = f"/api/workspaces/{workspace_id}/agent-sessions/{quote(session_id)}"
+        return cast(AgentSessionRead, self._request("GET", path))
+
+    def update_agent_session(self, workspace_id: str, session_id: str, body: AgentSessionUpdate) -> AgentSessionRead:
+        """Replace a session's plan or external links, as its agent."""
+        path = f"/api/workspaces/{workspace_id}/agent-sessions/{quote(session_id)}"
+        return cast(AgentSessionRead, self._request("PATCH", path, json=body))
+
+    def list_agent_activities(
+        self, workspace_id: str, session_id: str, limit: int | None = None
+    ) -> list[AgentActivityRead]:
+        """A session's activities, oldest first, without the ephemeral ones since replaced."""
+        path = f"/api/workspaces/{workspace_id}/agent-sessions/{quote(session_id)}/activities"
+        return list(self._pages(path, "items", {}, limit))
+
+    def create_agent_activity(self, workspace_id: str, session_id: str, body: AgentActivityCreate) -> AgentActivityRead:
+        """Record one activity in a session."""
+        path = f"/api/workspaces/{workspace_id}/agent-sessions/{quote(session_id)}/activities"
+        return cast(AgentActivityRead, self._request("POST", path, json=body))
 
     def list_cycles(
         self, workspace_id: str, team_id: str, status: str | None = None, limit: int | None = None
