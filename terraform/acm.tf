@@ -1,6 +1,6 @@
 module "certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.76.0"
+  version = "2.78.0"
 
   providers = {
     aws         = aws.us_east_1
@@ -19,7 +19,7 @@ module "certificate" {
 
 module "api_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.76.0"
+  version = "2.78.0"
 
   providers = {
     aws         = aws

@@ -39,7 +39,7 @@ module "backend" {
   count = local.backend_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.76.0"
+  version = "2.78.0"
 
   name        = local.prefix
   description = "Standupless ${var.environment} API, every HTTP domain in one function behind the Lambda Web Adapter"

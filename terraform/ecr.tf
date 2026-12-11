@@ -14,7 +14,7 @@ locals {
 
 module "registry" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ecr-repository"
-  version = "2.76.0"
+  version = "2.78.0"
 
   name_prefix = local.prefix
 

@@ -11,7 +11,7 @@
 # already reachable only through a short-lived signature.
 module "attachments_bucket" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/s3-bucket"
-  version = "2.76.0"
+  version = "2.78.0"
 
   bucket = "${local.prefix}-attachments-${data.aws_caller_identity.current.account_id}"
 

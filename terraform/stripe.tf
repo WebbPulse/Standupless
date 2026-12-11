@@ -60,7 +60,7 @@ ephemeral "aws_ssm_parameter" "stripe_terraform_api_key" {
 
 module "stripe_billing" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/stripe-billing"
-  version = "2.76.0"
+  version = "2.78.0"
   count   = var.stripe_billing_managed ? 1 : 0
 
   product           = local.project
