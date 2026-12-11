@@ -1376,6 +1376,7 @@ class InitiativeRefRead(TypedDict):
 
 
 class InitiativeUpdate(TypedDict):
+    base_body_version: NotRequired[str | None]
     description: NotRequired[str | None]
     health: NotRequired[Literal["on_track", "at_risk", "off_track"] | None]
     name: NotRequired[str | None]
@@ -4929,10 +4930,17 @@ class IncludedReleaseRead(TypedDict):
 
 class InitiativeRead(TypedDict):
     ancestors: NotRequired[list[InitiativeRefRead]]
+    body_version: NotRequired[str]
     counts: NotRequired[CountsRead]
     created_at: str
     created_by: str
     description: NotRequired[str | None]
+    description_updated_at: NotRequired[str | None]
+    description_updated_by: NotRequired[str | None]
+    description_updated_by_kind: NotRequired[Literal["user", "app"] | None]
+    description_updated_source: NotRequired[
+        Literal["web", "mcp", "cli", "api", "github", "system", "email", "slack"] | None
+    ]
     health: NotRequired[Literal["on_track", "at_risk", "off_track"] | None]
     initiative_id: str
     last_update_at: NotRequired[str | None]
@@ -5394,6 +5402,12 @@ class ProjectRead(TypedDict):
     customer_request_count: NotRequired[int | None]
     customer_revenue: NotRequired[int | None]
     description: NotRequired[str | None]
+    description_updated_at: NotRequired[str | None]
+    description_updated_by: NotRequired[str | None]
+    description_updated_by_kind: NotRequired[Literal["user", "app"] | None]
+    description_updated_source: NotRequired[
+        Literal["web", "mcp", "cli", "api", "github", "system", "email", "slack"] | None
+    ]
     health: NotRequired[Literal["on_track", "at_risk", "off_track"] | None]
     icon: NotRequired[str | None]
     initiative_id: NotRequired[str | None]
