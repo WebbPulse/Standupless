@@ -26,7 +26,7 @@ locals {
 module "dynamodb" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/dynamodb-tables"
 
-  version = "2.56.0"
+  version = "2.64.1"
 
   name_prefix = local.prefix
   tables      = local.dynamodb_tables

@@ -1,6 +1,6 @@
 module "transaction_search" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/transaction-search"
-  version = "2.56.0"
+  version = "2.64.1"
 
   name_prefix = local.prefix
 
