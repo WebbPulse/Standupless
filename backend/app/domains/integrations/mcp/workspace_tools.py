@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.common import agents, approved_domains, team_writes, workspace_members
+from app.common import agent_updates, agents, approved_domains, team_writes, workspace_members
 from app.common.api.dependencies.authz import Capability, check_capability
 from app.common.api.schemas.agents import AgentRead, AgentUpdate
 from app.common.api.schemas.teams import WorkspaceDisplayDefaultsRead, WorkspaceDisplayDefaultsUpdate
@@ -198,12 +198,16 @@ AGENT_UPDATE_FIELDS: tuple[str, ...] = ("name", "full_name", "description", "ali
 
 
 def _update_agent(call: ToolCall) -> Any:
-    """Change an agent's handle, name, description or aliases under the agents route's admin and clash rules."""
+    """Change an agent's handle, name, description or aliases under the agents route's admin and clash rules.
+
+    This function only reads `users`, so the write runs in the workspaces agents
+    consumer, which verifies the caller's own bearer and applies the same rules.
+    """
     check_capability(call.repositories, call.context, Capability.WORKSPACE_ADMIN)
     payload = AgentUpdate.model_validate(
         {field: call.arguments[field] for field in AGENT_UPDATE_FIELDS if call.present(field)}
     )
-    updated = agents.update_agent(call.repositories, call.context, call.require("agent_id"), payload)
+    updated = agent_updates.update_agent_through_members(call.bearer, call.require("agent_id"), payload)
     return updated.model_dump(mode="json")
 
 

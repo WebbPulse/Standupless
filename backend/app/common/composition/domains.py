@@ -521,7 +521,6 @@ _INTEGRATIONS_REPOSITORIES = (
     "audit",
     "agent_profiles",
     "agent_sessions",
-    "users",
 )
 """What the integrations image writes.
 
@@ -530,12 +529,11 @@ projects, cycles, teams, members, invites, saved views and the caller's inbox
 through the same shared write paths the product routes use. They edit, delete and
 react to comments and manage an issue's URL links as the discussion routes do,
 record and read the workspace audit log as those paths do, and keep the caller's
-own agent profiles with the trail each save, restore and delete leaves. `users`
-is written only by `update_agent`, which renames an agent and keeps its aliases
-through the same path as the agents route.
+own agent profiles with the trail each save, restore and delete leaves.
 """
 
 _INTEGRATIONS_READ_REPOSITORIES = (
+    "users",
     "custom_emoji",
     "api_keys",
     "oauth_links",

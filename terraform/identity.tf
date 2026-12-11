@@ -24,6 +24,7 @@ locals {
     "discussion",
     "planning",
     "integrations",
+    "workspaces-agents-consumer",
   ]
 
   identity_oauth_link_reader_domains = concat(

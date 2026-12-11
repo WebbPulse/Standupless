@@ -548,6 +548,37 @@ def test_update_agent_refuses_a_taken_alias(client: TestClient, repositories: An
     assert repositories.users.get(agent_id).aliases == []
 
 
+def test_update_agent_writes_through_the_workspaces_agents_consumer(
+    client: TestClient, repositories: Any, workspace: str, agents_consumer: list[dict[str, Any]]
+) -> None:
+    """The integrations function only reads `users`, so the change is the members consumer's write."""
+    from app.common.composition.domains import DOMAINS
+
+    integrations = DOMAINS["integrations"]
+    assert "users" not in integrations.repositories
+    assert "users" in integrations.read_repositories
+
+    agent_id = seed_named_agent(repositories)
+    secret = mint_for(repositories, ADMIN, ADMIN_MEMBERS)
+
+    updated = answer(tool(client, secret, "update_agent", {"agent_id": agent_id, "aliases": ["Omni"]}))
+
+    assert updated["aliases"] == ["omni"]
+    assert agents_consumer == [{"bearer": secret, "agent_id": agent_id, "update": {"aliases": ["omni"]}}]
+    assert repositories.users.get(agent_id).aliases == ["omni"]
+
+
+def test_update_agent_refuses_a_person_through_the_consumer(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """Naming a person's id changes nothing on their row."""
+    secret = mint_for(repositories, ADMIN, ADMIN_MEMBERS)
+
+    assert refusal(tool(client, secret, "update_agent", {"agent_id": MEMBER, "aliases": ["mel"]}))
+    assert repositories.users.get(MEMBER).aliases == []
+    assert repositories.users.get(MEMBER).display_name == "Mel Member"
+
+
 def test_update_agent_refuses_a_member(client: TestClient, repositories: Any, workspace: str) -> None:
     """A member's key cannot carry admin, so the call stops before it runs."""
     agent_id = seed_named_agent(repositories)

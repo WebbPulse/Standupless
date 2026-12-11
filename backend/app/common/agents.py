@@ -202,7 +202,10 @@ def update_agent(repositories: Repositories, context: AuthzContext, agent_id: st
         changes["aliases"] = aliases
     if not changes:
         return AgentRead.from_rows(membership, user)
-    updated = repositories.users.update(agent_id, **changes)
+    try:
+        updated = repositories.users.update_agent_fields(agent_id, **changes)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND) from exc
     after: dict[str, object] = {
         "name": updated.display_name,
         "full_name": updated.full_name,

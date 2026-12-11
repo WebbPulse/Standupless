@@ -1,9 +1,11 @@
 locals {
   backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "integrations", "admin"]
 
+  backend_standalone_functions = ["workspaces-agents-consumer"]
+
   backend_role_functions = {
     api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domains), name)]
-    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_api_domains, name) || name == "issues"]
+    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_standalone_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
   }
 
   backend_role_write_tables = {

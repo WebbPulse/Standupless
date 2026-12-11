@@ -47,7 +47,8 @@ jobs:
          "discussion": ["discussion-purge-consumer"],
          "issues": ["issues-purge-consumer"],
          "teams": ["teams-purge-consumer"],
-         "workspaces": ["workspaces-purge-consumer", "workspaces-export-consumer"]}
+         "workspaces": ["workspaces-purge-consumer", "workspaces-export-consumer",
+                        "workspaces-agents-consumer"]}
       extra-full-paths: |
         .github/workflows/deploy-backend.yml
       codeartifact-domain: webbpulse
