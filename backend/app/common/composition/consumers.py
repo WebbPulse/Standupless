@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, Tuple
 
 if TYPE_CHECKING:  # pragma: no cover
-    from app.common.api.dependencies.repositories import RepositoryBundle
+    from app.common.api.dependencies.repositories import Repositories
 
 
 @dataclass(frozen=True)
@@ -52,21 +52,21 @@ class ConsumerScope:
 
         return tuple(t for t in tables_for(self.read_repositories) if t not in self.tables)
 
-    def bundle(self) -> "RepositoryBundle":
+    def bundle(self) -> "Repositories":
         """The bundle the deployed function serves from."""
         from app.common.api.dependencies.repositories import build_bundle
 
         return build_bundle(self.all_repositories, name=self.name, read_only=self.read_only)
 
-    def narrow(self, bundle: "RepositoryBundle") -> "RepositoryBundle":
+    def narrow(self, bundle: "Repositories") -> "Repositories":
         """`bundle` cut down to this grant, unchanged when it already is.
 
         Anything that is not a repository bundle passes through, so a test handing
         in a hand-written fake keeps working.
         """
-        from app.common.api.dependencies.repositories import RepositoryBundle
+        from app.common.api.dependencies.repositories import Repositories
 
-        if not isinstance(bundle, RepositoryBundle) or bundle.bundle_name == self.name:
+        if not isinstance(bundle, Repositories) or bundle.bundle_name == self.name:
             return bundle
         return bundle.scoped(self.all_repositories, read_only=self.read_only, name=self.name)
 
