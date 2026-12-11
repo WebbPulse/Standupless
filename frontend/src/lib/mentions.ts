@@ -2,10 +2,11 @@
  * The composer's @mention autocomplete and the directory a rendered mention is
  * read against. The server reads a handle as a letter or digit followed by
  * letters, digits, underscores and hyphens, and resolves it against a member's
- * display name with the spaces removed, their email local part, and then any
- * handle they gave up in a rename, so the composer inserts the first of those
- * that fits the handle form, and a mention written under an old handle renders
- * as the person's handle today.
+ * display name with the spaces removed, their email local part, then the
+ * aliases an agent was given, and then any handle they gave up in a rename, so
+ * the composer inserts the first of those that fits the handle form, or the
+ * alias being typed, and a mention written under an alias or an old handle
+ * renders as the member's handle today.
  */
 
 import type { MemberRead } from '../types/Api';
@@ -51,38 +52,60 @@ export const mentionHandle = (person: Assignable): string => {
   return local.replace(/[^A-Za-z0-9_-]/g, '');
 };
 
-/** The handles a member answers to now, lowercased, display name first. */
-const currentHandles = (member: Assignable): string[] => {
+/** The handles a member answers to by name and email, lowercased, display name first. */
+const primaryHandles = (member: Assignable): string[] => {
   const display = (member.display_name ?? '').replace(/\s+/g, '').toLowerCase();
   const local = (member.email.split('@')[0] ?? '').trim().toLowerCase();
   return [display, local].filter((handle) => handle !== '');
 };
 
+/** The member fields a mention is resolved against. */
+type MentionMember = Pick<
+  MemberRead,
+  'user_id' | 'email' | 'display_name' | 'previous_handles' | 'aliases'
+>;
+
 /**
- * Maps every handle that names a member, lowercased, to the handle they are
- * mentioned by today. Current handles are entered before former ones and the
- * first entry wins, the same order the server resolves in, so a former handle
- * never takes over a name somebody holds now.
+ * Every handle that names each member, lowercased, in the order the server
+ * resolves them: everyone's name and email handles, then agents' aliases, then
+ * former handles, so an alias never takes a name somebody holds by name or
+ * email, and a former handle never takes one somebody holds now.
+ *
+ * @param members - The workspace's members.
+ * @returns Each handle paired with the member it names, earlier pairs winning.
  */
-export const mentionDirectory = (
-  members: Pick<
-    MemberRead,
-    'user_id' | 'email' | 'display_name' | 'previous_handles'
-  >[]
-): ReadonlyMap<string, string> => {
-  const directory = new Map<string, string>();
+const handlePairs = <Member extends MentionMember>(
+  members: readonly Member[]
+): [string, Member][] => {
+  const pairs: [string, Member][] = [];
   for (const member of members) {
-    const shown = mentionHandle(member);
-    for (const handle of currentHandles(member)) {
-      if (!directory.has(handle)) directory.set(handle, shown);
+    for (const handle of primaryHandles(member)) pairs.push([handle, member]);
+  }
+  for (const kind of ['aliases', 'previous_handles'] as const) {
+    for (const member of members) {
+      for (const handle of member[kind] ?? []) {
+        const key = handle.toLowerCase();
+        if (key !== '') pairs.push([key, member]);
+      }
     }
   }
-  for (const member of members) {
-    const shown = mentionHandle(member);
-    for (const handle of member.previous_handles ?? []) {
-      const key = handle.toLowerCase();
-      if (key !== '' && !directory.has(key)) directory.set(key, shown);
-    }
+  return pairs;
+};
+
+/**
+ * Maps every handle that names a member, lowercased, to the handle they are
+ * mentioned by today, the first entry winning in the order the server
+ * resolves in.
+ *
+ * @param members - The workspace's members.
+ * @returns The directory.
+ */
+export const mentionDirectory = (
+  members: MentionMember[]
+): ReadonlyMap<string, string> => {
+  const directory = new Map<string, string>();
+  for (const [handle, member] of handlePairs(members)) {
+    if (!directory.has(handle)) directory.set(handle, mentionHandle(member));
   }
   return directory;
 };
@@ -92,30 +115,38 @@ export const mentionDirectory = (
  * same order {@link mentionDirectory} resolves handles, so a mention's card
  * names the person its label does.
  */
-export const mentionMembers = <
-  Member extends Pick<
-    MemberRead,
-    'user_id' | 'email' | 'display_name' | 'previous_handles'
-  >,
->(
+export const mentionMembers = <Member extends MentionMember>(
   members: Member[]
 ): ReadonlyMap<string, Member> => {
   const found = new Map<string, Member>();
-  for (const member of members) {
-    for (const handle of currentHandles(member)) {
-      if (!found.has(handle)) found.set(handle, member);
-    }
-  }
-  for (const member of members) {
-    for (const handle of member.previous_handles ?? []) {
-      const key = handle.toLowerCase();
-      if (key !== '' && !found.has(key)) found.set(key, member);
-    }
+  for (const [handle, member] of handlePairs(members)) {
+    if (!found.has(handle)) found.set(handle, member);
   }
   return found;
 };
 
-/** The people whose name or email matches the query, best matches first. */
+/**
+ * The handle to insert for a person given what was typed: the first alias the
+ * query starts when it does not start their main handle or name, else their
+ * main handle, so typing `@omn` toward an agent's alias `omni` inserts `@omni`.
+ *
+ * @param person - The person picked.
+ * @param query - What was typed after the `@`.
+ * @returns The handle to insert, without the `@`.
+ */
+export const mentionHandleFor = (person: Assignable, query: string): string => {
+  const main = mentionHandle(person);
+  const term = query.toLowerCase();
+  if (term === '') return main;
+  const name = (person.display_name ?? '').toLowerCase();
+  if (main.toLowerCase().startsWith(term) || name.startsWith(term)) return main;
+  const alias = (person.aliases ?? []).find((candidate) =>
+    candidate.toLowerCase().startsWith(term)
+  );
+  return alias ?? main;
+};
+
+/** The people whose name, email or alias matches the query, best matches first. */
 export const matchPeople = (
   people: Assignable[],
   query: string
@@ -124,14 +155,20 @@ export const matchPeople = (
   const scored = people.filter(isPickable).flatMap((person) => {
     const name = (person.display_name ?? '').toLowerCase();
     const handle = mentionHandle(person).toLowerCase();
+    const aliases = (person.aliases ?? []).map((alias) => alias.toLowerCase());
     if (term === '') return [{ person, score: 1 }];
-    if (handle.startsWith(term) || name.startsWith(term)) {
+    if (
+      handle.startsWith(term) ||
+      name.startsWith(term) ||
+      aliases.some((alias) => alias.startsWith(term))
+    ) {
       return [{ person, score: 0 }];
     }
     if (
       handle.includes(term) ||
       name.includes(term) ||
-      person.email.toLowerCase().includes(term)
+      person.email.toLowerCase().includes(term) ||
+      aliases.some((alias) => alias.includes(term))
     ) {
       return [{ person, score: 1 }];
     }
@@ -150,7 +187,7 @@ export const insertMention = (
   person: Assignable
 ): { text: string; caret: number } => {
   const end = query.start + 1 + query.query.length;
-  const inserted = `@${mentionHandle(person)} `;
+  const inserted = `@${mentionHandleFor(person, query.query)} `;
   return {
     text: `${text.slice(0, query.start)}${inserted}${text.slice(end)}`,
     caret: query.start + inserted.length,

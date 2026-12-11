@@ -343,6 +343,36 @@ def test_a_description_mention_opens_a_session(repositories: Any, workspace: str
     assert session.source_comment_id is None
 
 
+def test_an_alias_mention_in_a_comment_opens_a_session_like_the_handle(
+    client: TestClient, repositories: Any, workspace: str, agents: Any, issue: Issue
+) -> None:
+    """A mention of an agent's alias wakes it exactly as its main handle does, and is stored as its id."""
+    repositories.users.update(AGENT, aliases=["bob"])
+    as_person(client, MEMBER)
+
+    root = comment(client, workspace, issue.issue_id, "@Bob please take a look")
+
+    [session] = sessions(repositories, workspace, issue.issue_id)
+    assert session.agent_id == AGENT
+    assert session.source_comment_id == root
+    stored = repositories.comments.get(workspace, issue.issue_id, root)
+    assert stored is not None
+    assert stored.mentions == [AGENT]
+
+
+def test_an_alias_mention_in_the_description_opens_a_session(
+    repositories: Any, workspace: str, agents: Any, issue: Issue
+) -> None:
+    """Mentioning an agent's alias in the description opens a session for it."""
+    repositories.users.update(OTHER_AGENT, aliases=["rev"])
+
+    updated = update_issue(repositories, person(workspace), issue, {"body": "@rev please review"})
+
+    assert updated.mentioned_user_ids == [OTHER_AGENT]
+    [session] = sessions(repositories, workspace, issue.issue_id)
+    assert session.agent_id == OTHER_AGENT
+
+
 def test_an_agents_own_issue_write_opens_nothing(repositories: Any, workspace: str, agents: Any, issue: Issue) -> None:
     """An agent's writes are never triggers."""
     delegated = issue.model_copy(update={"delegate_id": OTHER_AGENT})

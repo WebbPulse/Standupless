@@ -351,6 +351,7 @@ EXPECTED_TOOLS = frozenset(
         "create_agent_session",
         "append_agent_activity",
         "update_agent_session",
+        "update_agent",
     }
 )
 """The MCP tool set, named here so a silent addition fails.

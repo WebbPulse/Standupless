@@ -81,8 +81,8 @@ locals {
       secrets     = true
       ses         = true
       memory      = 512
-      tables      = ["github", "idempotency", "team_config", "issues", "comments", "reactions", "attachments", "counters", "activity", "planning", "relations", "subscriptions", "teams", "memberships", "workspaces", "invites", "views", "inbox", "audit", "agent_profiles", "rate-limits"]
-      read_tables = ["users", "api-keys", "oauth-links", "search_index", "realtime_connections", "realtime_presence"]
+      tables      = ["github", "idempotency", "team_config", "issues", "comments", "reactions", "attachments", "counters", "activity", "planning", "relations", "subscriptions", "teams", "memberships", "workspaces", "invites", "views", "inbox", "audit", "agent_profiles", "rate-limits", "users"]
+      read_tables = ["api-keys", "oauth-links", "search_index", "realtime_connections", "realtime_presence"]
     }
     integrations-events-consumer = {
       secrets     = true

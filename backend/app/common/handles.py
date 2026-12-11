@@ -1,7 +1,9 @@
 """Handles: the `@` word a person is mentioned by, and the rules for changing one.
 
 A handle is the person's display name with spaces removed, compared case
-insensitively, or the local part of their email. A rename keeps the old handle
+insensitively, or the local part of their email. An agent may also answer to
+aliases a workspace admin gives it, which count as current handles but give way
+to anyone else's display or email handle. A rename keeps the old handle
 on the account, so mentions written under it still name the same person, and a
 new handle must be free in every workspace the person belongs to, among current
 and former handles alike, or a mention would start naming somebody else.
@@ -21,18 +23,30 @@ HANDLE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$")
 PREVIOUS_HANDLE_LIMIT = 20
 """How many former handles an account keeps, oldest dropped first."""
 
+ALIAS_LIMIT = 10
+"""How many aliases an agent may answer to besides its main handle."""
+
 
 def normalise_handle(text: str) -> str:
     """A handle as it is compared: spaces removed and lowercased."""
     return re.sub(r"\s+", "", text).strip().lower()
 
 
-def current_handles(user: User) -> list[str]:
-    """The handles a person answers to now: their display name, then their email's local part."""
+def primary_handles(user: User) -> list[str]:
+    """The handles an account answers to by its own identity: its display name, then its email's local part."""
     found: list[str] = []
     for candidate in (normalise_handle(user.display_name), str(user.email).split("@", 1)[0].strip().lower()):
         if candidate and candidate not in found:
             found.append(candidate)
+    return found
+
+
+def current_handles(user: User) -> list[str]:
+    """The handles an account answers to now: its primary handles, then any aliases it was given."""
+    found = primary_handles(user)
+    for alias in user.aliases:
+        if alias and alias not in found:
+            found.append(alias)
     return found
 
 
@@ -71,7 +85,7 @@ def handle_conflicts(repositories: Repositories, user_id: str, handle: str) -> l
     """Every workspace of `user_id` where another member answers to `handle`.
 
     Another member answers to it when it is their display handle, their email's
-    local part, or a handle they gave up, because a mention written under any of
+    local part, an alias they were given, or a handle they gave up, because a mention written under any of
     those resolves to them.
     """
     wanted = normalise_handle(handle)
