@@ -36,6 +36,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from webbpulse.identity.api_keys import TENANT_CLAIM
+from webbpulse.identity.scopes import bearer_credential
 
 from app.common.api.dependencies.authz import (
     AuthzContext,
@@ -196,7 +197,7 @@ async def handle(
         return Response(status_code=202)
 
     try:
-        result = _dispatch(method, params, context, repositories)
+        result = _dispatch(method, params, context, repositories, bearer=bearer_credential(request))
     except ProtocolError as exc:
         return JSONResponse(
             status_code=200,
@@ -217,6 +218,8 @@ def _dispatch(
     params: Mapping[str, Any],
     context: AuthzContext,
     repositories: Repositories,
+    *,
+    bearer: str = "",
 ) -> dict[str, Any]:
     """Route one method to its handler, or raise `METHOD_NOT_FOUND`.
 
@@ -231,7 +234,7 @@ def _dispatch(
     if method == "tools/list":
         return {"tools": [tool.descriptor() for tool in TOOLS]}
     if method == "tools/call":
-        return _call_tool(params, context, repositories)
+        return _call_tool(params, context, repositories, bearer=bearer)
     raise ProtocolError(METHOD_NOT_FOUND, f"Unknown method: {method}")
 
 
@@ -254,6 +257,8 @@ def _call_tool(
     params: Mapping[str, Any],
     context: AuthzContext,
     repositories: Repositories,
+    *,
+    bearer: str = "",
 ) -> dict[str, Any]:
     """Run one tool, after checking the bearer carries the scopes it needs.
 
@@ -288,7 +293,7 @@ def _call_tool(
 
     try:
         checked = check_arguments(tool.name, tool.schema, arguments)
-        call = ToolCall(context=context, repositories=repositories, arguments=checked)
+        call = ToolCall(context=context, repositories=repositories, arguments=checked, bearer=bearer)
         writes = not tool.read_only and tool.name not in RETIRED_TEAM_TOOLS
         if not tool.read_only:
             refuse_if_disabled(
