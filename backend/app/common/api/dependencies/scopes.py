@@ -245,6 +245,7 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("PATCH", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}"): TEAMS_WRITE,
     ("DELETE", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}"): TEAMS_WRITE,
     ("GET", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/on-call"): TEAMS_READ,
+    ("GET", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/timeline"): TEAMS_READ,
     ("GET", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/overrides"): TEAMS_READ,
     ("POST", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/overrides"): TEAMS_WRITE,
     ("DELETE", "/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/overrides/{override_id}"): TEAMS_WRITE,

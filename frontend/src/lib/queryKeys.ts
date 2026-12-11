@@ -948,3 +948,21 @@ export const cycleKey = (
   teamId: string,
   cycleId: string
 ): QueryKey => ['cycle', workspaceId, teamId, cycleId];
+
+/** One team's on-call schedules. */
+export const oncallSchedulesKey = (teamId: string): QueryKey => [
+  'oncall-schedules',
+  teamId,
+];
+
+/** One on-call schedule's overrides. */
+export const oncallOverridesKey = (scheduleId: string): QueryKey => [
+  'oncall-overrides',
+  scheduleId,
+];
+
+/** One on-call schedule's resolved timeline. */
+export const oncallTimelineKey = (scheduleId: string): QueryKey => [
+  'oncall-timeline',
+  scheduleId,
+];

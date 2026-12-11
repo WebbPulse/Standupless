@@ -8,7 +8,7 @@ participant must be a member of the workspace.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from webbpulse.dynamodb import ConditionFailed
@@ -29,7 +29,7 @@ from app.common.db.dynamo.team_oncall import (
 )
 from app.common.issue_rules import not_found, require_team_member, require_team_reader, unprocessable
 from app.common.issue_templates import conflict
-from app.common.oncall_rotation import OnCall, resolve_on_call
+from app.common.oncall_rotation import OnCall, Timeline, resolve_on_call, resolve_timeline
 from app.common.recurrence import RecurrenceError, resolve_zone
 
 MAX_PER_TEAM = 50
@@ -37,6 +37,12 @@ MAX_PER_TEAM = 50
 
 MAX_OVERRIDES = 200
 """The most overrides one schedule may hold."""
+
+DEFAULT_TIMELINE_DAYS = 14
+"""How far a timeline reaches when the caller names no end."""
+
+MAX_TIMELINE_DAYS = 31
+"""The longest window one timeline read may resolve."""
 
 
 def list_schedules(repositories: Repositories, context: AuthzContext, team_id: str) -> list[OncallSchedule]:
@@ -263,6 +269,42 @@ def on_call(
     schedule = get_schedule(repositories, context, team_id, schedule_id)
     instant = at or utc_now()
     return instant, on_call_for(repositories, schedule, instant)
+
+
+def timeline(
+    repositories: Repositories,
+    context: AuthzContext,
+    team_id: str,
+    schedule_id: str,
+    start: Optional[datetime],
+    end: Optional[datetime],
+) -> tuple[OncallSchedule, datetime, datetime, Timeline]:
+    """Resolve one schedule over a window into who is on call, layer by layer and overall.
+
+    Args:
+        repositories: The request's repository bundle.
+        context: The caller.
+        team_id: The team.
+        schedule_id: The schedule.
+        start: The window's start, or `None` for now.
+        end: The window's end, or `None` for `DEFAULT_TIMELINE_DAYS` after the start.
+
+    Returns:
+        The schedule, the window's start and end, and the resolved timeline.
+
+    Raises:
+        HTTPException: 404 when the schedule is invisible or absent, 422 for a
+            window that ends before it starts or reaches past `MAX_TIMELINE_DAYS`.
+    """
+    schedule = get_schedule(repositories, context, team_id, schedule_id)
+    window_start = start or utc_now()
+    window_end = end or window_start + timedelta(days=DEFAULT_TIMELINE_DAYS)
+    if window_end <= window_start:
+        raise unprocessable("to must be after from")
+    if window_end - window_start > timedelta(days=MAX_TIMELINE_DAYS):
+        raise unprocessable(f"A timeline may span at most {MAX_TIMELINE_DAYS} days")
+    overrides = repositories.team_config.list_oncall_overrides(context.workspace_id, team_id, schedule_id)
+    return schedule, window_start, window_end, resolve_timeline(schedule, overrides, window_start, window_end)
 
 
 def on_call_for(repositories: Repositories, schedule: OncallSchedule, at: datetime) -> Optional[OnCall]:

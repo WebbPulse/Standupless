@@ -15089,6 +15089,33 @@
         "title": "LayerRead",
         "type": "object"
       },
+      "LayerTimelineRead": {
+        "description": "What one layer alone puts on call over the window, before overrides and higher layers.",
+        "properties": {
+          "layer_id": {
+            "title": "Layer Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSpanRead"
+            },
+            "title": "Spans",
+            "type": "array"
+          }
+        },
+        "required": [
+          "layer_id",
+          "name",
+          "spans"
+        ],
+        "title": "LayerTimelineRead",
+        "type": "object"
+      },
       "LinearImportPreviewRead": {
         "description": "What a Linear import would create in each team, computed without writing anything.",
         "properties": {
@@ -29308,6 +29335,118 @@
           "resolved_by"
         ],
         "title": "ThreadResolution",
+        "type": "object"
+      },
+      "TimelineRead": {
+        "description": "A schedule resolved over a window.\n\n`spans` is who is actually on call, a gap meaning nobody; `layers` is each\nlayer's own rotation in rising priority; `overrides` is every override that\nmeets the window, clipped to it.",
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/LayerTimelineRead"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSpanRead"
+            },
+            "title": "Overrides",
+            "type": "array"
+          },
+          "schedule_id": {
+            "title": "Schedule Id",
+            "type": "string"
+          },
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineSpanRead"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "timezone",
+          "starts_at",
+          "ends_at",
+          "spans",
+          "layers",
+          "overrides"
+        ],
+        "title": "TimelineRead",
+        "type": "object"
+      },
+      "TimelineSpanRead": {
+        "description": "One stretch of a timeline: who covers it, from when until when, and what put them there.",
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "layer_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer Id"
+          },
+          "override_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Id"
+          },
+          "source": {
+            "enum": [
+              "override",
+              "layer"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "starts_at": {
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "user_id",
+          "source"
+        ],
+        "title": "TimelineSpanRead",
         "type": "object"
       },
       "TransitionCreate": {
@@ -68379,6 +68518,99 @@
           }
         ],
         "summary": "Delete Oncall Override",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/{team_id}/oncall-schedules/{schedule_id}/timeline": {
+      "get": {
+        "description": "Who is on call for the schedule from `from` (now) to `to` (14 days on), at most 31 days.",
+        "operationId": "read_oncall_timeline_api_workspaces__workspace_id__teams__team_id__oncall_schedules__schedule_id__timeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelineRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Oncall Timeline",
         "tags": [
           "teams"
         ]
