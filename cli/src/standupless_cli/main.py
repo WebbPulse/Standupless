@@ -728,6 +728,10 @@ def issue_view(
     key: Annotated[str, typer.Argument(help="Issue key, such as ENG-12.")],
     web: Annotated[bool, typer.Option("--web", help="Open the issue in the browser.")] = False,
     comments: Annotated[bool, typer.Option("--comments", help="Include the comments.")] = False,
+    newest: Annotated[bool, typer.Option("--newest", help="With --comments, list the latest comments first.")] = False,
+    comment_limit: Annotated[
+        int | None, typer.Option("--comment-limit", min=1, help="With --comments, include at most this many.")
+    ] = None,
     as_json: JsonFlag = False,
 ) -> None:
     """Show an issue, or open it in the browser with --web."""
@@ -736,7 +740,13 @@ def issue_view(
         _open(context.issue_url(key))
         return
     issue = context.issue(key)
-    thread = context.client.list_comments(context.workspace_id, issue["id"]) if comments else []
+    thread = (
+        context.client.list_comments(
+            context.workspace_id, issue["id"], limit=comment_limit, order="newest" if newest else "oldest"
+        )
+        if comments
+        else []
+    )
     if as_json:
         output.print_json({**issue, "comments": thread} if comments else issue)
         return

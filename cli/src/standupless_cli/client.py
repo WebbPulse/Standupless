@@ -9,7 +9,7 @@ holds every path and method below to the published document.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import quote
 
 import httpx
@@ -675,10 +675,26 @@ class StanduplessClient:
         path = f"/api/workspaces/{workspace_id}/teams/{team_id}/triage-settings"
         return cast(TriageSettingsRead, self._request("PATCH", path, json=body))
 
-    def list_comments(self, workspace_id: str, issue_id: str, limit: int | None = None) -> list[CommentRead]:
-        """An issue's comments, oldest first as the server orders them."""
+    def list_comments(
+        self,
+        workspace_id: str,
+        issue_id: str,
+        limit: int | None = None,
+        order: Literal["oldest", "newest"] = "oldest",
+    ) -> list[CommentRead]:
+        """An issue's comments, oldest first, or newest first so a small limit reads the latest.
+
+        Args:
+            workspace_id: The workspace the issue lives in.
+            issue_id: The issue whose thread is read.
+            limit: The most comments to answer, or every one when `None`.
+            order: `oldest` first, the default, or `newest` first.
+
+        Returns:
+            The comments in the order asked.
+        """
         path = f"/api/workspaces/{workspace_id}/issues/{issue_id}/comments"
-        return list(self._pages(path, "comments", {}, limit))
+        return list(self._pages(path, "comments", {"order": order}, limit))
 
     def create_comment(self, workspace_id: str, issue_id: str, body: CommentCreate) -> CommentRead:
         """Post a comment on an issue."""

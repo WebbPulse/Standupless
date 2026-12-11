@@ -24,7 +24,7 @@ from webbpulse.http import CursorPage
 
 from app.common.api.dependencies.authz import AuthzContext, Capability, require
 from app.common.api.dependencies.repositories import Repositories, get_repositories
-from app.common.comment_writes import comment_page, load_comment
+from app.common.comment_writes import CommentOrder, comment_page, load_comment
 from app.common.comment_writes import create_comment as create_comment_row
 from app.common.comment_writes import delete_comment as delete_comment_row
 from app.common.comment_writes import update_comment as update_comment_row
@@ -111,14 +111,15 @@ def list_comments(
     repositories: Annotated[Repositories, Depends(get_repositories)],
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    order: Annotated[CommentOrder, Query()] = "oldest",
 ) -> CursorPage[CommentRead]:
-    """One page of an issue's thread, oldest first so it reads in order.
+    """One page of an issue's thread, oldest first so it reads in order, or newest first on request.
 
     Reply counts are computed over the whole thread rather than over the page,
     because a reply can sit on a later page than its parent and a count of the page
     alone would be wrong for every parent near a boundary.
     """
-    rows, next_cursor = comment_page(repositories, context, issue_id, cursor=cursor, limit=limit)
+    rows, next_cursor = comment_page(repositories, context, issue_id, cursor=cursor, limit=limit, order=order)
     counts = repositories.comments.count_replies(repositories.comments.iter_for_issue(context.workspace_id, issue_id))
     return CommentListRead(
         items=_render(repositories, context, rows, reply_counts=counts),

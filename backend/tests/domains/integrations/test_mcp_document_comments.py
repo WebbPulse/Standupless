@@ -105,3 +105,26 @@ def test_an_unknown_document_is_refused(client: TestClient, workspace: str, repo
 
     refusal(tool(client, secret, "list_comments", {"document_id": "01JB0000000000000000NODOC1"}))
     refusal(tool(client, secret, "add_comment", {"document_id": "01JB0000000000000000NODOC1", "body": "Hi"}))
+
+
+def test_list_comments_reads_a_document_thread_newest_first(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """`order: newest` turns a document's thread around, and its cursor keeps that order."""
+    secret = mint_for(repositories, MEMBER, SCOPES)
+    document_id = _document(client, secret)
+    for index in range(3):
+        tool(client, secret, "add_comment", {"document_id": document_id, "body": f"Note {index}"})
+
+    first = answer(tool(client, secret, "list_comments", {"document_id": document_id, "order": "newest", "limit": 2}))
+    second = answer(
+        tool(
+            client,
+            secret,
+            "list_comments",
+            {"document_id": document_id, "order": "newest", "limit": 2, "cursor": first["next_cursor"]},
+        )
+    )
+
+    assert [row["body"] for row in first["comments"]] == ["Note 2", "Note 1"]
+    assert [row["body"] for row in second["comments"]] == ["Note 0"]

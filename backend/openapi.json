@@ -44340,7 +44340,7 @@
     },
     "/api/workspaces/{workspace_id}/documents/{document_id}/comments": {
       "get": {
-        "description": "One page of a document's thread, oldest first.",
+        "description": "One page of a document's thread, oldest first, or newest first on request.",
         "operationId": "list_document_comments_api_workspaces__workspace_id__documents__document_id__comments_get",
         "parameters": [
           {
@@ -44389,6 +44389,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
@@ -56268,7 +56282,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}/comments": {
       "get": {
-        "description": "One page of an issue's thread, oldest first so it reads in order.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
+        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
         "operationId": "list_comments_api_workspaces__workspace_id__issues__issue_id__comments_get",
         "parameters": [
           {
@@ -56317,6 +56331,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
