@@ -42,6 +42,7 @@ from app.common.api.schemas.planning import (
     InitiativeUpdateRead,
     ProjectRead,
 )
+from app.common.body_versions import body_changed, body_condition, is_stale
 from app.common.date_resolution import DateEdge, settle_date_fields, stored_resolution
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.planning import (
@@ -54,6 +55,7 @@ from app.common.db.dynamo.planning import (
     initiative_update_prefix,
     new_planning_id,
 )
+from app.common.description_editor_writes import stamp_editor
 from app.common.initiative_tree import InitiativeTree
 from app.common.initiative_update_report import take_snapshot, update_report
 from app.common.order_keys import order_key_first
@@ -306,6 +308,7 @@ def create_initiative(repositories: Repositories, context: AuthzContext, payload
         sort_order=first,
         created_by=context.user_id,
     )
+    initiative = stamp_editor(repositories, context, None, initiative, initiative.created_at)
     try:
         created = repositories.planning.create_initiative(initiative)
     except ConditionFailed as exc:
@@ -323,10 +326,19 @@ def update_initiative(
     """Patch an initiative's fields; null clears the description, owner, team, health, date, cadence or parent.
 
     A new lead team must be one the caller writes in, as a project's team must;
-    clearing it makes the initiative workspace level.
+    clearing it makes the initiative workspace level. `base_body_version` guards
+    a new description the way a project patch's does: a stale one is the
+    `BODY_CHANGED` 409, and the write is conditioned on the text still being the
+    one read. A changed description names the caller as its editor.
     """
     existing = load_initiative(repositories, context, initiative_id)
-    fields: dict[str, Any] = payload.model_dump(exclude_unset=True)
+    fields: dict[str, Any] = payload.model_dump(exclude_unset=True, exclude={"base_body_version"})
+    base = payload.base_body_version
+    guarded = (
+        base is not None and "description" in fields and (fields["description"] or "") != (existing.description or "")
+    )
+    if guarded and is_stale(base, existing.description):
+        raise body_changed(existing.description)
     for name in NOT_NULLABLE:
         if name in fields and fields[name] is None:
             raise unprocessable(f"{name} must not be null")
@@ -347,12 +359,20 @@ def update_initiative(
         refusal = settle_date_fields(fields, date_name, f"{date_name}_resolution", edge, current)
         if refusal is not None:
             raise unprocessable(refusal)
-    updated = existing.model_copy(update={**fields, "updated_at": utc_now(), "updated_by": context.user_id})
+    now = utc_now()
+    updated = existing.model_copy(update={**fields, "updated_at": now, "updated_by": context.user_id})
+    updated = stamp_editor(repositories, context, existing.description, updated, now)
     if updated.start_date and updated.target_date and updated.target_date < updated.start_date:
         raise unprocessable("target_date must not be before start_date")
     try:
-        stored = repositories.planning.replace_initiative(updated)
+        stored = repositories.planning.replace_initiative(
+            updated, condition=body_condition(existing.description, "description") if guarded else None
+        )
     except ConditionFailed as exc:
+        if guarded:
+            current = repositories.planning.get_initiative(context.workspace_id, initiative_id)
+            if current is not None and is_stale(base, current.description):
+                raise body_changed(current.description) from exc
         raise not_found() from exc
     if "health" in fields:
         pulse.record_health_change(

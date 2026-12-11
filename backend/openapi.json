@@ -9969,6 +9969,12 @@
             "title": "Ancestors",
             "type": "array"
           },
+          "body_version": {
+            "default": "",
+            "description": "The description's version, sent back as base_body_version when editing it.",
+            "title": "Body Version",
+            "type": "string"
+          },
           "counts": {
             "$ref": "#/components/schemas/CountsRead"
           },
@@ -9991,6 +9997,69 @@
               }
             ],
             "title": "Description"
+          },
+          "description_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the description was last written, null with description_updated_by",
+            "title": "Description Updated At"
+          },
+          "description_updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last wrote the description; null when no edit of the current text was recorded",
+            "title": "Description Updated By"
+          },
+          "description_updated_by_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "app"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether description_updated_by is a person (`user`) or an agent (`app`), null with it",
+            "title": "Description Updated By Kind"
+          },
+          "description_updated_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "web",
+                  "mcp",
+                  "cli",
+                  "api",
+                  "github",
+                  "system",
+                  "email",
+                  "slack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client the last description edit came through, when it was recorded",
+            "title": "Description Updated Source"
           },
           "health": {
             "anyOf": [
@@ -10281,8 +10350,22 @@
         "type": "object"
       },
       "InitiativeUpdate": {
-        "description": "The body an initiative patch takes; null clears the description, owner, team, health, date, cadence or parent.\n\n`sort_order` is the initiative's manual position, a base 62 fractional key\nshared by every viewer, so a drag rewrites only the initiative moved.",
+        "description": "The body an initiative patch takes; null clears the description, owner, team, health, date, cadence or parent.\n\n`sort_order` is the initiative's manual position, a base 62 fractional key\nshared by every viewer, so a drag rewrites only the initiative moved.\n`base_body_version` guards a new description the way a project patch's does.",
         "properties": {
+          "base_body_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The body_version the description edit started from; a stale one is a 409.",
+            "title": "Base Body Version"
+          },
           "description": {
             "anyOf": [
               {
@@ -18949,6 +19032,69 @@
               }
             ],
             "title": "Description"
+          },
+          "description_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the description was last written, null with description_updated_by",
+            "title": "Description Updated At"
+          },
+          "description_updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last wrote the description; null when no edit of the current text was recorded",
+            "title": "Description Updated By"
+          },
+          "description_updated_by_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "app"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether description_updated_by is a person (`user`) or an agent (`app`), null with it",
+            "title": "Description Updated By Kind"
+          },
+          "description_updated_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "web",
+                  "mcp",
+                  "cli",
+                  "api",
+                  "github",
+                  "system",
+                  "email",
+                  "slack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client the last description edit came through, when it was recorded",
+            "title": "Description Updated Source"
           },
           "health": {
             "anyOf": [

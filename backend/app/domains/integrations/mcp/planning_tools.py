@@ -47,6 +47,7 @@ from app.common.cycle_writes import create_cycle, delete_cycle, list_cycles, upd
 from app.common.date_resolution import DATE_RESOLUTIONS, date_label
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import ProjectUpdateSnapshot
+from app.common.description_editors import description_editor_json
 from app.common.issue_conversion import convert_to_project
 from app.common.issue_keys import current
 from app.common.issue_writes import bulk_update_issues
@@ -264,7 +265,8 @@ def _project_json(project: ProjectRead, names: dict[str, str]) -> dict[str, Any]
 
     `status` is the category every rule reads, and `status_id` and `status_name`
     the workspace project status the project sits in. `body_version` is the
-    description's version, sent back as `base_body_version` when editing it.
+    description's version, sent back as `base_body_version` when editing it,
+    and the `description_updated_*` fields name who last wrote it.
     """
     return {
         "project_id": project.project_id,
@@ -273,6 +275,7 @@ def _project_json(project: ProjectRead, names: dict[str, str]) -> dict[str, Any]
         "name": project.name,
         "description": project.description,
         "body_version": project.body_version,
+        **description_editor_json(project),
         "lead_id": project.lead_id,
         "status": project.status,
         "status_id": project.status_id,
