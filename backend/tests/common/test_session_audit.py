@@ -12,6 +12,7 @@ from typing import Any, Iterator
 
 import pytest
 from webbpulse.identity import (
+    LOCKOUT_THRESHOLD,
     LOGIN_ATTEMPTS_TABLE,
     REFRESH_TOKENS_TABLE,
     DynamoRefreshTokenStore,
@@ -20,6 +21,7 @@ from webbpulse.identity import (
     SessionService,
     email_key,
     ip_key,
+    lockout_state,
     mfa_key,
     new_attempt,
 )
@@ -349,3 +351,22 @@ def test_a_failing_audit_never_fails_the_failed_attempt_row(
     attempts.record(new_attempt(email_key("member@example.com"), "failure", user_id=MEMBER, ip="203.0.113.7"))
 
     assert [row.outcome for row in attempts.recent(email_key("member@example.com"))] == ["failure"]
+
+
+def test_the_audit_cap_never_loosens_the_lockout(
+    workspace: str, attempts: LoginAttemptStore, repositories: Any
+) -> None:
+    """Every failure is written for the lockout to count, while only the first few are audited.
+
+    Enforcement is the package's progressive lockout over the attempt rows, which the sink
+    never suppresses, so the account locks at the package threshold however few audit rows
+    the cap lets through.
+    """
+    key = email_key("member@example.com")
+    for count in range(1, LOCKOUT_THRESHOLD + 2):
+        attempts.record(new_attempt(key, "failure", user_id=MEMBER, ip="203.0.113.7"))
+        state = lockout_state(attempts.recent(key))
+        assert state.failures == count
+        assert state.locked is (count >= LOCKOUT_THRESHOLD)
+
+    assert len(rows(repositories, event="auth.sign_in_failed")) == FAILURES_PER_WINDOW
