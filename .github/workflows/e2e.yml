@@ -27,7 +27,7 @@ jobs:
       actions: read
       id-token: write
       checks: write
-    uses: WebbPulse/.github/.github/workflows/e2e.yml@f43ba9f19d6693154f810cb346980757f6b6d2b5 # v3.46.0
+    uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
     with:
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       working-directory: backend
@@ -46,7 +46,7 @@ jobs:
       actions: read
       id-token: write
       checks: write
-    uses: WebbPulse/.github/.github/workflows/e2e.yml@f43ba9f19d6693154f810cb346980757f6b6d2b5 # v3.46.0
+    uses: WebbPulse/.github/.github/workflows/e2e.yml@v3
     with:
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       working-directory: backend
