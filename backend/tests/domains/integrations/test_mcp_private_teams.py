@@ -20,7 +20,7 @@ from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
 
 def test_update_team_turns_privacy_on_only_on_business(client: TestClient, repositories: Any, workspace: str) -> None:
     """The plan refusal comes back as a tool error, and on Business the flag lands."""
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     repositories.workspaces.set_billing(WORKSPACE, plan="free")
     assert "Business" in refusal(tool(client, secret, "update_team", {"team_id": "ABC", "private": True})) or (
         "not included" in refusal(tool(client, secret, "update_team", {"team_id": "ABC", "private": True}))
@@ -54,7 +54,7 @@ def test_a_workspace_admin_administers_a_private_team_without_reading_it(
 ) -> None:
     """Renaming works by key, while the team's content stays out of reach until they join."""
     repositories.memberships.set_team_private(WORKSPACE, TEAM, True)
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     renamed = answer(tool(client, secret, "update_team", {"team_id": "ABC", "name": "Vault"}))
     assert renamed["name"] == "Vault"

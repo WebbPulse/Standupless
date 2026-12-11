@@ -23,7 +23,6 @@ from webbpulse.http import conditional_response
 
 from app.common import audit, team_writes
 from app.common.api.dependencies.authz import (
-    IMPLIED_TEAM_ROLE,
     AuthzContext,
     Capability,
     require,
@@ -549,9 +548,11 @@ def _team_roles(context: AuthzContext, team_ids: list[str], memberships: list[Me
     """The caller's role on each listed team, explicit membership winning.
 
     A workspace owner or admin implies team admin, and a member implies team
-    member, which is the mapping the contract states for the `role` field.
+    member, which is the mapping the contract states for the `role` field. The
+    role reported is the one the caller acts as, so an owner's key without the
+    `admin` scope reads team member, matching what its team-admin routes allow.
     """
-    implied = IMPLIED_TEAM_ROLE.get(context.role)
+    implied = context.implied_team_role
     roles: dict[str, str] = {}
     if implied is not None:
         roles = {team_id: implied for team_id in team_ids}

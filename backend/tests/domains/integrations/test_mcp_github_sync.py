@@ -34,7 +34,7 @@ def test_an_admin_links_by_full_name_and_changes_one_setting(
     client: TestClient, repositories: Any, installed: str
 ) -> None:
     """The repository resolves by owner/name, and a later call keeps what it does not name."""
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     linked = answer(
         tool(client, secret, "update_team_github_sync", {"team_id": TEAM, "repository": REPOSITORY_FULL_NAME})
@@ -52,7 +52,7 @@ def test_an_admin_links_by_full_name_and_changes_one_setting(
 
 def test_an_unlinked_team_needs_a_repository(client: TestClient, repositories: Any, installed: str) -> None:
     """There is nothing to keep, so the repository is required."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     text = refusal(tool(client, secret, "update_team_github_sync", {"team_id": TEAM, "enabled": False}))
 
@@ -64,7 +64,7 @@ def test_two_way_on_a_public_repository_follows_the_setting(
 ) -> None:
     """Refused while the setting is off, saved once an agent turns it on."""
     repositories.github.set_repository_private(WORKSPACE, REPOSITORY_ID, False)
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     text = refusal(tool(client, secret, "update_team_github_sync", {"team_id": TEAM, "repository": REPOSITORY_ID}))
     saved = answer(
@@ -119,7 +119,7 @@ def test_an_admin_pins_and_unpins_without_starting_a_sync(
     client: TestClient, repositories: Any, installed: str
 ) -> None:
     """Pinning sets the repository's team and leaves issue sync alone; pinned false clears it."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     pinned = answer(tool(client, secret, "pin_team_repository", {"team_id": "ABC", "repository": REPOSITORY_FULL_NAME}))
     stored = _pin(repositories)
@@ -138,7 +138,7 @@ def test_an_admin_pins_and_unpins_without_starting_a_sync(
 def test_a_repository_pinned_elsewhere_is_not_taken_over(client: TestClient, repositories: Any, installed: str) -> None:
     """Another team's pin is refused, and unpinning from the wrong team changes nothing."""
     repositories.github.set_repository_team(WORKSPACE, REPOSITORY_ID, OTHER_TEAM)
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     text = refusal(tool(client, secret, "pin_team_repository", {"team_id": TEAM, "repository": REPOSITORY_ID}))
     answer(tool(client, secret, "pin_team_repository", {"team_id": TEAM, "repository": REPOSITORY_ID, "pinned": False}))
@@ -160,7 +160,7 @@ def test_a_pin_chooses_the_release_source_and_keeps_what_it_does_not_name(
     client: TestClient, repositories: Any, installed: str
 ) -> None:
     """Tags with a pattern and a status by name are stored, a later call changes one part, and bad input is refused."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
     started = next(row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM) if row.category == "started")
 
     pinned = answer(

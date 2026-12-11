@@ -782,7 +782,7 @@ def test_cycle_tools_answer_the_renamed_key(
 ) -> None:
     """After a team key change, the cycle tools take the old key and answer the new one."""
     seed_issue(repositories, WORKSPACE, TEAM, SECOND_ISSUE, "ABC", 2)
-    admin = mint_for(repositories, ADMIN, ("teams:write",))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "admin"))
     answer(tool(client, admin, "update_team", {"team_id": "ABC", "key_prefix": "ALP"}))
     secret = mint_for(repositories, MEMBER, ISSUES)
 
