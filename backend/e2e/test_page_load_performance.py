@@ -1,0 +1,558 @@
+"""Page-load measurements for the main Standupless pages against a large seeded workspace.
+
+Each case signs in through the real login form, opens one page with a cold in-memory
+cache, and records every API call the page makes until it settles. `perf_metrics` turns
+those calls into the structural numbers a budget can gate on (request count, critical-path
+waterfall depth, duplicates, per-entity fan-outs) and the timings that are kept as trend
+data only (time to usable content, time to the last API response, server wait).
+
+The browser is Playwright's bundled Chrome for Testing in new headless mode (channel
+`chromium`), never the headless shell, so a local run and CI measure the same build of
+the same browser. The exact version goes into every report.
+
+The workspace is seeded once per run through the product's own CSV import and issue
+routes. Its size is set by `PERF_TEAMS`, `PERF_ISSUES_PER_TEAM`, `PERF_LABELS`,
+`PERF_PROJECTS`, `PERF_PROJECT_ISSUES` and `PERF_TRIAGE_ISSUES`. `PERF_NETWORK` picks the
+throttling profile (`none` or `fast4g`), and `PERF_RESULTS_PATH`, when set, receives one
+JSON line per page.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass
+from typing import Any, Final, Literal
+from urllib.parse import urlsplit
+
+import pytest
+from perf_metrics import ApiCall, PageLoadReport, summarize
+from webbpulse.e2e.browser import sign_in
+from webbpulse.e2e.gate import GateCookies
+from webbpulse.e2e.xdist import worker_id
+
+pytestmark = [pytest.mark.e2e_writes]
+
+NetworkProfile = Literal["none", "fast4g"]
+
+NETWORK_CONDITIONS: Final[dict[str, dict[str, float | bool]]] = {
+    "fast4g": {
+        "offline": False,
+        "latency": 60.0,
+        "downloadThroughput": 9_000_000 / 8,
+        "uploadThroughput": 1_500_000 / 8,
+    },
+}
+"""Chrome DevTools network conditions per profile; `none` applies no throttling."""
+
+SETTLE_QUIET_MS: Final = 2000.0
+"""How long the page must make no new API call after its content shows to count as settled."""
+
+SETTLE_CAP_MS: Final = 20000.0
+"""The longest a page is watched after its content shows, so a polling page still ends."""
+
+IMPORT_TIMEOUT_S: Final = 600.0
+"""How long one CSV import may take before the seed fails."""
+
+
+def _env_int(name: str, default: int) -> int:
+    """An integer environment setting, or `default` when unset or empty.
+
+    Args:
+        name: The environment variable.
+        default: The value when the variable is unset.
+
+    Returns:
+        The parsed integer.
+    """
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else default
+
+
+def _network_profile() -> NetworkProfile:
+    """The throttling profile `PERF_NETWORK` names, `none` by default.
+
+    Returns:
+        The profile.
+
+    Raises:
+        ValueError: When the variable names a profile that does not exist.
+    """
+    raw = os.environ.get("PERF_NETWORK", "none").strip().lower() or "none"
+    if raw == "none":
+        return "none"
+    if raw == "fast4g":
+        return "fast4g"
+    msg = f"PERF_NETWORK is {raw!r}; use none or fast4g"
+    raise ValueError(msg)
+
+
+@dataclass(frozen=True)
+class SeededWorkspace:
+    """What the seed created and what each page's marker looks for.
+
+    Attributes:
+        workspace_id: The workspace's id.
+        slug: The workspace's slug, the `/w/:slug` route segment.
+        team_keys: Each team's key prefix, first team first.
+        first_titles: The title of a seeded issue in each team, keyed by key prefix.
+        detail_key: The key of the issue the detail page opens.
+        detail_title: That issue's title.
+        project_id: The project the project page opens.
+        project_name: That project's name.
+        triage_title: The title of an issue waiting in the first team's triage.
+        issue_count: How many issues the seed created in total.
+    """
+
+    workspace_id: str
+    slug: str
+    team_keys: list[str]
+    first_titles: dict[str, str]
+    detail_key: str
+    detail_title: str
+    project_id: str
+    project_name: str
+    triage_title: str
+    issue_count: int
+
+
+def _created(response: Any, what: str) -> dict[str, Any]:
+    """The JSON body of a create call, failing the run with the status when it did not succeed.
+
+    Args:
+        response: The httpx response.
+        what: What was being created, for the failure message.
+
+    Returns:
+        The decoded body.
+    """
+    if response.status_code not in (200, 201, 202):
+        pytest.fail(f"seeding {what} answered {response.status_code}: {response.text[:300]}")
+    body = response.json()
+    if not isinstance(body, dict):
+        pytest.fail(f"seeding {what} answered a non-object body")
+    return dict(body)
+
+
+def _identifier(body: dict[str, Any], *names: str) -> str:
+    """The first of `names` present in `body`, as a string.
+
+    Args:
+        body: A created resource.
+        names: Candidate identifier keys, most specific first.
+
+    Returns:
+        The identifier.
+    """
+    for name in names:
+        value = body.get(name)
+        if isinstance(value, str) and value:
+            return value
+    pytest.fail(f"no identifier among {names} in keys {sorted(body)}")
+
+
+def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str) -> tuple[str, str]:
+    """A generic-preset CSV of `count` issues and the title of its first row.
+
+    Every third issue is assigned to the run's user so the home page has a focus list, and
+    each row carries two labels so the label set is large.
+
+    Args:
+        team_key: The team's key prefix, used in the titles.
+        count: How many rows to write.
+        labels: The label names to spread across rows.
+        assignee_email: The run user's email.
+
+    Returns:
+        The CSV text and the first row's title.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Title", "Description", "Priority", "Labels", "Assignee Email", "Estimate"])
+    priorities = ["urgent", "high", "medium", "low", "none"]
+    for index in range(count):
+        writer.writerow(
+            [
+                f"Perf {team_key} issue {index:04d}",
+                f"Seeded issue {index} for page-load measurement.",
+                priorities[index % len(priorities)],
+                f"{labels[index % len(labels)]},{labels[(index * 7 + 3) % len(labels)]}",
+                assignee_email if index % 3 == 0 else "",
+                str((index % 5) + 1),
+            ]
+        )
+    return buffer.getvalue(), f"Perf {team_key} issue 0000"
+
+
+def _await_import(api: Any, workspace_id: str, import_id: str) -> None:
+    """Wait for one CSV import to finish, failing the run if it fails or stalls.
+
+    Args:
+        api: The signed-in API client.
+        workspace_id: The workspace.
+        import_id: The import job.
+    """
+    deadline = time.monotonic() + IMPORT_TIMEOUT_S
+    while time.monotonic() < deadline:
+        job = api.get(f"/api/workspaces/{workspace_id}/imports/{import_id}").json()
+        status = job.get("status")
+        if status == "completed":
+            return
+        if status in ("failed", "cancelled"):
+            pytest.fail(f"the seed import ended {status}: {str(job.get('error'))[:200]}")
+        time.sleep(3)
+    pytest.fail(f"the seed import did not finish within {IMPORT_TIMEOUT_S:.0f} s")
+
+
+@pytest.fixture(scope="module")
+def seeded_workspace(
+    api: Any,
+    e2e_env: Any,
+    credentials: Any,
+    request: pytest.FixtureRequest,
+    schedule_workspace_deletion: Callable[[str], None],
+) -> Iterator[SeededWorkspace]:
+    """A workspace large enough that per-entity loading shows up in the numbers.
+
+    Built through the product's own routes: teams and projects one by one, issues per team
+    through the CSV import (which also creates the labels), and project and triage issues
+    through the issue route. The workspace is scheduled for deletion afterwards, which the
+    hourly sweep purges once the grace period runs out.
+
+    Args:
+        api: The signed-in API client.
+        e2e_env: The run's environment.
+        credentials: The run user's credentials, for the assignee column.
+        request: The pytest request, for the worker id.
+        schedule_workspace_deletion: Schedules the workspace's deletion at teardown.
+
+    Yields:
+        The seeded workspace.
+    """
+    worker = worker_id(request.config)
+    prefix = e2e_env.resource_prefix if worker == "master" else f"{e2e_env.resource_prefix}{worker}-"
+    teams = _env_int("PERF_TEAMS", 5)
+    per_team = _env_int("PERF_ISSUES_PER_TEAM", 60)
+    label_count = _env_int("PERF_LABELS", 24)
+    project_count = _env_int("PERF_PROJECTS", 10)
+    project_issues = _env_int("PERF_PROJECT_ISSUES", 20)
+    triage_issues = _env_int("PERF_TRIAGE_ISSUES", 15)
+
+    slug = f"{prefix}perf".replace("_", "-")[-40:].strip("-")
+    workspace = _created(api.post("/api/workspaces", json={"name": f"{prefix}perf", "slug": slug}), "workspace")
+    workspace_id = _identifier(workspace, "id", "workspace_id")
+    base = f"/api/workspaces/{workspace_id}"
+    try:
+        labels = [f"perf-label-{index:02d}" for index in range(label_count)]
+        team_ids: list[str] = []
+        team_keys: list[str] = []
+        first_titles: dict[str, str] = {}
+        for index in range(teams):
+            key = f"P{chr(ord('A') + index)}"
+            team = _created(api.post(f"{base}/teams", json={"name": f"{prefix}perf {key}", "key_prefix": key}), "team")
+            team_ids.append(_identifier(team, "id", "team_id"))
+            team_keys.append(key)
+        for team_id, key in zip(team_ids, team_keys, strict=True):
+            text, first = _issue_csv(key, per_team, labels, credentials.email)
+            job = _created(
+                api.post(
+                    f"{base}/imports",
+                    json={"team_id": team_id, "preset": "generic", "csv": text, "file_name": f"perf-{key}.csv"},
+                ),
+                "import",
+            )
+            _await_import(api, workspace_id, _identifier(job, "import_id"))
+            first_titles[key] = first
+
+        project_ids: list[str] = []
+        for index in range(project_count):
+            project = _created(
+                api.post(f"{base}/projects", json={"name": f"Perf project {index:02d}", "team_ids": [team_ids[0]]}),
+                "project",
+            )
+            project_ids.append(_identifier(project, "project_id", "id"))
+        for index in range(project_issues):
+            _created(
+                api.post(
+                    f"{base}/issues",
+                    json={
+                        "team_id": team_ids[0],
+                        "title": f"Perf project issue {index:03d}",
+                        "project_id": project_ids[0],
+                    },
+                ),
+                "project issue",
+            )
+        triage_on = api.patch(f"{base}/teams/{team_ids[0]}/triage-settings", json={"enabled": True})
+        if triage_on.status_code != 200:
+            pytest.fail(f"turning triage on answered {triage_on.status_code}")
+        triage_title = "Perf triage issue 000"
+        for index in range(triage_issues):
+            _created(
+                api.post(
+                    f"{base}/issues",
+                    json={"team_id": team_ids[0], "title": f"Perf triage issue {index:03d}", "triage": True},
+                ),
+                "triage issue",
+            )
+        listed = api.get(f"{base}/issues", params={"team_id": team_ids[0], "limit": 1, "sort": "key_asc"})
+        rows = listed.json().get("issues", []) if listed.status_code == 200 else []
+        if not rows:
+            pytest.fail(f"listing the seeded issues answered {listed.status_code} with no rows")
+        detail_key = str(rows[0]["key"])
+        detail_title = str(rows[0]["title"])
+        yield SeededWorkspace(
+            workspace_id=workspace_id,
+            slug=str(workspace.get("slug") or slug),
+            team_keys=team_keys,
+            first_titles=first_titles,
+            detail_key=detail_key,
+            detail_title=detail_title,
+            project_id=project_ids[0],
+            project_name="Perf project 00",
+            triage_title=triage_title,
+            issue_count=teams * per_team + project_issues + triage_issues,
+        )
+    finally:
+        schedule_workspace_deletion(workspace_id)
+
+
+@pytest.fixture(scope="module")
+def cft_browser(playwright: Any) -> Iterator[Any]:
+    """Playwright's bundled Chrome for Testing in new headless mode.
+
+    Args:
+        playwright: The run's Playwright driver.
+
+    Yields:
+        The launched browser.
+    """
+    instance = playwright.chromium.launch(channel="chromium", headless=True)
+    try:
+        yield instance
+    finally:
+        instance.close()
+
+
+@pytest.fixture(scope="module")
+def signed_in_context(
+    cft_browser: Any,
+    e2e_env: Any,
+    gate_cookies: GateCookies | None,
+    login_form: Any,
+    credentials: Any,
+    seeded_workspace: SeededWorkspace,
+) -> Iterator[Any]:
+    """One browser context signed in as the run user, shared by every page case.
+
+    Signing in once keeps the measured navigations free of the login flow. Each case
+    still opens a fresh page with a full navigation, so the app boots with an empty
+    in-memory query cache every time.
+
+    Args:
+        cft_browser: The Chrome for Testing browser.
+        e2e_env: The run's environment.
+        gate_cookies: The staging web gate cookies, or None where there is no gate.
+        login_form: The product's login form locators.
+        credentials: The run user's credentials.
+        seeded_workspace: The workspace, requested so it exists before sign-in.
+
+    Yields:
+        The signed-in context.
+    """
+    del seeded_workspace
+    context = cft_browser.new_context(base_url=e2e_env.web_base_url, viewport={"width": 1440, "height": 900})
+    if gate_cookies is not None:
+        context.add_cookies(gate_cookies.as_playwright_cookies())
+    page = context.new_page()
+    sign_in(page, login_form, e2e_env, credentials)
+    page.close()
+    try:
+        yield context
+    finally:
+        context.close()
+
+
+@dataclass(frozen=True)
+class PageCase:
+    """One page to measure.
+
+    Attributes:
+        name: The page's name in the report.
+        path: Builds the route from the seeded workspace.
+        marker: Builds the text whose appearance means the page is usable.
+    """
+
+    name: str
+    path: Callable[[SeededWorkspace], str]
+    marker: Callable[[SeededWorkspace], str]
+
+
+PAGES: Final = (
+    PageCase("home", lambda ws: f"/w/{ws.slug}", lambda ws: "Shipped this week"),
+    PageCase(
+        "issue_list",
+        lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}",
+        lambda ws: ws.first_titles[ws.team_keys[0]],
+    ),
+    PageCase("issue_detail", lambda ws: f"/w/{ws.slug}/issues/{ws.detail_key}", lambda ws: ws.detail_title),
+    PageCase(
+        "board",
+        lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}/board",
+        lambda ws: ws.first_titles[ws.team_keys[0]],
+    ),
+    PageCase("project", lambda ws: f"/w/{ws.slug}/projects/{ws.project_id}", lambda ws: ws.project_name),
+    PageCase("triage", lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}/triage", lambda ws: ws.triage_title),
+)
+
+
+class _Recorder:
+    """Collects the API calls one page makes, with browser-measured timings."""
+
+    def __init__(self, api_host: str) -> None:
+        """Watch for calls to `api_host` only.
+
+        Args:
+            api_host: The API's hostname.
+        """
+        self._api_host = api_host
+        self.calls: list[ApiCall] = []
+        self.last_seen_ms = 0.0
+
+    def on_finished(self, request: Any) -> None:
+        """Record a finished request when it went to the API host.
+
+        Args:
+            request: The Playwright request.
+        """
+        self._record(request, failed=False)
+
+    def on_failed(self, request: Any) -> None:
+        """Record a failed request when it went to the API host.
+
+        Args:
+            request: The Playwright request.
+        """
+        self._record(request, failed=True)
+
+    def _record(self, request: Any, *, failed: bool) -> None:
+        """Turn a Playwright request into an `ApiCall`.
+
+        Args:
+            request: The Playwright request.
+            failed: Whether the request failed rather than finished.
+        """
+        if urlsplit(request.url).hostname != self._api_host or request.method == "OPTIONS":
+            return
+        timing = request.timing
+        start = float(timing["startTime"])
+        end_offset = float(timing.get("responseEnd", -1))
+        end = start + end_offset if end_offset >= 0 else time.time() * 1000
+        request_start = float(timing.get("requestStart", -1))
+        response_start = float(timing.get("responseStart", -1))
+        wait = response_start - request_start if request_start >= 0 and response_start >= 0 else -1.0
+        status = 0
+        if not failed:
+            response = request.response()
+            status = int(response.status) if response is not None else 0
+        self.calls.append(ApiCall(request.method, request.url, start, end, status, wait))
+        self.last_seen_ms = time.time() * 1000
+
+
+def _browser_label(browser: Any) -> str:
+    """The browser and its exact version, as the report records it.
+
+    Args:
+        browser: The launched browser.
+
+    Returns:
+        A label such as `Chrome for Testing 141.0.7390.37 (Playwright chromium channel)`.
+    """
+    return f"Chrome for Testing {browser.version} (Playwright chromium channel, new headless)"
+
+
+def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_env: Any) -> PageLoadReport:
+    """Open one page cold and report its API calls and timings.
+
+    Args:
+        context: The signed-in browser context.
+        case: The page to open.
+        workspace: The seeded workspace.
+        e2e_env: The run's environment.
+
+    Returns:
+        The page's report.
+    """
+    network = _network_profile()
+    page = context.new_page()
+    recorder = _Recorder(urlsplit(e2e_env.api_base_url).hostname or "")
+    try:
+        if network != "none":
+            session = context.new_cdp_session(page)
+            session.send("Network.enable")
+            session.send("Network.emulateNetworkConditions", NETWORK_CONDITIONS[network])
+        page.on("requestfinished", recorder.on_finished)
+        page.on("requestfailed", recorder.on_failed)
+        started = time.time() * 1000
+        page.goto(case.path(workspace), wait_until="commit")
+        page.get_by_text(case.marker(workspace), exact=True).first.wait_for(state="visible", timeout=60000)
+        usable = time.time() * 1000
+        while True:
+            now = time.time() * 1000
+            quiet_since = max(recorder.last_seen_ms, usable)
+            if now - quiet_since >= SETTLE_QUIET_MS or now - usable >= SETTLE_CAP_MS:
+                break
+            page.wait_for_timeout(250)
+        calls = [call for call in recorder.calls if call.start_ms >= started]
+        return summarize(
+            case.name,
+            calls,
+            navigation_start_ms=started,
+            usable_ms=usable,
+            browser=_browser_label(context.browser),
+            network=network,
+        )
+    finally:
+        page.close()
+
+
+def _write_result(report: PageLoadReport, workspace: SeededWorkspace) -> None:
+    """Append the report to `PERF_RESULTS_PATH` as one JSON line, when that is set.
+
+    Args:
+        report: The page's report.
+        workspace: The seeded workspace, for its size.
+    """
+    target = os.environ.get("PERF_RESULTS_PATH", "").strip()
+    if not target:
+        return
+    line = {**asdict(report), "workspace_issue_count": workspace.issue_count, "teams": len(workspace.team_keys)}
+    with open(target, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
+@pytest.mark.parametrize("case", PAGES, ids=[case.name for case in PAGES])
+def test_page_load_is_measured(
+    case: PageCase,
+    signed_in_context: Any,
+    seeded_workspace: SeededWorkspace,
+    e2e_env: Any,
+) -> None:
+    """Each main page reaches usable content and its load shape is recorded.
+
+    The structural numbers are what a budget will gate on; the timings are recorded as
+    trend data only, because CI timing jitter makes millisecond budgets flaky.
+
+    Args:
+        case: The page to open.
+        signed_in_context: The signed-in browser context.
+        seeded_workspace: The seeded workspace.
+        e2e_env: The run's environment.
+    """
+    report = measure_page(signed_in_context, case, seeded_workspace, e2e_env)
+    _write_result(report, seeded_workspace)
+    assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
