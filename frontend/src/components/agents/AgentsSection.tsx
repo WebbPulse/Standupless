@@ -40,6 +40,7 @@ import Label from '../ui/label';
 import Spinner from '../ui/spinner';
 import AgentKeysPanel from './AgentKeysPanel';
 import AgentWebhookPanel from './AgentWebhookPanel';
+import { AgentReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for AgentsSection: the workspace whose agents are shown. */
 export interface AgentsSectionProps {
@@ -245,7 +246,7 @@ export const AgentsSection: React.FC<AgentsSectionProps> = ({ workspace }) => {
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listAgents(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: AgentReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

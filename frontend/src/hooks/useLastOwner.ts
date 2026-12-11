@@ -10,6 +10,7 @@ import { listMembers } from '../api/workspaces';
 import { LOOKUP_POLL_MS } from '../lib/polling';
 import { membersKey } from '../lib/queryKeys';
 import type { WorkspaceRead } from '../types/Api';
+import { MemberReadArraySchema } from '../api/derivedSchemas';
 
 /** What {@link useLastOwner} hands back. */
 export interface LastOwnerState {
@@ -29,6 +30,7 @@ export const useLastOwner = (
   const { data } = usePolledQuery(
     (context) => listMembers(workspace.id, context),
     {
+      parse: MemberReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: enabled && owner && workspace.id !== '',
       queryKey: membersKey(workspace.id),

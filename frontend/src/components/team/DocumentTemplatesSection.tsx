@@ -33,6 +33,10 @@ import TemplateEditor from '../templates/TemplateEditor';
 import { ErrorAlert } from '../ui/alert';
 import { SelectField } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  TemplateListReadSchema,
+  TemplateSettingsReadSchema,
+} from '../../api/schemas.generated';
 
 /** Props for DocumentTemplatesSection. */
 export interface DocumentTemplatesSectionProps {
@@ -106,11 +110,21 @@ export const DocumentTemplatesSection: React.FC<
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listTeamTemplates(workspaceId, teamId, signal, 'document'),
-    { intervalMs: POLL_MS, queryKey: documentTemplatesKey(teamId), auth }
+    {
+      parse: TemplateListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: documentTemplatesKey(teamId),
+      auth,
+    }
   );
   const { data: settings } = usePolledQuery(
     ({ signal }) => getTemplateSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey: templateSettingsKey(teamId), auth }
+    {
+      parse: TemplateSettingsReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: templateSettingsKey(teamId),
+      auth,
+    }
   );
 
   const { mutate: create } = useMutationWithRefetch(

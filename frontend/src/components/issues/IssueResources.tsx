@@ -26,6 +26,7 @@ import { ErrorAlert } from '../ui/alert';
 import { IconButton } from '../ui/button';
 import Menu, { MenuItem } from '../ui/menu';
 import RailSection from './RailSection';
+import { AttachmentReadSchema } from '../../api/schemas.generated';
 
 /** Props for IssueResources. */
 export interface IssueResourcesProps {
@@ -89,6 +90,7 @@ export const IssueResources: React.FC<IssueResourcesProps> = ({
 
   const { rows, error, isLoading, isPaging, hasMore, loadMore } =
     useCursorPages(read, merge, {
+      row: AttachmentReadSchema,
       queryKey: attachmentsKey(issueId),
       enabled: workspaceId !== '' && issueId !== '',
       intervalMs: POLL_MS,

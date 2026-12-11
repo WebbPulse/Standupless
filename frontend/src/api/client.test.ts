@@ -15,6 +15,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 const ACCESS_TOKEN = 'header.payload.signature';
 
@@ -26,6 +27,8 @@ interface Captured {
 }
 
 const captured: Captured[] = [];
+
+const WORKSPACES = z.object({ workspaces: z.array(z.unknown()) });
 
 /**
  * A `fetch` stub that records each request and answers an empty JSON object.
@@ -176,7 +179,9 @@ describe('the product API client', () => {
     });
     const { apiClient } = await import('./client');
 
-    const read = await apiClient.get<{ workspaces: unknown[] }>('/workspaces');
+    const read = await apiClient.get('/workspaces', {
+      parse: WORKSPACES,
+    });
 
     expect(read).toMatchObject({ status: 200, data: { workspaces: [] } });
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -239,7 +244,7 @@ describe('the product API client', () => {
       vi.stubGlobal('fetch', fetchStub);
       const { apiClient } = await importClientSignedIn();
 
-      const read = apiClient.get<{ workspaces: unknown[] }>('/workspaces');
+      const read = apiClient.get('/workspaces', { parse: WORKSPACES });
       await vi.advanceTimersByTimeAsync(19000);
       expect(fetchStub).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1000);
@@ -294,7 +299,11 @@ describe('the product API client', () => {
       vi.stubGlobal('fetch', fetchStub);
       const { apiClient } = await importClientSignedIn();
 
-      const write = apiClient.post<{ id: string }>('/issues', { title: 'x' });
+      const write = apiClient.post(
+        '/issues',
+        { title: 'x' },
+        { parse: z.object({ id: z.string() }) }
+      );
       await vi.advanceTimersByTimeAsync(1000);
 
       await expect(write).resolves.toMatchObject({ data: { id: 'iss-1' } });

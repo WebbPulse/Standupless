@@ -95,6 +95,10 @@ import type {
   ReleaseCreate,
   ReleaseRead,
 } from '../../types/Api';
+import {
+  ReleasePipelineReadSchema,
+  ReleaseReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the first page re-reads. */
 const POLL_MS = 60000;
@@ -595,6 +599,7 @@ export const Releases: React.FC = () => {
   );
 
   const releases = useCursorPages(read, mergeReleases, {
+    row: ReleaseReadSchema,
     queryKey: showIncluded
       ? [...releasesKey(workspaceId, teamId), 'included']
       : releasesKey(workspaceId, teamId),
@@ -608,6 +613,7 @@ export const Releases: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: pipeline } = usePolledQuery(readPipeline, {
+    parse: ReleasePipelineReadSchema,
     intervalMs: POLL_MS,
     enabled,
     queryKey: releasePipelineKey(workspaceId, teamId),

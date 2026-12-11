@@ -63,6 +63,7 @@ import {
   useState,
 } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
+import { z } from 'zod';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import {
   LuCircleDashed,
@@ -187,6 +188,10 @@ import {
   previewLabels,
   previewPriority,
 } from '../../lib/formMapping';
+import {
+  TemplateListReadSchema,
+  TriageSettingsReadSchema,
+} from '../../api/schemas.generated';
 
 const RichMarkdownEditor = lazyWithRecovery(
   () => import('../editor/RichMarkdownEditor')
@@ -417,6 +422,11 @@ const NO_TEXT: TemplateText = { title: '', body: '' };
 interface TeamTemplates extends TemplateListRead {
   teamId: string;
 }
+
+/** Checks a {@link TeamTemplates} as the polled cache hands it back. */
+const TeamTemplatesSchema = TemplateListReadSchema.extend({
+  teamId: z.string(),
+});
 
 /** How often the dialog re-reads the team's templates while open. */
 const TEMPLATES_POLL_MS = LOOKUP_POLL_MS;
@@ -753,6 +763,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       teamId: activeTeamId,
     }),
     {
+      parse: TeamTemplatesSchema,
       intervalMs: TEMPLATES_POLL_MS,
       queryKey: [...templatesKey(activeTeamId), 'picker'],
       auth,
@@ -777,6 +788,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
   const { data: triageSettings } = usePolledQuery(
     ({ signal }) => getTriageSettings(workspaceId, activeTeamId, signal),
     {
+      parse: TriageSettingsReadSchema,
       intervalMs: TEMPLATES_POLL_MS,
       enabled: triageOn,
       queryKey: triageSettingsKey(workspaceId, activeTeamId),

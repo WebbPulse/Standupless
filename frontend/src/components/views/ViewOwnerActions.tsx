@@ -26,7 +26,7 @@ import Avatar from '../ui/avatar';
 import { IconButton } from '../ui/button';
 import { Menu, MenuItem } from '../ui/menu';
 import ChangeOwnerDialog from './ChangeOwnerDialog';
-import type { WorkspaceRole } from '../../types/Api';
+import type { MemberRole } from '../../types/Api';
 
 /** The palette label of the command that copies the open view's address. */
 export const COPY_VIEW_URL_LABEL = 'Copy view URL';
@@ -56,7 +56,7 @@ export interface OwnerChange {
 export const viewOwnerChange = (
   view: SavedViewDisplayRead,
   userId: string | undefined,
-  workspaceRole: WorkspaceRole | undefined
+  workspaceRole: MemberRole | null | undefined
 ): OwnerChange => {
   if (view.owner_id !== userId && !canManageMembers(workspaceRole)) {
     return {

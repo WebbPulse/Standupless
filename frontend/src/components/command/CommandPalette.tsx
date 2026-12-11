@@ -248,6 +248,17 @@ import type {
 } from '../../types/Api';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
+import {
+  CycleListReadSchema,
+  TemplateListReadSchema,
+} from '../../api/schemas.generated';
+import {
+  DocumentSummaryReadArraySchema,
+  FavoriteReadArraySchema,
+  SearchResultReadArraySchema,
+  StatusReadArraySchema,
+  ViewReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How many hits the palette asks the search route for. */
 const RESULT_LIMIT = 20;
@@ -497,6 +508,7 @@ const RecentIssueIcon: React.FC<{
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, issue.team_id, context),
     {
+      parse: StatusReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '' && issue.team_id !== '',
       queryKey: statusesKey(issue.team_id),
@@ -662,6 +674,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
     ({ signal }) =>
       search(workspaceId, deferred, { limit: RESULT_LIMIT }, signal),
     {
+      parse: SearchResultReadArraySchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey: searchKey(workspaceId, deferred, ''),
@@ -676,6 +689,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const { data: documents } = usePolledQuery(
     ({ signal }) => listWorkspaceDocuments(workspaceId, signal),
     {
+      parse: DocumentSummaryReadArraySchema,
       intervalMs: POLL_MS,
       enabled:
         documentsOn && page === 'root' && workspaceId !== '' && deferred !== '',
@@ -703,6 +717,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const { data: savedViews } = usePolledQuery(
     (context) => listViews(workspaceId, { scope: 'all' }, context),
     {
+      parse: ViewReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: (searching || page === 'views') && workspaceId !== '',
       queryKey: viewsKey(workspaceId, 'all', ''),
@@ -713,6 +728,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const { data: favorites } = usePolledQuery(
     ({ signal }) => listFavorites(workspaceId, signal),
     {
+      parse: FavoriteReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: page === 'favorites' && workspaceId !== '',
       queryKey: favoritesKey(workspaceId),
@@ -730,6 +746,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
     ({ signal }) =>
       listCycles(workspaceId, { team_id: team?.id ?? '' }, signal),
     {
+      parse: CycleListReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled:
         (searching || page === 'cycles') &&
@@ -743,6 +760,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const { data: templateList } = usePolledQuery(
     ({ signal }) => listTeamTemplates(workspaceId, team?.id ?? '', signal),
     {
+      parse: TemplateListReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: page === 'template' && workspaceId !== '' && team !== undefined,
       queryKey: [...templatesKey(team?.id ?? ''), 'palette'],

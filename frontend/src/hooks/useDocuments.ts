@@ -26,6 +26,7 @@ import type {
   DocumentRead,
   DocumentSummaryRead,
 } from '../types/Api';
+import { DocumentSummaryReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the list re-reads, which is how another editor's rename shows. */
 const POLL_MS = 30000;
@@ -72,6 +73,7 @@ export const useDocuments = (
   const { data, isLoading, error } = usePolledQuery(
     ({ signal }) => listDocuments(workspaceId, parentKind, parentId, signal),
     {
+      parse: DocumentSummaryReadArraySchema,
       intervalMs: POLL_MS,
       enabled: enabled && workspaceId !== '' && parentId !== '',
       queryKey: documentsKey(workspaceId, parentKind, parentId),

@@ -29,7 +29,7 @@ import type {
   IssueMove,
   IssuePriority,
   IssueRead,
-  IssueSort,
+  IssueListSort,
   IssueUpdate,
   LinkCreate,
   LinkListRead,
@@ -38,6 +38,21 @@ import type {
   SlaStatus,
   StatusCategory,
 } from '../types/Api';
+import {
+  ActivityListReadSchema,
+  DeletedIssueListReadSchema,
+  IssueBulkReadSchema,
+  IssueConversionReadSchema,
+  IssueDescriptionVersionListReadSchema,
+  IssueExportReadSchema,
+  IssueListReadSchema,
+  IssueLookupReadSchema,
+  IssueReadSchema,
+  LinkListReadSchema,
+  LinkReadSchema,
+} from './schemas.generated';
+
+export type { IssueListSort };
 
 /** The route a workspace's issues are read from. */
 export const issuesPath = (workspaceId: string): string =>
@@ -92,12 +107,6 @@ export const IMPORTANT_CUSTOMER = 'important';
 
 /** The largest batch the bulk patch accepts, matching the server's cap. */
 export const BULK_MAX_ISSUES = 50;
-
-/**
- * The list sorts, including `manual`, which orders by each issue's
- * `sort_order` and puts issues that were never placed last.
- */
-export type IssueListSort = IssueSort | 'manual';
 
 /** One filter value or several, which the route reads as any of. */
 export type FilterValues<T extends string = string> = T | T[];
@@ -351,10 +360,10 @@ export const listIssues = async (
   query: IssueListQuery | IssueListFilters = {},
   signal?: AbortSignal
 ): Promise<IssueListRead> => {
-  const response = await apiClient.get<IssueListRead>(
-    issuesPath(workspaceId),
-    listOptions({ ...query }, signal)
-  );
+  const response = await apiClient.get<IssueListRead>(issuesPath(workspaceId), {
+    ...listOptions({ ...query }, signal),
+    parse: IssueListReadSchema,
+  });
   return readIssuePage(response.data);
 };
 
@@ -380,6 +389,7 @@ export const listIssueDelta = async (
     await apiClient.get<IssueListRead>(issuesPath(workspaceId), {
       ...listOptions({ ...query }, signal),
       ...(etag === undefined ? {} : { headers: { 'If-None-Match': etag } }),
+      parse: IssueListReadSchema,
     })
   );
   if (response.notModified) {
@@ -395,7 +405,8 @@ export const createIssue = async (
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
     issuesPath(workspaceId),
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -413,14 +424,15 @@ export function getIssue(
   workspaceId: string,
   issueId: string,
   context: PolledQueryContext
-): Promise<PolledResponse<IssueRead>>;
+): Promise<PolledResponse<IssueRead | undefined>>;
 export function getIssue(
   workspaceId: string,
   issueId: string,
   context?: ReadContext
-): Promise<IssueRead | PolledResponse<IssueRead>> {
+): Promise<IssueRead | PolledResponse<IssueRead | undefined>> {
   return conditionalGet<IssueRead, IssueRead>(
     issuePath(workspaceId, issueId),
+    IssueReadSchema,
     signalOptions,
     context,
     (body) => body
@@ -443,7 +455,7 @@ export const lookupIssuesByKey = async (
 ): Promise<IssueLookupRead> => {
   const response = await apiClient.get<IssueLookupRead>(
     issuesByKeysPath(workspaceId),
-    listOptions({ key: [...keys] }, signal)
+    { ...listOptions({ key: [...keys] }, signal), parse: IssueLookupReadSchema }
   );
   const body = response.data;
   const issues = Array.isArray(body?.issues) ? body.issues : [];
@@ -463,14 +475,15 @@ export function getIssueByKey(
   workspaceId: string,
   key: string,
   context: PolledQueryContext
-): Promise<PolledResponse<IssueRead>>;
+): Promise<PolledResponse<IssueRead | undefined>>;
 export function getIssueByKey(
   workspaceId: string,
   key: string,
   context?: ReadContext
-): Promise<IssueRead | PolledResponse<IssueRead>> {
+): Promise<IssueRead | PolledResponse<IssueRead | undefined>> {
   return conditionalGet<IssueRead, IssueRead>(
     issueByKeyPath(workspaceId, key),
+    IssueReadSchema,
     signalOptions,
     context,
     (body) => {
@@ -488,7 +501,8 @@ export const updateIssue = async (
 ): Promise<IssueRead> => {
   const response = await apiClient.patch<IssueRead>(
     issuePath(workspaceId, issueId),
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -503,7 +517,8 @@ export const bulkUpdateIssues = async (
 ): Promise<IssueBulkRead> => {
   const response = await apiClient.patch<IssueBulkRead>(
     issuesPath(workspaceId),
-    body
+    body,
+    { parse: IssueBulkReadSchema }
   );
   const data = response.data;
   return {
@@ -520,7 +535,7 @@ export const deleteIssue = async (
   workspaceId: string,
   issueId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(issuePath(workspaceId, issueId));
+  await apiClient.delete(issuePath(workspaceId, issueId));
 };
 
 /**
@@ -532,7 +547,9 @@ export const restoreIssue = async (
   issueId: string
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
-    `${issuePath(workspaceId, issueId)}/restore`
+    `${issuePath(workspaceId, issueId)}/restore`,
+    undefined,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -545,7 +562,7 @@ export const deleteIssuePermanently = async (
   workspaceId: string,
   issueId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(`${issuePath(workspaceId, issueId)}/permanent`);
+  await apiClient.delete(`${issuePath(workspaceId, issueId)}/permanent`);
 };
 
 /** One team's recently deleted issues, the most recently deleted first. */
@@ -555,7 +572,7 @@ export const listDeletedIssues = async (
 ): Promise<DeletedIssueListRead> => {
   const response = await apiClient.get<DeletedIssueListRead>(
     `${issuesPath(workspaceId)}/deleted`,
-    { query: { team_id: teamId } }
+    { query: { team_id: teamId }, parse: DeletedIssueListReadSchema }
   );
   const data = response.data;
   return {
@@ -573,7 +590,9 @@ export const archiveIssue = async (
   issueId: string
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
-    `${issuePath(workspaceId, issueId)}/archive`
+    `${issuePath(workspaceId, issueId)}/archive`,
+    undefined,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -590,7 +609,8 @@ export const moveIssue = async (
   const body: IssueMove = { team_id: teamId };
   const response = await apiClient.post<IssueRead>(
     `${issuePath(workspaceId, issueId)}/move`,
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -609,7 +629,8 @@ export const duplicateIssue = async (
   const body: IssueDuplicate = { include_sub_issues: includeSubIssues };
   const response = await apiClient.post<IssueRead>(
     `${issuePath(workspaceId, issueId)}/duplicate`,
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -624,7 +645,9 @@ export const convertIssueToProject = async (
   issueId: string
 ): Promise<IssueConversionRead> => {
   const response = await apiClient.post<IssueConversionRead>(
-    `${issuePath(workspaceId, issueId)}/convert-to-project`
+    `${issuePath(workspaceId, issueId)}/convert-to-project`,
+    undefined,
+    { parse: IssueConversionReadSchema }
   );
   return response.data;
 };
@@ -635,7 +658,9 @@ export const unarchiveIssue = async (
   issueId: string
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
-    `${issuePath(workspaceId, issueId)}/unarchive`
+    `${issuePath(workspaceId, issueId)}/unarchive`,
+    undefined,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -649,7 +674,7 @@ export const listChildren = async (
 ): Promise<IssueListRead> => {
   const response = await apiClient.get<IssueListRead>(
     issueChildrenPath(workspaceId, issueId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: IssueListReadSchema }
   );
   return readIssuePage(response.data);
 };
@@ -662,7 +687,7 @@ export const listLinks = async (
 ): Promise<LinkRead[]> => {
   const response = await apiClient.get<LinkListRead>(
     issueLinksPath(workspaceId, issueId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: LinkListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.links) ? body.links : [];
@@ -676,7 +701,8 @@ export const createLink = async (
 ): Promise<LinkRead> => {
   const response = await apiClient.post<LinkRead>(
     issueLinksPath(workspaceId, issueId),
-    body
+    body,
+    { parse: LinkReadSchema }
   );
   return response.data;
 };
@@ -687,9 +713,7 @@ export const deleteLink = async (
   issueId: string,
   linkId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    `${issueLinksPath(workspaceId, issueId)}/${linkId}`
-  );
+  await apiClient.delete(`${issueLinksPath(workspaceId, issueId)}/${linkId}`);
 };
 
 /** Lists an issue's activity, newest first, one cursor page at a time. */
@@ -701,7 +725,7 @@ export const listActivity = async (
 ): Promise<ActivityListRead> => {
   const response = await apiClient.get<ActivityListRead>(
     issueActivityPath(workspaceId, issueId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: ActivityListReadSchema }
   );
   const body = response.data;
   return {
@@ -724,7 +748,7 @@ export const listDescriptionVersions = async (
 ): Promise<IssueDescriptionVersionRead[]> => {
   const response = await apiClient.get<IssueDescriptionVersionListRead>(
     descriptionVersionsPath(workspaceId, issueId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: IssueDescriptionVersionListReadSchema }
   );
   return Array.isArray(response.data?.versions) ? response.data.versions : [];
 };
@@ -736,7 +760,9 @@ export const restoreDescriptionVersion = async (
   versionId: string
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
-    `${descriptionVersionsPath(workspaceId, issueId)}/${versionId}/restore`
+    `${descriptionVersionsPath(workspaceId, issueId)}/${versionId}/restore`,
+    undefined,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -803,7 +829,7 @@ export const exportIssuesCsv = async (
       : query;
     const response = await apiClient.get<IssueExportRead>(
       issuesExportPath(workspaceId),
-      listOptions(page, signal)
+      { ...listOptions(page, signal), parse: IssueExportReadSchema }
     );
     pages.push(response.data.csv);
     cursor = response.data.next_cursor;

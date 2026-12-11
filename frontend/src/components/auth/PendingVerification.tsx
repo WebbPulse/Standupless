@@ -23,6 +23,7 @@ import { ConfirmationAlert, ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import EmailSection from '../account/EmailSection';
 import type { UserRead } from '../../types/Api';
+import { UserReadSchema } from '../../api/schemas.generated';
 
 /** Says what to do next for an account whose email is not yet verified. */
 const PendingVerification: React.FC = () => {
@@ -37,7 +38,9 @@ const PendingVerification: React.FC = () => {
     client,
     enabled: user !== null,
     isVerified: async () => {
-      const { data } = await apiClient.get<UserRead>(CURRENT_USER_PATH);
+      const { data } = await apiClient.get<UserRead>(CURRENT_USER_PATH, {
+        parse: UserReadSchema,
+      });
       return data.email_verified;
     },
   });

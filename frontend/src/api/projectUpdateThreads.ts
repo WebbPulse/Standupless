@@ -12,6 +12,11 @@ import type {
   ProjectUpdateReactionWrite,
   ReactionGroup,
 } from '../types/Api';
+import {
+  ProjectUpdateCommentListReadSchema,
+  ProjectUpdateCommentReadSchema,
+  ReactionGroupReadSchema,
+} from './schemas.generated';
 
 /** What an update with a thread is about: a project or an initiative, by id. */
 export interface UpdateParent {
@@ -62,7 +67,10 @@ export const listProjectUpdateComments = async (
 ): Promise<ProjectUpdateCommentRead[]> => {
   const response = await apiClient.get<ProjectUpdateCommentListRead>(
     projectUpdateCommentsPath(workspaceId, parent, updateId),
-    signal === undefined ? {} : { signal }
+    {
+      ...(signal === undefined ? {} : { signal }),
+      parse: ProjectUpdateCommentListReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.comments) ? body.comments : [];
@@ -77,7 +85,8 @@ export const createProjectUpdateComment = async (
 ): Promise<ProjectUpdateCommentRead> => {
   const response = await apiClient.post<ProjectUpdateCommentRead>(
     projectUpdateCommentsPath(workspaceId, parent, updateId),
-    { body }
+    { body },
+    { parse: ProjectUpdateCommentReadSchema }
   );
   return response.data;
 };
@@ -92,7 +101,8 @@ export const updateProjectUpdateComment = async (
 ): Promise<ProjectUpdateCommentRead> => {
   const response = await apiClient.patch<ProjectUpdateCommentRead>(
     projectUpdateCommentPath(workspaceId, parent, updateId, commentId),
-    { body }
+    { body },
+    { parse: ProjectUpdateCommentReadSchema }
   );
   return response.data;
 };
@@ -104,7 +114,7 @@ export const deleteProjectUpdateComment = async (
   updateId: string,
   commentId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     projectUpdateCommentPath(workspaceId, parent, updateId, commentId)
   );
 };
@@ -118,7 +128,8 @@ export const addProjectUpdateReaction = async (
 ): Promise<ReactionGroup> => {
   const response = await apiClient.put<ReactionGroup>(
     projectUpdateReactionsPath(workspaceId, parent, updateId),
-    body
+    body,
+    { parse: ReactionGroupReadSchema }
   );
   return response.data;
 };
@@ -130,7 +141,7 @@ export const removeProjectUpdateReaction = async (
   updateId: string,
   target: ProjectUpdateReactionWrite
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     projectUpdateReactionsPath(workspaceId, parent, updateId),
     { query: { emoji: target.emoji, comment_id: target.comment_id } }
   );

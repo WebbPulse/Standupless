@@ -141,6 +141,11 @@ import type {
   CycleStatus,
   VelocityRead,
 } from '../../types/Api';
+import {
+  CycleListReadSchema,
+  CycleSettingsReadSchema,
+  VelocityReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the list re-reads. */
 const POLL_MS = 60000;
@@ -638,6 +643,7 @@ export const Cycles: React.FC = () => {
   );
 
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: CycleListReadSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '',
     queryKey,
@@ -650,6 +656,7 @@ export const Cycles: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: velocity } = usePolledQuery(readVelocity, {
+    parse: VelocityReadSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '',
     queryKey: ['cycleVelocity', workspaceId, teamId],
@@ -662,6 +669,7 @@ export const Cycles: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: cycleSettings } = usePolledQuery(readCycleSettings, {
+    parse: CycleSettingsReadSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '' && !isLoading && (data?.cycles.length ?? 0) === 0,
     queryKey: cycleSettingsKey(workspaceId, teamId),

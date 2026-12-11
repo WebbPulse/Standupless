@@ -6,6 +6,7 @@
 
 import apiClient from './client';
 import type { UserProfileUpdate, UserRead } from '../types/Api';
+import { UserReadSchema } from './schemas.generated';
 
 /** The route the caller's name and handle are changed through. */
 export const PROFILE_ROUTE = '/users/me/profile';
@@ -17,6 +18,8 @@ export const HANDLE_TAKEN = 'HANDLE_TAKEN';
 export const updateProfile = async (
   body: UserProfileUpdate
 ): Promise<UserRead> => {
-  const response = await apiClient.patch<UserRead>(PROFILE_ROUTE, body);
+  const response = await apiClient.patch<UserRead>(PROFILE_ROUTE, body, {
+    parse: UserReadSchema,
+  });
   return response.data;
 };

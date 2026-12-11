@@ -32,6 +32,7 @@ import Checkbox from '../ui/checkbox';
 import TextLink from '../ui/link';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
+import { AuthPolicyReadSchema } from '../../api/schemas.generated';
 
 /** Props for WorkspaceSecuritySection: the workspace whose policy is shown. */
 export interface WorkspaceSecuritySectionProps {
@@ -54,7 +55,7 @@ export const WorkspaceSecuritySection: React.FC<
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getAuthPolicy(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: AuthPolicyReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

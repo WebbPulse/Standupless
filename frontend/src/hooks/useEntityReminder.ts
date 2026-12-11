@@ -19,6 +19,7 @@ import { entityReminderKey } from '../lib/queryKeys';
 import { reminderLabel } from '../lib/reminders';
 import { showErrorToast, showToast } from '../lib/toast';
 import type { ReminderEntityType, ReminderRead } from '../types/Api';
+import { ReminderReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the pending reminder is re-read while the page is open. */
 const POLL_MS = 60000;
@@ -54,7 +55,13 @@ export const useEntityReminder = (
   const { data } = usePolledQuery(
     ({ signal }) =>
       listEntityReminders(workspaceId, entityType, entityId, signal),
-    { intervalMs: POLL_MS, queryKey: key, auth, enabled: ready }
+    {
+      parse: ReminderReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: key,
+      auth,
+      enabled: ready,
+    }
   );
 
   const reminder =

@@ -217,13 +217,13 @@ import {
 import { viewKey } from '../../lib/queryKeys';
 import { showErrorToast, showToast } from '../../lib/toast';
 import type {
-  ProjectMilestoneMarkerRead,
+  MemberRole,
   ProjectLabelRead,
+  ProjectMilestoneMarkerRead,
   ProjectRead,
   ProjectStatus,
   ProjectUpdate,
   TeamRead,
-  WorkspaceRole,
 } from '../../types/Api';
 import {
   COLUMN_TIERS,
@@ -377,7 +377,7 @@ interface ProjectRowProps {
   byId: ReadonlyMap<string, ProjectRead>;
   /** The columns shown beside the name, in drawing order. */
   shown: readonly ProjectColumn[];
-  workspaceRole: WorkspaceRole | undefined;
+  workspaceRole: MemberRole | null | undefined;
   isActive: boolean;
   rowRef: (node: HTMLElement | null) => void;
   onPointerEnter: () => void;

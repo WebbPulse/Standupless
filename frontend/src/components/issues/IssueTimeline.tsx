@@ -108,6 +108,10 @@ import Menu, { MenuItem } from '../ui/menu';
 import { StatusIcon } from '../ui/StatusIcon';
 import RelativeTime from '../ui/relative-time';
 import Skeleton from '../ui/skeleton';
+import {
+  ActivityReadSchema,
+  CommentReadSchema,
+} from '../../api/schemas.generated';
 
 /** Gives each part of a sentence a key built from its place and content. */
 const keyedParts = (
@@ -550,12 +554,14 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
   );
 
   const activity = useCursorPages(readActivity, mergeActivity, {
+    row: ActivityReadSchema,
     queryKey: activityKey(issueId),
     enabled,
     intervalMs: ACTIVITY_POLL_MS,
   });
 
   const comments = useCursorPages(readComments, mergeComments, {
+    row: CommentReadSchema,
     queryKey: commentsKey(issueId),
     enabled,
     intervalMs: COMMENTS_POLL_MS,

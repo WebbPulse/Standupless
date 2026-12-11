@@ -16,6 +16,7 @@ import { activityKey, subscribersKey } from '../lib/queryKeys';
 import { showErrorToast, showToast } from '../lib/toast';
 import type { SubscribersRead } from '../types/Api';
 import { displayKeys, useShortcut } from './useShortcuts';
+import { SubscribersReadSchema } from '../api/schemas.generated';
 
 /** A toggle label with its shortcut, for a tooltip. */
 export const subscriptionTitle = (label: string): string =>
@@ -65,6 +66,7 @@ export const useIssueSubscription = (
   const { data, error } = usePolledQuery(
     ({ signal }) => listSubscribers(workspaceId, issueId, signal),
     {
+      parse: SubscribersReadSchema,
       intervalMs: POLL_MS,
       queryKey: subscribersKey(workspaceId, issueId),
       auth,

@@ -198,6 +198,10 @@ import { InboxDisplayMenu, InboxFilterMenu } from './InboxViewMenus';
 import { keepPinned, type PinnedRow } from './pinned';
 import SnoozeDialog from './SnoozeDialog';
 import { snoozeLabel } from './snooze';
+import {
+  InboxCountReadSchema,
+  NotificationReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the inbox re-reads, matching the badge so the two agree. */
 const POLL_MS = 60000;
@@ -1457,6 +1461,7 @@ export const Inbox: React.FC = () => {
   const { data: counts } = usePolledQuery(
     ({ signal }) => getInboxCounts(workspaceId, signal),
     {
+      parse: InboxCountReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && priority.enabled,
       queryKey: inboxCountsKey(workspaceId),
@@ -1508,7 +1513,12 @@ export const Inbox: React.FC = () => {
     isPaging,
     hasMore,
     loadMore,
-  } = useCursorPages(read, merge, { queryKey, enabled, intervalMs: POLL_MS });
+  } = useCursorPages(read, merge, {
+    row: NotificationReadSchema,
+    queryKey,
+    enabled,
+    intervalMs: POLL_MS,
+  });
 
   const allGroups = useMemo(
     () =>

@@ -26,6 +26,7 @@ import type { CycleListRead, CycleRead } from '../../types/Api';
 import { IconButton } from '../ui/button';
 import Combobox, { type ComboboxOption } from '../ui/combobox';
 import { Popover } from '../ui/popover';
+import { CycleReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the switcher re-reads the team's cycles. */
 const POLL_MS = 60000;
@@ -152,6 +153,7 @@ export const CycleSwitcher: React.FC<CycleSwitcherProps> = ({
     [workspaceId, teamId]
   );
   const { data } = usePolledQuery(read, {
+    parse: CycleReadArraySchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && teamId !== '',
     queryKey: cyclesKey(workspaceId, teamId, 'switcher'),

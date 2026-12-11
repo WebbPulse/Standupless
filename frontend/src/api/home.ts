@@ -5,6 +5,7 @@
 
 import apiClient from './client';
 import type { HomeFocusRead, HomeRead, HomeShippedRead } from '../types/Api';
+import { HomeReadSchema } from './schemas.generated';
 
 /** The home route, under the views prefix the gateway already routes. */
 export const homePath = (workspaceId: string): string =>
@@ -30,10 +31,10 @@ export const getHome = async (
   tz: string,
   signal?: AbortSignal
 ): Promise<HomeRead> => {
-  const response = await apiClient.get<HomeRead>(
-    homePath(workspaceId),
-    signal === undefined ? { query: { tz } } : { query: { tz }, signal }
-  );
+  const response = await apiClient.get<HomeRead>(homePath(workspaceId), {
+    ...(signal === undefined ? { query: { tz } } : { query: { tz }, signal }),
+    parse: HomeReadSchema,
+  });
   const body = response.data;
   const focus = body?.focus ?? EMPTY_FOCUS;
   const shipped: HomeShippedRead = body?.shipped ?? {

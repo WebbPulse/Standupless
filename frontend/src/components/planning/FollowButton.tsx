@@ -19,6 +19,7 @@ import { pulseCountKey, pulseFollowKey, pulseKey } from '../../lib/queryKeys';
 import { showErrorToast, showToast } from '../../lib/toast';
 import type { PulseFollowRead } from '../../types/Api';
 import Button from '../ui/button';
+import { PulseFollowReadSchema } from '../../api/schemas.generated';
 
 /** Props for FollowButton: what is followed. */
 export interface FollowButtonProps {
@@ -40,6 +41,7 @@ export const FollowButton: React.FC<FollowButtonProps> = ({
   const { data } = usePolledQuery(
     ({ signal }) => getFollow(workspaceId, subject, subjectId, signal),
     {
+      parse: PulseFollowReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '' && subjectId !== '',
       queryKey: key,

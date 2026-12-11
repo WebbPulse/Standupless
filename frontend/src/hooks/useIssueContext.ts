@@ -17,6 +17,13 @@
 import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
+import { z } from 'zod';
+import {
+  CycleReadSchema,
+  ProjectReadSchema,
+  TeamMemberReadSchema,
+} from '../api/schemas.generated';
+import { ScopedLabelSchema, ScopedStatusSchema } from '../api/derivedSchemas';
 import { useSharedValue } from './useSharedValue';
 import { listCycles } from '../api/planning';
 import {
@@ -52,6 +59,25 @@ interface TeamPlanning {
   projects: ProjectRead[];
   cycles: CycleRead[];
 }
+
+/** Checks the polled {@link TeamAppearance} list. */
+const TeamAppearanceListSchema = z.array(
+  z.object({
+    teamId: z.string(),
+    statuses: z.array(ScopedStatusSchema),
+    labels: z.array(ScopedLabelSchema),
+  })
+);
+
+/** Checks the polled {@link TeamPlanning} list. */
+const TeamPlanningListSchema = z.array(
+  z.object({
+    teamId: z.string(),
+    people: z.array(TeamMemberReadSchema),
+    projects: z.array(ProjectReadSchema),
+    cycles: z.array(CycleReadSchema),
+  })
+);
 
 /** Everything read for one team. */
 type TeamLists = TeamAppearance & TeamPlanning;
@@ -208,7 +234,13 @@ export const useIssueContext = (
       Promise.all(
         teamList.map((teamId) => readAppearance(workspaceId, teamId, signal))
       ),
-    { intervalMs: POLL_MS, enabled, queryKey: appearanceKey, auth }
+    {
+      parse: TeamAppearanceListSchema,
+      intervalMs: POLL_MS,
+      enabled,
+      queryKey: appearanceKey,
+      auth,
+    }
   );
 
   const planning = usePolledQuery(
@@ -220,7 +252,13 @@ export const useIssueContext = (
         )
       );
     },
-    { intervalMs: POLL_MS, enabled, queryKey, auth }
+    {
+      parse: TeamPlanningListSchema,
+      intervalMs: POLL_MS,
+      enabled,
+      queryKey,
+      auth,
+    }
   );
 
   const appearanceData = useSharedValue(appearance.data);

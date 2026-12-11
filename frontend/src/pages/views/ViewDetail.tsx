@@ -38,6 +38,7 @@ import { viewsPath } from '../../lib/paths';
 import { viewKey } from '../../lib/queryKeys';
 import Projects from '../planning/Projects';
 import type { InsightsDisplay, TeamRead } from '../../types/Api';
+import { ViewReadSchema } from '../../api/schemas.generated';
 
 /** How often the view is re-read. */
 const POLL_MS = 60000;
@@ -149,6 +150,7 @@ export const ViewDetail: React.FC = () => {
     error,
     refetch: refetchView,
   } = usePolledQuery(({ signal }) => getView(workspaceId, viewId, signal), {
+    parse: ViewReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && viewId !== '',
     queryKey: viewKey(workspaceId, viewId),

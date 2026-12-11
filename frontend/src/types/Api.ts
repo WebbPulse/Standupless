@@ -326,8 +326,8 @@ export interface WorkspaceRead {
   retired_slugs?: string[];
   plan: string;
   created_at: string;
-  /** The caller's role. Present only on a response to a member. */
-  role?: WorkspaceRole;
+  /** The caller's role, or null on a response to someone who is not a member. */
+  role?: MemberRole | null;
   /** When the workspace's deletion was asked for, or null when none is scheduled. */
   deletion_scheduled_at?: string | null;
   /** Who asked for the scheduled deletion, or null when none is scheduled. */
@@ -774,8 +774,8 @@ export interface TeamRead {
   estimate_count_unestimated?: boolean;
   created_at: string;
   updated_at: string;
-  /** The caller's team role, implied from the workspace role when broader. */
-  role?: TeamRole;
+  /** The caller's team role, implied from the workspace role when broader, or null for a non-member. */
+  role?: TeamRole | null;
   /** How many people hold an explicit membership of this team. */
   member_count?: number;
   /** Whether the caller holds an explicit membership of this team. */
@@ -2084,6 +2084,30 @@ export interface AttachmentDownloadRead {
   expires_at: string;
 }
 
+/** The fields a board card carries for one issue. */
+export type BoardIssueRead = Pick<
+  IssueRead,
+  | 'id'
+  | 'workspace_id'
+  | 'team_id'
+  | 'number'
+  | 'key'
+  | 'title'
+  | 'body'
+  | 'status_id'
+  | 'priority'
+  | 'assignee_id'
+  | 'parent_id'
+  | 'label_ids'
+  | 'estimate'
+  | 'start_date'
+  | 'due_date'
+  | 'progress'
+  | 'created_by'
+  | 'created_at'
+  | 'updated_at'
+> & { sort_order: string | null };
+
 /** One board column: a status and the head of its issue list. */
 export interface BoardColumnRead {
   status_id: string;
@@ -2092,7 +2116,7 @@ export interface BoardColumnRead {
   position: number;
   color?: string | null;
   icon?: string | null;
-  issues: IssueRead[];
+  issues: BoardIssueRead[];
   total: number;
   next_cursor: string | null;
 }
@@ -2428,7 +2452,7 @@ export interface NotificationRead {
   /** The line the row reads, such as "Olive moved to Done"; absent on older clients' fixtures. */
   summary?: string;
   created_at: string;
-  expires_at: string;
+  expires_at: number;
 }
 
 /** The body the inbox list answers with, newest first. */
@@ -4593,7 +4617,7 @@ export interface SharedIssueRead {
   issue_key: string;
   title: string;
   body: string | null;
-  status: SharedStatusRead;
+  status: SharedStatusRead | null;
   priority: string | null;
   labels: SharedLabelRead[];
   estimate: number | null;
@@ -4611,7 +4635,7 @@ export interface SharedIssueRead {
 export interface SharedIssueSummaryRead {
   issue_key: string;
   title: string;
-  status: SharedStatusRead;
+  status: SharedStatusRead | null;
   priority: string | null;
   assignee_name: string | null;
   updated_at: string;
@@ -6600,7 +6624,7 @@ export interface MemberProfileRead {
   display_name: string;
   full_name?: string;
   avatar_url?: string | null;
-  role: 'owner' | 'admin' | 'member' | 'guest';
+  role: MemberRole;
   joined_at: string;
   /** The teams the member belongs to that the viewer can see. */
   team_ids?: string[];
@@ -6757,3 +6781,54 @@ export interface OncallTimelineRead {
   layers: OncallLayerTimeline[];
   overrides: OncallTimelineSpan[];
 }
+
+/** How a saved view is displayed. `kind` stays fixed; this may change. */
+export type ViewLayout = 'list' | 'board';
+
+/** The issue properties a view may show, in the vocabulary the server checks. */
+export type ViewVisibleProperty =
+  | 'id'
+  | 'status'
+  | 'priority'
+  | 'assignee'
+  | 'labels'
+  | 'estimate'
+  | 'start_date'
+  | 'due_date'
+  | 'project'
+  | 'cycle'
+  | 'parent'
+  | 'sub_issues'
+  | 'pull_requests'
+  | 'milestone'
+  | 'links'
+  | 'created_at'
+  | 'updated_at'
+  | 'time_in_status'
+  | 'release'
+  | 'sla'
+  | 'customers'
+  | 'customer_revenue';
+
+/** The fixed palette a view's icon may take. */
+export const VIEW_COLORS = [
+  'gray',
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'teal',
+  'blue',
+  'indigo',
+  'purple',
+  'pink',
+] as const;
+
+/** One color from {@link VIEW_COLORS}. */
+export type ViewColor = (typeof VIEW_COLORS)[number];
+
+/**
+ * The list sorts, including `manual`, which orders by each issue's
+ * `sort_order` and puts issues that were never placed last.
+ */
+export type IssueListSort = IssueSort | 'manual';

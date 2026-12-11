@@ -18,6 +18,13 @@ import type {
   ReleaseStageAdvance,
   ReleaseUpdate,
 } from '../types/Api';
+import {
+  IssueReleaseListReadSchema,
+  ReleaseDetailReadSchema,
+  ReleaseIndexReadSchema,
+  ReleaseListReadSchema,
+  ReleasePipelineReadSchema,
+} from './schemas.generated';
 
 /** The route a team's release pipeline is read and replaced through. */
 export const releasePipelinePath = (
@@ -107,7 +114,7 @@ export const getReleasePipeline = async (
 ): Promise<ReleasePipelineRead> => {
   const response = await apiClient.get<ReleasePipelineRead>(
     releasePipelinePath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ReleasePipelineReadSchema }
   );
   const body = response.data;
   return { ...body, stages: Array.isArray(body?.stages) ? body.stages : [] };
@@ -125,7 +132,8 @@ export const updateReleasePipeline = async (
 ): Promise<ReleasePipelineRead> => {
   const response = await apiClient.put<ReleasePipelineRead>(
     releasePipelinePath(workspaceId, teamId),
-    body
+    body,
+    { parse: ReleasePipelineReadSchema }
   );
   return response.data;
 };
@@ -142,7 +150,7 @@ export const listReleases = async (
 ): Promise<ReleaseListRead> => {
   const response = await apiClient.get<ReleaseListRead>(
     teamReleasesApiPath(workspaceId, teamId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: ReleaseListReadSchema }
   );
   const body = response.data;
   return {
@@ -162,7 +170,8 @@ export const createRelease = async (
 ): Promise<ReleaseDetailRead> => {
   const response = await apiClient.post<ReleaseDetailRead>(
     teamReleasesApiPath(workspaceId, teamId),
-    body
+    body,
+    { parse: ReleaseDetailReadSchema }
   );
   return withDetail(response.data);
 };
@@ -176,7 +185,7 @@ export const getRelease = async (
 ): Promise<ReleaseDetailRead> => {
   const response = await apiClient.get<ReleaseDetailRead>(
     releaseApiPath(workspaceId, teamId, releaseId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ReleaseDetailReadSchema }
   );
   return withDetail(response.data);
 };
@@ -190,7 +199,8 @@ export const updateRelease = async (
 ): Promise<ReleaseDetailRead> => {
   const response = await apiClient.patch<ReleaseDetailRead>(
     releaseApiPath(workspaceId, teamId, releaseId),
-    body
+    body,
+    { parse: ReleaseDetailReadSchema }
   );
   return withDetail(response.data);
 };
@@ -201,7 +211,7 @@ export const deleteRelease = async (
   teamId: string,
   releaseId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(releaseApiPath(workspaceId, teamId, releaseId));
+  await apiClient.delete(releaseApiPath(workspaceId, teamId, releaseId));
 };
 
 /** Marks a release reached a pipeline stage, named by id or name. */
@@ -213,7 +223,8 @@ export const advanceRelease = async (
 ): Promise<ReleaseDetailRead> => {
   const response = await apiClient.post<ReleaseDetailRead>(
     releaseStagesPath(workspaceId, teamId, releaseId),
-    body
+    body,
+    { parse: ReleaseDetailReadSchema }
   );
   return withDetail(response.data);
 };
@@ -230,7 +241,8 @@ export const addReleaseIssues = async (
 ): Promise<ReleaseDetailRead> => {
   const response = await apiClient.post<ReleaseDetailRead>(
     releaseIssuesPath(workspaceId, teamId, releaseId),
-    { issues }
+    { issues },
+    { parse: ReleaseDetailReadSchema }
   );
   return withDetail(response.data);
 };
@@ -243,7 +255,8 @@ export const removeReleaseIssue = async (
   issueRef: string
 ): Promise<ReleaseDetailRead> => {
   const response = await apiClient.delete<ReleaseDetailRead>(
-    releaseIssuePath(workspaceId, teamId, releaseId, issueRef)
+    releaseIssuePath(workspaceId, teamId, releaseId, issueRef),
+    { parse: ReleaseDetailReadSchema }
   );
   return withDetail(response.data);
 };
@@ -256,7 +269,7 @@ export const listIssueReleases = async (
 ): Promise<IssueReleaseListRead> => {
   const response = await apiClient.get<IssueReleaseListRead>(
     issueReleasesPath(workspaceId, issueId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: IssueReleaseListReadSchema }
   );
   const body = response.data;
   return { releases: Array.isArray(body?.releases) ? body.releases : [] };
@@ -269,7 +282,7 @@ export const listReleaseIndex = async (
 ): Promise<ReleaseIndexRead> => {
   const response = await apiClient.get<ReleaseIndexRead>(
     releaseIndexPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ReleaseIndexReadSchema }
   );
   const body = response.data;
   return { releases: Array.isArray(body?.releases) ? body.releases : [] };

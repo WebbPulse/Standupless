@@ -24,12 +24,13 @@ import {
 } from './teams';
 import { listViews } from './views';
 import { listMembers } from './workspaces';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
   },
 }));
 

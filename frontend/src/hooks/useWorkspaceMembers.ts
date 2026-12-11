@@ -9,6 +9,7 @@ import { listMembers } from '../api/workspaces';
 import { membersKey } from '../lib/queryKeys';
 import type { MemberRead } from '../types/Api';
 import { LOOKUP_POLL_MS } from '../lib/polling';
+import { MemberReadArraySchema } from '../api/derivedSchemas';
 
 /** Reads the workspace's members, or nothing until there is a workspace. */
 export const useWorkspaceMembers = (
@@ -19,6 +20,7 @@ export const useWorkspaceMembers = (
   const { data } = usePolledQuery(
     (context) => listMembers(workspaceId, context),
     {
+      parse: MemberReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: enabled && workspaceId !== '',
       queryKey: membersKey(workspaceId),

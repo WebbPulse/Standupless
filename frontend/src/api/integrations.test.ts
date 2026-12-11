@@ -92,6 +92,7 @@ import type {
   WebhookDeliveryRead,
   WebhookEndpointRead,
 } from '../types/Api';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post =
@@ -133,14 +134,15 @@ vi.mock('../lib/errors', async () => {
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown, options?: unknown) =>
-      post(path, body, options),
+      post(path, body, withoutParse(options)),
     patch: (path: string, body?: unknown, options?: unknown) =>
-      patch(path, body, options),
+      patch(path, body, withoutParse(options)),
     put: (path: string, body?: unknown, options?: unknown) =>
-      put(path, body, options),
-    delete: (path: string, options?: unknown) => del(path, options),
+      put(path, body, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      del(path, withoutParse(options)),
   },
   isApiErrorWithStatus: (error: unknown) => error instanceof FakeApiError,
 }));

@@ -47,6 +47,7 @@ import RelativeTime from '../ui/relative-time';
 import { SkeletonRows } from '../ui/skeleton';
 import ViaSource from '../ui/via-source';
 import ProjectUpdateEditor from './ProjectUpdateEditor';
+import { ProjectUpdateCommentReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often an open thread re-reads, so someone else's reply appears. */
 const POLL_MS = 30000;
@@ -239,7 +240,12 @@ export const ProjectUpdateThread: React.FC<ProjectUpdateThreadProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) =>
       listProjectUpdateComments(workspaceId, parent, updateId, signal),
-    { intervalMs: POLL_MS, queryKey: key, auth }
+    {
+      parse: ProjectUpdateCommentReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: key,
+      auth,
+    }
   );
   const replies = data ?? [];
 

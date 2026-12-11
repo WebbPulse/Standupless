@@ -15,6 +15,7 @@ import type {
   UserPreferencesUpdate,
   UserRead,
 } from '../types/Api';
+import { SubscribersReadSchema, UserReadSchema } from './schemas.generated';
 
 /** The kinds of notification a person can switch, in the order settings lists them. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
@@ -86,7 +87,7 @@ export const listSubscribers = async (
 ): Promise<SubscribersRead> => {
   const response = await apiClient.get<SubscribersRead>(
     issueSubscribersPath(workspaceId, issueId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SubscribersReadSchema }
   );
   return response.data;
 };
@@ -101,7 +102,9 @@ export const subscribe = async (
   userId: string = ME
 ): Promise<SubscribersRead> => {
   const response = await apiClient.put<SubscribersRead>(
-    subscriptionPath(workspaceId, issueId, userId)
+    subscriptionPath(workspaceId, issueId, userId),
+    undefined,
+    { parse: SubscribersReadSchema }
   );
   return response.data;
 };
@@ -116,7 +119,8 @@ export const unsubscribe = async (
   userId: string = ME
 ): Promise<SubscribersRead> => {
   const response = await apiClient.delete<SubscribersRead>(
-    subscriptionPath(workspaceId, issueId, userId)
+    subscriptionPath(workspaceId, issueId, userId),
+    { parse: SubscribersReadSchema }
   );
   return response.data;
 };
@@ -125,10 +129,10 @@ export const unsubscribe = async (
 export const getCurrentUser = async (
   signal?: AbortSignal
 ): Promise<UserRead> => {
-  const response = await apiClient.get<UserRead>(
-    CURRENT_USER_ROUTE,
-    signalOptions(signal)
-  );
+  const response = await apiClient.get<UserRead>(CURRENT_USER_ROUTE, {
+    ...signalOptions(signal),
+    parse: UserReadSchema,
+  });
   return response.data;
 };
 
@@ -136,6 +140,8 @@ export const getCurrentUser = async (
 export const updatePreferences = async (
   body: UserPreferencesUpdate
 ): Promise<UserRead> => {
-  const response = await apiClient.patch<UserRead>(PREFERENCES_ROUTE, body);
+  const response = await apiClient.patch<UserRead>(PREFERENCES_ROUTE, body, {
+    parse: UserReadSchema,
+  });
   return response.data;
 };

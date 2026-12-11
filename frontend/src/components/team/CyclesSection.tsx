@@ -51,6 +51,10 @@ import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  CycleListReadSchema,
+  CycleSettingsReadSchema,
+} from '../../api/schemas.generated';
 
 /** Props for CyclesSection: which team, and whether the caller may edit. */
 export interface CyclesSectionProps {
@@ -163,7 +167,7 @@ export const CyclesSection: React.FC<CyclesSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getCycleSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: CycleSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const activeKey = cyclesKey(workspaceId, teamId, 'active');
@@ -175,6 +179,7 @@ export const CyclesSection: React.FC<CyclesSectionProps> = ({
         signal
       ),
     {
+      parse: CycleListReadSchema,
       intervalMs: POLL_MS,
       enabled: data?.enabled === true,
       queryKey: activeKey,
@@ -191,6 +196,7 @@ export const CyclesSection: React.FC<CyclesSectionProps> = ({
         signal
       ),
     {
+      parse: CycleListReadSchema,
       intervalMs: POLL_MS,
       enabled: data?.enabled === true,
       queryKey: upcomingKey,

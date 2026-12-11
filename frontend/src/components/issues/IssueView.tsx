@@ -218,6 +218,12 @@ import {
   DELETE_ISSUE_KEYS,
   DeleteIssueKeyContext,
 } from './view/propertyKeys';
+import {
+  CycleListReadSchema,
+  IssueReadSchema,
+  ProjectListReadSchema,
+} from '../../api/schemas.generated';
+import { LinkReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the issue and its supporting lists are re-read. */
 const POLL_MS = 60000;
@@ -310,6 +316,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
         ? getIssue(workspaceId, issueRef, context)
         : getIssueByKey(workspaceId, issueRef, context),
     {
+      parse: IssueReadSchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey: issueKey(workspaceId, issueRef),
@@ -342,6 +349,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const { data: cycles } = usePolledQuery(
     ({ signal }) => listCycles(workspaceId, { team_id: teamId }, signal),
     {
+      parse: CycleListReadSchema,
       intervalMs: POLL_MS,
       enabled: planningEnabled,
       queryKey: cyclesKey(workspaceId, teamId, ''),
@@ -352,6 +360,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const { data: projects } = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
     {
+      parse: ProjectListReadSchema,
       intervalMs: POLL_MS,
       enabled: planningEnabled,
       queryKey: projectsKey(workspaceId, teamId, ''),
@@ -362,6 +371,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const { data: linkRows } = usePolledQuery(
     ({ signal }) => listLinks(workspaceId, issueId, signal),
     {
+      parse: LinkReadArraySchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && issueId !== '',
       queryKey: linksKey(issueId),

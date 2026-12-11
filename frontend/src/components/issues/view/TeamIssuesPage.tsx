@@ -64,6 +64,7 @@ import WorkspaceShell from '../../workspace/WorkspaceShell';
 import type { InsightsDisplay } from '../../../types/Api';
 import type { InsightsDefaultControl } from './InsightsPanel';
 import IssueViewPage, { type TeamDefaultControl } from './IssueViewPage';
+import { TeamDisplayDefaultsReadSchema } from '../../../api/schemas.generated';
 
 /** The built-in display the archive opens over. */
 const ARCHIVE_BASE = defaultViewState('list');
@@ -115,6 +116,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
   const defaults = usePolledQuery(
     ({ signal }) => getDisplayDefaults(workspaceId, teamId, signal),
     {
+      parse: TeamDisplayDefaultsReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '' && teamId !== '' && !archive,
       queryKey: ['team-display-defaults', workspaceId, teamId],

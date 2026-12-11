@@ -32,11 +32,13 @@ const session = {
   logout: vi.fn(() => Promise.resolve()),
 };
 
-vi.mock('@webbpulse/auth/react', () => ({
-  AuthProvider: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
-  ),
-  useAuth: () => session,
+vi.mock('./userAuth', () => ({
+  userAuth: {
+    AuthProvider: ({ children }: { children: React.ReactNode }) => (
+      <>{children}</>
+    ),
+    useAuth: () => session,
+  },
 }));
 
 vi.mock('../api/identityClient', () => ({

@@ -14,10 +14,10 @@ import {
   itemAvailable,
 } from '../../lib/sidebarItems';
 import type {
+  MemberRole,
   SidebarBadgeStyle,
   SidebarVisibility,
   WorkspaceFeatures,
-  WorkspaceRole,
 } from '../../types/Api';
 import Dialog from '../ui/dialog';
 import Select from '../ui/select';
@@ -27,7 +27,7 @@ export interface CustomizeSidebarDialogProps {
   open: boolean;
   onClose: () => void;
   /** The caller's workspace role, which decides the items listed. */
-  role: WorkspaceRole | undefined;
+  role: MemberRole | null | undefined;
   /** The workspace's areas, so an area that is off is not offered. */
   features?: Partial<WorkspaceFeatures> | undefined;
 }

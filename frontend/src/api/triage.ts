@@ -15,6 +15,12 @@ import type {
   TriageSnooze,
   TriageSummaryRead,
 } from '../types/Api';
+import {
+  IssueListReadSchema,
+  IssueReadSchema,
+  TriageSettingsReadSchema,
+  TriageSummaryReadSchema,
+} from './schemas.generated';
 
 /** The route a team's triage inbox is read from. */
 export const triagePath = (workspaceId: string): string =>
@@ -54,6 +60,7 @@ export const listTriage = async (
   const response = await apiClient.get<IssueListRead>(triagePath(workspaceId), {
     query: { ...query },
     ...(signal === undefined ? {} : { signal }),
+    parse: IssueListReadSchema,
   });
   const body = response.data;
   return {
@@ -69,7 +76,10 @@ export const getTriageSummary = async (
 ): Promise<TriageSummaryRead> => {
   const response = await apiClient.get<TriageSummaryRead>(
     `${triagePath(workspaceId)}/summary`,
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: TriageSummaryReadSchema,
+    }
   );
   return {
     teams: Array.isArray(response.data?.teams) ? response.data.teams : [],
@@ -84,7 +94,8 @@ export const acceptTriage = async (
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
     `${issueTriagePath(workspaceId, issueId)}/accept`,
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -97,7 +108,8 @@ export const declineTriage = async (
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
     `${issueTriagePath(workspaceId, issueId)}/decline`,
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -110,7 +122,8 @@ export const duplicateTriage = async (
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
     `${issueTriagePath(workspaceId, issueId)}/duplicate`,
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -123,7 +136,8 @@ export const snoozeTriage = async (
 ): Promise<IssueRead> => {
   const response = await apiClient.post<IssueRead>(
     `${issueTriagePath(workspaceId, issueId)}/snooze`,
-    body
+    body,
+    { parse: IssueReadSchema }
   );
   return response.data;
 };
@@ -136,7 +150,10 @@ export const getTriageSettings = async (
 ): Promise<TriageSettingsRead> => {
   const response = await apiClient.get<TriageSettingsRead>(
     triageSettingsPath(workspaceId, teamId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: TriageSettingsReadSchema,
+    }
   );
   return response.data;
 };
@@ -149,7 +166,8 @@ export const updateTriageSettings = async (
 ): Promise<TriageSettingsRead> => {
   const response = await apiClient.patch<TriageSettingsRead>(
     triageSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: TriageSettingsReadSchema }
   );
   return response.data;
 };

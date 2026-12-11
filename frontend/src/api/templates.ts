@@ -20,6 +20,12 @@ import type {
   TemplateSettingsUpdate,
   TemplateUpdate,
 } from '../types/Api';
+import {
+  DocumentTemplateListReadSchema,
+  TemplateListReadSchema,
+  TemplateReadSchema,
+  TemplateSettingsReadSchema,
+} from './schemas.generated';
 
 /** The route a team's templates are read from and added to. */
 export const teamTemplatesPath = (
@@ -73,7 +79,7 @@ export const listTeamTemplates = async (
 ): Promise<TemplateListRead> => {
   const response = await apiClient.get<TemplateListRead>(
     teamTemplatesPath(workspaceId, teamId),
-    listOptions(signal, kind)
+    { ...listOptions(signal, kind), parse: TemplateListReadSchema }
   );
   return normalised(response.data);
 };
@@ -86,7 +92,8 @@ export const createTeamTemplate = async (
 ): Promise<TemplateRead> => {
   const response = await apiClient.post<TemplateRead>(
     teamTemplatesPath(workspaceId, teamId),
-    body
+    body,
+    { parse: TemplateReadSchema }
   );
   return response.data;
 };
@@ -100,7 +107,8 @@ export const updateTeamTemplate = async (
 ): Promise<TemplateRead> => {
   const response = await apiClient.patch<TemplateRead>(
     `${teamTemplatesPath(workspaceId, teamId)}/${templateId}`,
-    body
+    body,
+    { parse: TemplateReadSchema }
   );
   return response.data;
 };
@@ -111,7 +119,7 @@ export const deleteTeamTemplate = async (
   teamId: string,
   templateId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${teamTemplatesPath(workspaceId, teamId)}/${templateId}`
   );
 };
@@ -124,7 +132,7 @@ export const getTemplateSettings = async (
 ): Promise<TemplateSettingsRead> => {
   const response = await apiClient.get<TemplateSettingsRead>(
     templateSettingsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: TemplateSettingsReadSchema }
   );
   return response.data;
 };
@@ -137,7 +145,8 @@ export const updateTemplateSettings = async (
 ): Promise<TemplateSettingsRead> => {
   const response = await apiClient.patch<TemplateSettingsRead>(
     templateSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: TemplateSettingsReadSchema }
   );
   return response.data;
 };
@@ -150,7 +159,7 @@ export const listWorkspaceTemplates = async (
 ): Promise<TemplateListRead> => {
   const response = await apiClient.get<TemplateListRead>(
     workspaceTemplatesPath(workspaceId),
-    listOptions(signal, kind)
+    { ...listOptions(signal, kind), parse: TemplateListReadSchema }
   );
   return normalised(response.data);
 };
@@ -162,7 +171,8 @@ export const createWorkspaceTemplate = async (
 ): Promise<TemplateRead> => {
   const response = await apiClient.post<TemplateRead>(
     workspaceTemplatesPath(workspaceId),
-    body
+    body,
+    { parse: TemplateReadSchema }
   );
   return response.data;
 };
@@ -175,7 +185,8 @@ export const updateWorkspaceTemplate = async (
 ): Promise<TemplateRead> => {
   const response = await apiClient.patch<TemplateRead>(
     `${workspaceTemplatesPath(workspaceId)}/${templateId}`,
-    body
+    body,
+    { parse: TemplateReadSchema }
   );
   return response.data;
 };
@@ -185,7 +196,7 @@ export const deleteWorkspaceTemplate = async (
   workspaceId: string,
   templateId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${workspaceTemplatesPath(workspaceId)}/${templateId}`
   );
 };
@@ -211,7 +222,7 @@ export const listParentDocumentTemplates = async (
 ): Promise<DocumentTemplateListRead> => {
   const response = await apiClient.get<DocumentTemplateListRead>(
     `/workspaces/${workspaceId}/${parentKind}s/${parentId}/document-templates`,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DocumentTemplateListReadSchema }
   );
   return normalisedOffer(response.data);
 };

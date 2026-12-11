@@ -5,12 +5,11 @@
  */
 
 import { useContext } from 'react';
-import { useAuth as usePackageAuth } from '@webbpulse/auth/react';
 import {
   AuthExtrasContext,
   type AuthContextType,
 } from '../contexts/AuthContextDefinition';
-import type { UserRead } from '../types/Api';
+import { userAuth } from '../contexts/userAuth';
 
 /** Returns the current session, throwing outside an AuthProvider. */
 export const useAuth = (): AuthContextType => {
@@ -18,8 +17,7 @@ export const useAuth = (): AuthContextType => {
   if (extras === undefined) {
     throw new Error('useAuth must be used within an AuthProvider');
   }
-  const { isAuthenticated, isLoading, isBusy, user } =
-    usePackageAuth<UserRead>();
+  const { isAuthenticated, isLoading, isBusy, user } = userAuth.useAuth();
   const { login, logout, checkAuthStatus } = extras;
 
   return {

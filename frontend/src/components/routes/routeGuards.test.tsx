@@ -7,7 +7,9 @@
 
 import { act, render, screen } from '@testing-library/react';
 import globalStyles from '../../index.css?raw';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { createAuthClient, type AuthState } from '@webbpulse/auth';
+import { AuthProvider } from '@webbpulse/auth/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
 import type { UserRead } from '../../types/Api';
@@ -66,31 +68,78 @@ const session = (
   ...overrides,
 });
 
+const client = createAuthClient({ baseUrl: 'https://api.standupless.dev' });
+const clientState = vi.spyOn(client, 'getState');
+
+/**
+ * The shared client state that answers the same flags as `value`, so the
+ * shared guards and the app's own hooks agree on the session.
+ *
+ * @param value - The app session the test stands up.
+ * @returns The matching client state.
+ */
+const stateOf = (value: AuthContextType): AuthState<unknown> => {
+  const settledStatus = value.isAuthenticated ? 'authenticated' : 'anonymous';
+  return {
+    status: value.isLoading
+      ? 'unknown'
+      : value.isBusy
+        ? 'loading'
+        : settledStatus,
+    user: value.user,
+    hasAccessToken: value.isAuthenticated,
+    error: null,
+    sessionEnded: null,
+    pendingMfa: null,
+    settled: !value.isLoading,
+  };
+};
+
+/**
+ * Stands up a session for both the app's hooks and the shared guards.
+ *
+ * @param value - The session to hold.
+ */
+const holdSession = (value: AuthContextType): void => {
+  useAuthMock.mockReturnValue(value);
+  clientState.mockReturnValue(stateOf(value));
+};
+
+/** The login page, showing the query it was reached with. */
+const LoginProbe = () => {
+  const { search } = useLocation();
+  return <p data-testid="login-search">{search}</p>;
+};
+
 /** Mounts a protected route at `/workspaces` with a login page to land on. */
 const renderProtected = (initialPath = '/workspaces') =>
   render(
-    <MemoryRouter initialEntries={[initialPath]}>
-      <Routes>
-        <Route element={<ProtectedRoute />}>
-          <Route path="/workspaces" element={<p>workspaces page</p>} />
-        </Route>
-        <Route path="/login" element={<p>login page</p>} />
-      </Routes>
-    </MemoryRouter>
+    <AuthProvider client={client} initializeOnMount={false}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route element={<ProtectedRoute />}>
+            <Route path="/workspaces" element={<p>workspaces page</p>} />
+          </Route>
+          <Route path="/login" element={<p>login page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>
   );
 
 /** Mounts a guest route at `initialPath` with a workspaces page to land on. */
 const renderGuest = (initialPath = '/login') =>
   render(
-    <MemoryRouter initialEntries={[initialPath]}>
-      <Routes>
-        <Route element={<GuestRoute />}>
-          <Route path="/login" element={<p>login page</p>} />
-        </Route>
-        <Route path="/workspaces" element={<p>workspaces page</p>} />
-        <Route path="/settings" element={<p>settings page</p>} />
-      </Routes>
-    </MemoryRouter>
+    <AuthProvider client={client} initializeOnMount={false}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route element={<GuestRoute />}>
+            <Route path="/login" element={<p>login page</p>} />
+          </Route>
+          <Route path="/workspaces" element={<p>workspaces page</p>} />
+          <Route path="/settings" element={<p>settings page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>
   );
 
 beforeEach(() => {
@@ -110,9 +159,7 @@ const AUTHORIZE =
 
 describe('ProtectedRoute', () => {
   it('contains and clips everything below it so the document never scrolls', () => {
-    useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, user: VERIFIED })
-    );
+    holdSession(session({ isAuthenticated: true, user: VERIFIED }));
     renderProtected();
 
     const shell = screen.getByTestId('app-shell');
@@ -136,9 +183,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('scrolls the document back when script moves it under the shell', () => {
-    useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, user: VERIFIED })
-    );
+    holdSession(session({ isAuthenticated: true, user: VERIFIED }));
     const scrollTo = vi.fn();
     const savedScrollTo = Object.getOwnPropertyDescriptor(window, 'scrollTo');
     const savedScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
@@ -166,7 +211,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('holds an unverified account on the pending screen instead of the route', () => {
-    useAuthMock.mockReturnValue(
+    holdSession(
       session({
         isAuthenticated: true,
         user: {
@@ -185,7 +230,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('renders the route once the account is verified', () => {
-    useAuthMock.mockReturnValue(
+    holdSession(
       session({
         isAuthenticated: true,
         user: {
@@ -203,7 +248,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('holds a session whose profile failed to load on the retry screen', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    holdSession(session({ isAuthenticated: true }));
     renderProtected();
 
     expect(screen.getByText('profile unavailable')).toBeInTheDocument();
@@ -212,9 +257,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('swaps the route for the pending screen once the API refuses the current token', () => {
-    useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, user: VERIFIED })
-    );
+    holdSession(session({ isAuthenticated: true, user: VERIFIED }));
     renderProtected();
     expect(screen.getByText('workspaces page')).toBeInTheDocument();
 
@@ -231,9 +274,7 @@ describe('ProtectedRoute', () => {
   it('renders the route once the session holds a token the API has not refused', () => {
     reportEmailNotVerified('token-1');
     accessToken.mockReturnValue('token-2');
-    useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, user: VERIFIED })
-    );
+    holdSession(session({ isAuthenticated: true, user: VERIFIED }));
     renderProtected();
 
     expect(screen.getByText('workspaces page')).toBeInTheDocument();
@@ -241,7 +282,7 @@ describe('ProtectedRoute', () => {
   });
 
   it('shows a spinner while the session has never settled', () => {
-    useAuthMock.mockReturnValue(session({ isLoading: true }));
+    holdSession(session({ isLoading: true }));
     renderProtected();
 
     expect(screen.getByRole('status')).toBeInTheDocument();
@@ -250,34 +291,51 @@ describe('ProtectedRoute', () => {
   });
 
   it('redirects to login once the session settles with no user', () => {
-    useAuthMock.mockReturnValue(session());
+    holdSession(session());
     renderProtected();
 
     expect(screen.getByText('login page')).toBeInTheDocument();
   });
 
   it('renders the route for a signed in user', () => {
-    useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, user: VERIFIED })
-    );
+    holdSession(session({ isAuthenticated: true, user: VERIFIED }));
     renderProtected();
 
     expect(screen.getByText('workspaces page')).toBeInTheDocument();
   });
 
   it('keeps a signed in user mounted while a session call is in flight', () => {
-    useAuthMock.mockReturnValue(
+    holdSession(
       session({ isAuthenticated: true, isBusy: true, user: VERIFIED })
     );
     renderProtected();
 
     expect(screen.getByText('workspaces page')).toBeInTheDocument();
   });
+  it('carries a prefilled new issue link to login in returnTo', () => {
+    holdSession(session());
+    render(
+      <AuthProvider client={client} initializeOnMount={false}>
+        <MemoryRouter initialEntries={['/w/acme/new?title=Bug']}>
+          <Routes>
+            <Route element={<ProtectedRoute />}>
+              <Route path="/w/:slug/new" element={<p>new issue</p>} />
+            </Route>
+            <Route path="/login" element={<LoginProbe />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    expect(screen.getByTestId('login-search')).toHaveTextContent(
+      `?returnTo=${encodeURIComponent('/w/acme/new?title=Bug')}`
+    );
+  });
 });
 
 describe('GuestRoute', () => {
   it('shows a spinner while the session has never settled', () => {
-    useAuthMock.mockReturnValue(session({ isLoading: true }));
+    holdSession(session({ isLoading: true }));
     renderGuest();
 
     expect(screen.getByRole('status')).toBeInTheDocument();
@@ -285,23 +343,21 @@ describe('GuestRoute', () => {
   });
 
   it('renders the guest page for a signed out visitor', () => {
-    useAuthMock.mockReturnValue(session());
+    holdSession(session());
     renderGuest();
 
     expect(screen.getByText('login page')).toBeInTheDocument();
   });
 
   it('bounces a settled signed in user to the workspaces list', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    holdSession(session({ isAuthenticated: true }));
     renderGuest();
 
     expect(screen.getByText('workspaces page')).toBeInTheDocument();
   });
 
   it('holds the login page mounted while a sign in is still in flight', () => {
-    useAuthMock.mockReturnValue(
-      session({ isAuthenticated: true, isBusy: true })
-    );
+    holdSession(session({ isAuthenticated: true, isBusy: true }));
     renderGuest();
 
     expect(screen.getByText('login page')).toBeInTheDocument();
@@ -309,7 +365,7 @@ describe('GuestRoute', () => {
   });
 
   it('honours a same-origin returnTo', () => {
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    holdSession(session({ isAuthenticated: true }));
     renderGuest('/login?returnTo=/settings');
 
     expect(screen.getByText('settings page')).toBeInTheDocument();
@@ -318,7 +374,7 @@ describe('GuestRoute', () => {
   it.each(['//evil.example', '/\\evil.example'])(
     'ignores the off-site returnTo %s',
     (returnTo) => {
-      useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+      holdSession(session({ isAuthenticated: true }));
       renderGuest(`/login?returnTo=${encodeURIComponent(returnTo)}`);
 
       expect(screen.getByText('workspaces page')).toBeInTheDocument();
@@ -328,7 +384,7 @@ describe('GuestRoute', () => {
   it('hands a signed in user straight back to an MCP authorize URL', () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { assign });
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    holdSession(session({ isAuthenticated: true }));
     renderGuest(`/login?returnTo=${encodeURIComponent(AUTHORIZE)}`);
 
     expect(assign).toHaveBeenCalledWith(AUTHORIZE);
@@ -338,7 +394,7 @@ describe('GuestRoute', () => {
   it('shows the login form when the API asks for a fresh sign in', () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { assign });
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    holdSession(session({ isAuthenticated: true }));
     renderGuest(
       `/login?returnTo=${encodeURIComponent(AUTHORIZE)}&prompt=login`
     );
@@ -350,7 +406,7 @@ describe('GuestRoute', () => {
   it('never hands off to an authorize URL on another origin', () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { assign });
-    useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
+    holdSession(session({ isAuthenticated: true }));
     renderGuest(
       `/login?returnTo=${encodeURIComponent('https://evil.example.com/api/auth/authorize')}`
     );

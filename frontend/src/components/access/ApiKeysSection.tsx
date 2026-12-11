@@ -68,6 +68,7 @@ import Field from '../ui/field';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 import { SelectField } from '../ui/select';
+import { ApiKeyReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for ApiKeysSection: the workspace whose keys are shown. */
 export interface ApiKeysSectionProps {
@@ -122,7 +123,7 @@ export const ApiKeysSection: React.FC<ApiKeysSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listApiKeys(workspace.id, { scope }, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ApiKeyReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

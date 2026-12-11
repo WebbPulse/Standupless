@@ -29,6 +29,8 @@ import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import { AutoCloseSettingsReadSchema } from '../../api/schemas.generated';
+import { StatusReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for AutoCloseSection: which team, and whether the caller may edit. */
 export interface AutoCloseSectionProps {
@@ -70,12 +72,13 @@ export const AutoCloseSection: React.FC<AutoCloseSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getAutoCloseSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: AutoCloseSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
     {
+      parse: StatusReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: ['auto-close-statuses', workspaceId, teamId],
       auth,

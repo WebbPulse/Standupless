@@ -14,6 +14,7 @@ import { issueReminderKey } from '../lib/queryKeys';
 import { reminderLabel } from '../lib/reminders';
 import { showErrorToast, showToast } from '../lib/toast';
 import type { IssueReminderRead } from '../types/Api';
+import { IssueReminderReadArraySchema } from '../api/derivedSchemas';
 
 /** The shortcut that opens "Remind me" on the issue in view. */
 export const REMIND_ME_KEYS = 'h';
@@ -48,6 +49,7 @@ export const useIssueReminder = (
   const { data } = usePolledQuery(
     ({ signal }) => listReminders(workspaceId, issueId, signal),
     {
+      parse: IssueReminderReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: issueReminderKey(workspaceId, issueId),
       auth,

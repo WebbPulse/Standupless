@@ -11,6 +11,7 @@ import { listCustomEmoji } from '../api/customEmoji';
 import { publishCustomEmoji } from '../lib/customEmoji';
 import { customEmojiKey } from '../lib/queryKeys';
 import type { CustomEmojiRead } from '../types/Api';
+import { CustomEmojiReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the custom emoji re-read. */
 const POLL_MS = 120000;
@@ -39,6 +40,7 @@ export const useCustomEmojiList = (
   );
 
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: CustomEmojiReadArraySchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey,

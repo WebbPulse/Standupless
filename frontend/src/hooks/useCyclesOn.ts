@@ -9,6 +9,7 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { getCycleSettings } from '../api/teams';
 import { LOOKUP_POLL_MS } from '../lib/polling';
 import { cycleSettingsKey } from '../lib/queryKeys';
+import { CycleSettingsReadSchema } from '../api/schemas.generated';
 
 /** True once the team's schedule has been read and is enabled. */
 export const useCyclesOn = (
@@ -20,6 +21,7 @@ export const useCyclesOn = (
   const { data } = usePolledQuery(
     ({ signal }) => getCycleSettings(workspaceId, teamId, signal),
     {
+      parse: CycleSettingsReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: enabled && workspaceId !== '' && teamId !== '',
       queryKey: cycleSettingsKey(workspaceId, teamId),

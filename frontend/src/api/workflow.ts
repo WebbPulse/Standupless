@@ -17,6 +17,13 @@ import type {
   StatusRead,
   StatusUpdate,
 } from '../types/Api';
+import {
+  LabelListReadSchema,
+  LabelMergeReadSchema,
+  LabelReadSchema,
+  StatusListReadSchema,
+  StatusReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's inherited statuses are read from. */
 export const workspaceStatusesPath = (workspaceId: string): string =>
@@ -38,7 +45,7 @@ export const listWorkspaceStatuses = async (
 ): Promise<StatusRead[]> => {
   const response = await apiClient.get<StatusListRead>(
     workspaceStatusesPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: StatusListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.statuses) ? body.statuses : [];
@@ -51,7 +58,8 @@ export const createWorkspaceStatus = async (
 ): Promise<StatusRead> => {
   const response = await apiClient.post<StatusRead>(
     workspaceStatusesPath(workspaceId),
-    body
+    body,
+    { parse: StatusReadSchema }
   );
   return response.data;
 };
@@ -64,7 +72,8 @@ export const updateWorkspaceStatus = async (
 ): Promise<StatusRead> => {
   const response = await apiClient.patch<StatusRead>(
     `${workspaceStatusesPath(workspaceId)}/${statusId}`,
-    body
+    body,
+    { parse: StatusReadSchema }
   );
   return response.data;
 };
@@ -80,7 +89,7 @@ export const deleteWorkspaceStatus = async (
   statusId: string,
   replacementStatusId?: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${workspaceStatusesPath(workspaceId)}/${statusId}`,
     replacementStatusId === undefined
       ? undefined
@@ -95,7 +104,7 @@ export const listWorkspaceLabels = async (
 ): Promise<LabelRead[]> => {
   const response = await apiClient.get<LabelListRead>(
     workspaceLabelsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: LabelListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.labels) ? body.labels : [];
@@ -108,7 +117,8 @@ export const createWorkspaceLabel = async (
 ): Promise<LabelRead> => {
   const response = await apiClient.post<LabelRead>(
     workspaceLabelsPath(workspaceId),
-    body
+    body,
+    { parse: LabelReadSchema }
   );
   return response.data;
 };
@@ -121,7 +131,8 @@ export const updateWorkspaceLabel = async (
 ): Promise<LabelRead> => {
   const response = await apiClient.patch<LabelRead>(
     `${workspaceLabelsPath(workspaceId)}/${labelId}`,
-    body
+    body,
+    { parse: LabelReadSchema }
   );
   return response.data;
 };
@@ -131,9 +142,7 @@ export const deleteWorkspaceLabel = async (
   workspaceId: string,
   labelId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    `${workspaceLabelsPath(workspaceId)}/${labelId}`
-  );
+  await apiClient.delete(`${workspaceLabelsPath(workspaceId)}/${labelId}`);
 };
 
 /** Folds one workspace label into another, on every team's issues. */
@@ -145,7 +154,8 @@ export const mergeWorkspaceLabel = (
   untilMergeComplete(async () => {
     const response = await apiClient.post<LabelMergeRead>(
       `${workspaceLabelsPath(workspaceId)}/${labelId}/merge`,
-      { target_label_id: targetLabelId }
+      { target_label_id: targetLabelId },
+      { parse: LabelMergeReadSchema }
     );
     return response.data;
   });

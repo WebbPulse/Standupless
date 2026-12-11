@@ -20,6 +20,7 @@ import Dialog from '../ui/dialog';
 import Field from '../ui/field';
 import { SelectField } from '../ui/select';
 import { RelationGlyph } from './RelationGlyphs';
+import { IssueListReadSchema } from '../../api/schemas.generated';
 
 /** Props for AddRelationDialog. */
 export interface AddRelationDialogProps {
@@ -73,6 +74,7 @@ const AddRelationForm: React.FC<Omit<AddRelationDialogProps, 'open'>> = ({
     ({ signal }) =>
       listIssues(workspaceId, { q: term, limit: SEARCH_LIMIT }, signal),
     {
+      parse: IssueListReadSchema,
       intervalMs: SEARCH_POLL_MS,
       enabled: term !== '',
       queryKey: linkSearchKey(issueId, term),

@@ -191,7 +191,7 @@ const notification = (
   actor_name: 'Grace',
   unread: true,
   created_at: '2026-09-17T00:00:00Z',
-  expires_at: '2026-12-16T00:00:00Z',
+  expires_at: 1797379200,
   ...over,
 });
 

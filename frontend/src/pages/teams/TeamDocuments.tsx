@@ -28,7 +28,8 @@ const TeamDocuments: React.FC = () => {
   const slug = workspace?.slug ?? '';
   const isMember = workspace !== null && workspace.role !== 'guest';
   const people = useWorkspaceMembers(workspaceId, isMember);
-  const canCreate = team !== null && team.role !== undefined;
+  const canCreate =
+    team !== null && team.role !== undefined && team.role !== null;
 
   useCreateDocumentCommand({
     workspaceId,

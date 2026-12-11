@@ -58,7 +58,7 @@ import Sidebar from './Sidebar';
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const setTeamOrder =
   vi.fn<(workspaceId: string, teamIds: string[]) => Promise<TeamRead[]>>();
-const getInboxCount = vi.fn<() => Promise<{ count: number }>>();
+const getInboxCount = vi.fn<() => Promise<number>>();
 const listViews = vi.fn<() => Promise<SavedViewRead[]>>();
 const listFavorites = vi.fn<() => Promise<FavoriteRead[]>>();
 const getTriageSummary = vi.fn<() => Promise<TriageSummaryRead>>();
@@ -213,6 +213,7 @@ const cycleSettings = (enabled: boolean): CycleSettingsRead => ({
   start_weekday: 0,
   upcoming_count: 2,
   auto_add_started: true,
+  auto_add_completed: false,
   move_unfinished: true,
   updated_at: null,
 });
@@ -337,7 +338,7 @@ beforeEach(() => {
   setTeamOrder.mockReset();
   getInboxCount.mockReset();
   listTeams.mockResolvedValue([engine, design]);
-  getInboxCount.mockResolvedValue({ count: 0 });
+  getInboxCount.mockResolvedValue(0);
   listViews.mockReset();
   listViews.mockResolvedValue([]);
   listFavorites.mockReset();
@@ -1506,9 +1507,14 @@ describe('dropping issues on the sidebar', () => {
 
     expect(toggle).not.toHaveAttribute('data-issue-drop');
     await waitFor(() => {
-      expect(moveIssues).toHaveBeenCalledWith('ws-1', [dragged], design, {
-        invalidate: [['issues', 'proj-1']],
-      });
+      expect(moveIssues).toHaveBeenCalledWith(
+        'ws-1',
+        [dragged],
+        expect.objectContaining(design),
+        {
+          invalidate: [['issues', 'proj-1']],
+        }
+      );
     });
     expect(setTeamOrder).not.toHaveBeenCalled();
     expect(shownOrder()).toEqual(['proj-1', 'proj-2']);

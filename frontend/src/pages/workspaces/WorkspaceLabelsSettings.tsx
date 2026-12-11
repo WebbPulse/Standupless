@@ -32,6 +32,7 @@ import {
   workspaceLabelsKey,
 } from '../../lib/queryKeys';
 import type { LabelCreate, LabelRead, LabelUpdate } from '../../types/Api';
+import { LabelReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the list is re-read while the page is open. */
 const POLL_MS = 30000;
@@ -51,6 +52,7 @@ const WorkspaceLabelsSettings: React.FC = () => {
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceLabels(workspaceId, signal),
     {
+      parse: LabelReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: workspaceLabelsKey(workspaceId),
       auth,

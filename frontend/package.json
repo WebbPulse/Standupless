@@ -22,7 +22,8 @@
     "test:ui": "vitest --ui",
     "test:coverage": "vitest --coverage",
     "type-check": "tsc -b --noEmit",
-    "check:csp-hashes": "node --experimental-strip-types cspHashes.ts"
+    "check:csp-hashes": "node --experimental-strip-types cspHashes.ts",
+    "generate:api-schemas": "node --experimental-strip-types generateApiSchemas.ts"
   },
   "dependencies": {
     "@capacitor/app": "^8.1.2",
@@ -44,11 +45,11 @@
     "@tiptap/pm": "^3.35.1",
     "@tiptap/react": "^3.35.1",
     "@tiptap/starter-kit": "^3.35.1",
-    "@webbpulse/api-client": "0.26.1",
+    "@webbpulse/api-client": "0.27.0",
     "@webbpulse/app-shell": "0.2.0",
-    "@webbpulse/auth": "0.33.1",
+    "@webbpulse/auth": "0.36.0",
     "@webbpulse/config": "0.14.1",
-    "@webbpulse/discovery": "0.13.22",
+    "@webbpulse/discovery": "0.13.25",
     "@webbpulse/qrcode": "0.13.1",
     "emojibase-data": "^18.0.0",
     "katex": "0.19.1",
@@ -58,7 +59,8 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

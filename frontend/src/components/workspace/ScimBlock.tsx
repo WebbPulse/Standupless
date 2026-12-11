@@ -31,6 +31,7 @@ import Label from '../ui/label';
 import RelativeTime from '../ui/relative-time';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
+import { ScimSettingsReadSchema } from '../../api/schemas.generated';
 
 /** Props for ScimBlock: the workspace whose directory provisioning is shown. */
 export interface ScimBlockProps {
@@ -91,7 +92,7 @@ export const ScimBlock: React.FC<ScimBlockProps> = ({
   const urlCopy = useCopy();
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getScimSettings(workspaceId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ScimSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
   const create = useMutationWithRefetch(
     (value: string) => createScimToken(workspaceId, value),

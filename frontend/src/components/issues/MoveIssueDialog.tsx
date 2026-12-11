@@ -16,7 +16,7 @@ import { useTeamsFor } from '../../hooks/useTeams';
 import { OFFLINE_WRITE_HINT, useOffline } from '../../hooks/useOffline';
 import { canWriteIssues } from '../../lib/capabilities';
 import { activeTeams } from '../../lib/teamRetirement';
-import type { IssueRead, TeamRead, WorkspaceRole } from '../../types/Api';
+import type { IssueRead, MemberRole, TeamRead } from '../../types/Api';
 import { Combobox, type ComboboxOption } from '../ui/combobox';
 import Dialog from '../ui/dialog';
 import { teamTree } from '../../lib/teamOrder';
@@ -31,7 +31,7 @@ export const MOVE_ISSUE_KEYS = 'mod+shift+m';
 export interface MoveIssueDialogProps {
   open: boolean;
   workspaceId: string;
-  workspaceRole: WorkspaceRole | undefined;
+  workspaceRole: MemberRole | null | undefined;
   /** The issues to move, one or a selection. */
   issues: readonly IssueRead[];
   teams: TeamRead[];
@@ -43,7 +43,7 @@ export interface MoveIssueDialogProps {
 /** The teams an issue may move to: the active ones the caller writes in. */
 const moveTargets = (
   teams: TeamRead[],
-  workspaceRole: WorkspaceRole | undefined
+  workspaceRole: MemberRole | null | undefined
 ): TeamRead[] =>
   activeTeams(teams)
     .filter((team) => canWriteIssues(workspaceRole, team.role))

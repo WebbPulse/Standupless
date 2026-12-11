@@ -103,6 +103,15 @@ import {
 import type { IssueRead, TriageAccept } from '../../types/Api';
 import { SNOOZE_PRESETS, snoozeLabel } from '../inbox/snooze';
 import TriageAcceptForm, { type TriageAcceptChoice } from './TriageAcceptForm';
+import {
+  IssueListReadSchema,
+  IssueReadSchema,
+  TriageSettingsReadSchema,
+} from '../../api/schemas.generated';
+import {
+  StatusReadArraySchema,
+  TeamMemberReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often the list re-reads, matching the sidebar badge so the two agree. */
 const POLL_MS = 60000;
@@ -257,6 +266,7 @@ const DuplicatePicker: React.FC<DuplicatePickerProps> = ({
     ({ signal }) =>
       listIssues(workspaceId, { q: term, limit: SEARCH_LIMIT }, signal),
     {
+      parse: IssueListReadSchema,
       intervalMs: POLL_MS,
       enabled: term !== '',
       queryKey: ['triage-duplicate-search', issue.id, term],
@@ -364,6 +374,7 @@ export const TeamTriage: React.FC = () => {
   const { data: settings } = usePolledQuery(
     ({ signal }) => getTriageSettings(workspaceId, teamId, signal),
     {
+      parse: TriageSettingsReadSchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey: triageSettingsKey(workspaceId, teamId),
@@ -400,11 +411,17 @@ export const TeamTriage: React.FC = () => {
     isPaging,
     hasMore,
     loadMore,
-  } = useCursorPages(read, merge, { queryKey, enabled, intervalMs: POLL_MS });
+  } = useCursorPages(read, merge, {
+    row: IssueReadSchema,
+    queryKey,
+    enabled,
+    intervalMs: POLL_MS,
+  });
 
   const { data: members } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, teamId, context),
     {
+      parse: TeamMemberReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled,
       queryKey: teamMembersKey(teamId),
@@ -440,6 +457,7 @@ export const TeamTriage: React.FC = () => {
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
     {
+      parse: StatusReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled,
       queryKey: statusesKey(teamId),

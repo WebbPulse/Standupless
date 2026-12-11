@@ -46,6 +46,7 @@ import type {
   SavedViewRead,
   SearchResultRead,
 } from '../types/Api';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post =
@@ -60,12 +61,13 @@ const del = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown, options?: unknown) =>
-      post(path, body, options),
+      post(path, body, withoutParse(options)),
     patch: (path: string, body?: unknown, options?: unknown) =>
-      patch(path, body, options),
-    delete: (path: string, options?: unknown) => del(path, options),
+      patch(path, body, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      del(path, withoutParse(options)),
   },
 }));
 
@@ -103,7 +105,7 @@ const column: BoardColumnRead = {
   name: 'Todo',
   category: 'unstarted',
   position: 0,
-  issues: [issue],
+  issues: [{ ...issue, sort_order: null }],
   total: 1,
   next_cursor: null,
 };
@@ -150,7 +152,7 @@ const notification: NotificationRead = {
   actor_name: 'Grace',
   unread: true,
   created_at: '2026-09-18T00:00:00Z',
-  expires_at: '2026-12-17T00:00:00Z',
+  expires_at: 1797465600,
 };
 
 beforeEach(() => {

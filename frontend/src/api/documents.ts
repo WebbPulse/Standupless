@@ -17,6 +17,11 @@ import type {
   DocumentVersionRead,
   DocumentVersionRestore,
 } from '../types/Api';
+import {
+  DocumentListReadSchema,
+  DocumentReadSchema,
+  DocumentVersionListReadSchema,
+} from './schemas.generated';
 
 const signalOptions = (
   signal?: AbortSignal
@@ -95,7 +100,7 @@ export const listDocuments = async (
 ): Promise<DocumentSummaryRead[]> => {
   const response = await apiClient.get<DocumentListRead>(
     parentDocumentsPath(workspaceId, parentKind, parentId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DocumentListReadSchema }
   );
   return rows(response.data);
 };
@@ -107,7 +112,7 @@ export const listWorkspaceDocuments = async (
 ): Promise<DocumentSummaryRead[]> => {
   const response = await apiClient.get<DocumentListRead>(
     workspaceDocumentsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DocumentListReadSchema }
   );
   return rows(response.data);
 };
@@ -120,7 +125,7 @@ export const listIssueDocuments = async (
 ): Promise<DocumentSummaryRead[]> => {
   const response = await apiClient.get<DocumentListRead>(
     issueDocumentsPath(workspaceId, issueId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DocumentListReadSchema }
   );
   return rows(response.data);
 };
@@ -134,7 +139,8 @@ export const createDocument = async (
 ): Promise<DocumentRead> => {
   const response = await apiClient.post<DocumentRead>(
     parentDocumentsPath(workspaceId, parentKind, parentId),
-    body
+    body,
+    { parse: DocumentReadSchema }
   );
   return response.data;
 };
@@ -147,7 +153,7 @@ export const getDocument = async (
 ): Promise<DocumentRead> => {
   const response = await apiClient.get<DocumentRead>(
     documentApiPath(workspaceId, documentId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DocumentReadSchema }
   );
   return response.data;
 };
@@ -160,7 +166,8 @@ export const updateDocument = async (
 ): Promise<DocumentRead> => {
   const response = await apiClient.patch<DocumentRead>(
     documentApiPath(workspaceId, documentId),
-    body
+    body,
+    { parse: DocumentReadSchema }
   );
   return response.data;
 };
@@ -170,7 +177,7 @@ export const deleteDocument = async (
   workspaceId: string,
   documentId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(documentApiPath(workspaceId, documentId));
+  await apiClient.delete(documentApiPath(workspaceId, documentId));
 };
 
 /** Lists a document's kept versions, newest first. */
@@ -181,7 +188,7 @@ export const listDocumentVersions = async (
 ): Promise<DocumentVersionRead[]> => {
   const response = await apiClient.get<DocumentVersionListRead>(
     documentVersionsPath(workspaceId, documentId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DocumentVersionListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.versions) ? body.versions : [];
@@ -202,7 +209,8 @@ export const restoreDocumentVersion = async (
     baseBodyVersion === undefined ? {} : { base_body_version: baseBodyVersion };
   const response = await apiClient.post<DocumentRead>(
     documentVersionRestorePath(workspaceId, documentId, versionId),
-    body
+    body,
+    { parse: DocumentReadSchema }
   );
   return response.data;
 };

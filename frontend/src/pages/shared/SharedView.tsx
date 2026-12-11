@@ -100,7 +100,7 @@ const SharedIssuePanel: React.FC<{ issue: SharedIssueRead }> = ({ issue }) => (
           <span className="font-mono text-xs text-text-faint">
             {issue.issue_key}
           </span>
-          <StatusChip status={issue.status} />
+          {issue.status && <StatusChip status={issue.status} />}
           {issue.labels.map((label) => (
             <LabelChip key={label.name} color={label.color} name={label.name} />
           ))}
@@ -177,7 +177,7 @@ const SharedViewPanel: React.FC<{
                 : issue.assignee_name}
               , updated {dateLabel(issue.updated_at)}
             </span>
-            <StatusChip status={issue.status} />
+            {issue.status && <StatusChip status={issue.status} />}
           </li>
         ))}
       </ul>

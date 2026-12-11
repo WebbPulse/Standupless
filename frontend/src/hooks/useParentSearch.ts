@@ -12,6 +12,7 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { listIssues } from '../api/issues';
 import { parentSearchKey } from '../lib/queryKeys';
 import type { IssueRead } from '../types/Api';
+import { IssueListReadSchema } from '../api/schemas.generated';
 
 /** The most candidates one search reads. */
 const SEARCH_LIMIT = 25;
@@ -62,6 +63,7 @@ export const useParentSearch = (
         signal
       ),
     {
+      parse: IssueListReadSchema,
       intervalMs: SEARCH_POLL_MS,
       enabled: enabled && workspaceId !== '' && teamId !== '',
       queryKey: parentSearchKey(teamId, term),

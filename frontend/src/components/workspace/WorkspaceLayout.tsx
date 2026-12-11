@@ -99,6 +99,11 @@ import { PeekProvider } from './PeekPane';
 import WorkspaceShell from './WorkspaceShell';
 import { estimateOptionsOf } from '../../lib/validation';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
+import {
+  LabelReadArraySchema,
+  StatusReadArraySchema,
+  TeamMemberReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** The open create request, with the team it resolved to. */
 type Request = CreateIssueOptions & { teamId: string };
@@ -168,15 +173,30 @@ const CreateIssueHost: React.FC<CreateIssueHostProps> = ({
   const auth = useQueryAuth();
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, team.id, context),
-    { intervalMs: LOOKUP_POLL_MS, queryKey: statusesKey(team.id), auth }
+    {
+      parse: StatusReadArraySchema,
+      intervalMs: LOOKUP_POLL_MS,
+      queryKey: statusesKey(team.id),
+      auth,
+    }
   );
   const { data: labels } = usePolledQuery(
     (context) => listLabels(workspaceId, team.id, context),
-    { intervalMs: LOOKUP_POLL_MS, queryKey: labelsKey(team.id), auth }
+    {
+      parse: LabelReadArraySchema,
+      intervalMs: LOOKUP_POLL_MS,
+      queryKey: labelsKey(team.id),
+      auth,
+    }
   );
   const { data: people } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, team.id, context),
-    { intervalMs: LOOKUP_POLL_MS, queryKey: teamMembersKey(team.id), auth }
+    {
+      parse: TeamMemberReadArraySchema,
+      intervalMs: LOOKUP_POLL_MS,
+      queryKey: teamMembersKey(team.id),
+      auth,
+    }
   );
 
   if (statuses === null) return null;

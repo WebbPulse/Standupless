@@ -14,6 +14,11 @@ import type {
   FavoriteRead,
   FavoriteRef,
 } from '../types/Api';
+import {
+  FavoriteFolderReadSchema,
+  FavoriteListReadSchema,
+  FavoriteReadSchema,
+} from './schemas.generated';
 
 /** The route favorites are listed and added on. */
 export const favoritesPath = (workspaceId: string): string =>
@@ -47,7 +52,10 @@ export const listFavorites = async (
 ): Promise<FavoriteRead[]> => {
   const response = await apiClient.get<FavoriteListRead>(
     favoritesPath(workspaceId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: FavoriteListReadSchema,
+    }
   );
   return Array.isArray(response.data?.favorites) ? response.data.favorites : [];
 };
@@ -59,7 +67,8 @@ export const addFavorite = async (
 ): Promise<FavoriteRead> => {
   const response = await apiClient.post<FavoriteRead>(
     favoritesPath(workspaceId),
-    ref
+    ref,
+    { parse: FavoriteReadSchema }
   );
   return response.data;
 };
@@ -70,7 +79,7 @@ export const removeFavorite = async (
   kind: FavoriteKind,
   targetId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(favoritePath(workspaceId, kind, targetId));
+  await apiClient.delete(favoritePath(workspaceId, kind, targetId));
 };
 
 /** Puts the caller's favorites in a new order, answering the resolved listing. */
@@ -80,7 +89,8 @@ export const reorderFavorites = async (
 ): Promise<FavoriteRead[]> => {
   const response = await apiClient.put<FavoriteListRead>(
     favoritesOrderPath(workspaceId),
-    order
+    order,
+    { parse: FavoriteListReadSchema }
   );
   return Array.isArray(response.data?.favorites) ? response.data.favorites : [];
 };
@@ -92,7 +102,10 @@ export const listFavoriteFolders = async (
 ): Promise<FavoriteFolderRead[]> => {
   const response = await apiClient.get<FavoriteListRead>(
     favoritesPath(workspaceId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: FavoriteListReadSchema,
+    }
   );
   return Array.isArray(response.data?.folders) ? response.data.folders : [];
 };
@@ -104,7 +117,8 @@ export const createFavoriteFolder = async (
 ): Promise<FavoriteFolderRead> => {
   const response = await apiClient.post<FavoriteFolderRead>(
     favoriteFoldersPath(workspaceId),
-    { name }
+    { name },
+    { parse: FavoriteFolderReadSchema }
   );
   return response.data;
 };
@@ -117,7 +131,8 @@ export const renameFavoriteFolder = async (
 ): Promise<FavoriteFolderRead> => {
   const response = await apiClient.patch<FavoriteFolderRead>(
     favoriteFolderPath(workspaceId, folderId),
-    { name }
+    { name },
+    { parse: FavoriteFolderReadSchema }
   );
   return response.data;
 };
@@ -127,5 +142,5 @@ export const deleteFavoriteFolder = async (
   workspaceId: string,
   folderId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(favoriteFolderPath(workspaceId, folderId));
+  await apiClient.delete(favoriteFolderPath(workspaceId, folderId));
 };

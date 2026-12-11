@@ -28,6 +28,7 @@ import {
   WorkspaceContext,
   type WorkspaceContextType,
 } from './WorkspaceContextDefinition';
+import { WorkspaceReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the workspace list is re-read while a workspace page is open. */
 const WORKSPACE_POLL_MS = 60000;
@@ -47,6 +48,7 @@ export const WorkspaceProvider: React.FC = () => {
     isLoading,
     refetch,
   } = usePolledQuery(({ signal }) => listWorkspaces(signal), {
+    parse: WorkspaceReadArraySchema,
     intervalMs: WORKSPACE_POLL_MS,
     queryKey: WORKSPACES_KEY,
     auth,

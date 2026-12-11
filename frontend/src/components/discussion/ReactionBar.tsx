@@ -29,6 +29,7 @@ import { reactionsKey } from '../../lib/queryKeys';
 import type { QueryKey } from '@webbpulse/api-client/react';
 import type { ReactionGroup, ReactionTarget } from '../../types/Api';
 import ReactionGroups from './ReactionGroups';
+import { ReactionGroupReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for ReactionBar: the target, its groups and what to refetch after. */
 export interface ReactionBarProps {
@@ -71,6 +72,7 @@ export const ReactionBar: React.FC<ReactionBarProps> = ({
     ({ signal }) =>
       listReactions(workspaceId, targetId, targetKind, signal, issueId),
     {
+      parse: ReactionGroupReadArraySchema,
       intervalMs: POLL_MS,
       enabled: isSelfRead && workspaceId !== '' && targetId !== '',
       queryKey: ownKey,

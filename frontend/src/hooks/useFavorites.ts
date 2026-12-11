@@ -33,6 +33,10 @@ import type {
   FavoriteRead,
   FavoriteRef,
 } from '../types/Api';
+import {
+  FavoriteFolderReadArraySchema,
+  FavoriteReadArraySchema,
+} from '../api/derivedSchemas';
 
 /** How often the favorites read repeats. */
 export const FAVORITES_POLL_MS = 60000;
@@ -72,6 +76,7 @@ export const useFavoritesState = (
   const { data, lastUpdatedAt } = usePolledQuery(
     ({ signal }) => listFavorites(workspaceId, signal),
     {
+      parse: FavoriteReadArraySchema,
       intervalMs: FAVORITES_POLL_MS,
       enabled: enabled && workspaceId !== '',
       queryKey: favoritesKey(workspaceId),
@@ -81,6 +86,7 @@ export const useFavoritesState = (
   const folderRead = usePolledQuery(
     ({ signal }) => listFavoriteFolders(workspaceId, signal),
     {
+      parse: FavoriteFolderReadArraySchema,
       intervalMs: FAVORITES_POLL_MS,
       enabled: enabled && workspaceId !== '',
       queryKey: favoriteFoldersKey(workspaceId),

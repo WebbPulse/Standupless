@@ -90,10 +90,10 @@ import {
   type TimelineZoom,
 } from '../../lib/timeline';
 import type {
+  MemberRole,
   ProjectRead,
   ProjectUpdate,
   TeamRead,
-  WorkspaceRole,
 } from '../../types/Api';
 
 /** How long a project scheduled from an empty lane runs, in days. */
@@ -159,7 +159,7 @@ interface TimelineRowProps {
   workspaceId: string;
   teams: TeamRead[];
   people: Assignable[];
-  workspaceRole: WorkspaceRole | undefined;
+  workspaceRole: MemberRole | null | undefined;
   range: TimelineRange;
   pxPerDay: number;
   view: ViewWindow;
@@ -701,7 +701,7 @@ export interface ProjectTimelineProps {
   workspaceId: string;
   teams: TeamRead[];
   people: Assignable[];
-  workspaceRole: WorkspaceRole | undefined;
+  workspaceRole: MemberRole | null | undefined;
   zoom: TimelineZoom;
   /** Whether the lines between blocking and blocked projects draw, true by default. */
   showDependencies?: boolean;

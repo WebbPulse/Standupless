@@ -12,6 +12,7 @@ import { useQueryAuth } from '@webbpulse/auth/react';
 import { getMediaTokens } from '../../api/discussion';
 import { MediaContext, type MediaContextValue } from '../../lib/mediaContext';
 import { mediaTokensKey } from '../../lib/queryKeys';
+import { MediaTokensReadSchema } from '../../api/schemas.generated';
 
 /** How often the tokens are re-read, well inside their hour. */
 const REFRESH_MS = 30 * 60 * 1000;
@@ -33,6 +34,7 @@ export const IssueMediaProvider: React.FC<IssueMediaProviderProps> = ({
   const { data } = usePolledQuery(
     ({ signal }) => getMediaTokens(workspaceId, issueId, signal),
     {
+      parse: MediaTokensReadSchema,
       intervalMs: REFRESH_MS,
       enabled: workspaceId !== '' && issueId !== '',
       refetchOnFocus: false,
