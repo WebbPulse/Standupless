@@ -14,6 +14,7 @@ from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.issues import TriageAccept, TriageDecline, TriageDuplicate, TriageSnooze
 from app.common.api.schemas.teams import TriageSettingsRead, TriageSettingsUpdate
 from app.common.db.dynamo.team_config import TriageSettings
+from app.common.issue_rules import match_status
 from app.common.triage_rules import rule_warnings
 from app.domains.integrations.mcp.team_tools import TEAM_ARGUMENT, admin_team, boolean, given_arguments
 from app.domains.integrations.mcp.toolkit import (
@@ -149,13 +150,24 @@ def _until(value: Any) -> Any:
 
 
 def _accept_status(call: ToolCall, team_id: str, reference: str) -> str:
-    """The status an accept names, by id or by one exact name, else as given so the refusal lists the team's."""
+    """The status an accept names, else the reference as given so the refusal lists the team's.
+
+    An id names itself. A visible status's name matches in any case and under the
+    US or UK spelling, and a category name stands for its one visible status.
+
+    Args:
+        call: The tool call, for the workspace and repositories.
+        team_id: The team the issue waits in.
+        reference: The status id, name or category name the caller sent.
+
+    Returns:
+        The status id, or the reference unchanged when it names none or several.
+    """
     rows = call.repositories.team_config.list_statuses(call.context.workspace_id, team_id)
     if any(row.status_id == reference for row in rows):
         return reference
-    folded = reference.strip().casefold()
-    named = [row for row in rows if not row.hidden and row.name.casefold() == folded]
-    return named[0].status_id if len(named) == 1 else reference
+    found = match_status([row for row in rows if not row.hidden], reference)
+    return found.status_id if found is not None else reference
 
 
 def _triage_issue(call: ToolCall) -> Any:

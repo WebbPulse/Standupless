@@ -67,7 +67,13 @@ from app.common.db.dynamo.team_config import (
 from app.common.db.dynamo.teams import Team
 from app.common.db.dynamo.users import User
 from app.common.icons import icon_url
-from app.common.issue_rules import require_team_admin, require_team_reader, team_role, visible_team_ids
+from app.common.issue_rules import (
+    require_team_admin,
+    require_team_reader,
+    statuses_named,
+    team_role,
+    visible_team_ids,
+)
 from app.common.labels import create_label, label_path, ordered_labels
 from app.common.saved_views import readable_views
 from app.common.status_appearance import ICONS_BY_CATEGORY, STATUS_COLORS, STATUS_ICONS
@@ -359,14 +365,17 @@ def _reader_team(call: ToolCall) -> Team:
 
 
 def status_ref(call: ToolCall, team_id: str, value: Any) -> Status:
-    """One status of a team, named by its id or its name, case-insensitively."""
+    """One status of a team, named by its id or its name, in any case and under the US or UK spelling.
+
+    A category name is not accepted here: these tools change or delete the status
+    itself, so they need the status named, not the one a category happens to hold.
+    """
     reference = str(value).strip()
     workspace_id = call.context.workspace_id
     found = call.repositories.team_config.get_status(workspace_id, team_id, reference)
     if found is None:
-        folded = reference.casefold()
         rows = call.repositories.team_config.list_statuses(workspace_id, team_id)
-        named = [row for row in rows if row.name.casefold() == folded]
+        named = statuses_named(rows, reference)
         if len(named) > 1:
             raise ToolError(f"More than one status is named {reference}; pass its status_id")
         found = named[0] if named else None

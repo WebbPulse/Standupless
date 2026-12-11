@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import date
 from difflib import get_close_matches
-from typing import Any, Collection, Iterable, Mapping
+from typing import Any, Collection, Iterable, Mapping, Sequence
 
 from fastapi import HTTPException, status
 
@@ -23,7 +23,7 @@ from app.common.cycle_schedule import RELATIVE_CYCLES, relative_cycle
 from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import Project
-from app.common.db.dynamo.team_config import Status
+from app.common.db.dynamo.team_config import CATEGORY_BY_STATE_TYPE, Status
 from app.common.db.dynamo.teams import Team
 from app.common.estimates import allowed_estimates
 from app.common.issue_privacy import can_see_issue
@@ -145,6 +145,68 @@ def check_labels(repositories: Repositories, workspace_id: str, team_id: str, la
                 raise unprocessable(f"An issue can carry one label from the {name} group.")
             groups[row.parent_id] = label_id
     return wanted
+
+
+STATUS_SPELLINGS: dict[str, str] = {"canceled": "cancelled", "cancelled": "canceled"}
+"""Each spelling of a word in a status name mapped to the other one, US and UK."""
+
+
+def statuses_named(statuses: Sequence[Status], value: str) -> list[Status]:
+    """The statuses a name names, in any case, under the US or UK spelling.
+
+    The name as written wins: `Canceled` names a status called Canceled when the
+    team has one, and only otherwise one called Cancelled.
+
+    Args:
+        statuses: The statuses to search.
+        value: The name a caller wrote.
+
+    Returns:
+        Every status carrying that name, each id once, in the order given.
+    """
+    folded = value.strip().casefold()
+    respelled = folded
+    for word, other in STATUS_SPELLINGS.items():
+        if word in folded:
+            respelled = folded.replace(word, other)
+            break
+    for name in (folded, respelled):
+        named = {row.status_id: row for row in statuses if row.name.casefold() == name}
+        if named:
+            return list(named.values())
+    return []
+
+
+def match_status(statuses: Sequence[Status], value: str, *, categories: bool = True) -> Status | None:
+    """The one status a reference names, by id, by name or by category, or `None`.
+
+    Tried in order, the first that names anything deciding: the status id; the name
+    in any case, under the US or UK spelling; then, with `categories`, a category
+    name such as `completed` or `canceled` that one visible status carries. A step
+    that names more than one status is ambiguous and names none, so a fuzzy or
+    shared reference is never guessed.
+
+    Args:
+        statuses: The statuses to search, one team's or several teams'.
+        value: The id, name or category a caller wrote.
+        categories: Whether a category name may stand for its only status.
+
+    Returns:
+        The status named, or `None` when the reference names none or several.
+    """
+    reference = value.strip()
+    for row in statuses:
+        if row.status_id == reference:
+            return row
+    named = statuses_named(statuses, reference)
+    if named:
+        return named[0] if len(named) == 1 else None
+    folded = reference.casefold()
+    category = CATEGORY_BY_STATE_TYPE.get(folded) if categories and folded != TRIAGE_STATUS_ID else None
+    if category is None:
+        return None
+    carriers = {row.status_id: row for row in statuses if row.category == category and not row.hidden}
+    return next(iter(carriers.values())) if len(carriers) == 1 else None
 
 
 def check_status(repositories: Repositories, workspace_id: str, team_id: str, status_id: str) -> Status:

@@ -73,6 +73,17 @@ StatusCategory = Literal["backlog", "unstarted", "started", "completed", "cancel
 
 STATUS_CATEGORIES: tuple[str, ...] = ("backlog", "unstarted", "started", "completed", "cancelled")
 
+CATEGORY_BY_STATE_TYPE: dict[str, str] = {
+    "triage": "backlog",
+    "backlog": "backlog",
+    "unstarted": "unstarted",
+    "started": "started",
+    "completed": "completed",
+    "canceled": "cancelled",
+    "cancelled": "cancelled",
+}
+"""Linear's workflow state types, and the US spelling agents carry over, as the status categories."""
+
 DEFAULT_STATUSES: tuple[tuple[str, str, int], ...] = (
     ("Backlog", "backlog", 0),
     ("Todo", "unstarted", 1),
