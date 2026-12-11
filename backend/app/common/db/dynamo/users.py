@@ -168,7 +168,9 @@ class User(BaseModel):
     `display_name` is the person's handle, the word an `@mention` names them by.
     `full_name` is their name as they write it. `previous_handles` keeps every handle
     they have given up, normalised, so a mention written under an old one still
-    resolves to them after a rename.
+    resolves to them after a rename. `aliases` are the extra handles an agent
+    answers to, normalised, which a workspace admin sets so a short word such as
+    `omni` summons it like its main handle; a person's account holds none.
 
     `home_view`, `week_start`, `name_display` and `font_size` are the interface
     preferences that follow the person to every device. They default to the values
@@ -228,6 +230,7 @@ class User(BaseModel):
     display_name: str = ""
     full_name: str = ""
     previous_handles: list[str] = Field(default_factory=list)
+    aliases: list[str] = Field(default_factory=list)
     icon_key: Optional[str] = None
     email_verified: bool = False
     email_notifications: bool = True

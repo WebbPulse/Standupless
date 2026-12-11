@@ -309,7 +309,7 @@ locals {
 module "api" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/http-api"
 
-  version = "2.56.0"
+  version = "2.64.1"
 
   name        = "${local.prefix}-api"
   description = "Standupless ${var.environment} API (Lambda proxy)"

@@ -252,6 +252,7 @@ def test_the_contract_fixes_the_tool_set() -> None:
         "list_workspace_members",
         "list_agents",
         "get_agent",
+        "update_agent",
         "list_workspace_statuses",
         "mark_all_notifications_read",
         "mark_notification_read",
@@ -409,7 +410,7 @@ def test_the_contract_fixes_the_tool_set() -> None:
         "commit_attachment_upload",
         "delete_attachment",
     }
-    assert len(TOOLS) == 295
+    assert len(TOOLS) == 296
 
 
 def test_a_notification_gets_no_body(client: TestClient, workspace: str, repositories: Any) -> None:

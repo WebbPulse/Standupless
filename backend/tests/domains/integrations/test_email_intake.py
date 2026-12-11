@@ -261,7 +261,7 @@ def test_the_tools_need_the_team_scopes() -> None:
 
 def test_an_agent_turns_an_address_on_and_off(client: TestClient, workspace: str, repositories: Any) -> None:
     """The tools answer what the routes do."""
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     on = answer(tool(client, secret, "update_team_email_intake", {"team_id": "ABC", "enabled": True}))
     regenerated = answer(tool(client, secret, "update_team_email_intake", {"team_id": TEAM, "regenerate": True}))

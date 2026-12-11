@@ -297,6 +297,23 @@ describe('creating an agent', () => {
     });
   });
 
+  it('sends the aliases typed, lowercased and without a leading @', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('omnissiah');
+
+    await user.type(screen.getByLabelText('Handle'), 'scout');
+    await user.type(screen.getByLabelText('Aliases, optional'), 'Sc, @sct sc');
+    await user.click(screen.getByRole('button', { name: 'Create agent' }));
+
+    await waitFor(() => {
+      expect(createAgent).toHaveBeenCalledWith({
+        name: 'scout',
+        aliases: ['sc', 'sct'],
+      });
+    });
+  });
+
   it('shows the plan limit refusal in the server words', async () => {
     createAgent.mockRejectedValue(
       new ApiError({
@@ -346,6 +363,48 @@ describe('editing and deactivating', () => {
 
     await waitFor(() => {
       expect(updateAgent).toHaveBeenCalledWith('agent-1', { name: 'renamed' });
+    });
+  });
+
+  it('shows the aliases an agent answers to', async () => {
+    listAgents.mockResolvedValue([agent({ aliases: ['omni', 'om'] })]);
+    renderPage();
+
+    expect(
+      await screen.findByText('Also answers to @omni, @om')
+    ).toBeInTheDocument();
+  });
+
+  it('sends the new alias set, and an empty one when they are cleared', async () => {
+    listAgents.mockResolvedValue([agent({ aliases: ['om'] })]);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit omnissiah' })
+    );
+
+    const dialog = screen.getByRole('dialog');
+    const aliases = within(dialog).getByLabelText('Aliases, optional');
+    expect(aliases).toHaveValue('om');
+    await user.clear(aliases);
+    await user.type(aliases, 'om, omni');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(updateAgent).toHaveBeenCalledWith('agent-1', {
+        aliases: ['om', 'omni'],
+      });
+    });
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit omnissiah' })
+    );
+    const again = screen.getByRole('dialog');
+    await user.clear(within(again).getByLabelText('Aliases, optional'));
+    await user.click(within(again).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(updateAgent).toHaveBeenLastCalledWith('agent-1', { aliases: [] });
     });
   });
 

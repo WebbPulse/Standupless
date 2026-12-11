@@ -1,6 +1,6 @@
 module "ses" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/ses-identity"
-  version = "2.56.0"
+  version = "2.64.1"
 
   configuration_set_name = "standupless-transactional"
 

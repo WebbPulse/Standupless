@@ -4,6 +4,7 @@ import {
   matchPeople,
   mentionDirectory,
   mentionHandle,
+  mentionMembers,
   mentionQuery,
 } from './mentions';
 
@@ -105,5 +106,47 @@ describe('mentionDirectory', () => {
       { user_id: 'u-2', email: 'grace@example.com', display_name: 'hopper' },
     ]);
     expect(directory.get('grace')).toBe('hopper');
+  });
+});
+
+describe('agent aliases', () => {
+  const agent = {
+    user_id: 'a-1',
+    email: 'agent-a-1@agents.standupless.invalid',
+    display_name: 'omnissiah',
+    aliases: ['omni'],
+  };
+
+  it('offers an agent for a query that starts one of its aliases', () => {
+    expect(
+      matchPeople([...people, agent], 'omn').map((row) => row.user_id)
+    ).toEqual(['a-1']);
+  });
+
+  it('inserts the alias being typed, and the main handle otherwise', () => {
+    expect(insertMention('@om', { start: 0, query: 'om' }, agent).text).toBe(
+      '@omnissiah '
+    );
+    expect(
+      insertMention('@omni', { start: 0, query: 'omni' }, agent).text
+    ).toBe('@omnissiah ');
+    const short = { ...agent, aliases: ['bot'] };
+    expect(insertMention('@bo', { start: 0, query: 'bo' }, short).text).toBe(
+      '@bot '
+    );
+  });
+
+  it('renders an alias mention as the agent and lets a name or email win', () => {
+    const omar = {
+      user_id: 'u-3',
+      email: 'bot@example.com',
+      display_name: 'Omar',
+      previous_handles: ['omni'],
+    };
+    const short = { ...agent, aliases: ['omni', 'bot'] };
+    const directory = mentionDirectory([omar, short]);
+    expect(directory.get('omni')).toBe('omnissiah');
+    expect(directory.get('bot')).toBe('Omar');
+    expect(mentionMembers([omar, short]).get('omni')?.user_id).toBe('a-1');
   });
 });

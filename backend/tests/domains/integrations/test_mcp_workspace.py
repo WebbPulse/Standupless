@@ -507,3 +507,73 @@ def test_an_agent_is_listed_with_the_app_role(client: TestClient, repositories: 
     found = answer(tool(client, mint_for(repositories, MEMBER, ("members:read",)), "list_workspace_members"))
 
     assert {row["user_id"]: row["role"] for row in found["members"]}[AGENT_ID] == "app"
+
+
+def seed_named_agent(repositories: Any, agent_id: str = "01JB0000000000000000AGENTM") -> str:
+    """One agent of the workspace, `omnissiah`, with no aliases yet."""
+    repositories.users.create(
+        User(
+            id=agent_id,
+            email=f"agent-{agent_id.lower()}@agents.standupless.invalid",
+            kind="app",
+            display_name="omnissiah",
+        )
+    )
+    add_member(repositories, WORKSPACE, agent_id, "app")
+    return agent_id
+
+
+def test_update_agent_sets_aliases(client: TestClient, repositories: Any, workspace: str) -> None:
+    """An admin's key gives an agent aliases, which then resolve a mention to it."""
+    from app.common.mentions import resolve_mentions
+
+    agent_id = seed_named_agent(repositories)
+    secret = mint_for(repositories, ADMIN, ADMIN_MEMBERS)
+
+    updated = answer(tool(client, secret, "update_agent", {"agent_id": agent_id, "aliases": ["Omni"]}))
+
+    assert updated["aliases"] == ["omni"]
+    assert updated["name"] == "omnissiah"
+    assert resolve_mentions(repositories, WORKSPACE, ["omni"]) == [agent_id]
+
+
+def test_update_agent_refuses_a_taken_alias(client: TestClient, repositories: Any, workspace: str) -> None:
+    """An alias another member answers to is refused, and nothing is stored."""
+    agent_id = seed_named_agent(repositories)
+    secret = mint_for(repositories, ADMIN, ADMIN_MEMBERS)
+
+    assert "already answers" in refusal(
+        tool(client, secret, "update_agent", {"agent_id": agent_id, "aliases": ["member"]})
+    )
+    assert repositories.users.get(agent_id).aliases == []
+
+
+def test_update_agent_refuses_a_member(client: TestClient, repositories: Any, workspace: str) -> None:
+    """A member's key cannot carry admin, so the call stops before it runs."""
+    agent_id = seed_named_agent(repositories)
+
+    scope_refused(
+        tool(
+            client,
+            mint_for(repositories, MEMBER, ADMIN_MEMBERS),
+            "update_agent",
+            {"agent_id": agent_id, "aliases": ["omni"]},
+        )
+    )
+    assert repositories.users.get(agent_id).aliases == []
+
+
+def test_update_agent_needs_the_admin_scope_even_for_an_admin(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """An admin's key without `admin` cannot change an agent."""
+    agent_id = seed_named_agent(repositories)
+
+    scope_refused(
+        tool(
+            client,
+            mint_for(repositories, ADMIN, ("members:read", "members:write")),
+            "update_agent",
+            {"agent_id": agent_id, "aliases": ["omni"]},
+        )
+    )

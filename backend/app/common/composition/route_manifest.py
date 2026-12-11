@@ -391,6 +391,8 @@ ROUTE_TEMPLATES: Mapping[str, Tuple[str, ...]] = {
         "/api/slack/events",
         "/api/slack/interactions",
         "/api/slack/oauth/callback",
+        "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook",
+        "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/rotate",
         "/api/workspaces/{workspace_id}/app-approvals",
         "/api/workspaces/{workspace_id}/app-approvals/request",
         "/api/workspaces/{workspace_id}/app-approvals/requests",

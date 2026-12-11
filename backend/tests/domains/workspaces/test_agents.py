@@ -198,6 +198,87 @@ def test_an_admin_updates_an_agent(client: TestClient, workspace: str) -> None:
     assert client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"name": "x"}).status_code == 403
 
 
+def test_an_admin_sets_aliases_and_members_see_them(client: TestClient, workspace: str, repositories: Any) -> None:
+    """Aliases are normalised, deduplicated and stored, and the members list carries them for autocomplete."""
+    sign_in(client, ADMIN)
+    agent_id = create_agent(client, workspace).json()["id"]
+
+    updated = client.patch(
+        f"/api/workspaces/{workspace}/agents/{agent_id}", json={"aliases": ["Triage", "tb", "TB", "triage-bot"]}
+    )
+
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["aliases"] == ["triage", "tb"]
+    assert repositories.users.get(agent_id).aliases == ["triage", "tb"]
+    sign_in(client, MEMBER)
+    members = client.get(f"/api/workspaces/{workspace}/members").json()["members"]
+    assert {row["user_id"]: row["aliases"] for row in members}[agent_id] == ["triage", "tb"]
+
+
+def test_an_empty_alias_list_removes_them(client: TestClient, workspace: str) -> None:
+    """Aliases replace the whole set, so an empty list clears it, and leaving the field out keeps it."""
+    sign_in(client, ADMIN)
+    agent_id = create_agent(client, workspace, aliases=["tb"]).json()["id"]
+
+    kept = client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"description": "Still sorts"})
+    assert kept.json()["aliases"] == ["tb"]
+    cleared = client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"aliases": []})
+    assert cleared.json()["aliases"] == []
+
+
+@pytest.mark.parametrize("alias", ["mo", "Member", "adam"])
+def test_an_alias_another_member_answers_to_is_refused(client: TestClient, workspace: str, alias: str) -> None:
+    """A display or email handle another member holds cannot become an alias, on update or create."""
+    sign_in(client, ADMIN)
+    agent_id = create_agent(client, workspace).json()["id"]
+
+    refused = client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"aliases": ["tb", alias]})
+
+    assert refused.status_code == 409
+    assert refused.json()["error_code"] == "HANDLE_TAKEN"
+    assert create_agent(client, workspace, name="other-bot", aliases=[alias]).status_code == 409
+
+
+def test_an_alias_another_agent_holds_is_refused(client: TestClient, workspace: str) -> None:
+    """Two agents cannot share an alias, nor take another agent's alias as a handle."""
+    sign_in(client, ADMIN)
+    create_agent(client, workspace, aliases=["tb"])
+
+    assert create_agent(client, workspace, name="second", aliases=["tb"]).status_code == 409
+    assert create_agent(client, workspace, name="tb").status_code == 409
+
+
+@pytest.mark.parametrize("aliases", [["two words"], ["@tb"], [f"a{index}" for index in range(11)]])
+def test_a_malformed_alias_list_is_refused(client: TestClient, workspace: str, aliases: list[str]) -> None:
+    """Each alias takes a handle's shape, and an agent holds at most ten."""
+    sign_in(client, ADMIN)
+    agent_id = create_agent(client, workspace).json()["id"]
+
+    assert client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"aliases": aliases}).status_code == 422
+
+
+@pytest.mark.parametrize("caller", [MEMBER, GUEST])
+def test_only_an_admin_sets_aliases(client: TestClient, workspace: str, caller: str) -> None:
+    """A member or guest cannot give an agent an alias."""
+    sign_in(client, ADMIN)
+    agent_id = create_agent(client, workspace).json()["id"]
+
+    sign_in(client, caller)
+    assert client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"aliases": ["tb"]}).status_code == 403
+
+
+def test_alias_changes_are_audited(client: TestClient, workspace: str, repositories: Any) -> None:
+    """Setting aliases records the before and after sets."""
+    sign_in(client, ADMIN)
+    agent_id = create_agent(client, workspace).json()["id"]
+    client.patch(f"/api/workspaces/{workspace}/agents/{agent_id}", json={"aliases": ["tb"]})
+
+    [event] = [e for e in repositories.audit.list_events(workspace).events if e.action == "agent.updated"]
+
+    assert event.before == {"aliases": []}
+    assert event.after == {"aliases": ["tb"]}
+
+
 def test_an_agent_takes_no_seat_and_no_member_slot(client: TestClient, workspace: str, repositories: Any) -> None:
     """Agents are left out of the billable seats and the member count."""
     seats = seat_count(repositories, workspace)
