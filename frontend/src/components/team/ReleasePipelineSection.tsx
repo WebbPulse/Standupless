@@ -39,6 +39,8 @@ import Checkbox from '../ui/checkbox';
 import { Input } from '../ui/input';
 import Select from '../ui/select';
 import Spinner from '../ui/spinner';
+import { ReleasePipelineReadSchema } from '../../api/schemas.generated';
+import { StatusReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for ReleasePipelineSection: which team, and whether the caller may edit. */
 export interface ReleasePipelineSectionProps {
@@ -150,12 +152,17 @@ export const ReleasePipelineSection: React.FC<ReleasePipelineSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getReleasePipeline(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ReleasePipelineReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
-    { intervalMs: POLL_MS, queryKey: statusesKey(teamId), auth }
+    {
+      parse: StatusReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: statusesKey(teamId),
+      auth,
+    }
   );
 
   const {

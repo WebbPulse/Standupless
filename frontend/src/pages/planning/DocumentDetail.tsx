@@ -118,6 +118,10 @@ import type {
   DocumentRead,
   TeamRead,
 } from '../../types/Api';
+import {
+  DocumentReadSchema,
+  SubscribersReadSchema,
+} from '../../api/schemas.generated';
 
 const RichMarkdownEditor = lazyWithRecovery(
   () => import('../../components/editor/RichMarkdownEditor')
@@ -193,6 +197,7 @@ const DocumentPage: React.FC = () => {
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getDocument(workspaceId, documentId, signal),
     {
+      parse: DocumentReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && documentId !== '',
       queryKey: documentKey(workspaceId, documentId),
@@ -204,6 +209,7 @@ const DocumentPage: React.FC = () => {
   const { data: followers } = usePolledQuery(
     ({ signal }) => listDocumentSubscribers(workspaceId, documentId, signal),
     {
+      parse: SubscribersReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && documentId !== '',
       queryKey: followersKey,

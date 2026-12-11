@@ -131,9 +131,9 @@ import type { TimelineZoom } from '../../lib/timeline';
 import type {
   InitiativeRead,
   InitiativeStatus,
+  MemberRole,
   ProjectHealth,
   TeamRead,
-  WorkspaceRole,
 } from '../../types/Api';
 
 /** The grid every header and row lines up on, its tracks set by the shown properties. */
@@ -597,7 +597,7 @@ interface ForcedField {
 
 /** Whether the viewer may delete an initiative: an admin, its creator or its owner. */
 const canDeleteInitiative = (
-  role: WorkspaceRole | undefined,
+  role: MemberRole | null | undefined,
   userId: string | undefined,
   initiative: InitiativeRead
 ): boolean =>

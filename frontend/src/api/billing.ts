@@ -12,6 +12,11 @@ import type {
   CheckoutCreate,
   StorageUsageRead,
 } from '../types/Api';
+import {
+  BillingReadSchema,
+  BillingSessionReadSchema,
+  StorageUsageReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's plan is read from. */
 export const billingPath = (workspaceId: string): string =>
@@ -39,10 +44,10 @@ export const getBilling = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<BillingRead> => {
-  const response = await apiClient.get<BillingRead>(
-    billingPath(workspaceId),
-    signalOptions(signal)
-  );
+  const response = await apiClient.get<BillingRead>(billingPath(workspaceId), {
+    ...signalOptions(signal),
+    parse: BillingReadSchema,
+  });
   return response.data;
 };
 
@@ -53,7 +58,7 @@ export const getStorageUsage = async (
 ): Promise<StorageUsageRead> => {
   const response = await apiClient.get<StorageUsageRead>(
     storageUsagePath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: StorageUsageReadSchema }
   );
   return response.data;
 };
@@ -65,7 +70,8 @@ export const createCheckoutSession = async (
 ): Promise<string> => {
   const response = await apiClient.post<BillingSessionRead>(
     checkoutSessionPath(workspaceId),
-    body
+    body,
+    { parse: BillingSessionReadSchema }
   );
   return response.data.url;
 };
@@ -75,7 +81,9 @@ export const createPortalSession = async (
   workspaceId: string
 ): Promise<string> => {
   const response = await apiClient.post<BillingSessionRead>(
-    portalSessionPath(workspaceId)
+    portalSessionPath(workspaceId),
+    undefined,
+    { parse: BillingSessionReadSchema }
   );
   return response.data.url;
 };

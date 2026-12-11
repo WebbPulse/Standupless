@@ -24,6 +24,7 @@ import { ErrorAlert } from '../ui/alert';
 import Checkbox from '../ui/checkbox';
 import Dialog from '../ui/dialog';
 import Spinner from '../ui/spinner';
+import { TeamNotificationSubscriptionReadSchema } from '../../api/schemas.generated';
 
 /** How often the subscription is re-read while it shows. */
 const POLL_MS = 60000;
@@ -55,7 +56,13 @@ export const TeamNotificationsPanel: React.FC<TeamNotificationsPanelProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getTeamSubscription(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, enabled, queryKey, auth }
+    {
+      parse: TeamNotificationSubscriptionReadSchema,
+      intervalMs: POLL_MS,
+      enabled,
+      queryKey,
+      auth,
+    }
   );
 
   const {

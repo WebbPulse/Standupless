@@ -50,6 +50,8 @@ import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
 import StatusIcon from '../ui/StatusIcon';
 import PlanRequiredNote from './PlanRequiredNote';
+import { SlaSettingsReadSchema } from '../../api/schemas.generated';
+import { StatusReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for SlaSection: which team, and whether the caller may edit. */
 export interface SlaSectionProps {
@@ -140,7 +142,7 @@ export const SlaSection: React.FC<SlaSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getSlaSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: SlaSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {
@@ -155,6 +157,7 @@ export const SlaSection: React.FC<SlaSectionProps> = ({
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
     {
+      parse: StatusReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: ['sla-statuses', workspaceId, teamId],
       auth,

@@ -20,6 +20,7 @@ import type {
 import {
   burnUpSeries,
   canEditProject,
+  projectInitiativeIds,
   capacityGuidance,
   capacityLabel,
   cycleCapacity,
@@ -164,6 +165,44 @@ describe('canEditProject', () => {
       true
     );
     expect(canEditProject('member', row, [])).toBe(true);
+  });
+
+  it('reads a null team role, as the server sends for a non-member, as none', () => {
+    const team = {
+      id: 'team-1',
+      workspace_id: 'ws-1',
+      name: 'Engine',
+      key_prefix: 'ENG',
+      description: null,
+      estimate_scale: 'off' as const,
+      created_at: '',
+      updated_at: '',
+      role: null,
+    };
+    expect(canEditProject('guest', { team_ids: ['team-1'] }, [team])).toBe(
+      false
+    );
+  });
+});
+
+describe('projectInitiativeIds', () => {
+  it('reads the list, primary first', () => {
+    expect(
+      projectInitiativeIds({
+        initiative_id: 'ini-1',
+        initiative_ids: ['ini-1', 'ini-2'],
+      })
+    ).toEqual(['ini-1', 'ini-2']);
+  });
+
+  it('falls back to the single initiative when the list is empty or absent', () => {
+    expect(
+      projectInitiativeIds({ initiative_id: 'ini-2', initiative_ids: [] })
+    ).toEqual(['ini-2']);
+    expect(projectInitiativeIds({ initiative_id: 'ini-2' })).toEqual(['ini-2']);
+    expect(
+      projectInitiativeIds({ initiative_id: null, initiative_ids: [] })
+    ).toEqual([]);
   });
 });
 

@@ -9,6 +9,7 @@ import type {
   CycleRead,
   CycleUpdate,
   IssueRead,
+  MemberRole,
   ProjectHistoryRead,
   ProjectProjectionRead,
   ProjectRead,
@@ -17,21 +18,23 @@ import type {
   StatusRead,
   TeamRead,
   VelocityRead,
-  WorkspaceRole,
 } from '../types/Api';
 import { estimatePoints } from './issueView';
 
 /**
- * The initiatives a project belongs to, the primary one first. A row without
- * the list, from a server older than it, reads its single `initiative_id`.
+ * The initiatives a project belongs to, the primary one first. A row with an
+ * empty or missing list, from a server older than it, reads its single
+ * `initiative_id`, since parsing defaults the absent list to empty.
  */
 export const projectInitiativeIds = (
   project: Pick<ProjectRead, 'initiative_id' | 'initiative_ids'>
-): string[] =>
-  project.initiative_ids ??
-  (project.initiative_id === null || project.initiative_id === undefined
+): string[] => {
+  const listed = project.initiative_ids ?? [];
+  if (listed.length > 0) return listed;
+  return project.initiative_id === null || project.initiative_id === undefined
     ? []
-    : [project.initiative_id]);
+    : [project.initiative_id];
+};
 
 /** The order project status groups run in on the projects list. */
 export const PROJECT_STATUS_ORDER: ProjectStatus[] = [
@@ -136,7 +139,7 @@ export const groupIssuesByCategory = (
  * only chooses what the page offers.
  */
 export const canEditProject = (
-  workspaceRole: WorkspaceRole | undefined,
+  workspaceRole: MemberRole | null | undefined,
   project: Pick<ProjectRead, 'team_ids'>,
   teams: TeamRead[]
 ): boolean =>
@@ -144,7 +147,10 @@ export const canEditProject = (
   workspaceRole === 'admin' ||
   workspaceRole === 'member' ||
   teams.some(
-    (team) => project.team_ids.includes(team.id) && team.role !== undefined
+    (team) =>
+      project.team_ids.includes(team.id) &&
+      team.role !== undefined &&
+      team.role !== null
   );
 
 /** One day of a burn-up chart. */

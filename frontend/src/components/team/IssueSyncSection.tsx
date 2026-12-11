@@ -42,6 +42,10 @@ import Checkbox from '../ui/checkbox';
 import { Dialog } from '../ui/dialog';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  RepositoryReadArraySchema,
+  TeamSyncReadNullableSchema,
+} from '../../api/derivedSchemas';
 
 /** Props for IssueSyncSection. */
 export interface IssueSyncSectionProps {
@@ -106,12 +110,13 @@ export const IssueSyncSection: React.FC<IssueSyncSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => getTeamSync(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: TeamSyncReadNullableSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { data: repositories, error: repositoriesError } = usePolledQuery(
     ({ signal }) => listRepositories(workspaceId, signal),
     {
+      parse: RepositoryReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: repositoriesKey(workspaceId),
       auth,

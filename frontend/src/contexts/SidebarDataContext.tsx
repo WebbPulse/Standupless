@@ -36,6 +36,11 @@ import {
   type SidebarDataContextType,
 } from './SidebarDataContextDefinition';
 import TriageTeamsProvider from './TriageTeamsProvider';
+import {
+  ReviewsReadSchema,
+  TriageSummaryReadSchema,
+} from '../api/schemas.generated';
+import { NumberSchema, ViewReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the sidebar's reads are repeated while a workspace page is open. */
 export const SIDEBAR_POLL_MS = 60000;
@@ -54,6 +59,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const { data: triage } = usePolledQuery(
     ({ signal }) => getTriageSummary(workspaceId, signal),
     {
+      parse: TriageSummaryReadSchema,
       intervalMs: noticedPollMs,
       enabled,
       queryKey: triageSummaryKey(workspaceId),
@@ -64,6 +70,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const { data: views } = usePolledQuery(
     ({ signal }) => listViews(workspaceId, { scope: 'all' }, signal),
     {
+      parse: ViewReadArraySchema,
       intervalMs: SIDEBAR_POLL_MS,
       enabled,
       queryKey: viewsKey(workspaceId, 'all', ''),
@@ -74,6 +81,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const { data: inboxCount } = usePolledQuery(
     ({ signal }) => getInboxCount(workspaceId, signal),
     {
+      parse: NumberSchema,
       intervalMs: noticedPollMs,
       enabled,
       queryKey: inboxCountKey(workspaceId),
@@ -84,6 +92,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const { data: reviews } = usePolledQuery(
     ({ signal }) => getReviews(workspaceId, signal),
     {
+      parse: ReviewsReadSchema,
       intervalMs: SIDEBAR_POLL_MS,
       enabled,
       queryKey: reviewsKey(workspaceId),
@@ -94,6 +103,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const { data: pulseCount } = usePolledQuery(
     ({ signal }) => getPulseCount(workspaceId, signal),
     {
+      parse: NumberSchema,
       intervalMs: SIDEBAR_POLL_MS,
       enabled,
       queryKey: pulseCountKey(workspaceId),

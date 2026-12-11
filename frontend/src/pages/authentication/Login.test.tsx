@@ -8,9 +8,12 @@
  */
 
 import { ApiError } from '@webbpulse/api-client';
+import { createAuthClient } from '@webbpulse/auth';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserReadSchema } from '../../api/schemas.generated';
+import { userAuth } from '../../contexts/userAuth';
 import type { SsoStartRead } from '../../types/Api';
 import Login from './Login';
 
@@ -18,6 +21,7 @@ const login = vi.fn();
 const completeTotp = vi.fn();
 const completeMfaWithPasskey = vi.fn();
 const seedUser = vi.fn();
+const checkAuthStatus = vi.fn(() => Promise.resolve());
 const assign = vi.fn();
 const startSsoSignIn = vi.fn<(body: unknown) => Promise<SsoStartRead>>();
 
@@ -25,15 +29,15 @@ vi.mock('../../api/sso', () => ({
   startSsoSignIn: (body: unknown) => startSsoSignIn(body),
 }));
 
-vi.mock('@webbpulse/auth/react', () => ({
-  useAuth: () => ({ login, completeTotp, completeMfaWithPasskey }),
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useOAuthCallback: () => undefined,
 }));
 
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({
     login: seedUser,
-    checkAuthStatus: vi.fn(() => Promise.resolve()),
+    checkAuthStatus,
   }),
 }));
 
@@ -55,16 +59,31 @@ vi.mock('../../components/auth/OAuthProviderButtons', () => ({
 const AUTHORIZE =
   'https://api.standupless.dev/api/auth/authorize?response_type=code&client_id=abc';
 
-/** Mounts the login page at `path` with a workspaces page to land on. */
-const renderLogin = (path: string) =>
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/workspaces" element={<p>workspaces page</p>} />
-      </Routes>
-    </MemoryRouter>
+/**
+ * Mounts the login page at `path` with a workspaces page to land on, under a
+ * real identity client whose sign-in calls answer from the mocks above.
+ */
+const renderLogin = (path: string) => {
+  const client = createAuthClient({
+    baseUrl: 'https://api.standupless.dev',
+    parseUser: UserReadSchema,
+  });
+  vi.spyOn(client, 'login').mockImplementation(login);
+  vi.spyOn(client, 'completeTotp').mockImplementation(completeTotp);
+  vi.spyOn(client, 'completeMfaWithPasskey').mockImplementation(
+    completeMfaWithPasskey
   );
+  return render(
+    <userAuth.AuthProvider client={client} initializeOnMount={false}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/workspaces" element={<p>workspaces page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </userAuth.AuthProvider>
+  );
+};
 
 /** Fills and submits the password form. */
 const signIn = () => {
@@ -82,6 +101,7 @@ beforeEach(() => {
   login.mockResolvedValue({ mfaRequired: false, user: { id: 'u1' } });
   completeTotp.mockReset();
   completeMfaWithPasskey.mockReset();
+  checkAuthStatus.mockClear();
   assign.mockReset();
   startSsoSignIn.mockReset();
   vi.stubGlobal('location', { assign });
@@ -177,10 +197,10 @@ describe('Login second leg', () => {
 
     expect(await screen.findByText('workspaces page')).toBeInTheDocument();
     expect(completeMfaWithPasskey).toHaveBeenCalledWith({ ticket: 't1' });
-    expect(seedUser).toHaveBeenCalledWith({ id: 'u1' });
+    expect(checkAuthStatus).toHaveBeenCalled();
   });
 
-  it('says so when the passkey prompt is closed and keeps the code open', async () => {
+  it('stays quiet when the passkey prompt is closed and keeps the code open', async () => {
     completeMfaWithPasskey.mockResolvedValue({
       ok: false,
       reason: 'cancelled',
@@ -190,12 +210,36 @@ describe('Login second leg', () => {
 
     fireEvent.click(await screen.findByTestId('login-mfa-passkey'));
 
+    await waitFor(() => expect(completeMfaWithPasskey).toHaveBeenCalled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByTestId('login-code')).toBeInTheDocument();
+  });
+
+  it('asks for another code when the code is refused', async () => {
+    completeTotp.mockRejectedValue(new Error('refused'));
+    challenge(['totp']);
+
+    fireEvent.change(await screen.findByTestId('login-code'), {
+      target: { value: '123456' },
+    });
+    fireEvent.submit(screen.getByTestId('login-code').closest('form')!);
+
+    expect(
+      await screen.findByText('That code was not accepted. Try again.')
+    ).toBeInTheDocument();
+    expect(completeTotp).toHaveBeenCalledWith({ ticket: 't1', code: '123456' });
+  });
+
+  it('says the password did not match when the server refuses it', async () => {
+    login.mockRejectedValue(new Error('refused'));
+    renderLogin('/login');
+    signIn();
+
     expect(
       await screen.findByText(
-        'The passkey prompt was closed. Try again or enter a code instead.'
+        'That email address and password did not match an account.'
       )
     ).toBeInTheDocument();
-    expect(screen.getByTestId('login-code')).toBeInTheDocument();
   });
 
   it('returns to the password form when the attempt has expired', async () => {

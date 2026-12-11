@@ -47,40 +47,33 @@ import type {
   ViewGroupBy,
   ViewListScope,
 } from '../types/Api';
+import {
+  BoardReadSchema,
+  InboxClearResultSchema,
+  InboxCountReadSchema,
+  InboxListReadSchema,
+  InboxReadResultSchema,
+  IssueListReadSchema,
+  IssueReminderListReadSchema,
+  IssueReminderReadSchema,
+  ListFoldsReadSchema,
+  ReminderListReadSchema,
+  ReminderReadSchema,
+  SearchReadSchema,
+  SimilarListReadSchema,
+  ViewListReadSchema,
+  ViewReadSchema,
+} from './schemas.generated';
 
-/** How a saved view is displayed. `kind` stays fixed; this may change. */
-export type ViewLayout = 'list' | 'board';
+export { VIEW_COLORS } from '../types/Api';
+import type { ViewColor, ViewLayout, ViewVisibleProperty } from '../types/Api';
+export type { ViewColor, ViewLayout, ViewVisibleProperty };
 
 /** How far back a view reaches for issues in a completed or canceled status. */
 export type CompletedWindow = 'all' | 'past_week' | 'past_month' | 'none';
 
 /** What a group header reads beside its name: the issue count or the total estimate. */
 export type ViewGroupHeader = 'count' | 'estimate';
-
-/** The issue properties a view may show, in the vocabulary the server checks. */
-export type ViewVisibleProperty =
-  | 'id'
-  | 'status'
-  | 'priority'
-  | 'assignee'
-  | 'labels'
-  | 'estimate'
-  | 'start_date'
-  | 'due_date'
-  | 'project'
-  | 'cycle'
-  | 'parent'
-  | 'sub_issues'
-  | 'pull_requests'
-  | 'milestone'
-  | 'links'
-  | 'created_at'
-  | 'updated_at'
-  | 'time_in_status'
-  | 'release'
-  | 'sla'
-  | 'customers'
-  | 'customer_revenue';
 
 /** One stored group of conditions, combined under its own `match`, holding groups of its own at most one level down. */
 export interface SavedViewFilterGroup {
@@ -232,23 +225,6 @@ export interface SavedViewDisplayRead extends SavedViewRead, SavedViewDisplay {
   /** A view of projects' arrangement, null on a view of issues. */
   projects_display?: ProjectsDisplayPreference | null;
 }
-
-/** The fixed palette a view's icon may take. */
-export const VIEW_COLORS = [
-  'gray',
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'teal',
-  'blue',
-  'indigo',
-  'purple',
-  'pink',
-] as const;
-
-/** One color from {@link VIEW_COLORS}. */
-export type ViewColor = (typeof VIEW_COLORS)[number];
 
 /** The look and description a view is saved with. */
 export interface SavedViewLook {
@@ -493,10 +469,10 @@ export const getBoard = async (
   query: BoardQuery = {},
   signal?: AbortSignal
 ): Promise<BoardRead> => {
-  const response = await apiClient.get<BoardRead>(
-    boardPath(workspaceId),
-    listOptions({ team_id: teamId, ...query }, signal)
-  );
+  const response = await apiClient.get<BoardRead>(boardPath(workspaceId), {
+    ...listOptions({ team_id: teamId, ...query }, signal),
+    parse: BoardReadSchema,
+  });
   const body = response.data;
   return {
     team_id: body?.team_id ?? teamId,
@@ -517,7 +493,10 @@ export const listBoardColumn = async (
 ): Promise<IssueListRead> => {
   const response = await apiClient.get<IssueListRead>(
     boardColumnPath(workspaceId, statusId),
-    listOptions({ team_id: teamId, ...query }, signal)
+    {
+      ...listOptions({ team_id: teamId, ...query }, signal),
+      parse: IssueListReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -546,17 +525,20 @@ export function listViews(
   workspaceId: string,
   query: ViewListQuery,
   context: PolledQueryContext
-): Promise<PolledResponse<SavedViewDisplayRead[]>>;
+): Promise<PolledResponse<SavedViewDisplayRead[] | undefined>>;
 export function listViews(
   workspaceId: string,
   query: ViewListQuery = {},
   context?: ReadContext
-): Promise<SavedViewDisplayRead[] | PolledResponse<SavedViewDisplayRead[]>> {
+): Promise<
+  SavedViewDisplayRead[] | PolledResponse<SavedViewDisplayRead[] | undefined>
+> {
   return conditionalGet<
     { views: SavedViewDisplayRead[] },
     SavedViewDisplayRead[]
   >(
     viewsPath(workspaceId),
+    ViewListReadSchema,
     (signal) => listOptions({ ...query }, signal),
     context,
     (body) => (Array.isArray(body?.views) ? body.views : [])
@@ -573,7 +555,8 @@ export const createView = async (
 ): Promise<SavedViewDisplayRead> => {
   const response = await apiClient.post<SavedViewDisplayRead>(
     viewsPath(workspaceId),
-    body
+    body,
+    { parse: ViewReadSchema }
   );
   return response.data;
 };
@@ -586,7 +569,7 @@ export const getView = async (
 ): Promise<SavedViewDisplayRead> => {
   const response = await apiClient.get<SavedViewDisplayRead>(
     viewPath(workspaceId, viewId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ViewReadSchema }
   );
   return response.data;
 };
@@ -599,7 +582,8 @@ export const updateView = async (
 ): Promise<SavedViewDisplayRead> => {
   const response = await apiClient.patch<SavedViewDisplayRead>(
     viewPath(workspaceId, viewId),
-    body
+    body,
+    { parse: ViewReadSchema }
   );
   return response.data;
 };
@@ -625,7 +609,11 @@ export const getListFolds = async (
 ): Promise<ListFoldsRead> => {
   const response = await apiClient.get<ListFoldsRead>(
     listFoldsPath(workspaceId),
-    { query: { list_key: listKey }, ...signalOptions(signal) }
+    {
+      query: { list_key: listKey },
+      ...signalOptions(signal),
+      parse: ListFoldsReadSchema,
+    }
   );
   return response.data;
 };
@@ -638,7 +626,8 @@ export const putListFolds = async (
 ): Promise<ListFoldsRead> => {
   const response = await apiClient.put<ListFoldsRead>(
     listFoldsPath(workspaceId),
-    { list_key: listKey, collapsed_groups: [...collapsed] }
+    { list_key: listKey, collapsed_groups: [...collapsed] },
+    { parse: ListFoldsReadSchema }
   );
   return response.data;
 };
@@ -655,8 +644,12 @@ export const setViewFavorite = async (
 ): Promise<SavedViewDisplayRead> => {
   const path = viewFavoritePath(workspaceId, viewId);
   const response = favorite
-    ? await apiClient.put<SavedViewDisplayRead>(path)
-    : await apiClient.delete<SavedViewDisplayRead>(path);
+    ? await apiClient.put<SavedViewDisplayRead>(path, undefined, {
+        parse: ViewReadSchema,
+      })
+    : await apiClient.delete<SavedViewDisplayRead>(path, {
+        parse: ViewReadSchema,
+      });
   return response.data;
 };
 
@@ -674,8 +667,12 @@ export const setViewSubscription = async (
 ): Promise<SavedViewDisplayRead> => {
   const path = viewSubscriptionPath(workspaceId, viewId);
   const response = subscribed
-    ? await apiClient.put<SavedViewDisplayRead>(path)
-    : await apiClient.delete<SavedViewDisplayRead>(path);
+    ? await apiClient.put<SavedViewDisplayRead>(path, undefined, {
+        parse: ViewReadSchema,
+      })
+    : await apiClient.delete<SavedViewDisplayRead>(path, {
+        parse: ViewReadSchema,
+      });
   return response.data;
 };
 
@@ -684,7 +681,7 @@ export const deleteView = async (
   workspaceId: string,
   viewId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(viewPath(workspaceId, viewId));
+  await apiClient.delete(viewPath(workspaceId, viewId));
 };
 
 /**
@@ -700,7 +697,7 @@ export const search = async (
 ): Promise<SearchResultRead[]> => {
   const response = await apiClient.get<SearchListRead>(
     searchPath(workspaceId),
-    listOptions({ q, ...query }, signal)
+    { ...listOptions({ q, ...query }, signal), parse: SearchReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.results) ? body.results : [];
@@ -725,7 +722,7 @@ export const searchAll = async (
 ): Promise<Required<SearchListRead>> => {
   const response = await apiClient.get<SearchListRead>(
     searchPath(workspaceId),
-    listOptions({ q, ...query }, signal)
+    { ...listOptions({ q, ...query }, signal), parse: SearchReadSchema }
   );
   const body = response.data;
   return {
@@ -750,7 +747,10 @@ export const similarIssues = async (
 ): Promise<SimilarIssueRead[]> => {
   const response = await apiClient.get<SimilarListRead>(
     similarIssuesPath(workspaceId),
-    listOptions({ title, ...query }, signal)
+    {
+      ...listOptions({ title, ...query }, signal),
+      parse: SimilarListReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.results) ? body.results : [];
@@ -776,7 +776,10 @@ export const listInbox = async (
 ): Promise<NotificationListRead> => {
   const response = await apiClient.get<NotificationListRead>(
     inboxPath(workspaceId),
-    signal === undefined ? { query } : { query, signal }
+    {
+      ...(signal === undefined ? { query } : { query, signal }),
+      parse: InboxListReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -795,7 +798,7 @@ export const getInboxCounts = async (
 ): Promise<Required<InboxCountRead>> => {
   const response = await apiClient.get<InboxCountRead>(
     inboxCountPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: InboxCountReadSchema }
   );
   const unread = response.data?.unread ?? 0;
   return {
@@ -818,7 +821,7 @@ export const getInboxCount = async (
 ): Promise<number> => {
   const response = await apiClient.get<InboxCountRead>(
     inboxCountPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: InboxCountReadSchema }
   );
   return response.data?.badge ?? response.data?.unread ?? 0;
 };
@@ -834,7 +837,8 @@ export const markRead = async (
 ): Promise<number> => {
   const response = await apiClient.post<InboxReadResult>(
     inboxReadPath(workspaceId),
-    body
+    body,
+    { parse: InboxReadResultSchema }
   );
   return response.data?.updated ?? 0;
 };
@@ -880,7 +884,8 @@ export const clearInbox = async (
 ): Promise<number> => {
   const response = await apiClient.post<InboxClearResult>(
     inboxClearPath(workspaceId),
-    body
+    body,
+    { parse: InboxClearResultSchema }
   );
   return response.data?.deleted ?? 0;
 };
@@ -895,7 +900,8 @@ export const markUnread = async (
 ): Promise<number> => {
   const response = await apiClient.post<InboxReadResult>(
     inboxUnreadPath(workspaceId),
-    body
+    body,
+    { parse: InboxReadResultSchema }
   );
   return response.data?.updated ?? 0;
 };
@@ -910,7 +916,8 @@ export const snoozeNotifications = async (
 ): Promise<number> => {
   const response = await apiClient.post<InboxReadResult>(
     inboxSnoozePath(workspaceId),
-    body
+    body,
+    { parse: InboxReadResultSchema }
   );
   return response.data?.updated ?? 0;
 };
@@ -926,7 +933,10 @@ export const listReminders = async (
 ): Promise<IssueReminderRead[]> => {
   const response = await apiClient.get<IssueReminderListRead>(
     remindersPath(workspaceId),
-    listOptions({ issue_id: issueId }, signal)
+    {
+      ...listOptions({ issue_id: issueId }, signal),
+      parse: IssueReminderListReadSchema,
+    }
   );
   const reminders = response.data?.reminders;
   return Array.isArray(reminders) ? reminders : [];
@@ -944,7 +954,8 @@ export const setReminder = async (
 ): Promise<IssueReminderRead> => {
   const response = await apiClient.put<IssueReminderRead>(
     reminderPath(workspaceId, issueId),
-    { remind_at: remindAt }
+    { remind_at: remindAt },
+    { parse: IssueReminderReadSchema }
   );
   return response.data;
 };
@@ -954,7 +965,7 @@ export const cancelReminder = async (
   workspaceId: string,
   issueId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(reminderPath(workspaceId, issueId));
+  await apiClient.delete(reminderPath(workspaceId, issueId));
 };
 
 /**
@@ -970,7 +981,10 @@ export const listEntityReminders = async (
 ): Promise<ReminderRead[]> => {
   const response = await apiClient.get<ReminderListRead>(
     entityRemindersPath(workspaceId),
-    listOptions({ entity_type: entityType, entity_id: entityId }, signal)
+    {
+      ...listOptions({ entity_type: entityType, entity_id: entityId }, signal),
+      parse: ReminderListReadSchema,
+    }
   );
   const reminders = response.data?.reminders;
   return Array.isArray(reminders) ? reminders : [];
@@ -988,7 +1002,8 @@ export const setEntityReminder = async (
 ): Promise<ReminderRead> => {
   const response = await apiClient.put<ReminderRead>(
     entityReminderPath(workspaceId, entityType, entityId),
-    { remind_at: remindAt }
+    { remind_at: remindAt },
+    { parse: ReminderReadSchema }
   );
   return response.data;
 };
@@ -999,9 +1014,7 @@ export const cancelEntityReminder = async (
   entityType: ReminderEntityType,
   entityId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    entityReminderPath(workspaceId, entityType, entityId)
-  );
+  await apiClient.delete(entityReminderPath(workspaceId, entityType, entityId));
 };
 
 /** Deletes one notification. */
@@ -1009,7 +1022,7 @@ export const deleteNotification = async (
   workspaceId: string,
   notificationId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(notificationPath(workspaceId, notificationId));
+  await apiClient.delete(notificationPath(workspaceId, notificationId));
 };
 
 /** An empty inbox page, for a query disabled before its ids are known. */

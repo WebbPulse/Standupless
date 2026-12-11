@@ -92,11 +92,11 @@ import {
 import { isCoarse, planningDateLabel } from '../../lib/dateResolution';
 import type {
   DateResolution,
+  MemberRole,
   ProjectLabelRead,
   ProjectOpenIssues,
   ProjectRead,
   TeamRead,
-  WorkspaceRole,
 } from '../../types/Api';
 
 /** The properties a card carries when the page names none. */
@@ -545,7 +545,7 @@ export interface ProjectsBoardProps {
   projectLabels?: ProjectLabelRead[];
   /** The workspace's initiatives by id, for the initiative chips. */
   initiatives?: ReadonlyMap<string, InitiativeName>;
-  workspaceRole: WorkspaceRole | undefined;
+  workspaceRole: MemberRole | null | undefined;
   onMove: (
     project: ProjectRead,
     change: ProjectMove,

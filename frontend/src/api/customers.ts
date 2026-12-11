@@ -22,6 +22,15 @@ import type {
   CustomerTargetKind,
   CustomerTierListRead,
 } from '../types/Api';
+import {
+  CustomerFieldReadSchema,
+  CustomerListReadSchema,
+  CustomerReadSchema,
+  CustomerRequestListReadSchema,
+  CustomerRequestReadSchema,
+  CustomerStatusListReadSchema,
+  CustomerTierListReadSchema,
+} from './schemas.generated';
 
 const signalOptions = (
   signal?: AbortSignal
@@ -97,7 +106,7 @@ export const listCustomers = async (
 ): Promise<CustomerRead[]> => {
   const response = await apiClient.get<CustomerListRead>(
     customersApiPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CustomerListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.customers) ? body.customers : [];
@@ -111,7 +120,7 @@ export const getCustomer = async (
 ): Promise<CustomerRead> => {
   const response = await apiClient.get<CustomerRead>(
     customerApiPath(workspaceId, customerId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CustomerReadSchema }
   );
   return response.data;
 };
@@ -123,7 +132,8 @@ export const createCustomer = async (
 ): Promise<CustomerRead> => {
   const response = await apiClient.post<CustomerRead>(
     customersApiPath(workspaceId),
-    body
+    body,
+    { parse: CustomerReadSchema }
   );
   return response.data;
 };
@@ -136,7 +146,8 @@ export const updateCustomer = async (
 ): Promise<CustomerRead> => {
   const response = await apiClient.patch<CustomerRead>(
     customerApiPath(workspaceId, customerId),
-    body
+    body,
+    { parse: CustomerReadSchema }
   );
   return response.data;
 };
@@ -146,7 +157,7 @@ export const deleteCustomer = async (
   workspaceId: string,
   customerId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(customerApiPath(workspaceId, customerId));
+  await apiClient.delete(customerApiPath(workspaceId, customerId));
 };
 
 /** Folds one customer into another and answers the survivor. */
@@ -157,7 +168,8 @@ export const mergeCustomer = async (
 ): Promise<CustomerRead> => {
   const response = await apiClient.post<CustomerRead>(
     customerMergePath(workspaceId, customerId),
-    { into_customer_id: intoCustomerId }
+    { into_customer_id: intoCustomerId },
+    { parse: CustomerReadSchema }
   );
   return response.data;
 };
@@ -170,7 +182,7 @@ export const listCustomerRequests = async (
 ): Promise<CustomerRequestRead[]> => {
   const response = await apiClient.get<CustomerRequestListRead>(
     customerRequestsPath(workspaceId, customerId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CustomerRequestListReadSchema }
   );
   return requestRows(response.data);
 };
@@ -182,7 +194,7 @@ export const listWorkspaceRequests = async (
 ): Promise<CustomerRequestRead[]> => {
   const response = await apiClient.get<CustomerRequestListRead>(
     workspaceCustomerRequestsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CustomerRequestListReadSchema }
   );
   return requestRows(response.data);
 };
@@ -196,7 +208,7 @@ export const listTargetRequests = async (
 ): Promise<CustomerRequestRead[]> => {
   const response = await apiClient.get<CustomerRequestListRead>(
     targetPath(workspaceId, kind, targetId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CustomerRequestListReadSchema }
   );
   return requestRows(response.data);
 };
@@ -210,7 +222,8 @@ export const createCustomerRequest = async (
 ): Promise<CustomerRequestRead> => {
   const response = await apiClient.post<CustomerRequestRead>(
     targetPath(workspaceId, kind, targetId),
-    body
+    body,
+    { parse: CustomerRequestReadSchema }
   );
   return response.data;
 };
@@ -224,7 +237,8 @@ export const updateCustomerRequest = async (
 ): Promise<CustomerRequestRead> => {
   const response = await apiClient.patch<CustomerRequestRead>(
     customerRequestPath(workspaceId, customerId, requestId),
-    body
+    body,
+    { parse: CustomerRequestReadSchema }
   );
   return response.data;
 };
@@ -235,7 +249,7 @@ export const deleteCustomerRequest = async (
   customerId: string,
   requestId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     customerRequestPath(workspaceId, customerId, requestId)
   );
 };
@@ -270,14 +284,14 @@ export const listCustomerFields = async (
   if (kind === 'statuses') {
     const response = await apiClient.get<CustomerStatusListRead>(
       customerStatusesPath(workspaceId),
-      signalOptions(signal)
+      { ...signalOptions(signal), parse: CustomerStatusListReadSchema }
     );
     const rows = response.data?.statuses;
     return Array.isArray(rows) ? rows : [];
   }
   const response = await apiClient.get<CustomerTierListRead>(
     customerTiersPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CustomerTierListReadSchema }
   );
   const rows = response.data?.tiers;
   return Array.isArray(rows) ? rows : [];
@@ -293,11 +307,13 @@ export const createCustomerField = async (
     kind === 'statuses'
       ? await apiClient.post<CustomerFieldRead>(
           customerStatusesPath(workspaceId),
-          body
+          body,
+          { parse: CustomerFieldReadSchema }
         )
       : await apiClient.post<CustomerFieldRead>(
           customerTiersPath(workspaceId),
-          body
+          body,
+          { parse: CustomerFieldReadSchema }
         );
   return response.data;
 };
@@ -313,11 +329,13 @@ export const updateCustomerField = async (
     kind === 'statuses'
       ? await apiClient.patch<CustomerFieldRead>(
           customerStatusPath(workspaceId, fieldId),
-          body
+          body,
+          { parse: CustomerFieldReadSchema }
         )
       : await apiClient.patch<CustomerFieldRead>(
           customerTierPath(workspaceId, fieldId),
-          body
+          body,
+          { parse: CustomerFieldReadSchema }
         );
   return response.data;
 };
@@ -337,11 +355,8 @@ export const deleteCustomerField = async (
       ? undefined
       : { query: { replacement_id: replacementId } };
   if (kind === 'statuses') {
-    await apiClient.delete<void>(
-      customerStatusPath(workspaceId, fieldId),
-      options
-    );
+    await apiClient.delete(customerStatusPath(workspaceId, fieldId), options);
     return;
   }
-  await apiClient.delete<void>(customerTierPath(workspaceId, fieldId), options);
+  await apiClient.delete(customerTierPath(workspaceId, fieldId), options);
 };

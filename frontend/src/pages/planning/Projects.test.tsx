@@ -61,6 +61,7 @@ import type {
 } from '../../api/teams';
 import { DEFAULT_PROJECTS_DISPLAY } from '../../lib/projectList';
 import Projects from './Projects';
+import { ROW_STAMPS } from '../../test/apiRows';
 
 const listProjects =
   vi.fn<
@@ -182,7 +183,7 @@ const useWorkspaceMock = vi.fn<() => WorkspaceContextType>();
 
 /** The page of initiatives the mocked list route answers. */
 interface InitiativePage {
-  initiatives: { initiative_id: string; name: string }[];
+  initiatives: { initiative_id: string; name: string; status: string }[];
   next_cursor: string | null;
 }
 
@@ -557,9 +558,24 @@ describe('Projects', () => {
 
   describe('the initiative property', () => {
     const three = [
-      { initiative_id: 'ini-1', name: 'North star' },
-      { initiative_id: 'ini-2', name: 'Growth' },
-      { initiative_id: 'ini-3', name: 'Retention' },
+      {
+        ...ROW_STAMPS,
+        initiative_id: 'ini-1',
+        name: 'North star',
+        status: 'active',
+      },
+      {
+        ...ROW_STAMPS,
+        initiative_id: 'ini-2',
+        name: 'Growth',
+        status: 'active',
+      },
+      {
+        ...ROW_STAMPS,
+        initiative_id: 'ini-3',
+        name: 'Retention',
+        status: 'active',
+      },
     ];
 
     beforeEach(() => {

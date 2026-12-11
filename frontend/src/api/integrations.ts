@@ -58,6 +58,42 @@ import type {
   WorkspaceChannelCreate,
   WorkspaceChannelUpdate,
 } from '../types/Api';
+import {
+  ChannelReadSchema,
+  ChannelTestReadSchema,
+  CursorPage_IssueLinkRead_Schema,
+  DiscordConnectionReadSchema,
+  DiscordLinkReadSchema,
+  DiscordLinkUrlReadSchema,
+  EmailIntakeListSchema,
+  EmailIntakeReadSchema,
+  GithubThreadReadSchema,
+  GitlabConnectionCreatedSchema,
+  GitlabConnectionsReadSchema,
+  InstallUrlReadSchema,
+  InstallationReadSchema,
+  IssueSyncReadSchema,
+  LabelSetReadSchema,
+  RepositoryReadSchema,
+  SlackConnectionReadSchema,
+  SlackIntakeReadSchema,
+  SlackLinkReadSchema,
+  SlackStatusPostsReadSchema,
+  TeamSyncReadSchema,
+  TransitionReadSchema,
+  WebhookDeliveryReadSchema,
+  WebhookEndpointReadSchema,
+} from './schemas.generated';
+import {
+  ChannelReadArraySchema,
+  DiscordChannelReadArraySchema,
+  GithubThreadTargetReadArraySchema,
+  RepositoryReadArraySchema,
+  SlackChannelReadArraySchema,
+  TransitionReadArraySchema,
+  WebhookDeliveryReadArraySchema,
+  WebhookEndpointReadArraySchema,
+} from './derivedSchemas';
 
 /** The route the install URL is minted on. */
 export const installUrlPath = (workspaceId: string): string =>
@@ -264,7 +300,7 @@ export const getInstallUrl = async (
 ): Promise<InstallUrlRead> => {
   const response = await apiClient.get<InstallUrlRead>(
     installUrlPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: InstallUrlReadSchema }
   );
   return response.data;
 };
@@ -298,7 +334,7 @@ export const readInstallation = async (
   try {
     const response = await apiClient.get<GithubInstallationRead>(
       installationPath(workspaceId),
-      signalOptions(signal)
+      { ...signalOptions(signal), parse: InstallationReadSchema }
     );
     const installation = response.data ?? null;
     return installation === null
@@ -351,7 +387,7 @@ export const listRepositories = async (
 ): Promise<GithubRepositoryRead[]> => {
   const response = await apiClient.get<GithubRepositoryRead[]>(
     repositoriesPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: RepositoryReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -368,7 +404,8 @@ export const linkRepository = async (
 ): Promise<GithubRepositoryRead> => {
   const response = await apiClient.patch<GithubRepositoryRead>(
     repositoryPath(workspaceId, repositoryId),
-    { team_id: teamId }
+    { team_id: teamId },
+    { parse: RepositoryReadSchema }
   );
   return response.data;
 };
@@ -384,7 +421,8 @@ export const setLabelSet = async (
 ): Promise<GithubLabelSetRead> => {
   const response = await apiClient.put<GithubLabelSetRead>(
     `${installationPath(workspaceId)}/label-set`,
-    body
+    body,
+    { parse: LabelSetReadSchema }
   );
   return response.data;
 };
@@ -402,6 +440,7 @@ export const listIssueLinks = async (
   }>(issueLinksPath(workspaceId, issueId), {
     query: { ...query },
     ...signalOptions(signal),
+    parse: CursorPage_IssueLinkRead_Schema,
   });
   const body = response.data;
   return {
@@ -422,7 +461,7 @@ export const listTransitions = async (
 ): Promise<TransitionRead[]> => {
   const response = await apiClient.get<TransitionRead[]>(
     transitionsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: TransitionReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -435,7 +474,8 @@ export const createTransition = async (
 ): Promise<TransitionRead> => {
   const response = await apiClient.post<TransitionRead>(
     transitionsPath(workspaceId, teamId),
-    payload
+    payload,
+    { parse: TransitionReadSchema }
   );
   return response.data;
 };
@@ -449,7 +489,8 @@ export const updateTransition = async (
 ): Promise<TransitionRead> => {
   const response = await apiClient.patch<TransitionRead>(
     transitionPath(workspaceId, teamId, transitionId),
-    payload
+    payload,
+    { parse: TransitionReadSchema }
   );
   return response.data;
 };
@@ -462,7 +503,8 @@ export const replaceTransitions = async (
 ): Promise<TransitionRead[]> => {
   const response = await apiClient.put<TransitionRead[]>(
     transitionsPath(workspaceId, teamId),
-    payload
+    payload,
+    { parse: TransitionReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -488,7 +530,7 @@ export const getTeamSync = async (
   try {
     const response = await apiClient.get<TeamSyncRead>(
       teamSyncPath(workspaceId, teamId),
-      signalOptions(signal)
+      { ...signalOptions(signal), parse: TeamSyncReadSchema }
     );
     return response.data ?? null;
   } catch (error) {
@@ -508,7 +550,8 @@ export const putTeamSync = async (
 ): Promise<TeamSyncRead> => {
   const response = await apiClient.put<TeamSyncRead>(
     teamSyncPath(workspaceId, teamId),
-    payload
+    payload,
+    { parse: TeamSyncReadSchema }
   );
   return response.data;
 };
@@ -529,7 +572,7 @@ export const getEmailIntake = async (
 ): Promise<EmailIntakeList> => {
   const response = await apiClient.get<EmailIntakeList>(
     emailIntakePath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: EmailIntakeListSchema }
   );
   return response.data;
 };
@@ -545,7 +588,8 @@ export const enableEmailIntake = async (
 ): Promise<EmailIntakeRead> => {
   const response = await apiClient.put<EmailIntakeRead>(
     emailIntakePath(workspaceId, teamId),
-    templateId === null ? {} : { template_id: templateId }
+    templateId === null ? {} : { template_id: templateId },
+    { parse: EmailIntakeReadSchema }
   );
   return response.data;
 };
@@ -558,7 +602,8 @@ export const regenerateEmailIntake = async (
 ): Promise<EmailIntakeRead> => {
   const response = await apiClient.post<EmailIntakeRead>(
     `${emailIntakePath(workspaceId, teamId)}/regenerate`,
-    templateId === null ? {} : { template_id: templateId }
+    templateId === null ? {} : { template_id: templateId },
+    { parse: EmailIntakeReadSchema }
   );
   return response.data;
 };
@@ -584,7 +629,7 @@ export const getIssueSync = async (
   try {
     const response = await apiClient.get<IssueSyncRead>(
       issueSyncPath(workspaceId, issueId),
-      signalOptions(signal)
+      { ...signalOptions(signal), parse: IssueSyncReadSchema }
     );
     return response.data ?? null;
   } catch (error) {
@@ -614,7 +659,7 @@ export const listThreadTargets = async (
 ): Promise<GithubThreadTargetRead[]> => {
   const response = await apiClient.get<GithubThreadTargetRead[]>(
     threadTargetsPath(workspaceId, issueId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: GithubThreadTargetReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -628,7 +673,8 @@ export const syncThread = async (
 ): Promise<GithubThreadRead> => {
   const response = await apiClient.put<GithubThreadRead>(
     threadSyncPath(workspaceId, issueId, commentId),
-    payload
+    payload,
+    { parse: GithubThreadReadSchema }
   );
   return response.data;
 };
@@ -640,7 +686,8 @@ export const unsyncThread = async (
   commentId: string
 ): Promise<GithubThreadRead> => {
   const response = await apiClient.delete<GithubThreadRead>(
-    threadSyncPath(workspaceId, issueId, commentId)
+    threadSyncPath(workspaceId, issueId, commentId),
+    { parse: GithubThreadReadSchema }
   );
   return response.data;
 };
@@ -652,7 +699,7 @@ export const listWebhooks = async (
 ): Promise<WebhookEndpointRead[]> => {
   const response = await apiClient.get<WebhookEndpointRead[]>(
     webhooksPath(scope),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WebhookEndpointReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -668,7 +715,8 @@ export const createWebhook = async (
 ): Promise<WebhookEndpointRead> => {
   const response = await apiClient.post<WebhookEndpointRead>(
     webhooksPath(scope),
-    payload
+    payload,
+    { parse: WebhookEndpointReadSchema }
   );
   return response.data;
 };
@@ -681,7 +729,8 @@ export const updateWebhook = async (
 ): Promise<WebhookEndpointRead> => {
   const response = await apiClient.patch<WebhookEndpointRead>(
     webhookPath(scope, webhookId),
-    payload
+    payload,
+    { parse: WebhookEndpointReadSchema }
   );
   return response.data;
 };
@@ -696,7 +745,8 @@ export const rotateWebhookSecret = async (
 ): Promise<WebhookEndpointRead> => {
   const response = await apiClient.post<WebhookEndpointRead>(
     webhookRotatePath(scope, webhookId),
-    {}
+    {},
+    { parse: WebhookEndpointReadSchema }
   );
   return response.data;
 };
@@ -717,7 +767,7 @@ export const listWebhookDeliveries = async (
 ): Promise<WebhookDeliveryRead[]> => {
   const response = await apiClient.get<WebhookDeliveryRead[]>(
     webhookDeliveriesPath(scope, webhookId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WebhookDeliveryReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -732,7 +782,8 @@ export const pingWebhook = async (
 ): Promise<WebhookDeliveryRead> => {
   const response = await apiClient.post<WebhookDeliveryRead>(
     webhookPingPath(scope, webhookId),
-    {}
+    {},
+    { parse: WebhookDeliveryReadSchema }
   );
   return response.data;
 };
@@ -748,7 +799,8 @@ export const redeliverWebhookDelivery = async (
 ): Promise<WebhookDeliveryRead> => {
   const response = await apiClient.post<WebhookDeliveryRead>(
     webhookRedeliverPath(scope, webhookId, deliveryId),
-    {}
+    {},
+    { parse: WebhookDeliveryReadSchema }
   );
   return response.data;
 };
@@ -761,7 +813,7 @@ export const listChannels = async (
 ): Promise<ChannelRead[]> => {
   const response = await apiClient.get<ChannelRead[]>(
     channelsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ChannelReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -777,7 +829,8 @@ export const createChannel = async (
 ): Promise<ChannelRead> => {
   const response = await apiClient.post<ChannelRead>(
     channelsPath(workspaceId, teamId),
-    payload
+    payload,
+    { parse: ChannelReadSchema }
   );
   return response.data;
 };
@@ -791,7 +844,8 @@ export const updateChannel = async (
 ): Promise<ChannelRead> => {
   const response = await apiClient.patch<ChannelRead>(
     channelPath(workspaceId, teamId, channelId),
-    payload
+    payload,
+    { parse: ChannelReadSchema }
   );
   return response.data;
 };
@@ -813,7 +867,8 @@ export const testChannel = async (
 ): Promise<ChannelTestRead> => {
   const response = await apiClient.post<ChannelTestRead>(
     channelTestPath(workspaceId, teamId, channelId),
-    {}
+    {},
+    { parse: ChannelTestReadSchema }
   );
   return response.data;
 };
@@ -825,7 +880,7 @@ export const getSlackConnection = async (
 ): Promise<SlackConnectionRead> => {
   const response = await apiClient.get<SlackConnectionRead>(
     slackConnectionPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SlackConnectionReadSchema }
   );
   return response.data;
 };
@@ -841,7 +896,10 @@ export const getSlackInstallUrl = async (
 ): Promise<InstallUrlRead> => {
   const response = await apiClient.get<InstallUrlRead>(
     slackInstallUrlPath(workspaceId),
-    teamId === undefined ? undefined : { query: { team_id: teamId } }
+    {
+      ...(teamId === undefined ? undefined : { query: { team_id: teamId } }),
+      parse: InstallUrlReadSchema,
+    }
   );
   return response.data;
 };
@@ -860,7 +918,7 @@ export const getSlackLink = async (
 ): Promise<SlackLinkRead> => {
   const response = await apiClient.get<SlackLinkRead>(
     slackLinkPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SlackLinkReadSchema }
   );
   return response.data;
 };
@@ -874,7 +932,8 @@ export const linkSlack = async (
 ): Promise<SlackLinkRead> => {
   const response = await apiClient.put<SlackLinkRead>(
     slackLinkPath(workspaceId),
-    {}
+    {},
+    { parse: SlackLinkReadSchema }
   );
   return response.data;
 };
@@ -892,7 +951,7 @@ export const listSlackChannels = async (
 ): Promise<SlackChannelRead[]> => {
   const response = await apiClient.get<SlackChannelRead[]>(
     slackChannelsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SlackChannelReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -905,7 +964,7 @@ export const getSlackIntake = async (
 ): Promise<SlackIntakeRead> => {
   const response = await apiClient.get<SlackIntakeRead>(
     slackIntakePath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SlackIntakeReadSchema }
   );
   return response.data;
 };
@@ -922,7 +981,8 @@ export const saveSlackIntake = async (
 ): Promise<SlackIntakeRead> => {
   const response = await apiClient.put<SlackIntakeRead>(
     slackIntakePath(workspaceId, teamId),
-    payload
+    payload,
+    { parse: SlackIntakeReadSchema }
   );
   return response.data;
 };
@@ -943,7 +1003,7 @@ export const getSlackStatusPosts = async (
 ): Promise<SlackStatusPostsRead> => {
   const response = await apiClient.get<SlackStatusPostsRead>(
     slackStatusPostsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SlackStatusPostsReadSchema }
   );
   return response.data;
 };
@@ -956,7 +1016,8 @@ export const saveSlackStatusPosts = async (
 ): Promise<SlackStatusPostsRead> => {
   const response = await apiClient.put<SlackStatusPostsRead>(
     slackStatusPostsPath(workspaceId, teamId),
-    payload
+    payload,
+    { parse: SlackStatusPostsReadSchema }
   );
   return response.data;
 };
@@ -968,7 +1029,7 @@ export const getDiscordConnection = async (
 ): Promise<DiscordConnectionRead> => {
   const response = await apiClient.get<DiscordConnectionRead>(
     discordConnectionPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DiscordConnectionReadSchema }
   );
   return response.data;
 };
@@ -984,7 +1045,10 @@ export const getDiscordInstallUrl = async (
 ): Promise<InstallUrlRead> => {
   const response = await apiClient.get<InstallUrlRead>(
     discordInstallUrlPath(workspaceId),
-    teamId === undefined ? undefined : { query: { team_id: teamId } }
+    {
+      ...(teamId === undefined ? undefined : { query: { team_id: teamId } }),
+      parse: InstallUrlReadSchema,
+    }
   );
   return response.data;
 };
@@ -1003,7 +1067,7 @@ export const getDiscordLink = async (
 ): Promise<DiscordLinkRead> => {
   const response = await apiClient.get<DiscordLinkRead>(
     discordLinkPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DiscordLinkReadSchema }
   );
   return response.data;
 };
@@ -1016,7 +1080,8 @@ export const getDiscordLinkUrl = async (
   workspaceId: string
 ): Promise<DiscordLinkUrlRead> => {
   const response = await apiClient.get<DiscordLinkUrlRead>(
-    discordLinkUrlPath(workspaceId)
+    discordLinkUrlPath(workspaceId),
+    { parse: DiscordLinkUrlReadSchema }
   );
   return response.data;
 };
@@ -1034,7 +1099,7 @@ export const listDiscordChannels = async (
 ): Promise<DiscordChannelRead[]> => {
   const response = await apiClient.get<DiscordChannelRead[]>(
     discordChannelsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DiscordChannelReadArraySchema }
   );
   return Array.isArray(response.data) ? response.data : [];
 };
@@ -1046,7 +1111,7 @@ export const listGitlabConnections = async (
 ): Promise<GitlabConnectionsRead> => {
   const response = await apiClient.get<GitlabConnectionsRead>(
     gitlabConnectionsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: GitlabConnectionsReadSchema }
   );
   return response.data;
 };
@@ -1062,7 +1127,8 @@ export const createGitlabConnection = async (
 ): Promise<GitlabConnectionCreated> => {
   const response = await apiClient.post<GitlabConnectionCreated>(
     gitlabConnectionsPath(workspaceId),
-    body
+    body,
+    { parse: GitlabConnectionCreatedSchema }
   );
   return response.data;
 };
@@ -1074,7 +1140,8 @@ export const rotateGitlabSecret = async (
 ): Promise<GitlabConnectionCreated> => {
   const response = await apiClient.post<GitlabConnectionCreated>(
     gitlabRotatePath(workspaceId, connectionId),
-    {}
+    {},
+    { parse: GitlabConnectionCreatedSchema }
   );
   return response.data;
 };

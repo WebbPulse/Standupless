@@ -36,6 +36,7 @@ import Button from '../ui/button';
 import Checkbox from '../ui/checkbox';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
+import { WorkspaceExportReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for WorkspaceExportSection: the workspace being exported. */
 export interface WorkspaceExportSectionProps {
@@ -86,6 +87,7 @@ export const WorkspaceExportSection: React.FC<WorkspaceExportSectionProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceExports(workspace.id, signal),
     {
+      parse: WorkspaceExportReadArraySchema,
       intervalMs: polling ? ACTIVE_POLL_MS : IDLE_POLL_MS,
       queryKey,
       auth,

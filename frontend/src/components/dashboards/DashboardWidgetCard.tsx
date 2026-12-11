@@ -34,6 +34,7 @@ import InsightsScatter from '../issues/view/InsightsScatter';
 import { IconButton } from '../ui/button';
 import { Menu, MenuItem, MenuSeparator } from '../ui/menu';
 import { SkeletonRows } from '../ui/skeleton';
+import { InsightsReadSchema } from '../../api/schemas.generated';
 
 /** The headline figure of a breakdown: the average under a time measure, else the total. */
 const headline = (data: InsightsRead): string => {
@@ -153,6 +154,7 @@ export const DashboardWidgetCard: React.FC<DashboardWidgetCardProps> = ({
     ({ signal }) =>
       getWidgetInsights(workspaceId, dashboardId, widget.widget_id, signal),
     {
+      parse: InsightsReadSchema,
       intervalMs: DASHBOARD_POLL_MS,
       enabled: workspaceId !== '',
       queryKey: dashboardWidgetKey(

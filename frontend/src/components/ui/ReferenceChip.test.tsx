@@ -21,6 +21,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import Markdown from './markdown';
+import { EMPTY_COUNTS, ROW_STAMPS } from '../../test/apiRows';
 
 const getProject = vi.fn<(id: string) => Promise<ProjectRead>>();
 const getDocument = vi.fn<(id: string) => Promise<DocumentRead>>();
@@ -88,7 +89,12 @@ beforeEach(() => {
 describe('ReferenceChip', () => {
   it('draws a project link as a chip with its current name', async () => {
     getProject.mockResolvedValue({
+      ...ROW_STAMPS,
       project_id: 'prj-1',
+      team_id: 'team-1',
+      team_ids: ['team-1'],
+      status: 'planned',
+      counts: EMPTY_COUNTS,
       name: 'Roadmap 2027',
       icon: null,
       color: null,
@@ -105,6 +111,12 @@ describe('ReferenceChip', () => {
 
   it('draws a document link as a chip with its current title', async () => {
     getDocument.mockResolvedValue({
+      ...ROW_STAMPS,
+      author_id: 'user-1',
+      updated_by: 'user-1',
+      body: '',
+      parent_id: 'prj-1',
+      parent_kind: 'project',
       document_id: 'doc-1',
       title: 'Launch plan',
     } as unknown as DocumentRead);

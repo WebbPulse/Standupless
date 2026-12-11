@@ -28,6 +28,7 @@ import {
   updateReleasePipeline,
 } from './releases';
 import type { ReleaseDetailRead } from '../types/Api';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post =
@@ -46,14 +47,15 @@ const del = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown, options?: unknown) =>
-      post(path, body, options),
+      post(path, body, withoutParse(options)),
     put: (path: string, body?: unknown, options?: unknown) =>
-      put(path, body, options),
+      put(path, body, withoutParse(options)),
     patch: (path: string, body?: unknown, options?: unknown) =>
-      patch(path, body, options),
-    delete: (path: string, options?: unknown) => del(path, options),
+      patch(path, body, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      del(path, withoutParse(options)),
   },
 }));
 
@@ -135,7 +137,7 @@ describe('release pipeline', () => {
   it('reads the pipeline and defaults a missing stage list', async () => {
     get.mockResolvedValue({ data: { team_id: TEAM, configured: false } });
     const pipeline = await getReleasePipeline(WS, TEAM);
-    expect(get).toHaveBeenCalledWith(releasePipelinePath(WS, TEAM), {});
+    expect(get).toHaveBeenCalledWith(releasePipelinePath(WS, TEAM), undefined);
     expect(pipeline).toEqual({ team_id: TEAM, configured: false, stages: [] });
   });
 
@@ -187,7 +189,7 @@ describe('releases', () => {
       data: { ...detail, issues: undefined, skipped_issues: undefined },
     });
     const release = await getRelease(WS, TEAM, REL);
-    expect(get).toHaveBeenCalledWith(releaseApiPath(WS, TEAM, REL), {});
+    expect(get).toHaveBeenCalledWith(releaseApiPath(WS, TEAM, REL), undefined);
     expect(release.issues).toEqual([]);
     expect(release.skipped_issues).toEqual([]);
   });
@@ -243,7 +245,7 @@ describe('issue releases', () => {
   it('reads the releases one issue shipped in', async () => {
     get.mockResolvedValue({ data: {} });
     const list = await listIssueReleases(WS, 'iss-1');
-    expect(get).toHaveBeenCalledWith(issueReleasesPath(WS, 'iss-1'), {});
+    expect(get).toHaveBeenCalledWith(issueReleasesPath(WS, 'iss-1'), undefined);
     expect(list).toEqual({ releases: [] });
   });
 });

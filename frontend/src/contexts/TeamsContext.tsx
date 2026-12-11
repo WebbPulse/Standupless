@@ -16,6 +16,7 @@ import { useWorkspace } from '../hooks/useWorkspace';
 import { teamsKey } from '../lib/queryKeys';
 import { TeamsContext, type TeamsContextType } from './TeamsContextDefinition';
 import { LOOKUP_POLL_MS } from '../lib/polling';
+import { TeamReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the team list is re-read while a workspace page is open. */
 export const TEAMS_POLL_MS = LOOKUP_POLL_MS;
@@ -42,6 +43,7 @@ export const TeamsProvider: React.FC<{ children: React.ReactNode }> = ({
     isLoading,
     refetch,
   } = usePolledQuery((context) => listTeams(workspaceId, context), {
+    parse: TeamReadArraySchema,
     intervalMs: TEAMS_POLL_MS,
     maxBackoffMs: TEAMS_MAX_BACKOFF_MS,
     enabled: workspaceId !== '',

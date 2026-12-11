@@ -9,6 +9,10 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { getDiscordConnection, getSlackConnection } from '../api/integrations';
 import { discordConnectionKey, slackConnectionKey } from '../lib/queryKeys';
 import type { DiscordConnectionRead, SlackConnectionRead } from '../types/Api';
+import {
+  DiscordConnectionReadSchema,
+  SlackConnectionReadSchema,
+} from '../api/schemas.generated';
 
 /** How often the connections are re-read while a settings page is open. */
 const POLL_MS = 30000;
@@ -30,6 +34,7 @@ export const useChatApps = (workspaceId: string, enabled = true): ChatApps => {
   const slack = usePolledQuery(
     ({ signal }) => getSlackConnection(workspaceId, signal),
     {
+      parse: SlackConnectionReadSchema,
       intervalMs: POLL_MS,
       enabled: active,
       queryKey: slackConnectionKey(workspaceId),
@@ -39,6 +44,7 @@ export const useChatApps = (workspaceId: string, enabled = true): ChatApps => {
   const discord = usePolledQuery(
     ({ signal }) => getDiscordConnection(workspaceId, signal),
     {
+      parse: DiscordConnectionReadSchema,
       intervalMs: POLL_MS,
       enabled: active,
       queryKey: discordConnectionKey(workspaceId),

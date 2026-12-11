@@ -24,6 +24,7 @@ import { errorMessage } from '../../lib/errors';
 import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import Spinner from '../ui/spinner';
+import { ParentAutoCloseSettingsReadSchema } from '../../api/schemas.generated';
 
 /** Props for ParentAutoCloseSection: which team, and whether the caller may edit. */
 export interface ParentAutoCloseSectionProps {
@@ -132,7 +133,12 @@ export const ParentAutoCloseSection: React.FC<ParentAutoCloseSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getParentAutoCloseSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    {
+      parse: ParentAutoCloseSettingsReadSchema,
+      intervalMs: POLL_MS,
+      queryKey,
+      auth,
+    }
   );
 
   const {

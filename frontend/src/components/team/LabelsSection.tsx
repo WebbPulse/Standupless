@@ -33,6 +33,7 @@ import type {
 import { ErrorAlert } from '../ui/alert';
 import Spinner from '../ui/spinner';
 import LabelWorkflowEditor from '../workflow/LabelWorkflowEditor';
+import { LabelReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for LabelsSection: which team, and whether the caller may edit. */
 export interface LabelsSectionProps {
@@ -63,6 +64,7 @@ export const LabelsSection: React.FC<LabelsSectionProps> = ({
     (context) =>
       listLabels(workspaceId, teamId, context, { includeHidden: true }),
     {
+      parse: LabelReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: allLabelsKey(teamId),
       auth,

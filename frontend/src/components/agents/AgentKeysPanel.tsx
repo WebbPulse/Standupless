@@ -45,6 +45,7 @@ import Dialog from '../ui/dialog';
 import Field from '../ui/field';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
+import { ApiKeyReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for AgentKeysPanel: the workspace and the agent whose keys are shown. */
 export interface AgentKeysPanelProps {
@@ -88,7 +89,7 @@ export const AgentKeysPanel: React.FC<AgentKeysPanelProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listAgentApiKeys(workspaceId, agent.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ApiKeyReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

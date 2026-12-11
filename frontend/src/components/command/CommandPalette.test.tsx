@@ -41,6 +41,7 @@ import { useShortcut } from '../../hooks/useShortcuts';
 import { THEME_STORAGE_KEY } from '../../lib/theme';
 import type { SavedViewDisplayRead } from '../../api/views';
 import CommandPalette from './CommandPalette';
+import { ROW_TIMES } from '../../test/apiRows';
 
 const search = vi.fn<(q?: string) => Promise<SearchResultRead[]>>();
 const listViews = vi.fn<() => Promise<SavedViewDisplayRead[]>>();
@@ -870,14 +871,24 @@ describe('the actions', () => {
   it('opens a saved view through a nested page', async () => {
     listViews.mockResolvedValue([
       {
+        ...ROW_TIMES,
         view_id: 'view-1',
         name: 'Hot bugs',
+        kind: 'list',
         layout: 'list',
+        owner_id: 'user-1',
+        scope: 'workspace',
+        sort: 'updated_desc',
       } as SavedViewDisplayRead,
       {
+        ...ROW_TIMES,
         view_id: 'view-2',
         name: 'Release board',
+        kind: 'board',
         layout: 'board',
+        owner_id: 'user-1',
+        scope: 'workspace',
+        sort: 'updated_desc',
       } as SavedViewDisplayRead,
     ]);
     const user = renderPalette();

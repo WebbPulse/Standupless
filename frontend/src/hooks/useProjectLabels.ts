@@ -9,6 +9,7 @@ import { usePolledQuery, type QueryKey } from '@webbpulse/api-client/react';
 import { listProjectLabels } from '../api/projectLabels';
 import { projectLabelsKey } from '../lib/queryKeys';
 import type { ProjectLabelRead } from '../types/Api';
+import { ProjectLabelReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the project labels re-read. */
 const POLL_MS = 60000;
@@ -39,6 +40,7 @@ export const useProjectLabels = (
   );
 
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: ProjectLabelReadArraySchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey,

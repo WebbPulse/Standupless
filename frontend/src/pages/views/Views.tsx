@@ -91,8 +91,10 @@ import {
   viewsKey,
 } from '../../lib/queryKeys';
 import { showErrorToast, showToast } from '../../lib/toast';
-import type { TeamRead, ViewListScope, WorkspaceRole } from '../../types/Api';
+import type { MemberRole, TeamRead, ViewListScope } from '../../types/Api';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { InsightsReadSchema } from '../../api/schemas.generated';
+import { ViewReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often a row's issue count is re-read. */
 const COUNT_POLL_MS = 300000;
@@ -200,6 +202,7 @@ const ViewCount: React.FC<{
         signal
       ),
     {
+      parse: InsightsReadSchema,
       intervalMs: COUNT_POLL_MS,
       enabled: workspaceId !== '',
       queryKey: viewCountKey(workspaceId, view.view_id, view.updated_at),
@@ -225,7 +228,7 @@ const ViewCount: React.FC<{
 const canDeleteView = (
   view: SavedViewDisplayRead,
   userId: string | undefined,
-  workspaceRole: WorkspaceRole | undefined,
+  workspaceRole: MemberRole | null | undefined,
   teams: TeamRead[]
 ): boolean => {
   if (view.owner_id === userId) return true;
@@ -277,6 +280,7 @@ export const Views: React.FC = () => {
         context
       ),
     {
+      parse: ViewReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '' && !dashboards && (!scoped || teamId !== ''),
       queryKey: scoped

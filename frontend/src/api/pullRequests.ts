@@ -6,6 +6,7 @@
 
 import apiClient from './client';
 import type { PullRequestHitRead, PullRequestSearchRead } from '../types/Api';
+import { PullRequestSearchReadSchema } from './schemas.generated';
 
 /** The linked pull request search route for one workspace. */
 export const pullRequestSearchRoute = (workspaceId: string): string =>
@@ -26,6 +27,7 @@ export const searchPullRequests = async (
     {
       query: { q, ...params },
       ...(signal === undefined ? {} : { signal }),
+      parse: PullRequestSearchReadSchema,
     }
   );
   const hits = response.data?.pull_requests;

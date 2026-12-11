@@ -77,7 +77,7 @@ vi.mock('../../api/oncall', () => ({
 const member = (id: string, name: string): TeamMemberRead => ({
   user_id: id,
   email: `${id}@example.com`,
-  display_name: null,
+  display_name: name,
   full_name: name,
   role: 'member',
   added_at: '2026-10-01T00:00:00Z',

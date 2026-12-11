@@ -11,6 +11,12 @@ import { listLabels, listStatuses, listTeamMembers } from '../api/teams';
 import type { Assignable } from '../lib/issuePeople';
 import { withGroupNames } from '../lib/labelGroups';
 import type { ScopedLabel, ScopedStatus } from '../lib/issueView';
+import { z } from 'zod';
+import {
+  ScopedLabelSchema,
+  ScopedStatusSchema,
+  TeamMemberReadArraySchema,
+} from '../api/derivedSchemas';
 
 /** How often the lists are re-read. */
 const POLL_MS = 60000;
@@ -69,6 +75,7 @@ export const usePlanningTeamLists = (
         )
       ).flat(),
     {
+      parse: z.array(ScopedStatusSchema),
       intervalMs: POLL_MS,
       enabled: enabled && needs.statuses !== false,
       queryKey: ['planningStatuses', workspaceId, joined],
@@ -91,6 +98,7 @@ export const usePlanningTeamLists = (
         )
       ).flat(),
     {
+      parse: z.array(ScopedLabelSchema),
       intervalMs: POLL_MS,
       enabled: enabled && needs.labels !== false,
       queryKey: ['planningLabels', workspaceId, joined],
@@ -109,6 +117,7 @@ export const usePlanningTeamLists = (
         (person) => person.user_id
       ),
     {
+      parse: TeamMemberReadArraySchema,
       intervalMs: POLL_MS,
       enabled: enabled && needs.people !== false,
       queryKey: ['planningPeople', workspaceId, joined],

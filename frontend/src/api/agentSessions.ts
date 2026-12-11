@@ -10,6 +10,7 @@
  */
 
 import type { QueryKey } from '@webbpulse/api-client/react';
+import { z } from 'zod';
 import apiClient from './client';
 
 /** Where a session is in its life, Linear's `AgentSessionState`. */
@@ -99,6 +100,15 @@ export interface WorkspaceAgent {
   avatar_url: string | null;
   status: AgentStatus;
 }
+
+/** Checks a {@link WorkspaceAgent} as the polled cache hands it back. */
+export const WorkspaceAgentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  full_name: z.string(),
+  avatar_url: z.string().nullable(),
+  status: z.enum(['active', 'suspended']),
+});
 
 /** The states a session leaves only by being prompted again. */
 export const TERMINAL_STATES: ReadonlySet<AgentSessionState> = new Set([
@@ -410,7 +420,7 @@ export const listIssueAgentSessions = async (
   issueId: string,
   signal?: AbortSignal
 ): Promise<AgentSession[]> => {
-  const response = await apiClient.get<unknown>(
+  const response = await apiClient.get(
     issueAgentSessionsPath(workspaceId, issueId),
     signalOptions(signal)
   );
@@ -434,7 +444,7 @@ export const listAgentActivities = async (
   params: { cursor?: string; limit?: number } = {},
   signal?: AbortSignal
 ): Promise<AgentActivityPage> => {
-  const response = await apiClient.get<unknown>(
+  const response = await apiClient.get(
     agentActivitiesPath(workspaceId, sessionId),
     { query: params, ...signalOptions(signal) }
   );
@@ -498,7 +508,7 @@ export const postAgentPrompt = async (
   body: string,
   signal: 'stop' | null = null
 ): Promise<AgentActivity | null> => {
-  const response = await apiClient.post<unknown>(
+  const response = await apiClient.post(
     agentActivitiesPath(workspaceId, sessionId),
     {
       content: { type: 'prompt', body },
@@ -519,7 +529,7 @@ export const listWorkspaceAgents = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<WorkspaceAgent[]> => {
-  const response = await apiClient.get<unknown>(
+  const response = await apiClient.get(
     workspaceAgentsPath(workspaceId),
     signalOptions(signal)
   );

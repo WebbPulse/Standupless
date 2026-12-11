@@ -28,6 +28,11 @@ import {
 } from '../lib/queryKeys';
 import type { ReviewsRead, TriageSummaryRead } from '../types/Api';
 import { LOOKUP_POLL_MS } from '../lib/polling';
+import {
+  ReviewsReadSchema,
+  TriageSummaryReadSchema,
+} from '../api/schemas.generated';
+import { NumberSchema, ViewReadArraySchema } from '../api/derivedSchemas';
 
 /** How often a fallback read repeats. */
 const POLL_MS = 60000;
@@ -49,6 +54,7 @@ export const useTriageSummary = (
   const own = usePolledQuery(
     ({ signal }) => getTriageSummary(workspaceId, signal),
     {
+      parse: TriageSummaryReadSchema,
       intervalMs: POLL_MS,
       enabled: shared === undefined && workspaceId !== '',
       queryKey: triageSummaryKey(workspaceId),
@@ -70,6 +76,7 @@ export const useOwnViews = (
   const own = usePolledQuery(
     (context) => listViews(workspaceId, { scope: 'all' }, context),
     {
+      parse: ViewReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: shared === undefined && workspaceId !== '',
       queryKey: viewsKey(workspaceId, 'all', ''),
@@ -86,6 +93,7 @@ export const useInboxCount = (workspaceId: string): number | null => {
   const own = usePolledQuery(
     ({ signal }) => getInboxCount(workspaceId, signal),
     {
+      parse: NumberSchema,
       intervalMs: POLL_MS,
       enabled: shared === undefined && workspaceId !== '',
       queryKey: inboxCountKey(workspaceId),
@@ -103,6 +111,7 @@ export const useReviews = (workspaceId: string): ReviewsRead | null => {
   const shared = useShared(workspaceId);
   const auth = useQueryAuth();
   const own = usePolledQuery(({ signal }) => getReviews(workspaceId, signal), {
+    parse: ReviewsReadSchema,
     intervalMs: POLL_MS,
     enabled: shared === undefined && workspaceId !== '',
     queryKey: reviewsKey(workspaceId),
@@ -118,6 +127,7 @@ export const usePulseCount = (workspaceId: string): number | null => {
   const own = usePolledQuery(
     ({ signal }) => getPulseCount(workspaceId, signal),
     {
+      parse: NumberSchema,
       intervalMs: POLL_MS,
       enabled: shared === undefined && workspaceId !== '',
       queryKey: pulseCountKey(workspaceId),

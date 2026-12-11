@@ -12,9 +12,9 @@ import type { OrderedIssueRead } from '../api/issues';
 import type {
   FavoriteRead,
   LabelRead,
+  MemberRole,
   StatusRead,
   TeamRead,
-  WorkspaceRole,
 } from '../types/Api';
 import { issueCount, movedNotice, skippedNotice } from './bulkIssueActions';
 import { canWriteIssues } from './capabilities';
@@ -181,7 +181,7 @@ export const teamMoveTitle = (
 /** Whether the caller may move issues into a team. */
 export const takesTeamDrop = (
   team: TeamRead,
-  workspaceRole: WorkspaceRole | undefined
+  workspaceRole: MemberRole | null | undefined
 ): boolean => !isRetired(team) && canWriteIssues(workspaceRole, team.role);
 
 /**

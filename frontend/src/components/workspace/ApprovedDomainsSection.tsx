@@ -29,6 +29,7 @@ import Button, { IconButton } from '../ui/button';
 import TextLink from '../ui/link';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
+import { ApprovedDomainReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for ApprovedDomainsSection: the workspace whose domains are shown. */
 export interface ApprovedDomainsSectionProps {
@@ -56,7 +57,12 @@ export const ApprovedDomainsSection: React.FC<ApprovedDomainsSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => listApprovedDomains(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    {
+      parse: ApprovedDomainReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey,
+      auth,
+    }
   );
 
   const {

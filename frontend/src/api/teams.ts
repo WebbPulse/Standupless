@@ -52,6 +52,25 @@ import type {
   StatusUpdate,
   ViewGroupBy,
 } from '../types/Api';
+import {
+  ArchiveSettingsReadSchema,
+  AutoCloseSettingsReadSchema,
+  CycleSettingsReadSchema,
+  CycleSettingsSavedSchema,
+  LabelListReadSchema,
+  LabelMergeReadSchema,
+  LabelReadSchema,
+  ParentAutoCloseSettingsReadSchema,
+  SlaSettingsReadSchema,
+  StatusListReadSchema,
+  StatusReadSchema,
+  TeamDisplayDefaultsReadSchema,
+  TeamListReadSchema,
+  TeamMemberListReadSchema,
+  TeamMemberReadSchema,
+  TeamReadSchema,
+  WorkspaceDisplayDefaultsReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's teams are read from. */
 export const teamsPath = (workspaceId: string): string =>
@@ -202,13 +221,14 @@ export function listTeams(
 export function listTeams(
   workspaceId: string,
   context: PolledQueryContext
-): Promise<PolledResponse<TeamRead[]>>;
+): Promise<PolledResponse<TeamRead[] | undefined>>;
 export function listTeams(
   workspaceId: string,
   context?: ReadContext
-): Promise<TeamRead[] | PolledResponse<TeamRead[]>> {
+): Promise<TeamRead[] | PolledResponse<TeamRead[] | undefined>> {
   return conditionalGet<TeamListRead, TeamRead[]>(
     teamsPath(workspaceId),
+    TeamListReadSchema,
     signalOptions,
     context,
     (body) => (Array.isArray(body?.teams) ? body.teams : [])
@@ -226,7 +246,8 @@ export const setTeamOrder = async (
   const body: TeamOrderUpdate = { team_ids: teamIds };
   const response = await apiClient.put<TeamListRead>(
     teamOrderPath(workspaceId),
-    body
+    body,
+    { parse: TeamListReadSchema }
   );
   const data = response.data;
   return Array.isArray(data?.teams) ? data.teams : [];
@@ -237,7 +258,11 @@ export const createTeam = async (
   workspaceId: string,
   body: TeamCreate
 ): Promise<TeamRead> => {
-  const response = await apiClient.post<TeamRead>(teamsPath(workspaceId), body);
+  const response = await apiClient.post<TeamRead>(
+    teamsPath(workspaceId),
+    body,
+    { parse: TeamReadSchema }
+  );
   return response.data;
 };
 
@@ -249,7 +274,7 @@ export const getTeam = async (
 ): Promise<TeamRead> => {
   const response = await apiClient.get<TeamRead>(
     teamPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: TeamReadSchema }
   );
   return response.data;
 };
@@ -265,7 +290,8 @@ export const updateTeam = async (
 ): Promise<TeamRead> => {
   const response = await apiClient.patch<TeamRead>(
     teamPath(workspaceId, teamId),
-    body
+    body,
+    { parse: TeamReadSchema }
   );
   return response.data;
 };
@@ -279,7 +305,9 @@ export const retireTeam = async (
   teamId: string
 ): Promise<TeamRead> => {
   const response = await apiClient.post<TeamRead>(
-    `${teamPath(workspaceId, teamId)}/retire`
+    `${teamPath(workspaceId, teamId)}/retire`,
+    undefined,
+    { parse: TeamReadSchema }
   );
   return response.data;
 };
@@ -290,7 +318,9 @@ export const unretireTeam = async (
   teamId: string
 ): Promise<TeamRead> => {
   const response = await apiClient.post<TeamRead>(
-    `${teamPath(workspaceId, teamId)}/unretire`
+    `${teamPath(workspaceId, teamId)}/unretire`,
+    undefined,
+    { parse: TeamReadSchema }
   );
   return response.data;
 };
@@ -300,7 +330,7 @@ export const deleteTeam = async (
   workspaceId: string,
   teamId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(teamPath(workspaceId, teamId));
+  await apiClient.delete(teamPath(workspaceId, teamId));
 };
 
 /**
@@ -316,14 +346,15 @@ export function listTeamMembers(
   workspaceId: string,
   teamId: string,
   context: PolledQueryContext
-): Promise<PolledResponse<TeamMemberRead[]>>;
+): Promise<PolledResponse<TeamMemberRead[] | undefined>>;
 export function listTeamMembers(
   workspaceId: string,
   teamId: string,
   context?: ReadContext
-): Promise<TeamMemberRead[] | PolledResponse<TeamMemberRead[]>> {
+): Promise<TeamMemberRead[] | PolledResponse<TeamMemberRead[] | undefined>> {
   return conditionalGet<TeamMemberListRead, TeamMemberRead[]>(
     teamMembersPath(workspaceId, teamId),
+    TeamMemberListReadSchema,
     signalOptions,
     context,
     (body) => (Array.isArray(body?.members) ? body.members : [])
@@ -342,7 +373,8 @@ export const setTeamMember = async (
 ): Promise<TeamMemberRead> => {
   const response = await apiClient.put<TeamMemberRead>(
     `${teamMembersPath(workspaceId, teamId)}/${userId}`,
-    body
+    body,
+    { parse: TeamMemberReadSchema }
   );
   return response.data;
 };
@@ -353,9 +385,7 @@ export const removeTeamMember = async (
   teamId: string,
   userId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    `${teamMembersPath(workspaceId, teamId)}/${userId}`
-  );
+  await apiClient.delete(`${teamMembersPath(workspaceId, teamId)}/${userId}`);
 };
 
 /** Joins a team as a member, or returns the membership already held. */
@@ -364,7 +394,9 @@ export const joinTeam = async (
   teamId: string
 ): Promise<TeamMemberRead> => {
   const response = await apiClient.post<TeamMemberRead>(
-    `${teamPath(workspaceId, teamId)}/join`
+    `${teamPath(workspaceId, teamId)}/join`,
+    undefined,
+    { parse: TeamMemberReadSchema }
   );
   return response.data;
 };
@@ -374,7 +406,7 @@ export const leaveTeam = async (
   workspaceId: string,
   teamId: string
 ): Promise<void> => {
-  await apiClient.post<void>(`${teamPath(workspaceId, teamId)}/leave`);
+  await apiClient.post(`${teamPath(workspaceId, teamId)}/leave`);
 };
 
 /**
@@ -394,15 +426,16 @@ export function listStatuses(
   teamId: string,
   context: PolledQueryContext,
   options?: WorkflowListOptions
-): Promise<PolledResponse<StatusRead[]>>;
+): Promise<PolledResponse<StatusRead[] | undefined>>;
 export function listStatuses(
   workspaceId: string,
   teamId: string,
   context?: ReadContext,
   options: WorkflowListOptions = {}
-): Promise<StatusRead[] | PolledResponse<StatusRead[]>> {
+): Promise<StatusRead[] | PolledResponse<StatusRead[] | undefined>> {
   return conditionalGet<StatusListRead, StatusRead[]>(
     statusesPath(workspaceId, teamId),
+    StatusListReadSchema,
     (signal) => listOptions(signal, options),
     context,
     (body) => (Array.isArray(body?.statuses) ? body.statuses : [])
@@ -417,7 +450,8 @@ export const createStatus = async (
 ): Promise<StatusRead> => {
   const response = await apiClient.post<StatusRead>(
     statusesPath(workspaceId, teamId),
-    body
+    body,
+    { parse: StatusReadSchema }
   );
   return response.data;
 };
@@ -431,7 +465,8 @@ export const updateStatus = async (
 ): Promise<StatusRead> => {
   const response = await apiClient.patch<StatusRead>(
     `${statusesPath(workspaceId, teamId)}/${statusId}`,
-    body
+    body,
+    { parse: StatusReadSchema }
   );
   return response.data;
 };
@@ -447,7 +482,7 @@ export const deleteStatus = async (
   statusId: string,
   replacementStatusId?: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${statusesPath(workspaceId, teamId)}/${statusId}`,
     replacementStatusId === undefined
       ? undefined
@@ -471,15 +506,16 @@ export function listLabels(
   teamId: string,
   context: PolledQueryContext,
   options?: WorkflowListOptions
-): Promise<PolledResponse<LabelRead[]>>;
+): Promise<PolledResponse<LabelRead[] | undefined>>;
 export function listLabels(
   workspaceId: string,
   teamId: string,
   context?: ReadContext,
   options: WorkflowListOptions = {}
-): Promise<LabelRead[] | PolledResponse<LabelRead[]>> {
+): Promise<LabelRead[] | PolledResponse<LabelRead[] | undefined>> {
   return conditionalGet<LabelListRead, LabelRead[]>(
     labelsPath(workspaceId, teamId),
+    LabelListReadSchema,
     (signal) => listOptions(signal, options),
     context,
     (body) => (Array.isArray(body?.labels) ? body.labels : [])
@@ -494,7 +530,8 @@ export const createLabel = async (
 ): Promise<LabelRead> => {
   const response = await apiClient.post<LabelRead>(
     labelsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: LabelReadSchema }
   );
   return response.data;
 };
@@ -508,7 +545,8 @@ export const updateLabel = async (
 ): Promise<LabelRead> => {
   const response = await apiClient.patch<LabelRead>(
     `${labelsPath(workspaceId, teamId)}/${labelId}`,
-    body
+    body,
+    { parse: LabelReadSchema }
   );
   return response.data;
 };
@@ -519,7 +557,7 @@ export const deleteLabel = async (
   teamId: string,
   labelId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(`${labelsPath(workspaceId, teamId)}/${labelId}`);
+  await apiClient.delete(`${labelsPath(workspaceId, teamId)}/${labelId}`);
 };
 
 /** Folds one of a team's labels into another, every issue carrying it moving over. */
@@ -532,7 +570,8 @@ export const mergeLabel = (
   untilMergeComplete(async () => {
     const response = await apiClient.post<LabelMergeRead>(
       `${labelsPath(workspaceId, teamId)}/${labelId}/merge`,
-      { target_label_id: targetLabelId }
+      { target_label_id: targetLabelId },
+      { parse: LabelMergeReadSchema }
     );
     return response.data;
   });
@@ -550,7 +589,8 @@ export const overrideStatus = async (
 ): Promise<StatusRead> => {
   const response = await apiClient.patch<StatusRead>(
     `${statusesPath(workspaceId, teamId)}/${statusId}/override`,
-    body
+    body,
+    { parse: StatusReadSchema }
   );
   return response.data;
 };
@@ -562,7 +602,8 @@ export const resetStatusOverride = async (
   statusId: string
 ): Promise<StatusRead> => {
   const response = await apiClient.delete<StatusRead>(
-    `${statusesPath(workspaceId, teamId)}/${statusId}/override`
+    `${statusesPath(workspaceId, teamId)}/${statusId}/override`,
+    { parse: StatusReadSchema }
   );
   return response.data;
 };
@@ -576,7 +617,8 @@ export const overrideLabel = async (
 ): Promise<LabelRead> => {
   const response = await apiClient.patch<LabelRead>(
     `${labelsPath(workspaceId, teamId)}/${labelId}/override`,
-    body
+    body,
+    { parse: LabelReadSchema }
   );
   return response.data;
 };
@@ -588,7 +630,8 @@ export const resetLabelOverride = async (
   labelId: string
 ): Promise<LabelRead> => {
   const response = await apiClient.delete<LabelRead>(
-    `${labelsPath(workspaceId, teamId)}/${labelId}/override`
+    `${labelsPath(workspaceId, teamId)}/${labelId}/override`,
+    { parse: LabelReadSchema }
   );
   return response.data;
 };
@@ -601,7 +644,7 @@ export const getCycleSettings = async (
 ): Promise<CycleSettingsRead> => {
   const response = await apiClient.get<CycleSettingsRead>(
     cycleSettingsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: CycleSettingsReadSchema }
   );
   return response.data;
 };
@@ -618,7 +661,8 @@ export const updateCycleSettings = async (
 ): Promise<CycleSettingsSaved> => {
   const response = await apiClient.patch<CycleSettingsSaved>(
     cycleSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: CycleSettingsSavedSchema }
   );
   return response.data;
 };
@@ -631,7 +675,7 @@ export const getDisplayDefaults = async (
 ): Promise<TeamDisplayDefaultsRead> => {
   const response = await apiClient.get<TeamDisplayDefaultsRead>(
     displayDefaultsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: TeamDisplayDefaultsReadSchema }
   );
   return response.data;
 };
@@ -644,7 +688,8 @@ export const updateDisplayDefaults = async (
 ): Promise<TeamDisplayDefaultsRead> => {
   const response = await apiClient.patch<TeamDisplayDefaultsRead>(
     displayDefaultsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: TeamDisplayDefaultsReadSchema }
   );
   return response.data;
 };
@@ -656,7 +701,7 @@ export const getWorkspaceDisplayDefaults = async (
 ): Promise<WorkspaceDisplayDefaultsRead> => {
   const response = await apiClient.get<WorkspaceDisplayDefaultsRead>(
     workspaceDisplayDefaultsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WorkspaceDisplayDefaultsReadSchema }
   );
   return response.data;
 };
@@ -668,7 +713,8 @@ export const updateWorkspaceDisplayDefaults = async (
 ): Promise<WorkspaceDisplayDefaultsRead> => {
   const response = await apiClient.patch<WorkspaceDisplayDefaultsRead>(
     workspaceDisplayDefaultsPath(workspaceId),
-    { projects_display: projectsDisplay }
+    { projects_display: projectsDisplay },
+    { parse: WorkspaceDisplayDefaultsReadSchema }
   );
   return response.data;
 };
@@ -681,7 +727,7 @@ export const getAutoCloseSettings = async (
 ): Promise<AutoCloseSettingsRead> => {
   const response = await apiClient.get<AutoCloseSettingsRead>(
     autoCloseSettingsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: AutoCloseSettingsReadSchema }
   );
   return response.data;
 };
@@ -694,7 +740,8 @@ export const updateAutoCloseSettings = async (
 ): Promise<AutoCloseSettingsRead> => {
   const response = await apiClient.patch<AutoCloseSettingsRead>(
     autoCloseSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: AutoCloseSettingsReadSchema }
   );
   return response.data;
 };
@@ -707,7 +754,7 @@ export const getParentAutoCloseSettings = async (
 ): Promise<ParentAutoCloseSettingsRead> => {
   const response = await apiClient.get<ParentAutoCloseSettingsRead>(
     parentAutoCloseSettingsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ParentAutoCloseSettingsReadSchema }
   );
   return response.data;
 };
@@ -720,7 +767,8 @@ export const updateParentAutoCloseSettings = async (
 ): Promise<ParentAutoCloseSettingsRead> => {
   const response = await apiClient.patch<ParentAutoCloseSettingsRead>(
     parentAutoCloseSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: ParentAutoCloseSettingsReadSchema }
   );
   return response.data;
 };
@@ -733,7 +781,7 @@ export const getArchiveSettings = async (
 ): Promise<ArchiveSettingsRead> => {
   const response = await apiClient.get<ArchiveSettingsRead>(
     archiveSettingsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ArchiveSettingsReadSchema }
   );
   return response.data;
 };
@@ -746,7 +794,8 @@ export const updateArchiveSettings = async (
 ): Promise<ArchiveSettingsRead> => {
   const response = await apiClient.patch<ArchiveSettingsRead>(
     archiveSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: ArchiveSettingsReadSchema }
   );
   return response.data;
 };
@@ -759,7 +808,7 @@ export const getSlaSettings = async (
 ): Promise<SlaSettingsRead> => {
   const response = await apiClient.get<SlaSettingsRead>(
     slaSettingsPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SlaSettingsReadSchema }
   );
   return response.data;
 };
@@ -772,7 +821,8 @@ export const updateSlaSettings = async (
 ): Promise<SlaSettingsRead> => {
   const response = await apiClient.patch<SlaSettingsRead>(
     slaSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: SlaSettingsReadSchema }
   );
   return response.data;
 };

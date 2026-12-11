@@ -6,11 +6,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
-import {
-  AuthProvider as PackageAuthProvider,
-  useAuth as usePackageAuth,
-  type AnyAuthClient,
-} from '@webbpulse/auth/react';
 import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { useNavigate } from 'react-router-dom';
 import { getIdentityClient } from '../api/identityClient';
@@ -31,6 +26,7 @@ import {
   AuthExtrasContext,
   type AuthExtrasContextType,
 } from './AuthContextDefinition';
+import { userAuth } from './userAuth';
 
 /**
  * Keeps the viewer's due date zone in step with the profile, and stores the
@@ -221,7 +217,7 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
     isAuthenticated,
     isLoading,
     user,
-  } = usePackageAuth<UserRead>();
+  } = userAuth.useAuth();
 
   useSignedInHint(isAuthenticated, isLoading);
   useSignedOutCacheClear(isAuthenticated, isLoading);
@@ -284,8 +280,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
   }
 
   return (
-    <PackageAuthProvider client={client as unknown as AnyAuthClient}>
+    <userAuth.AuthProvider client={client}>
       <AuthExtrasProvider>{children}</AuthExtrasProvider>
-    </PackageAuthProvider>
+    </userAuth.AuthProvider>
   );
 };

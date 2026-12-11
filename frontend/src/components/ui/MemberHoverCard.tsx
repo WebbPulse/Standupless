@@ -31,7 +31,7 @@ import {
   statusInForce,
   statusUntilLabel,
 } from '../../lib/userStatus';
-import type { MemberRole, WorkspaceRead, WorkspaceRole } from '../../types/Api';
+import type { MemberRole, WorkspaceRead } from '../../types/Api';
 import Avatar from './avatar';
 import { HoverCard, type HoverCardTriggerProps } from './hover-card';
 
@@ -54,7 +54,7 @@ export interface MemberCardLinks {
 /** Props for MemberCard: the person and what the profile read added. */
 export interface MemberCardProps {
   person: MemberCardPerson;
-  role?: WorkspaceRole | undefined;
+  role?: MemberRole | null | undefined;
   teams?: MemberCardTeam[];
   localTime?: LocalTime | null;
   links?: MemberCardLinks | null;

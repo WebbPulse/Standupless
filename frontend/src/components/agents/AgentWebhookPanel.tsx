@@ -37,6 +37,7 @@ import Dialog from '../ui/dialog';
 import Field from '../ui/field';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
+import { AgentWebhookReadNullableSchema } from '../../api/derivedSchemas';
 
 /** Props for AgentWebhookPanel: the workspace and the agent whose webhook is shown. */
 export interface AgentWebhookPanelProps {
@@ -94,7 +95,12 @@ export const AgentWebhookPanel: React.FC<AgentWebhookPanelProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => getAgentWebhook(workspaceId, agent.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    {
+      parse: AgentWebhookReadNullableSchema,
+      intervalMs: POLL_MS,
+      queryKey,
+      auth,
+    }
   );
 
   const {

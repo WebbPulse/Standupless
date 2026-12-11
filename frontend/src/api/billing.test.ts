@@ -10,6 +10,7 @@ import {
   getBilling,
   getStorageUsage,
 } from './billing';
+import { withoutParse } from '../test/clientOptions';
 
 const get =
   vi.fn<(path: string, options?: unknown) => Promise<{ data: unknown }>>();
@@ -18,7 +19,7 @@ const post =
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown) => post(path, body),
   },
 }));

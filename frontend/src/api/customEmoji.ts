@@ -15,6 +15,11 @@ import type {
   IconUploadCreate,
   IconUploadRead,
 } from '../types/Api';
+import {
+  CustomEmojiListReadSchema,
+  CustomEmojiReadSchema,
+  IconUploadReadSchema,
+} from './schemas.generated';
 
 /** The image types a custom emoji may be. */
 export const CUSTOM_EMOJI_CONTENT_TYPES: string[] = [
@@ -51,7 +56,10 @@ export const listCustomEmoji = async (
 ): Promise<CustomEmojiRead[]> => {
   const response = await apiClient.get<CustomEmojiListRead>(
     customEmojiPath(workspaceId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: CustomEmojiListReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.emoji) ? body.emoji : [];
@@ -65,7 +73,8 @@ export const createCustomEmojiUpload = async (
   (
     await apiClient.post<IconUploadRead>(
       `${customEmojiPath(workspaceId)}/uploads`,
-      body
+      body,
+      { parse: IconUploadReadSchema }
     )
   ).data;
 
@@ -74,8 +83,11 @@ export const createCustomEmoji = async (
   workspaceId: string,
   body: CustomEmojiCreate
 ): Promise<CustomEmojiRead> =>
-  (await apiClient.post<CustomEmojiRead>(customEmojiPath(workspaceId), body))
-    .data;
+  (
+    await apiClient.post<CustomEmojiRead>(customEmojiPath(workspaceId), body, {
+      parse: CustomEmojiReadSchema,
+    })
+  ).data;
 
 /** Deletes one custom emoji; text that used it keeps its `:name:`. */
 export const deleteCustomEmoji = async (

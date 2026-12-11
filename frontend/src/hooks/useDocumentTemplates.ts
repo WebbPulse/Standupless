@@ -9,6 +9,7 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { listParentDocumentTemplates } from '../api/templates';
 import { parentDocumentTemplatesKey } from '../lib/queryKeys';
 import type { DocumentParentKind, TemplateRead } from '../types/Api';
+import { DocumentTemplateListReadSchema } from '../api/schemas.generated';
 
 /** How often the offer re-reads; templates change rarely. */
 const POLL_MS = 60000;
@@ -35,6 +36,7 @@ export const useDocumentTemplates = (
     ({ signal }) =>
       listParentDocumentTemplates(workspaceId, parentKind, parentId, signal),
     {
+      parse: DocumentTemplateListReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && workspaceId !== '' && parentId !== '',
       queryKey: parentDocumentTemplatesKey(parentKind, parentId),

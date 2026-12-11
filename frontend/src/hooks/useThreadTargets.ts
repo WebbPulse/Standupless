@@ -10,6 +10,7 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { listThreadTargets } from '../api/integrations';
 import { threadTargetsKey } from '../lib/queryKeys';
 import type { GithubThreadTargetRead } from '../types/Api';
+import { GithubThreadTargetReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the list re-reads; links change when a pull request opens. */
 const POLL_MS = 60000;
@@ -24,6 +25,7 @@ export const useThreadTargets = (
   const { data } = usePolledQuery(
     ({ signal }) => listThreadTargets(workspaceId, issueId, signal),
     {
+      parse: GithubThreadTargetReadArraySchema,
       intervalMs: POLL_MS,
       enabled: enabled && workspaceId !== '' && issueId !== '',
       queryKey: threadTargetsKey(workspaceId, issueId),

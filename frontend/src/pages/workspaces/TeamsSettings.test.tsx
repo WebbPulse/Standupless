@@ -284,8 +284,8 @@ describe('exporting the teams', () => {
     expect(name).toMatch(/^mine-teams-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(text.split('\r\n')).toEqual([
       'Name,Key,Parent team key,Visibility,Members,Created,Retired',
-      'Engine,ENG,,Public,,2026-09-17,',
-      'Design,DES,ENG,Private,,2026-09-17,2026-10-01',
+      'Engine,ENG,,Public,0,2026-09-17,',
+      'Design,DES,ENG,Private,0,2026-09-17,2026-10-01',
       '',
     ]);
   });

@@ -11,6 +11,10 @@ import type {
   ProjectLabelRead,
   ProjectLabelUpdate,
 } from '../types/Api';
+import {
+  ProjectLabelListReadSchema,
+  ProjectLabelReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's project labels are read from. */
 export const projectLabelsPath = (workspaceId: string): string =>
@@ -23,7 +27,10 @@ export const listProjectLabels = async (
 ): Promise<ProjectLabelRead[]> => {
   const response = await apiClient.get<ProjectLabelListRead>(
     projectLabelsPath(workspaceId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: ProjectLabelListReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.labels) ? body.labels : [];
@@ -36,7 +43,8 @@ export const createProjectLabel = async (
 ): Promise<ProjectLabelRead> => {
   const response = await apiClient.post<ProjectLabelRead>(
     projectLabelsPath(workspaceId),
-    body
+    body,
+    { parse: ProjectLabelReadSchema }
   );
   return response.data;
 };
@@ -49,7 +57,8 @@ export const updateProjectLabel = async (
 ): Promise<ProjectLabelRead> => {
   const response = await apiClient.patch<ProjectLabelRead>(
     `${projectLabelsPath(workspaceId)}/${labelId}`,
-    body
+    body,
+    { parse: ProjectLabelReadSchema }
   );
   return response.data;
 };
@@ -59,5 +68,5 @@ export const deleteProjectLabel = async (
   workspaceId: string,
   labelId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(`${projectLabelsPath(workspaceId)}/${labelId}`);
+  await apiClient.delete(`${projectLabelsPath(workspaceId)}/${labelId}`);
 };

@@ -6,6 +6,7 @@
 
 import apiClient from './client';
 import type { ReviewCountsRead, ReviewsRead } from '../types/Api';
+import { ReviewsReadSchema } from './schemas.generated';
 
 /** The Reviews route for one workspace. */
 export const reviewsRoute = (workspaceId: string): string =>
@@ -26,10 +27,10 @@ export const getReviews = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<ReviewsRead> => {
-  const response = await apiClient.get<ReviewsRead>(
-    reviewsRoute(workspaceId),
-    signal === undefined ? undefined : { signal }
-  );
+  const response = await apiClient.get<ReviewsRead>(reviewsRoute(workspaceId), {
+    ...(signal === undefined ? undefined : { signal }),
+    parse: ReviewsReadSchema,
+  });
   const body = response.data;
   return {
     github_linked: body?.github_linked ?? true,

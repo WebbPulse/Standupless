@@ -12,6 +12,10 @@ import type {
   ProjectStatusRead,
   ProjectStatusUpdate,
 } from '../types/Api';
+import {
+  ProjectStatusListReadSchema,
+  ProjectStatusReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's project statuses are read from. */
 export const projectStatusesPath = (workspaceId: string): string =>
@@ -24,7 +28,10 @@ export const listProjectStatuses = async (
 ): Promise<ProjectStatusRead[]> => {
   const response = await apiClient.get<ProjectStatusListRead>(
     projectStatusesPath(workspaceId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: ProjectStatusListReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.statuses) ? body.statuses : [];
@@ -37,7 +44,8 @@ export const createProjectStatus = async (
 ): Promise<ProjectStatusRead> => {
   const response = await apiClient.post<ProjectStatusRead>(
     projectStatusesPath(workspaceId),
-    body
+    body,
+    { parse: ProjectStatusReadSchema }
   );
   return response.data;
 };
@@ -50,7 +58,8 @@ export const updateProjectStatus = async (
 ): Promise<ProjectStatusRead> => {
   const response = await apiClient.patch<ProjectStatusRead>(
     `${projectStatusesPath(workspaceId)}/${statusId}`,
-    body
+    body,
+    { parse: ProjectStatusReadSchema }
   );
   return response.data;
 };
@@ -64,7 +73,7 @@ export const deleteProjectStatus = async (
   statusId: string,
   replacementId?: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${projectStatusesPath(workspaceId)}/${statusId}`,
     replacementId === undefined
       ? undefined

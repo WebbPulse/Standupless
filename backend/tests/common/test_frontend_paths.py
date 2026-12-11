@@ -37,8 +37,19 @@ application's path helpers. A path under one of these is not the product's to
 serve, so it is not checked against the contract.
 """
 
-UNCHECKED_MODULES = frozenset({"authorizerDenial.ts", "client.ts", "conditional.ts", "sharedFetch.ts"})
-"""Modules that configure the client or its transport rather than build a request path."""
+UNCHECKED_MODULES = frozenset(
+    {
+        "authorizerDenial.ts",
+        "client.ts",
+        "conditional.ts",
+        "derivedSchemas.ts",
+        "schemaGenerator.ts",
+        "schemaNarrowings.ts",
+        "schemas.generated.ts",
+        "sharedFetch.ts",
+    }
+)
+"""Modules that configure the client, its transport or its response schemas rather than build a request path."""
 
 CONDITIONAL_GET = "conditionalGet"
 """The conditional read helper, whose first argument is a GET path like the client's own."""

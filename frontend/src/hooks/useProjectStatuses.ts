@@ -17,6 +17,7 @@ import {
 } from '../lib/projectStatuses';
 import { projectStatusesKey } from '../lib/queryKeys';
 import type { ProjectStatusRead } from '../types/Api';
+import { ProjectStatusReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the project statuses re-read. */
 const POLL_MS = 60000;
@@ -49,6 +50,7 @@ export const useProjectStatuses = (
   );
 
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: ProjectStatusReadArraySchema,
     intervalMs: POLL_MS,
     enabled: id !== '',
     queryKey,

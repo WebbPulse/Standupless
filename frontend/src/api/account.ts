@@ -10,6 +10,7 @@ import type {
   AccountDeletionPlanRead,
   AccountDeletionRequest,
 } from '../types/Api';
+import { AccountDeletionPlanReadSchema } from './schemas.generated';
 
 /** The route the caller's account is deleted through. */
 export const ACCOUNT_DELETION_ROUTE = '/users/me/deletion';
@@ -29,7 +30,7 @@ export const getAccountDeletionPlan = async (
 ): Promise<AccountDeletionPlanRead> => {
   const response = await apiClient.get<AccountDeletionPlanRead>(
     ACCOUNT_DELETION_PLAN_ROUTE,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: AccountDeletionPlanReadSchema }
   );
   const body = response.data;
   return {

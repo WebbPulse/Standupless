@@ -29,6 +29,7 @@ import {
   appendUpdates,
   type StatusUpdateFeed,
 } from './useProjectUpdates';
+import { InitiativeUpdateReadSchema } from '../api/schemas.generated';
 
 /** How often the first page re-reads. */
 const POLL_MS = 30000;
@@ -54,6 +55,7 @@ export const useInitiativeUpdates = (
   );
 
   const pages = useCursorPages(read, appendUpdates, {
+    row: InitiativeUpdateReadSchema,
     queryKey: initiativeUpdatesKey(workspaceId, initiativeId),
     enabled: enabled && workspaceId !== '' && initiativeId !== '',
     intervalMs: POLL_MS,

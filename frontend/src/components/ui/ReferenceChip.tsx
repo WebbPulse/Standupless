@@ -39,6 +39,11 @@ import {
 } from '../../lib/references';
 import type { ProjectIconName } from '../../types/Api';
 import { ProjectHoverTrigger } from './ProjectHoverCard';
+import {
+  DocumentReadSchema,
+  ProjectReadSchema,
+} from '../../api/schemas.generated';
+import { PullRequestHitReadArraySchema } from '../../api/derivedSchemas';
 
 /** The classes every reference chip shares with the issue chip. */
 const REFERENCE_CHIP_CLASS =
@@ -81,6 +86,7 @@ const ProjectChip: React.FC<ResolvedChipProps> = ({
   const { data: project, isLoading } = usePolledQuery(
     ({ signal }) => getProject(workspaceId, target.id, undefined, signal),
     {
+      parse: ProjectReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       queryKey: projectDetailKey(workspaceId, target.id),
       auth,
@@ -123,6 +129,7 @@ const DocumentChip: React.FC<ResolvedChipProps> = ({
   const { data: document } = usePolledQuery(
     ({ signal }) => getDocument(workspaceId, target.id, signal),
     {
+      parse: DocumentReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       queryKey: documentKey(workspaceId, target.id),
       auth,
@@ -170,6 +177,7 @@ const PullRequestChip: React.FC<PullRequestChipProps> = ({
     ({ signal }) =>
       searchPullRequests(workspaceId, reference, { limit: 1 }, signal),
     {
+      parse: PullRequestHitReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       queryKey: pullRequestLookupKey(workspaceId, reference.toLowerCase()),
       auth,

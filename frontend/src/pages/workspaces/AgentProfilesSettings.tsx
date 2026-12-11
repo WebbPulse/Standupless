@@ -36,6 +36,10 @@ import {
   myAgentProfileVersionsKey,
 } from '../../lib/queryKeys';
 import type { AgentProfileRead } from '../../types/Api';
+import {
+  AgentProfileListReadSchema,
+  AgentProfileVersionListReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the lists are re-read while the page is open. */
 const POLL_MS = 60000;
@@ -61,6 +65,7 @@ const Versions: React.FC<{ name: string }> = ({ name }) => {
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listMyAgentProfileVersions(name, signal),
     {
+      parse: AgentProfileVersionListReadSchema,
       intervalMs: POLL_MS,
       queryKey: myAgentProfileVersionsKey(name),
       auth,
@@ -158,7 +163,12 @@ const AgentProfilesSection: React.FC = () => {
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listMyAgentProfiles(signal),
-    { intervalMs: POLL_MS, queryKey: MY_AGENT_PROFILES_KEY, auth }
+    {
+      parse: AgentProfileListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: MY_AGENT_PROFILES_KEY,
+      auth,
+    }
   );
   const { mutate: remove, isMutating } = useMutationWithRefetch(
     (name: string) => deleteMyAgentProfile(name),

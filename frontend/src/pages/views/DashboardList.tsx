@@ -46,6 +46,7 @@ import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { dashboardsKey } from '../../lib/queryKeys';
 import { showErrorToast, showToast } from '../../lib/toast';
 import type { DashboardRead, TeamRead } from '../../types/Api';
+import { DashboardReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for DashboardList. */
 export interface DashboardListProps {
@@ -85,6 +86,7 @@ export const DashboardList: React.FC<DashboardListProps> = ({
     ({ signal }) =>
       listDashboards(workspaceId, scoped ? { team_id: teamId } : {}, signal),
     {
+      parse: DashboardReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '',
       queryKey: dashboardsKey(workspaceId, 'all', teamId),

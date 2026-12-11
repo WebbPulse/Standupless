@@ -44,6 +44,10 @@ import Label from '../ui/label';
 import Popover from '../ui/popover';
 import { Skeleton } from '../ui/skeleton';
 import { CHANNEL_EVENT_LABELS, CHANNEL_LABEL_MAX } from './channelDisplay';
+import {
+  DiscordChannelReadArraySchema,
+  SlackChannelReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** The fields a new channel names the App channel it posts to with. */
 type AppChannelFields =
@@ -367,6 +371,7 @@ export const ChannelFormDialog: React.FC<ChannelFormDialogProps> = ({
   const slackQuery = usePolledQuery(
     ({ signal }) => listSlackChannels(workspaceId, teamId, signal),
     {
+      parse: SlackChannelReadArraySchema,
       intervalMs: APP_CHANNELS_POLL_MS,
       queryKey: slackChannelsKey(workspaceId, teamId),
       auth,
@@ -376,6 +381,7 @@ export const ChannelFormDialog: React.FC<ChannelFormDialogProps> = ({
   const discordQuery = usePolledQuery(
     ({ signal }) => listDiscordChannels(workspaceId, teamId, signal),
     {
+      parse: DiscordChannelReadArraySchema,
       intervalMs: APP_CHANNELS_POLL_MS,
       queryKey: discordChannelsKey(workspaceId, teamId),
       auth,

@@ -162,6 +162,7 @@ import type {
   ProjectRead,
   ProjectUpdate,
 } from '../../types/Api';
+import { ProjectReadSchema } from '../../api/schemas.generated';
 
 /** How often the project re-reads. */
 const POLL_MS = 30000;
@@ -270,6 +271,7 @@ export const ProjectDetail: React.FC = () => {
     isLoading,
     refetch,
   } = usePolledQuery(read, {
+    parse: ProjectReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && projectId !== '',
     queryKey: detailKey,

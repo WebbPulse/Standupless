@@ -22,6 +22,7 @@ import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import { ArchiveSettingsReadSchema } from '../../api/schemas.generated';
 
 /** Props for AutoArchiveSection: which team, and whether the caller may edit. */
 export interface AutoArchiveSectionProps {
@@ -59,7 +60,7 @@ export const AutoArchiveSection: React.FC<AutoArchiveSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getArchiveSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ArchiveSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

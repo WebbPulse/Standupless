@@ -34,6 +34,7 @@ import {
 import { pullRequestStateStyle } from '../../lib/pullRequestState';
 import { reviewsKey } from '../../lib/queryKeys';
 import type { ReviewGroup, ReviewItemRead } from '../../types/Api';
+import { ReviewsReadSchema } from '../../api/schemas.generated';
 
 /** How often the list is read again while the page is open. */
 const POLL_MS = 60000;
@@ -223,6 +224,7 @@ export const Reviews: React.FC = () => {
   const query = usePolledQuery(
     ({ signal }) => getReviews(workspaceId, signal),
     {
+      parse: ReviewsReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '',
       queryKey: reviewsKey(workspaceId),

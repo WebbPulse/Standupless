@@ -43,6 +43,7 @@ import RelativeTime from '../ui/relative-time';
 import { SelectField } from '../ui/select';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
+import { GitlabConnectionsReadSchema } from '../../api/schemas.generated';
 
 /** Props for GitlabSection: the workspace whose GitLab connections are shown. */
 export interface GitlabSectionProps {
@@ -197,7 +198,7 @@ export const GitlabSection: React.FC<GitlabSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listGitlabConnections(workspaceId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: GitlabConnectionsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

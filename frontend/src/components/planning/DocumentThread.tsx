@@ -28,6 +28,7 @@ import CommentComposer from '../discussion/CommentComposer';
 import PrintEndnotes from '../print/PrintEndnotes';
 import { ErrorAlert } from '../ui/alert';
 import { SkeletonRows } from '../ui/skeleton';
+import { CommentReadSchema } from '../../api/schemas.generated';
 
 /** How many comments a page holds. */
 const PAGE_SIZE = 50;
@@ -83,6 +84,7 @@ export const DocumentThread: React.FC<DocumentThreadProps> = ({
   );
 
   const comments = useCursorPages(read, merge, {
+    row: CommentReadSchema,
     queryKey: commentsKey(documentId),
     enabled,
     intervalMs: POLL_MS,

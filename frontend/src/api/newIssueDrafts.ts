@@ -11,6 +11,10 @@ import type {
   IssueDraftRead,
   IssueDraftWrite,
 } from '../types/Api';
+import {
+  IssueDraftListReadSchema,
+  IssueDraftReadSchema,
+} from './schemas.generated';
 
 /** The route the caller's new issue drafts are listed on. */
 export const newIssueDraftsPath = (workspaceId: string): string =>
@@ -29,7 +33,10 @@ export const listNewIssueDrafts = async (
 ): Promise<IssueDraftRead[]> => {
   const response = await apiClient.get<IssueDraftListRead>(
     newIssueDraftsPath(workspaceId),
-    signal === undefined ? {} : { signal }
+    {
+      ...(signal === undefined ? {} : { signal }),
+      parse: IssueDraftListReadSchema,
+    }
   );
   return Array.isArray(response.data?.drafts) ? response.data.drafts : [];
 };
@@ -42,7 +49,8 @@ export const saveNewIssueDraft = async (
 ): Promise<IssueDraftRead> => {
   const response = await apiClient.put<IssueDraftRead>(
     newIssueDraftPath(workspaceId, draftId),
-    write
+    write,
+    { parse: IssueDraftReadSchema }
   );
   return response.data;
 };
@@ -52,5 +60,5 @@ export const deleteNewIssueDraft = async (
   workspaceId: string,
   draftId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(newIssueDraftPath(workspaceId, draftId));
+  await apiClient.delete(newIssueDraftPath(workspaceId, draftId));
 };

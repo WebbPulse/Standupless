@@ -15,6 +15,12 @@ import type {
   PulseReadMarker,
   PulseScope,
 } from '../types/Api';
+import {
+  PulseCountReadSchema,
+  PulseFollowReadSchema,
+  PulseListReadSchema,
+  PulseReadMarkerSchema,
+} from './schemas.generated';
 
 /** The route the caller's Pulse is read from. */
 export const pulseRoute = (workspaceId: string): string =>
@@ -57,10 +63,10 @@ export const listPulse = async (
   signal?: AbortSignal
 ): Promise<PulseListRead> => {
   const bag: Record<string, string | number | undefined> = { ...query };
-  const response = await apiClient.get<PulseListRead>(
-    pulseRoute(workspaceId),
-    signal === undefined ? { query: bag } : { query: bag, signal }
-  );
+  const response = await apiClient.get<PulseListRead>(pulseRoute(workspaceId), {
+    ...(signal === undefined ? { query: bag } : { query: bag, signal }),
+    parse: PulseListReadSchema,
+  });
   const body = response.data;
   return {
     items: Array.isArray(body?.items) ? body.items : [],
@@ -75,7 +81,10 @@ export const getPulseCount = async (
 ): Promise<number> => {
   const response = await apiClient.get<PulseCountRead>(
     pulseCountRoute(workspaceId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: PulseCountReadSchema,
+    }
   );
   return response.data?.unread ?? 0;
 };
@@ -85,7 +94,9 @@ export const markPulseRead = async (
   workspaceId: string
 ): Promise<PulseReadMarker> => {
   const response = await apiClient.post<PulseReadMarker>(
-    pulseReadRoute(workspaceId)
+    pulseReadRoute(workspaceId),
+    undefined,
+    { parse: PulseReadMarkerSchema }
   );
   return response.data;
 };
@@ -102,11 +113,11 @@ export const getFollow = async (
     subject === 'project'
       ? await apiClient.get<PulseFollowRead>(
           projectFollowRoute(workspaceId, subjectId),
-          options
+          { ...options, parse: PulseFollowReadSchema }
         )
       : await apiClient.get<PulseFollowRead>(
           initiativeFollowRoute(workspaceId, subjectId),
-          options
+          { ...options, parse: PulseFollowReadSchema }
         );
   return response.data;
 };
@@ -120,10 +131,14 @@ const follow = async (
   const response =
     subject === 'project'
       ? await apiClient.put<PulseFollowRead>(
-          projectFollowRoute(workspaceId, subjectId)
+          projectFollowRoute(workspaceId, subjectId),
+          undefined,
+          { parse: PulseFollowReadSchema }
         )
       : await apiClient.put<PulseFollowRead>(
-          initiativeFollowRoute(workspaceId, subjectId)
+          initiativeFollowRoute(workspaceId, subjectId),
+          undefined,
+          { parse: PulseFollowReadSchema }
         );
   return response.data;
 };
@@ -137,10 +152,12 @@ const unfollow = async (
   const response =
     subject === 'project'
       ? await apiClient.delete<PulseFollowRead>(
-          projectFollowRoute(workspaceId, subjectId)
+          projectFollowRoute(workspaceId, subjectId),
+          { parse: PulseFollowReadSchema }
         )
       : await apiClient.delete<PulseFollowRead>(
-          initiativeFollowRoute(workspaceId, subjectId)
+          initiativeFollowRoute(workspaceId, subjectId),
+          { parse: PulseFollowReadSchema }
         );
   return response.data;
 };

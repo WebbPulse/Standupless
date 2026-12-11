@@ -39,6 +39,7 @@ import {
 import { ProjectMark } from './ReferenceChip';
 import { Skeleton } from './skeleton';
 import { StatusIcon } from './StatusIcon';
+import { IssueReadSchema } from '../../api/schemas.generated';
 
 /** How often an open card re-reads its issue. */
 const POLL_MS = 60000;
@@ -219,6 +220,7 @@ export const IssuePreview: React.FC<{
   const { data: issue, isLoading } = usePolledQuery(
     (context) => getIssueByKey(workspaceId, issueKeyText, context),
     {
+      parse: IssueReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && issueKeyText !== '',
       queryKey: issueKey(workspaceId, issueKeyText),

@@ -64,6 +64,7 @@ import ImportProviderIcon, { type ImportProvider } from './ImportProviderIcon';
 import JiraImportForm from './JiraImportForm';
 import LinearImportForm from './LinearImportForm';
 import ShortcutImportForm from './ShortcutImportForm';
+import { IssueImportReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for WorkspaceImportSection: the workspace issues are imported into. */
 export interface WorkspaceImportSectionProps {
@@ -696,6 +697,7 @@ export const WorkspaceImportSection: React.FC<WorkspaceImportSectionProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listIssueImports(workspace.id, signal),
     {
+      parse: IssueImportReadArraySchema,
       intervalMs: polling ? ACTIVE_POLL_MS : IDLE_POLL_MS,
       queryKey,
       auth,

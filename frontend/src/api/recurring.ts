@@ -11,6 +11,10 @@ import type {
   RecurringIssueRead,
   RecurringIssueUpdate,
 } from '../types/Api';
+import {
+  RecurringListReadSchema,
+  RecurringReadSchema,
+} from './schemas.generated';
 
 /** The route a team's recurring issues are read from and added to. */
 export const recurringPath = (workspaceId: string, teamId: string): string =>
@@ -26,7 +30,7 @@ export const listRecurringIssues = async (
     signal === undefined ? undefined : { signal };
   const response = await apiClient.get<RecurringIssueListRead>(
     recurringPath(workspaceId, teamId),
-    options
+    { ...options, parse: RecurringListReadSchema }
   );
   const body = response.data as RecurringIssueListRead | undefined;
   return {
@@ -45,7 +49,8 @@ export const createRecurringIssue = async (
 ): Promise<RecurringIssueRead> => {
   const response = await apiClient.post<RecurringIssueRead>(
     recurringPath(workspaceId, teamId),
-    body
+    body,
+    { parse: RecurringReadSchema }
   );
   return response.data;
 };
@@ -59,7 +64,8 @@ export const updateRecurringIssue = async (
 ): Promise<RecurringIssueRead> => {
   const response = await apiClient.patch<RecurringIssueRead>(
     `${recurringPath(workspaceId, teamId)}/${recurringId}`,
-    body
+    body,
+    { parse: RecurringReadSchema }
   );
   return response.data;
 };
@@ -70,7 +76,7 @@ export const deleteRecurringIssue = async (
   teamId: string,
   recurringId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${recurringPath(workspaceId, teamId)}/${recurringId}`
   );
 };

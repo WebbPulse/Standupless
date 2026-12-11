@@ -22,6 +22,7 @@ import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import TextLink from '../ui/link';
 import Spinner from '../ui/spinner';
+import { AccountDeletionPlanReadSchema } from '../../api/schemas.generated';
 
 /** How often the plan is re-read while the page is open. */
 const POLL_MS = 60000;
@@ -50,7 +51,12 @@ export const AccountDeletionPanel: React.FC = () => {
 
   const { data: plan, error } = usePolledQuery(
     ({ signal }) => getAccountDeletionPlan(signal),
-    { intervalMs: POLL_MS, queryKey: ACCOUNT_DELETION_PLAN_KEY, auth }
+    {
+      parse: AccountDeletionPlanReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: ACCOUNT_DELETION_PLAN_KEY,
+      auth,
+    }
   );
 
   if (user === null) return null;

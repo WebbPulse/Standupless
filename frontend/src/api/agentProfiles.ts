@@ -11,6 +11,10 @@ import type {
   AgentProfileListRead,
   AgentProfileVersionListRead,
 } from '../types/Api';
+import {
+  AgentProfileListReadSchema,
+  AgentProfileVersionListReadSchema,
+} from './schemas.generated';
 
 /** The route the caller's agent profiles are listed on. */
 export const MY_AGENT_PROFILES_ROUTE = '/users/me/agent-profiles';
@@ -35,7 +39,7 @@ export const listMyAgentProfiles = async (
 ): Promise<AgentProfileListRead> => {
   const response = await apiClient.get<Partial<AgentProfileListRead>>(
     MY_AGENT_PROFILES_ROUTE,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: AgentProfileListReadSchema }
   );
   const body = response.data ?? {};
   return {
@@ -52,7 +56,7 @@ export const listMyAgentProfileVersions = async (
 ): Promise<AgentProfileVersionListRead> => {
   const response = await apiClient.get<AgentProfileVersionListRead>(
     myAgentProfileVersionsPath(name),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: AgentProfileVersionListReadSchema }
   );
   return {
     ...response.data,

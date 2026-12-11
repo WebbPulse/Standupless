@@ -50,6 +50,7 @@ import type { GithubIssueLinkRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import { IconButton } from '../ui/button';
 import RailSection from './RailSection';
+import { CursorPage_IssueLinkRead_Schema } from '../../api/schemas.generated';
 
 /** Props for GithubLinksSection: which issue's pull requests to show. */
 export interface GithubLinksSectionProps {
@@ -268,6 +269,7 @@ export const GithubLinksSection: React.FC<GithubLinksSectionProps> = ({
   const { data, error } = usePolledQuery(
     ({ signal }) => listIssueLinks(workspaceId, issueId, {}, signal),
     {
+      parse: CursorPage_IssueLinkRead_Schema,
       intervalMs: POLL_MS,
       queryKey: githubLinksKey(workspaceId, issueId),
       auth,

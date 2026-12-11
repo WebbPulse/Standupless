@@ -11,14 +11,16 @@ import {
   revokeMyConnectedApp,
   revokeWorkspaceConnectedApp,
 } from './connectedApps';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const del = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
-    delete: (path: string, options?: unknown) => del(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      del(path, withoutParse(options)),
   },
 }));
 

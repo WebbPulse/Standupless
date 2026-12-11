@@ -17,6 +17,7 @@ import type {
   ProjectRead,
   ProjectSortField,
 } from '../types/Api';
+import { ProjectReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the projects re-read. */
 const POLL_MS = 60000;
@@ -119,6 +120,7 @@ export const useWorkspaceProjects = (
 
   useLiveQueryKey(queryKey, enabled && workspaceId !== '');
   const { data, error, isLoading, refetch } = usePolledQuery(read, {
+    parse: ProjectReadArraySchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey,

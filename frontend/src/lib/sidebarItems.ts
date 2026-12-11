@@ -7,11 +7,11 @@
  */
 
 import type {
+  MemberRole,
   SidebarBadgeStyle,
   SidebarItem,
   SidebarVisibility,
   WorkspaceFeatures,
-  WorkspaceRole,
 } from '../types/Api';
 import { featureOfSidebarItem } from './features';
 
@@ -93,7 +93,7 @@ export const resolveSidebarItems = (
  */
 export const itemAvailable = (
   item: SidebarItem,
-  role: WorkspaceRole | undefined,
+  role: MemberRole | null | undefined,
   features?: Partial<WorkspaceFeatures>
 ): boolean => {
   const feature = featureOfSidebarItem(item);

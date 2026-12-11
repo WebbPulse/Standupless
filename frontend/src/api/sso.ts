@@ -4,8 +4,18 @@
  * callback to this browser, so it always goes out with credentials.
  */
 
+import { z } from 'zod';
 import apiClient from './client';
 import type { SsoStartRead, SsoStartRequest } from '../types/Api';
+
+/**
+ * Where a started sign-on sends the person. The identity package serves the
+ * route, so the backend's OpenAPI document does not describe it.
+ */
+const SsoStartReadSchema = z.looseObject({
+  authorization_url: z.string(),
+  connection_id: z.string(),
+});
 
 /** The route a single sign-on is started at. */
 export const SSO_START_PATH = '/auth/sso/start';
@@ -18,6 +28,8 @@ export const SSO_START_PATH = '/auth/sso/start';
 export const startSsoSignIn = async (
   body: SsoStartRequest
 ): Promise<SsoStartRead> => {
-  const response = await apiClient.post<SsoStartRead>(SSO_START_PATH, body);
+  const response = await apiClient.post<SsoStartRead>(SSO_START_PATH, body, {
+    parse: SsoStartReadSchema,
+  });
   return response.data;
 };

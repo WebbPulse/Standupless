@@ -90,6 +90,7 @@ import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 import Spinner from '../ui/spinner';
 import MemberLink from '../members/MemberLink';
 import MemberBulkBar from './MemberBulkBar';
+import { MemberReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for MembersSection: the workspace whose members are shown. */
 export interface MembersSectionProps {
@@ -207,11 +208,7 @@ export const MembersSection: React.FC<MembersSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     (context) => listMemberDirectory(workspace.id, statuses, context),
-    {
-      intervalMs: POLL_MS,
-      queryKey,
-      auth,
-    }
+    { parse: MemberReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { mutate: changeRole, error: roleError } = useMutationWithRefetch(

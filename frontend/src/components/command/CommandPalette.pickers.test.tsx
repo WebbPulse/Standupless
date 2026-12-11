@@ -26,6 +26,7 @@ import GlobalShortcuts from '../shortcuts/GlobalShortcuts';
 import ShortcutHelp from '../shortcuts/ShortcutHelp';
 import ShortcutProvider from '../shortcuts/ShortcutProvider';
 import CommandPalette from './CommandPalette';
+import { EMPTY_COUNTS, ROW_STAMPS } from '../../test/apiRows';
 
 const navigate = vi.fn();
 const listFavorites = vi.fn<() => Promise<FavoriteRead[]>>();
@@ -103,8 +104,11 @@ const cycle = (
   start: string
 ): CycleRead =>
   ({
+    ...ROW_STAMPS,
     cycle_id: id,
     team_id: 'team-1',
+    cancelled: false,
+    counts: EMPTY_COUNTS,
     name: `Cycle ${id}`,
     start_date: start,
     end_date: start,
@@ -168,7 +172,12 @@ describe('the open pickers', () => {
     listProjects.mockResolvedValue({
       projects: [
         {
+          ...ROW_STAMPS,
           project_id: 'proj-1',
+          team_id: 'team-1',
+          team_ids: ['team-1'],
+          status: 'planned',
+          counts: EMPTY_COUNTS,
           name: 'Billing revamp',
           icon: null,
           color: null,

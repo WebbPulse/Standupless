@@ -47,13 +47,17 @@ import { homeViewPath, preferencesOf } from '../../lib/preferences';
 import { JOINABLE_WORKSPACES_KEY, WORKSPACES_KEY } from '../../lib/queryKeys';
 import { answersToSlug } from '../../lib/workspaceSlug';
 import type { JoinableWorkspaceRead, WorkspaceRead } from '../../types/Api';
+import {
+  JoinableWorkspaceReadArraySchema,
+  WorkspaceReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often the workspace list is re-read while this page is open. */
 const POLL_MS = 60000;
 
 /** How a workspace role reads beside its name. */
 const roleLabel = (role: WorkspaceRead['role']): string | null => {
-  if (role === undefined) return null;
+  if (role === undefined || role === null) return null;
   return role.charAt(0).toUpperCase() + role.slice(1);
 };
 
@@ -73,6 +77,7 @@ const Workspaces: React.FC = () => {
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaces(signal),
     {
+      parse: WorkspaceReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: WORKSPACES_KEY,
       auth,
@@ -84,6 +89,7 @@ const Workspaces: React.FC = () => {
     error: joinableError,
     isLoading: joinableLoading,
   } = usePolledQuery(({ signal }) => listJoinableWorkspaces(signal), {
+    parse: JoinableWorkspaceReadArraySchema,
     intervalMs: POLL_MS,
     queryKey: JOINABLE_WORKSPACES_KEY,
     auth,
