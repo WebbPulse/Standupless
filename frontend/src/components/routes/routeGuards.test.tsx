@@ -8,8 +8,11 @@
 import { act, render, screen } from '@testing-library/react';
 import globalStyles from '../../index.css?raw';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { createAuthClient, type AuthState } from '@webbpulse/auth';
-import { AuthProvider } from '@webbpulse/auth/react';
+import {
+  createAuthWrapper,
+  createStubAuthClient,
+  type AuthWrapper,
+} from '@webbpulse/auth/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
 import type { UserRead } from '../../types/Api';
@@ -68,41 +71,27 @@ const session = (
   ...overrides,
 });
 
-const client = createAuthClient({ baseUrl: 'https://api.standupless.dev' });
-const clientState = vi.spyOn(client, 'getState');
+let AuthWrapper: AuthWrapper = createAuthWrapper(
+  createStubAuthClient('signed-out')
+);
 
 /**
- * The shared client state that answers the same flags as `value`, so the
- * shared guards and the app's own hooks agree on the session.
- *
- * @param value - The app session the test stands up.
- * @returns The matching client state.
- */
-const stateOf = (value: AuthContextType): AuthState<unknown> => {
-  const settledStatus = value.isAuthenticated ? 'authenticated' : 'anonymous';
-  return {
-    status: value.isLoading
-      ? 'unknown'
-      : value.isBusy
-        ? 'loading'
-        : settledStatus,
-    user: value.user,
-    hasAccessToken: value.isAuthenticated,
-    error: null,
-    sessionEnded: null,
-    pendingMfa: null,
-    settled: !value.isLoading,
-  };
-};
-
-/**
- * Stands up a session for both the app's hooks and the shared guards.
+ * Stands up a session for both the app's hooks and the shared guards, holding
+ * a stub client in the same session so the two agree.
  *
  * @param value - The session to hold.
  */
 const holdSession = (value: AuthContextType): void => {
   useAuthMock.mockReturnValue(value);
-  clientState.mockReturnValue(stateOf(value));
+  const client = value.isLoading
+    ? createStubAuthClient('loading')
+    : createStubAuthClient(
+        value.isAuthenticated ? { user: value.user } : 'signed-out'
+      );
+  if (value.isBusy && !value.isLoading) {
+    client.patch({ status: 'loading' });
+  }
+  AuthWrapper = createAuthWrapper(client);
 };
 
 /** The login page, showing the query it was reached with. */
@@ -114,7 +103,7 @@ const LoginProbe = () => {
 /** Mounts a protected route at `/workspaces` with a login page to land on. */
 const renderProtected = (initialPath = '/workspaces') =>
   render(
-    <AuthProvider client={client} initializeOnMount={false}>
+    <AuthWrapper>
       <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route element={<ProtectedRoute />}>
@@ -123,13 +112,13 @@ const renderProtected = (initialPath = '/workspaces') =>
           <Route path="/login" element={<p>login page</p>} />
         </Routes>
       </MemoryRouter>
-    </AuthProvider>
+    </AuthWrapper>
   );
 
 /** Mounts a guest route at `initialPath` with a workspaces page to land on. */
 const renderGuest = (initialPath = '/login') =>
   render(
-    <AuthProvider client={client} initializeOnMount={false}>
+    <AuthWrapper>
       <MemoryRouter initialEntries={[initialPath]}>
         <Routes>
           <Route element={<GuestRoute />}>
@@ -139,7 +128,7 @@ const renderGuest = (initialPath = '/login') =>
           <Route path="/settings" element={<p>settings page</p>} />
         </Routes>
       </MemoryRouter>
-    </AuthProvider>
+    </AuthWrapper>
   );
 
 beforeEach(() => {
@@ -315,7 +304,7 @@ describe('ProtectedRoute', () => {
   it('carries a prefilled new issue link to login in returnTo', () => {
     holdSession(session());
     render(
-      <AuthProvider client={client} initializeOnMount={false}>
+      <AuthWrapper>
         <MemoryRouter initialEntries={['/w/acme/new?title=Bug']}>
           <Routes>
             <Route element={<ProtectedRoute />}>
@@ -324,7 +313,7 @@ describe('ProtectedRoute', () => {
             <Route path="/login" element={<LoginProbe />} />
           </Routes>
         </MemoryRouter>
-      </AuthProvider>
+      </AuthWrapper>
     );
 
     expect(screen.getByTestId('login-search')).toHaveTextContent(
