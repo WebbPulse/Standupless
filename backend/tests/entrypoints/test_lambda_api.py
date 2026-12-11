@@ -22,7 +22,10 @@ RUN_SH = Path(__file__).resolve().parents[2] / "run.sh"
 
 
 def _paths(app: Any) -> set[str]:
-    """Every declared path of an application."""
+    """Every declared path of an application, with any lazily built domain built first."""
+    loader = getattr(app.state, "domain_loader", None)
+    if loader is not None:
+        loader.load_all()
     return {path for route in app.routes if (path := getattr(route, "path", None))}
 
 

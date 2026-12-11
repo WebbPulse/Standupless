@@ -33,11 +33,11 @@ from app.domains.integrations.install_state import StateError, redeem_state, wor
 from app.domains.integrations.installs import BindRejected, bind_installation, refresh_installation
 from app.domains.integrations.pr_status import is_own_check
 from app.domains.integrations.service import not_configured
-from app.domains.integrations.webhook_intake import body_digest, claim_delivery, release_delivery
+from app.domains.integrations.webhook_intake import GITHUB_WEBHOOK_PATH, body_digest, claim_delivery, release_delivery
 
 router = APIRouter(prefix="/api", tags=["integrations"])
 
-WEBHOOK_PATH = "/api/github/webhooks"
+WEBHOOK_PATH = GITHUB_WEBHOOK_PATH
 """The receiver's full path, the one `GitHubSignatureMiddleware` guards."""
 
 _log = logging.getLogger(__name__)

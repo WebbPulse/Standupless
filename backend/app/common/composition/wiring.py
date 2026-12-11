@@ -171,12 +171,11 @@ def add_github_signature_gate(app: FastAPI) -> None:
     """
     from webbpulse.http import GitHubSignatureMiddleware
 
-    from app.domains.integrations.endpoints.github import WEBHOOK_PATH
-    from app.domains.integrations.webhook_intake import MAX_BODY_BYTES
+    from app.domains.integrations.webhook_intake import GITHUB_WEBHOOK_PATH, MAX_BODY_BYTES
 
     app.add_middleware(
         GitHubSignatureMiddleware,
-        path=WEBHOOK_PATH,
+        path=GITHUB_WEBHOOK_PATH,
         secret=_github_webhook_secret,
         max_body_bytes=MAX_BODY_BYTES,
     )
