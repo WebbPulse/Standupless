@@ -24,8 +24,96 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  terraform-apply:
+    name: Wait for this commit's Terraform apply
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Wait for the workspace run on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PLANE_CHECK: webbpulse-terraform
+          WORKSPACE: ${{ github.ref_name == 'main' && 'Standupless' || 'Standupless-staging' }}
+          BEFORE: ${{ github.event.before }}
+          WAIT_MINUTES: "60"
+          POLL_SECONDS: "20"
+        run: |
+          set -euo pipefail
+
+          TERRAFORM_CHANGED=unknown
+          if [ -n "$BEFORE" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- terraform/; then
+              TERRAFORM_CHANGED=false
+            else
+              TERRAFORM_CHANGED=true
+            fi
+          fi
+          echo "terraform/ changed in this push: ${TERRAFORM_CHANGED}."
+
+          newest_check() {
+            local ENCODED
+            ENCODED=$(jq -rn --arg value "$1" '$value | @uri')
+            gh api "repos/${REPOSITORY}/commits/${GITHUB_SHA}/check-runs?check_name=${ENCODED}&filter=all&per_page=100" \
+              --jq "[.check_runs[] | select(.app.slug == \"${PLANE_CHECK}\")] | sort_by(.started_at, .id) | last // empty | {status, conclusion: (.conclusion // \"\"), title: (.output.title // \"\")}"
+          }
+
+          echo "Waiting up to ${WAIT_MINUTES} minutes for the ${WORKSPACE} run at ${GITHUB_SHA}."
+          DEADLINE=$(( $(date +%s) + WAIT_MINUTES * 60 ))
+          LAST_WAITING=""
+
+          while :; do
+            WAITING=""
+            if ! STATE=$(newest_check "${PLANE_CHECK}/${WORKSPACE}"); then
+              WAITING="the GitHub API, which refused the ${PLANE_CHECK}/${WORKSPACE} check run read"
+            elif [ -n "$STATE" ]; then
+              STATUS=$(jq -r '.status' <<<"$STATE")
+              CONCLUSION=$(jq -r '.conclusion' <<<"$STATE")
+              TITLE=$(jq -r '.title' <<<"$STATE")
+              if [ "$STATUS" != "completed" ]; then
+                WAITING="${WORKSPACE}, whose run is ${STATUS} (${TITLE})"
+              elif [ "$CONCLUSION" = "success" ]; then
+                echo "${WORKSPACE} finished: ${TITLE}."
+                exit 0
+              else
+                echo "::error::The ${WORKSPACE} run at ${GITHUB_SHA} ended ${CONCLUSION} (${TITLE}). Deploying now would publish Lambda versions against infrastructure this commit did not finish applying, so nothing is deployed. Fix the run with a new commit."
+                exit 1
+              fi
+            elif ! AGGREGATE=$(newest_check "$PLANE_CHECK"); then
+              WAITING="the GitHub API, which refused the ${PLANE_CHECK} check run read"
+            elif [ -z "$AGGREGATE" ] || [ "$(jq -r '.status' <<<"$AGGREGATE")" != "completed" ]; then
+              WAITING="the plane to finish reporting on this commit"
+            elif [ "$TERRAFORM_CHANGED" = "true" ]; then
+              WAITING="a ${WORKSPACE} run, because this push changed terraform/ but the plane reported no run for it"
+            else
+              echo "The plane did not run ${WORKSPACE} on this commit ($(jq -r '.title' <<<"$AGGREGATE")), so there is no apply to wait for."
+              exit 0
+            fi
+
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "::error::Waited ${WAIT_MINUTES} minutes and was still waiting on ${WAITING}. Nothing was deployed."
+              exit 1
+            fi
+            if [ "$WAITING" != "$LAST_WAITING" ]; then
+              echo "Waiting on ${WAITING}."
+              LAST_WAITING="$WAITING"
+            fi
+            sleep "$POLL_SECONDS"
+          done
+
   deploy:
     name: Deploy the domain functions
+    needs: terraform-apply
     permissions:
       contents: read
       actions: read
@@ -100,7 +188,7 @@ jobs:
 
   backend-deploy-api:
     name: Publish the backend API
-    needs: backend-zip-api
+    needs: [terraform-apply, backend-zip-api]
     permissions:
       contents: read
       id-token: write
@@ -116,7 +204,7 @@ jobs:
 
   backend-deploy-worker:
     name: Publish the backend workers
-    needs: backend-zip-worker
+    needs: [terraform-apply, backend-zip-worker]
     permissions:
       contents: read
       id-token: write

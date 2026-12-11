@@ -11,7 +11,11 @@ There is no backend block: the control plane's runner writes an S3 backend for e
 workspace id. AWS credentials come from the workspace's run role, so the local checkout needs none.
 `required_version` is a range that admits the workspaces' exact engine versions.
 
-**Manual apply is the real gate on production.** A merge to `main` queues a run; someone confirms it.
+**The speculative plan on the pull request is the real gate on production.** Every workspace
+auto-applies, so a merge to `main` is an apply. Deploy Backend holds its function deploys until
+the environment's run on the same commit finishes successfully, so a deploy never publishes a
+Lambda version while an apply is moving the aliases. A push that does not touch `terraform/` gets
+no run, and the deploy goes ahead once the plane reports that.
 
 ## What this builds
 
