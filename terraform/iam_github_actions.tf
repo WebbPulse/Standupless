@@ -194,6 +194,7 @@ module "github_actions_ci_role" {
     "repo:WebbPulse@185014056/Standupless@1375434030:ref:refs/heads/staging",
     "repo:WebbPulse@185014056/Standupless@1375434030:ref:refs/heads/main",
     "repo:WebbPulse@185014056/Standupless@1375434030:ref:refs/tags/desktop-v*",
+    "repo:WebbPulse@185014056/Standupless@1375434030:environment:signing",
   ]
   allow_wildcard_subjects = true
 
