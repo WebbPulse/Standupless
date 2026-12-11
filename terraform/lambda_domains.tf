@@ -35,6 +35,13 @@ locals {
       tables      = ["views", "inbox", "search_index", "share-tokens", "audit", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "team_config", "issues", "comments", "subscriptions", "planning", "counters", "api-keys", "activity", "relations"]
     }
+    teams-escalation-consumer = {
+      secrets     = false
+      ses         = false
+      memory      = 512
+      tables      = ["alerts", "rate-limits"]
+      read_tables = ["team_config"]
+    }
     views-notify-consumer = {
       secrets     = true
       ses         = true
@@ -128,6 +135,7 @@ locals {
     planning-purge-consumer        = "planning"
     issues-purge-consumer          = "issues"
     teams-purge-consumer           = "teams"
+    teams-escalation-consumer      = "teams"
     workspaces-purge-consumer      = "workspaces"
     workspaces-export-consumer     = "workspaces"
     integrations-import-consumer   = "integrations"
@@ -148,6 +156,7 @@ locals {
     planning-purge-consumer        = ["python", "-m", "app.domains.planning.consumers.purge_entrypoint"]
     issues-purge-consumer          = ["python", "-m", "app.domains.issues.consumers.purge_entrypoint"]
     teams-purge-consumer           = ["python", "-m", "app.domains.teams.consumers.purge_entrypoint"]
+    teams-escalation-consumer      = ["python", "-m", "app.domains.teams.consumers.escalation_entrypoint"]
     workspaces-purge-consumer      = ["python", "-m", "app.domains.workspaces.consumers.purge_entrypoint"]
     workspaces-export-consumer     = ["python", "-m", "app.domains.workspaces.consumers.export_entrypoint"]
     integrations-import-consumer   = ["python", "-m", "app.domains.integrations.consumers.import_entrypoint"]
@@ -320,6 +329,8 @@ locals {
       contains(["teams", "integrations"], name) ? {
         TEAM_PURGE_DISCUSSION_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["discussion"].queue_url : ""
       } : {},
+
+      contains(local.escalation_schedule_users, name) ? local.escalation_schedule_environment : {},
 
       name == "identity" ? {
         TEAM_PURGE_WORKSPACES_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["workspaces"].queue_url : ""
