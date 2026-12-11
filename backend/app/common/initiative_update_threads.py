@@ -34,7 +34,7 @@ from app.common.update_thread_rules import (
 
 def _may_moderate(context: AuthzContext, initiative: Initiative, author_id: str) -> bool:
     """Whether the caller wrote the reply, owns the initiative or administers the workspace."""
-    if context.is_workspace_admin:
+    if context.acts_as_workspace_admin:
         return True
     return context.user_id in (author_id, initiative.owner_id)
 
