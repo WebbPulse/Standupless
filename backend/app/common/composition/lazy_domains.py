@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from typing import TYPE_CHECKING, Any, Dict, FrozenSet, List, Mapping, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from starlette.routing import compile_path
 
@@ -36,6 +36,82 @@ UNPREFIXED_RANK = 2
 SHELL_RANK = 3
 
 Rank = Tuple[int, int, int]
+
+PathMatcher = Callable[[str], bool]
+
+_PARAMETER = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
+
+
+def _segments(template: str) -> "Optional[Tuple[Optional[str], ...]]":
+    """A template's path segments, each a literal or `None` for a whole-segment parameter.
+
+    Args:
+        template: A route path template.
+
+    Returns:
+        The segments, or `None` when a segment holds a converter or mixes a parameter with
+        literal text, which only Starlette's compiled pattern matches faithfully.
+    """
+    segments: List[Optional[str]] = []
+    for part in template.split("/"):
+        if "{" not in part and "}" not in part:
+            segments.append(part)
+        elif _PARAMETER.fullmatch(part):
+            segments.append(None)
+        else:
+            return None
+    return tuple(segments)
+
+
+def path_matcher(template: str) -> PathMatcher:
+    """A test for whether a request path matches a route path template, as Starlette's router decides.
+
+    Starlette compiles each template to `^...$`, a whole-segment `{name}` becoming `[^/]+`.
+    Compiling hundreds of those is a measurable part of the cold start, so a template made
+    only of literal segments and whole-segment parameters is matched segment by segment
+    instead, with the same answer: literals compare equal, a parameter takes any non-empty
+    segment, and, as `$` also matches before one trailing newline, a path ending in one is
+    tried without it too. Any other template falls back to Starlette's compiled pattern.
+
+    Args:
+        template: A route path template.
+
+    Returns:
+        A predicate over request paths.
+    """
+    segments = _segments(template)
+    if segments is None:
+        pattern = compile_path(template)[0]
+        return lambda path: pattern.match(path) is not None
+
+    def matches(path: str) -> bool:
+        """Whether the path's segments line up with the template's.
+
+        Args:
+            path: A request path.
+
+        Returns:
+            True when Starlette's compiled pattern for the template would match it.
+        """
+        return _segments_match(path, segments) or (path.endswith("\n") and _segments_match(path[:-1], segments))
+
+    return matches
+
+
+def _segments_match(path: str, segments: "Tuple[Optional[str], ...]") -> bool:
+    """Whether every segment of the path equals the template's literal or fills its parameter.
+
+    Args:
+        path: A request path.
+        segments: The template's segments, `None` for a parameter.
+
+    Returns:
+        True on a whole-path match.
+    """
+    parts = path.split("/")
+    if len(parts) != len(segments):
+        return False
+    return all(part != "" if segment is None else part == segment for part, segment in zip(parts, segments))
 
 
 def _no_routers() -> "Tuple[APIRouter, ...]":
@@ -118,8 +194,8 @@ class DomainLoader:
         self._domains: Dict[str, "Domain"] = {domain.name: domain for domain in domains}
         self._order: Dict[str, int] = {domain.name: index for index, domain in enumerate(domains)}
         self._pending: set[str] = set(self._domains)
-        self._patterns: List[Tuple[re.Pattern[str], str]] = [
-            (compile_path(template)[0], name)
+        self._matchers: List[Tuple[PathMatcher, str]] = [
+            (path_matcher(template), name)
             for name, names_templates in templates.items()
             if name in self._domains
             for template in names_templates
@@ -154,7 +230,7 @@ class DomainLoader:
         if path in self._load_all_paths:
             return self._ordered(self._pending)
         candidates = _with_and_without_slash(path)
-        claimed = {name for pattern, name in self._patterns if any(pattern.match(each) for each in candidates)}
+        claimed = {name for matches, name in self._matchers if any(matches(each) for each in candidates)}
         if claimed:
             return self._ordered(claimed & self._pending)
         if path in self._shell_paths:

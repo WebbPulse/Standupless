@@ -12,7 +12,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import List
+from typing import Dict, List, Tuple
 
 import pytest
 from fastapi.testclient import TestClient
@@ -85,6 +85,98 @@ def test_building_the_api_app_leaves_the_stripe_sdk_unimported() -> None:
 
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip().splitlines()[-1] == "False"
+
+
+REQUEST_TIME_MODULES = (
+    "cbor2",
+    "emoji",
+    "grpc",
+    "httpx",
+    "jinja2",
+    "jwt",
+    "lxml",
+    "PIL",
+    "pyotp",
+    "qrcode",
+    "signxml",
+    "stripe",
+    "webauthn",
+)
+"""Libraries only a request needs, which the API function's init must never import."""
+
+COLD_START_DOMAIN_MODULES = (
+    "app.domains",
+    "app.domains.integrations",
+    "app.domains.integrations.webhook_intake",
+)
+"""The only domain modules init imports: the GitHub webhook path and body cap the signature gate reads."""
+
+STARTUP_PROBE = """
+import asyncio, json, sys
+import app.lambda_api as api
+imported = sorted(sys.modules)
+app = api.build_app()
+async def start():
+    async with app.router.lifespan_context(app):
+        pass
+asyncio.run(start())
+print(json.dumps({"import": imported, "startup": sorted(sys.modules)}))
+"""
+
+
+@pytest.fixture(scope="module")
+def cold_start_modules() -> Dict[str, List[str]]:
+    """The modules a fresh API function process holds after each phase of its init.
+
+    Returns:
+        `import`: after importing the handler module. `startup`: after also building the
+        application and running its lifespan startup, which is where init ends.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", STARTUP_PROBE],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    modules: Dict[str, List[str]] = json.loads(result.stdout.strip().splitlines()[-1])
+    return modules
+
+
+def _loaded(modules: List[str], roots: Tuple[str, ...]) -> List[str]:
+    """The roots that are loaded, themselves or through any submodule.
+
+    Args:
+        modules: Loaded module names.
+        roots: Top-level module names to look for.
+
+    Returns:
+        The roots found, in the order given.
+    """
+    return [root for root in roots if any(name == root or name.startswith(f"{root}.") for name in modules)]
+
+
+def test_importing_the_api_handler_leaves_the_aws_sdk_and_server_unimported(
+    cold_start_modules: Dict[str, List[str]],
+) -> None:
+    """The handler module imports only the shell; the SDK, server and tracing load in `main`."""
+    assert _loaded(cold_start_modules["import"], ("boto3", "botocore", "uvicorn", "opentelemetry.sdk")) == []
+    assert _loaded(cold_start_modules["import"], ("app.domains",)) == []
+
+
+def test_api_init_imports_no_request_time_library(cold_start_modules: Dict[str, List[str]]) -> None:
+    """Building the application and starting it imports none of the libraries only a request needs."""
+    assert _loaded(cold_start_modules["startup"], REQUEST_TIME_MODULES) == []
+
+
+def test_api_init_imports_no_domain_beyond_the_webhook_gate(cold_start_modules: Dict[str, List[str]]) -> None:
+    """Every domain's code waits for its first request, except the constants the signature gate reads."""
+    domains = [
+        name for name in cold_start_modules["startup"] if name == "app.domains" or name.startswith("app.domains.")
+    ]
+    assert domains == list(COLD_START_DOMAIN_MODULES)
 
 
 @pytest.fixture
