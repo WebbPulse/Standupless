@@ -4,7 +4,7 @@
  * the settings page is the place an agent's first key is minted.
  */
 
-import apiClient from './client';
+import apiClient, { isApiErrorWithStatus } from './client';
 import type {
   AgentApiKeyCreate,
   AgentCreate,
@@ -12,6 +12,8 @@ import type {
   AgentUpdate,
   ApiKeyCreatedRead,
   ApiKeyRead,
+  AgentWebhookRead,
+  AgentWebhookWrite,
 } from '../types/Api';
 
 /**
@@ -44,6 +46,18 @@ export const agentApiKeysPath = (
   workspaceId: string,
   agentId: string
 ): string => `${agentPath(workspaceId, agentId)}/api-keys`;
+
+/**
+ * The route one agent's webhook is read, set up, changed and deleted through.
+ *
+ * @param workspaceId - The workspace's id.
+ * @param agentId - The agent's user id.
+ * @returns The route.
+ */
+export const agentWebhookPath = (
+  workspaceId: string,
+  agentId: string
+): string => `${agentPath(workspaceId, agentId)}/webhook`;
 
 /**
  * Passes an abort signal through only when one was given.
@@ -186,4 +200,82 @@ export const revokeAgentApiKey = async (
   await apiClient.delete<void>(
     `${agentApiKeysPath(workspaceId, agentId)}/${encodeURIComponent(keyId)}`
   );
+};
+
+/**
+ * Reads an agent's webhook, answering `null` when it has none. The secret is
+ * never in this answer.
+ *
+ * @param workspaceId - The workspace's id.
+ * @param agentId - The agent's user id.
+ * @param signal - Aborts the read.
+ * @returns The webhook, or `null`.
+ * @throws The API error for anything but a missing webhook.
+ */
+export const getAgentWebhook = async (
+  workspaceId: string,
+  agentId: string,
+  signal?: AbortSignal
+): Promise<AgentWebhookRead | null> => {
+  try {
+    const response = await apiClient.get<AgentWebhookRead>(
+      agentWebhookPath(workspaceId, agentId),
+      signalOptions(signal)
+    );
+    return response.data ?? null;
+  } catch (error) {
+    if (isApiErrorWithStatus(error) && error.status === 404) return null;
+    throw error;
+  }
+};
+
+/**
+ * Sets up an agent's webhook, or changes its URL or whether it is enabled. Set
+ * up is the one change that answers with `secret`.
+ *
+ * @param workspaceId - The workspace's id.
+ * @param agentId - The agent's user id.
+ * @param body - The URL and enabled flag to set.
+ * @returns The webhook after the change.
+ */
+export const saveAgentWebhook = async (
+  workspaceId: string,
+  agentId: string,
+  body: AgentWebhookWrite
+): Promise<AgentWebhookRead> => {
+  const response = await apiClient.put<AgentWebhookRead>(
+    agentWebhookPath(workspaceId, agentId),
+    body
+  );
+  return response.data;
+};
+
+/**
+ * Rotates an agent's webhook secret. The old secret stops signing at once.
+ *
+ * @param workspaceId - The workspace's id.
+ * @param agentId - The agent's user id.
+ * @returns The webhook with its new secret.
+ */
+export const rotateAgentWebhookSecret = async (
+  workspaceId: string,
+  agentId: string
+): Promise<AgentWebhookRead> => {
+  const response = await apiClient.post<AgentWebhookRead>(
+    `${agentWebhookPath(workspaceId, agentId)}/rotate`
+  );
+  return response.data;
+};
+
+/**
+ * Deletes an agent's webhook, so its session events go nowhere.
+ *
+ * @param workspaceId - The workspace's id.
+ * @param agentId - The agent's user id.
+ */
+export const deleteAgentWebhook = async (
+  workspaceId: string,
+  agentId: string
+): Promise<void> => {
+  await apiClient.delete<void>(agentWebhookPath(workspaceId, agentId));
 };

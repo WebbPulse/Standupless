@@ -24,6 +24,7 @@ from urllib.parse import quote
 from fastapi import APIRouter
 from webbpulse.events import register_stream_consumer
 
+from app.common.agent_session_events import AGENT_SESSION_EVENT_JOB
 from app.common.api.dependencies.repositories import Repositories
 from app.common.chat_digests import CHAT_DIGEST_JOB
 from app.common.composition.consumers import CONSUMERS
@@ -147,6 +148,10 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
         _write_back(repositories, job)
     elif kind == ATTEMPT_JOB:
         run_attempt(repositories, job)
+    elif kind == AGENT_SESSION_EVENT_JOB:
+        from app.domains.integrations.outbound.agent_sessions import deliver_event
+
+        deliver_event(repositories, job)
     elif kind == "channel.attempt":
         from app.domains.integrations.channels.delivery import run_attempt as run_channel_attempt
 

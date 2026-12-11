@@ -4456,6 +4456,33 @@ export interface AgentUpdate {
 }
 
 /**
+ * An agent's webhook, where its `AgentSessionEvent` deliveries go. `secret` is
+ * present only in the response that set the webhook up or rotated it, and is
+ * never stored, so a page that drops it has lost it.
+ */
+export interface AgentWebhookRead {
+  agent_id: string;
+  url: string;
+  enabled: boolean;
+  secret_hint: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  last_status: number | null;
+  last_delivery_at: string | null;
+  consecutive_failures: number;
+  disabled_reason: string | null;
+  disabled_at: string | null;
+  secret: string | null;
+}
+
+/** What setting up or changing an agent's webhook takes. A first set up needs `url`. */
+export interface AgentWebhookWrite {
+  url?: string;
+  enabled?: boolean;
+}
+
+/**
  * What a share link may point at. A `filter` link publishes an unsaved team
  * filter: its `target_id` is the team, and the filter and sort are snapshotted
  * onto the link when it is minted.

@@ -339,7 +339,7 @@ locals {
         EMAIL_INTAKE_DOMAIN        = local.email_intake_enabled ? local.email_intake_domain : ""
       } : {},
 
-      contains(["issues", "planning"], name) ? {
+      contains(["discussion", "issues", "planning"], name) ? {
         WEBHOOK_DISPATCH_QUEUE_URL = local.github_queues_enabled ? module.webhook_dispatch_queue[0].queue_url : ""
       } : {},
 

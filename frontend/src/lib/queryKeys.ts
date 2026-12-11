@@ -725,6 +725,12 @@ export const agentApiKeysKey = (
   agentId: string
 ): QueryKey => ['agents', workspaceId, agentId, 'api-keys'];
 
+/** One agent's webhook. */
+export const agentWebhookKey = (
+  workspaceId: string,
+  agentId: string
+): QueryKey => ['agents', workspaceId, agentId, 'webhook'];
+
 /** One workspace's share links, which vary on the target filter applied. */
 export const shareLinksKey = (
   workspaceId: string,

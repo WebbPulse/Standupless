@@ -104,7 +104,7 @@ resource "aws_iam_role_policy" "views_notify_dispatch_queue" {
 }
 
 resource "aws_iam_role_policy" "cycle_announcement_dispatch_queue" {
-  for_each = local.github_queues_enabled ? toset(["issues", "planning"]) : toset([])
+  for_each = local.github_queues_enabled ? toset(["discussion", "issues", "planning"]) : toset([])
 
   name = "${each.key}-dispatch-queue"
   role = module.lambda_domain[each.key].role_id

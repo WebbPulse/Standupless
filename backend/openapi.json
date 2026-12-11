@@ -1158,6 +1158,146 @@
         "title": "AgentUpdate",
         "type": "object"
       },
+      "AgentWebhookRead": {
+        "description": "The webhook an agent's session events are sent to.\n\n`secret` is populated only when the webhook is first set up and when it is\nrotated; every other read carries just the last four characters in\n`secret_hint`. `disabled_reason` is set when repeated failures turned it off.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled At"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Reason"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "last_delivery_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "secret_hint": {
+            "title": "Secret Hint",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "url",
+          "enabled",
+          "secret_hint",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AgentWebhookRead",
+        "type": "object"
+      },
+      "AgentWebhookWrite": {
+        "additionalProperties": false,
+        "description": "Set up an agent's webhook, or change it, leaving unset fields alone.\n\nSetting one up needs `url`. Turning `enabled` back on also clears a failure run\nand any auto-disable notice.",
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "AgentWebhookWrite",
+        "type": "object"
+      },
       "AlertAccepted": {
         "description": "The 202 answer to an alert event.\n\n`status` is the alert's status after the event, or `ignored` when an acknowledge\nor resolve named a dedup key with no alert, in which case `alert_id` is empty.",
         "properties": {
@@ -38784,6 +38924,241 @@
         "summary": "Revoke Agent Api Key",
         "tags": [
           "workspaces"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook": {
+      "delete": {
+        "description": "Stop sending an agent its session events, forgetting its webhook and delivery log.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    An empty 204.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "delete_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Delete Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "get": {
+        "description": "The webhook an agent's session events are sent to, without its secret.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "get_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentWebhookRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Get Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "put": {
+        "description": "Set up an agent's webhook, or change its URL or whether it is enabled.\n\nSetting one up returns its secret, which is never shown again; a change\nreturns the webhook without it.\n\nArgs:\n    payload: The URL, required when setting one up, and the enabled flag.\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook, with its secret only when this call set it up.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent; 409 when another\n        request set it up first; 422 for a missing, non-https or unsafe URL.",
+        "operationId": "put_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentWebhookWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentWebhookRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Put Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/rotate": {
+      "post": {
+        "description": "Mint a new secret for an agent's webhook, invalidating the old one at once.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook with its new secret, shown this once.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "rotate_agent_webhook_secret_api_workspaces__workspace_id__agents__agent_id__webhook_rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentWebhookRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Rotate Agent Webhook Secret",
+        "tags": [
+          "integrations"
         ]
       }
     },

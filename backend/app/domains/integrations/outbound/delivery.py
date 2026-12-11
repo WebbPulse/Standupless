@@ -38,7 +38,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Protocol
 
 from webbpulse.events import EventEnvelope, enqueue
 from webbpulse.events.webhooks import RetryPolicy, WebhookDispatcher, WebhookResponse, WebhookSender
@@ -53,7 +53,6 @@ from app.common.db.dynamo.github import (
     WebhookEndpoint,
     delivery_key,
 )
-from app.domains.integrations.outbound.payloads import OutboundEvent
 from app.domains.integrations.outbound.ssrf import BLOCKED_PREFIX, DELIVERY_TIMEOUT_SECONDS, PinnedHttpsSender
 from app.domains.integrations.service import mint_secret
 
@@ -124,9 +123,36 @@ def retryable(response: WebhookResponse) -> bool:
     return response.retryable
 
 
+class DeliverableEvent(Protocol):
+    """Anything a delivery can carry: a workspace event, or an agent session event."""
+
+    @property
+    def event_type(self) -> str:
+        """The `X-Webhook-Event` header and the `type` of the body."""
+        ...
+
+    @property
+    def action(self) -> str:
+        """What happened, as the delivery log records it."""
+        ...
+
+    def body(self, *, webhook_id: str, delivery_id: str, timestamp_ms: int) -> dict[str, Any]:
+        """The JSON body sent to one endpoint.
+
+        Args:
+            webhook_id: The endpoint.
+            delivery_id: The delivery.
+            timestamp_ms: When the delivery was logged, in milliseconds since the epoch.
+
+        Returns:
+            The body.
+        """
+        ...
+
+
 def open_delivery(
     endpoint: WebhookEndpoint,
-    event: OutboundEvent,
+    event: DeliverableEvent,
     *,
     delivery_id: str,
     is_test: bool = False,
@@ -226,7 +252,7 @@ def _queue(
 def schedule(
     repositories: Repositories,
     endpoint: WebhookEndpoint,
-    event: OutboundEvent,
+    event: DeliverableEvent,
     *,
     seed: str,
     at: datetime | None = None,

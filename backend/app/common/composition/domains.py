@@ -400,6 +400,7 @@ def _integrations_routers() -> "Sequence[RouterSpec]":
     would have to know every team.
     """
     from app.domains.integrations.endpoints import (
+        agent_webhooks,
         app_approvals,
         asana_imports,
         channels,
@@ -432,6 +433,7 @@ def _integrations_routers() -> "Sequence[RouterSpec]":
         (slack_intake.router, "/workspaces", ("integrations",)),
         (slack_status_posts.router, "/workspaces", ("integrations",)),
         (webhooks.router, "/workspaces", ("integrations",)),
+        (agent_webhooks.router, "/workspaces", ("integrations",)),
         (transitions.router, "/workspaces", ("integrations",)),
         (links.router, "/workspaces", ("integrations",)),
         (reviews.router, "/workspaces", ("integrations",)),
