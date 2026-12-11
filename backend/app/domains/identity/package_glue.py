@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import APIRouter
-    from webbpulse.identity import LazyCipher
+    from webbpulse.identity import IdentityEventSink, LazyCipher
 
     from app.common.core.config import Settings
 
@@ -90,12 +90,20 @@ def passkey_second_factor(identity_settings: Any) -> bool:
     )
 
 
-def build_identity_stores(settings: "Settings") -> Any:
+def build_identity_stores(settings: "Settings", *, events: "IdentityEventSink | None" = None) -> Any:
     """Every identity store over this product's tables, the `api-keys` store included.
 
     The `api-keys` store is what lets the users-table stream purge delete a deleted
     user's API keys. The identity module creates that table and its role policy covers
     it, so opting in cannot fail the purge on a missing grant.
+
+    Args:
+        settings: The product settings naming the table prefix and endpoint.
+        events: Told of each refresh token written and each session revoked, or `None`
+            to audit nothing.
+
+    Returns:
+        The package's `IdentityStores`.
     """
     from webbpulse.identity import dynamo_stores
 
@@ -103,6 +111,7 @@ def build_identity_stores(settings: "Settings") -> Any:
         settings.dynamodb_table_prefix,
         endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None,
         api_keys=True,
+        events=events,
     )
 
 
@@ -111,19 +120,17 @@ def build_router(settings: "Settings") -> "APIRouter":
 
     Which route groups mount depends on what is supplied: credentials mount the
     flow routes, an email sender and token store the email routes, and so on.
-    The refresh token and login attempt stores are the audited ones, and every
-    route captures its request, so sign-ins, revoked sessions and failed sign-ins
-    reach the workspace audit log with the address and client that made them. A
+    The refresh token and login attempt stores carry `SessionAuditSink` as their
+    event sink, and every route captures its request, so sign-ins, revoked
+    sessions and failed sign-ins reach the workspace audit log with the address and client that made them. A
     consent post also keeps its authorization parameters, which the consent store's
     third-party app gate needs to send a held member to the request page.
     """
-    from dataclasses import replace
-
     from fastapi import APIRouter, Depends
-    from webbpulse.identity import build_identity_router, signing_client
+    from webbpulse.identity import build_identity_router, dynamo_login_attempts, signing_client
     from webbpulse.security import LazySecrets
 
-    from app.common.session_audit import capture_request, client_names_from, login_attempt_store, refresh_token_store
+    from app.common.session_audit import capture_request, client_names_from, session_audit_sink
     from app.domains.identity.app_approval_gate import capture_consent_request
     from app.domains.identity.consent_theme import build_consent_theme
     from app.domains.identity.identity_hooks import StanduplessIdentityHooks
@@ -140,10 +147,8 @@ def build_router(settings: "Settings") -> "APIRouter":
     oauth_server_stores = build_oauth_server_stores(settings) if identity_settings.mcp_oauth_enabled else None
 
     client_names = client_names_from(oauth_server_stores.clients) if oauth_server_stores is not None else None
-    stores = replace(
-        build_identity_stores(settings),
-        refresh_tokens=refresh_token_store(settings, client_names=client_names),
-    )
+    events = session_audit_sink(settings, client_names=client_names)
+    stores = build_identity_stores(settings, events=events)
 
     hooks = StanduplessIdentityHooks(
         totp_factors=stores.totp_factors if identity_settings.totp_enabled else None,
@@ -157,7 +162,11 @@ def build_router(settings: "Settings") -> "APIRouter":
         kms_client=signing_client(identity_settings),
         service="standupless-identity",
         version=IDENTITY_ROUTER_VERSION,
-        attempts=login_attempt_store(settings),
+        attempts=dynamo_login_attempts(
+            settings.dynamodb_table_prefix,
+            endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None,
+            events=events,
+        ),
         email_sender=build_email_sender(identity_settings),
         oauth_client_secrets=LazySecrets(partial(build_oauth_client_secrets, settings)),
         oauth_server_stores=oauth_server_stores,
