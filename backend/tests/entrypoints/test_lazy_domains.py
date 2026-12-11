@@ -1,0 +1,287 @@
+"""The API function builds each domain on first use and still answers as the full application.
+
+`ROUTE_TEMPLATES` is what the lazy loader routes by, so it is pinned here against the
+routes every domain really serves, the identity package's included with every feature a
+deployment can turn on. Run with `REGENERATE_ROUTE_MANIFEST=1` to accept a route change.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Tuple
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import lambda_api
+from app.common.composition import lazy_domains
+from app.common.composition.domains import DOMAIN_NAMES, DOMAINS
+from app.common.composition.lazy_domains import DomainLoader, build_lazy_app
+from app.common.composition.route_manifest import ROUTE_TEMPLATES
+from app.common.composition.wiring import build_domain_app
+from app.common.core.config import Settings, settings
+
+BACKEND = Path(__file__).resolve().parents[2]
+MANIFEST = BACKEND / "app" / "common" / "composition" / "route_manifest.py"
+
+SHARED_PATHS = frozenset({"/events"})
+"""Paths more than one domain serves; a request for one builds every domain serving it."""
+
+FULL_IDENTITY = {
+    "IDENTITY_ISSUER": "https://api.example.test/api/auth",
+    "IDENTITY_AUDIENCE": "standupless",
+    "IDENTITY_ENVIRONMENT": "test",
+    "IDENTITY_SIGNER": "local",
+    "IDENTITY_SIGNING_KEY_ARNS": '["arn:aws:kms:us-west-2:000000000000:key/test-signing-key"]',
+    "IDENTITY_TOTP_CIPHER": "secret",
+    "IDENTITY_REGISTRATION_ENABLED": "true",
+    "IDENTITY_EPHEMERAL_USERS_ENABLED": "true",
+    "IDENTITY_MCP_OAUTH_ENABLED": "true",
+    "IDENTITY_MCP_LOGIN_URL": "https://example.test/login",
+    "IDENTITY_MCP_RESOURCE_URL": "https://api.example.test/api/mcp",
+    "IDENTITY_PASSKEYS_ENABLED": "true",
+    "IDENTITY_RP_ID": "example.test",
+    "IDENTITY_WEBAUTHN_ORIGINS": '["https://example.test"]',
+    "IDENTITY_GOOGLE_CLIENT_ID": "google-client",
+    "IDENTITY_GITHUB_CLIENT_ID": "github-client",
+    "IDENTITY_APPLE_CLIENT_ID": "apple-client",
+    "IDENTITY_APPLE_TEAM_ID": "TEAM",
+    "IDENTITY_FRONTEND_BASE_URL": "https://example.test",
+    "IDENTITY_DESKTOP_HANDOFF_SCHEMES": '["standupless-test"]',
+}
+"""Identity settings with every optional surface on, so the manifest covers all of them."""
+
+
+def _walk(routes: List[Any], prefix: str) -> Iterator[str]:
+    """Every served path under a list of routes, through nested router includes.
+
+    Args:
+        routes: A router's routes, which may hold included routers.
+        prefix: The prefix every path here is mounted under.
+
+    Yields:
+        Each route's full path template.
+    """
+    for route in routes:
+        included = getattr(route, "original_router", None)
+        if included is not None:
+            inner = getattr(getattr(route, "include_context", None), "prefix", "")
+            yield from _walk(included.routes, f"{prefix}{inner}")
+        elif isinstance(path := getattr(route, "path", None), str):
+            yield f"{prefix}{path}"
+
+
+def _domain_templates(app: FastAPI) -> Tuple[str, ...]:
+    """The path templates an application's included domain routers serve, sorted and unique.
+
+    Args:
+        app: An application built for one domain with no root routes.
+
+    Returns:
+        Its included routers' path templates, leaving out the OpenAPI and docs routes.
+    """
+    found = set()
+    for route in app.router.routes:
+        if getattr(route, "original_router", None) is not None:
+            found.update(_walk([route], ""))
+    return tuple(sorted(found))
+
+
+@pytest.fixture(scope="module")
+def expected_templates() -> Dict[str, Tuple[str, ...]]:
+    """Each domain's real path templates, built with every identity surface on.
+
+    Returns:
+        Path templates by domain name, in registration order.
+    """
+    saved = {key: os.environ.get(key) for key in FULL_IDENTITY}
+    os.environ.update(FULL_IDENTITY)
+    try:
+        full = Settings()
+        result: Dict[str, Tuple[str, ...]] = {}
+        for name in DOMAIN_NAMES:
+            domain = DOMAINS[name]
+            app = FastAPI()
+            loader = DomainLoader(app, [domain], full, templates={})
+            loader.load_all()
+            result[name] = _domain_templates(app)
+        return result
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _render(templates: Dict[str, Tuple[str, ...]]) -> str:
+    """The manifest module's source, laid out the way `ruff format` keeps it.
+
+    Args:
+        templates: Path templates by domain name.
+
+    Returns:
+        The module text.
+    """
+    lines = [
+        '"""Each domain\'s route path templates, generated by `tests/entrypoints/test_lazy_domains.py`."""',
+        "",
+        "from typing import Mapping, Tuple",
+        "",
+        "ROUTE_TEMPLATES: Mapping[str, Tuple[str, ...]] = {",
+    ]
+    for name, paths in templates.items():
+        lines.append(f'    "{name}": (')
+        lines.extend(f'        "{path}",' for path in paths)
+        lines.append("    ),")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def _sample(template: str) -> str:
+    """A concrete request path for a path template, every parameter filled with `x`.
+
+    Args:
+        template: A route path template.
+
+    Returns:
+        A path the template matches.
+    """
+    return re.sub(r"\{[^}]+\}", "x", template)
+
+
+def test_the_manifest_matches_the_routes_each_domain_serves(expected_templates: Dict[str, Tuple[str, ...]]) -> None:
+    """The loader routes by what the domains really serve; regenerate on an intended change."""
+    if os.environ.get("REGENERATE_ROUTE_MANIFEST"):
+        MANIFEST.write_text(_render(expected_templates))
+        pytest.skip("route manifest regenerated")
+    assert dict(ROUTE_TEMPLATES) == expected_templates
+
+
+def test_every_route_claims_exactly_its_own_domain(expected_templates: Dict[str, Tuple[str, ...]]) -> None:
+    """A path of one domain needs only that domain, except the event path every consumer shares."""
+    loader = DomainLoader(FastAPI(), list(DOMAINS.values()), settings)
+    for name, templates in expected_templates.items():
+        for template in templates:
+            claimed = loader.domains_for(_sample(template))
+            if template in SHARED_PATHS:
+                assert name in claimed, template
+            else:
+                assert claimed == (name,), template
+
+
+def test_shell_routes_need_no_domain_and_unknown_paths_need_all() -> None:
+    """Health checks build nothing; a path no domain claims builds every pending domain."""
+    app = build_lazy_app(list(DOMAINS.values()), settings)
+    loader: DomainLoader = app.state.domain_loader
+
+    assert loader.domains_for("/health") == ()
+    assert loader.domains_for("/") == ()
+    assert loader.domains_for("/nowhere") == DOMAIN_NAMES
+    assert loader.domains_for(app.openapi_url or "") == DOMAIN_NAMES
+
+
+def test_a_request_includes_only_the_domain_it_needs() -> None:
+    """The first request for a planning route builds planning and leaves the rest pending."""
+    template = ROUTE_TEMPLATES["planning"][0]
+    app = build_lazy_app(list(DOMAINS.values()), settings)
+    loader: DomainLoader = app.state.domain_loader
+
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert loader.pending == frozenset(DOMAIN_NAMES)
+        client.get(_sample(template))
+
+    assert loader.pending == frozenset(DOMAIN_NAMES) - {"planning"}
+    assert template in _domain_templates(app)
+
+
+def test_each_domain_answers_as_the_full_application_does() -> None:
+    """A cold request for any domain's route gets the full application's status."""
+    full = build_domain_app(list(DOMAINS.values()))
+    with TestClient(full) as full_client:
+        for name in DOMAIN_NAMES:
+            path = _sample(ROUTE_TEMPLATES[name][0])
+            with TestClient(build_lazy_app(list(DOMAINS.values()), settings)) as lazy_client:
+                assert lazy_client.get(path).status_code == full_client.get(path).status_code, path
+
+
+def test_unknown_paths_and_the_schema_match_the_full_application() -> None:
+    """A 404 and the OpenAPI document are the full application's, built from every domain."""
+    full = build_domain_app(list(DOMAINS.values()))
+    lazy = build_lazy_app(list(DOMAINS.values()), settings)
+    with TestClient(full) as full_client, TestClient(lazy) as lazy_client:
+        assert lazy_client.get("/nowhere").status_code == full_client.get("/nowhere").status_code == 404
+        schema = f"{settings.API_STR}/openapi.json"
+        assert lazy_client.get(schema).json() == full_client.get(schema).json()
+
+
+def test_loading_in_any_order_keeps_the_full_route_order() -> None:
+    """Routes end in registration order whichever domain a sandbox loaded first."""
+    full = build_domain_app(list(DOMAINS.values()))
+    lazy = build_lazy_app(list(DOMAINS.values()), settings)
+    loader: DomainLoader = lazy.state.domain_loader
+
+    for name in reversed(DOMAIN_NAMES):
+        loader.load([name])
+
+    assert list(_walk(lazy.router.routes, "")) == list(_walk(full.router.routes, ""))
+
+
+def test_a_loader_that_raises_leaves_its_domain_pending(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed build includes nothing, so the next request retries it cleanly."""
+    app = build_lazy_app(list(DOMAINS.values()), settings)
+    loader: DomainLoader = app.state.domain_loader
+    before = list(app.router.routes)
+    broken = lazy_domains.dataclasses.replace(DOMAINS["planning"], load_routers=_raise)
+    monkeypatch.setitem(loader._domains, "planning", broken)  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(RuntimeError):
+        loader.load(["planning"])
+
+    assert "planning" in loader.pending
+    assert app.router.routes == before
+
+
+def _raise() -> List[Any]:
+    """A router loader that fails.
+
+    Raises:
+        RuntimeError: Always.
+    """
+    raise RuntimeError("boom")
+
+
+def test_the_api_health_check_imports_no_domain() -> None:
+    """The readiness probe that ends init builds no domain's endpoints."""
+    program = (
+        "import sys\n"
+        "from fastapi.testclient import TestClient\n"
+        "import app.lambda_api as api\n"
+        "with TestClient(api.build_app()) as client:\n"
+        "    assert client.get('/health').status_code == 200\n"
+        "print(sorted(m for m in sys.modules if '.endpoints' in m))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.strip().splitlines()[-1] == "[]"
+
+
+def test_the_api_app_is_lazy() -> None:
+    """The API function's application starts with every domain pending."""
+    app = lambda_api.build_app()
+
+    assert app.state.domain_loader.pending == frozenset(DOMAIN_NAMES)

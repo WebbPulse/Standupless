@@ -23,6 +23,13 @@ from app.common.api.dependencies.repositories import Repositories
 
 _log = logging.getLogger(__name__)
 
+GITHUB_WEBHOOK_PATH = "/api/github/webhooks"
+"""Where GitHub delivers webhooks, which `add_github_signature_gate` guards.
+
+Declared here rather than beside the receiver, so the gate is installed without importing
+the receiver's module and the routes it pulls in.
+"""
+
 MAX_BODY_BYTES = 10 * 1024 * 1024
 """The largest delivery read: API Gateway's own payload ceiling, and the cap WebbPulse Terraform applies."""
 
