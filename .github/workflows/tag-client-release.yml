@@ -1,0 +1,147 @@
+name: Tag client release
+
+on:
+  workflow_dispatch:
+    inputs:
+      client:
+        description: Client to tag. The tag is `<client>-v<version>`, read from that client's manifest at the dispatched commit.
+        type: choice
+        required: true
+        options:
+          - cli
+          - desktop
+          - mobile
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag-client-release-${{ inputs.client }}
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag ${{ inputs.client }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-tag
+    permissions:
+      contents: read
+    steps:
+      - name: Check the run is on main or staging
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ] && [ "$REF" != "refs/heads/staging" ]; then
+            echo "::error::Client release tags are cut only from main or staging, not '${REF}'."
+            exit 1
+          fi
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the client version
+        id: version
+        env:
+          CLIENT: ${{ inputs.client }}
+        run: |
+          set -euo pipefail
+          case "$CLIENT" in
+            cli)
+              VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"])')"
+              ;;
+            desktop | mobile)
+              VERSION="$(node -p "require('./${CLIENT}/package.json').version")"
+              ;;
+            *)
+              echo "::error::Unknown client '${CLIENT}'."
+              exit 1
+              ;;
+          esac
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${CLIENT} version '${VERSION}' is not X.Y.Z."
+            exit 1
+          fi
+          echo "tag=${CLIENT}-v${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the release tag App credentials
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_TAG_APP_CLIENT_ID }}
+          HAS_KEY: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          FAILED=0
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::error::Set the RELEASE_TAG_APP_PRIVATE_KEY secret in the release-tag Environment."
+            FAILED=1
+          fi
+          if [ -z "$CLIENT_ID" ]; then
+            echo "::error::Set the RELEASE_TAG_APP_CLIENT_ID variable in the release-tag Environment."
+            FAILED=1
+          fi
+          exit "$FAILED"
+
+      - name: Mint the release tag token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_TAG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_TAG_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Create the tag
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+
+          peel() {
+            local type=$1 target=$2 depth=0
+            while [ "$type" = "tag" ] && [ "$depth" -lt 5 ]; do
+              read -r type target < <(gh api "repos/${REPOSITORY}/git/tags/${target}" | jq -r '"\(.object.type) \(.object.sha)"')
+              depth=$((depth + 1))
+            done
+            echo "$target"
+          }
+
+          lookup() {
+            local body
+            if body=$(gh api "repos/${REPOSITORY}/git/ref/tags/$1" 2>/dev/null); then
+              jq -r '"\(.object.type) \(.object.sha)"' <<<"$body"
+            elif [ "$(jq -r '.status // empty' <<<"$body" 2>/dev/null)" = "404" ]; then
+              return 0
+            else
+              echo "::error::Could not read refs/tags/$1: ${body}" >&2
+              return 1
+            fi
+          }
+
+          EXISTING=$(lookup "$TAG")
+          if [ -n "$EXISTING" ]; then
+            read -r TYPE TARGET <<<"$EXISTING"
+            COMMIT=$(peel "$TYPE" "$TARGET")
+            if [ "$COMMIT" != "$SHA" ]; then
+              echo "::error::${TAG} already exists at ${COMMIT}, not ${SHA}. A release tag never moves: bump the version instead."
+              exit 1
+            fi
+            echo "${TAG} already points at ${SHA}."
+            RESULT=already-tagged
+          else
+            WORK=$(mktemp -d)
+            jq -n --arg tag "$TAG" --arg sha "$SHA" '{tag: $tag, message: $tag, object: $sha, type: "commit"}' > "${WORK}/tag.json"
+            OBJECT=$(gh api "repos/${REPOSITORY}/git/tags" --method POST --input "${WORK}/tag.json" | jq -r '.sha')
+            jq -n --arg ref "refs/tags/${TAG}" --arg sha "$OBJECT" '{ref: $ref, sha: $sha}' > "${WORK}/ref.json"
+            gh api "repos/${REPOSITORY}/git/refs" --method POST --input "${WORK}/ref.json" >/dev/null
+            echo "Tagged ${SHA} as ${TAG}."
+            RESULT=tagged
+          fi
+          echo "- [\`${TAG}\`](${SERVER_URL}/${REPOSITORY}/tree/${TAG}) at \`${SHA}\` (${RESULT})" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
