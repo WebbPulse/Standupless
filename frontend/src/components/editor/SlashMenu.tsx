@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { useEffect, useRef } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { shortcutLabel } from './formatting';
 import type { SlashCommand } from './slashCommands';
 

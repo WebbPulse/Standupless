@@ -8,7 +8,7 @@
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import { NONE } from '../../api/issues';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   breakdownPercent,
   cycleBreakdown,

@@ -12,7 +12,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for Logo: the rendered square size, a class, and an accessible name. */
 export interface LogoProps {

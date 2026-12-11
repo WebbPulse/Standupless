@@ -24,7 +24,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { placeBeside, shiftIntoView } from '../../lib/viewport';
 import { UNPLACED } from './anchoredPlacement';
 import { focusIsVisible } from './tooltip';

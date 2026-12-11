@@ -155,7 +155,7 @@ import { Kbd } from '../ui/badge';
 import { displayKeys, useRegisteredShortcuts } from '../../hooks/useShortcuts';
 import { useTheme } from '../../hooks/useTheme';
 import { UNDO_KEYS, UNDO_LABEL, useUndo } from '../../hooks/useUndo';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   NEW_WORKSPACE_PATH,
   accountSecuritySettingsPath,

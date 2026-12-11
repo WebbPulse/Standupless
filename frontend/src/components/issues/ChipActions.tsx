@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import { Link } from 'react-router-dom';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { HoverCardTriggerProps } from '../ui/hover-card';
 import { Tooltip } from '../ui/tooltip';
 

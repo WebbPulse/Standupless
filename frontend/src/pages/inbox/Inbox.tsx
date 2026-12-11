@@ -142,7 +142,7 @@ import { usePullToRefresh } from '../../hooks/usePullToRefresh';
 import { REVEAL_PX, useSwipeActions } from '../../hooks/useSwipeActions';
 import PullIndicator from '../../components/ui/PullIndicator';
 import { viaLabel } from '../../lib/changeSource';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { copyText, issueUrl } from '../../lib/copyIssue';
 import { errorMessage, m3ErrorMessage } from '../../lib/errors';
 import { timestampLabel } from '../../lib/issueDisplay';

@@ -29,7 +29,7 @@ import {
   type ViewWindow,
 } from './TimelineFrame';
 import type { InitiativeMove } from '../../hooks/useInitiativeMoves';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { isCoarse } from '../../lib/dateResolution';
 import {
   dragChange,

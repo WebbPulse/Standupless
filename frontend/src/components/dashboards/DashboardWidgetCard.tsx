@@ -18,7 +18,7 @@ import {
 } from 'react-icons/lu';
 import { getWidgetInsights } from '../../api/dashboards';
 import { usePeekIssue } from '../../hooks/usePeekIssue';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { DASHBOARD_POLL_MS, widgetTitle } from '../../lib/dashboards';
 import { errorMessage } from '../../lib/errors';
 import {

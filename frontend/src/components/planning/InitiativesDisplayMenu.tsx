@@ -11,7 +11,7 @@
 import type React from 'react';
 import type { IconType } from 'react-icons';
 import { LuCalendarRange, LuList, LuSlidersHorizontal } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   INITIATIVE_COLUMNS,
   INITIATIVE_COLUMN_LABELS,

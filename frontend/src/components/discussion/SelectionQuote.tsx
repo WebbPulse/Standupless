@@ -24,7 +24,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LuListTree, LuMessageSquarePlus, LuTextQuote } from 'react-icons/lu';
 import { displayKeys, useShortcut } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { quoteMarkdown, rangeMarkdown } from '../../lib/quote';
 
 /** Props for SelectionQuote. */

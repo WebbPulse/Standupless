@@ -4,7 +4,7 @@
  * fast refresh.
  */
 
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** The centred container every public section lines up with. */
 export const PUBLIC_CONTAINER =

@@ -18,7 +18,7 @@ import { getDocument } from '../../api/documents';
 import { getProject } from '../../api/planning';
 import { searchPullRequests } from '../../api/pullRequests';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { documentPath, projectPath } from '../../lib/paths';
 import { pullRequestStateStyle } from '../../lib/pullRequestState';
 import { projectGlyph } from '../../lib/projectLook';

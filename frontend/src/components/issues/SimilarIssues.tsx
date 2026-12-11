@@ -13,7 +13,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { similarIssues } from '../../api/views';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { StatusLike } from '../../lib/statusAppearance';
 import type { SimilarIssueRead } from '../../types/Api';
 import { StatusIcon } from '../ui/StatusIcon';

@@ -51,6 +51,7 @@
     "@webbpulse/config": "0.14.1",
     "@webbpulse/discovery": "0.13.26",
     "@webbpulse/qrcode": "0.13.1",
+    "@webbpulse/ui": "0.5.0",
     "emojibase-data": "^18.0.0",
     "katex": "0.19.1",
     "lowlight": "^3.3.0",

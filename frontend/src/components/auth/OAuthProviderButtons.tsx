@@ -14,7 +14,7 @@ import { useOAuthProviders } from '@webbpulse/discovery/react';
 import { FaApple, FaGithub, FaGoogle } from 'react-icons/fa';
 import { LuLogIn } from 'react-icons/lu';
 import { getIdentityClient, identityOrigin } from '../../api/identityClient';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for OAuthProviderButtons: where to land after the callback. */
 export interface OAuthProviderButtonsProps {

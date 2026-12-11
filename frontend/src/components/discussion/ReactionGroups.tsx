@@ -11,7 +11,7 @@
 import type React from 'react';
 import { useState } from 'react';
 import { LuSmilePlus } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { normalizeReaction, reactionLabel } from '../../lib/reactions';
 import type { ReactionGroup } from '../../types/Api';

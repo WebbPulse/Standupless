@@ -25,7 +25,7 @@ import {
   useLinkedPullRequest,
   useLinkedReference,
 } from '../../hooks/useLinkedReference';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { codeSpanIssueKey } from '../../lib/issueDisplay';
 import { isContentPath } from '../../lib/media';
 import { isMermaidLanguage } from '../../lib/mermaid';

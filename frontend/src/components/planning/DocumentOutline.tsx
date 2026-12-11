@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import { useMemo } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { outlineOf } from '../../lib/documentOutline';
 
 /** Props for DocumentOutline. */

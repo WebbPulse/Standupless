@@ -32,7 +32,7 @@ import { useBranchNaming } from '../../hooks/useBranchNaming';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { OFFLINE_WRITE_HINT, useOffline } from '../../hooks/useOffline';
 import { isFeatureOn } from '../../lib/features';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { timestampLabel } from '../../lib/issueDisplay';
 import type { Assignable } from '../../lib/issuePeople';
 import { projectPatch } from '../../lib/milestones';

@@ -23,7 +23,7 @@ import {
   LuZap,
 } from 'react-icons/lu';
 import type { ViewColor } from '../../api/views';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** The icons a view can take, by the name stored on it. */
 export const VIEW_ICONS: Record<string, IconType> = {

@@ -8,7 +8,7 @@ import type { ReactNodeViewProps } from '@tiptap/react';
 import { NodeViewWrapper } from '@tiptap/react';
 import type React from 'react';
 import { LuFile, LuFilm, LuImage } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { isEmbeddableSrc, isVideoSrc, type MediaKind } from '../../lib/media';
 import { useUploadProgress } from '../../lib/uploadProgress';
 import { MediaEmbed } from '../media/MediaEmbed';

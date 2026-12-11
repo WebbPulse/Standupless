@@ -25,7 +25,7 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import { displayKeys } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   UNPLACED,
   isSheetViewport,

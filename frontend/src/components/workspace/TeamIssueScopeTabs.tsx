@@ -6,7 +6,7 @@
 
 import type React from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   TEAM_ISSUE_SCOPES,
   teamScopeHref,

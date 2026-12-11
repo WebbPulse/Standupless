@@ -9,7 +9,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar } from '../ui/avatar';
 import { Badge } from '../ui/badge';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { Assignable } from '../../lib/issuePeople';
 import { personAvatar, personLabel } from '../../lib/issuePeople';
 import { memberPath } from '../../lib/paths';

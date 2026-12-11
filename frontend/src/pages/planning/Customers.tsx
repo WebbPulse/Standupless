@@ -60,7 +60,7 @@ import { useShortcut, type ShortcutDefinition } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { canManageMembers } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   customerFieldLabel,
   customerFieldOf,

@@ -15,7 +15,7 @@
 import type React from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { LuCheck, LuPlus } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** One choice in the list. */
 export interface ComboboxOption {

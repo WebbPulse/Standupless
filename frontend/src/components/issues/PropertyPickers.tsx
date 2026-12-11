@@ -27,7 +27,7 @@ import {
   LuUserRound,
   LuX,
 } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   allowsMultiple,
   labelPath,

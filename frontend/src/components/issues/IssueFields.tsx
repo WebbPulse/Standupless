@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import { useTriageOn } from '../../hooks/useTriageTeams';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { Assignable } from '../../lib/issuePeople';
 import { liveSlaStatus } from '../../lib/sla';
 import { shownStatusId } from '../../lib/triageStatus';

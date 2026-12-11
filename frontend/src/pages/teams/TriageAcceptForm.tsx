@@ -26,7 +26,7 @@ import { Textarea } from '../../components/ui/input';
 import Label from '../../components/ui/label';
 import { SelectField } from '../../components/ui/select';
 import { PriorityGlyph } from '../../components/ui/glyphs';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { PRIORITIES, PRIORITY_LABELS } from '../../lib/issueDisplay';
 import { defaultAcceptStatus } from '../../lib/triageActions';
 import type { IssuePriority, StatusRead } from '../../types/Api';

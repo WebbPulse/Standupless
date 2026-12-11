@@ -46,7 +46,7 @@ import {
   PUBLIC_CONTAINER,
 } from '../../components/layout/publicStyles';
 import { useAuth } from '../../hooks/useAuth';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { CLI_INSTALL_PIP, mcpServerUrl } from '../../lib/connect';
 import { RESUME_STATE } from '../../lib/lastWorkspace';
 import { isAppShell } from '../../lib/shell';

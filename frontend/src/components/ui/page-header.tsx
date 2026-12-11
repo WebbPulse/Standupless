@@ -10,7 +10,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { useTruncationTooltip } from './truncated-text';
 
 /** Props for PageHeader: the title, the actions and an optional toolbar row. */

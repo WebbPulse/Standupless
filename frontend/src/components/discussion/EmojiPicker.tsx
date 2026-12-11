@@ -9,7 +9,7 @@
 
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { useCustomEmoji } from '../../lib/customEmoji';
 import {
   loadEmojiCatalog,

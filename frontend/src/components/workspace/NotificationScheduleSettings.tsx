@@ -21,7 +21,7 @@ import {
   workingHoursProblem,
 } from '../../lib/notificationPause';
 import { reminderLabel } from '../../lib/reminders';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type {
   UserPreferencesUpdate,
   UserRead,

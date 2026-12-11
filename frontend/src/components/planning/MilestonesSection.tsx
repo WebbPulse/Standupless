@@ -23,7 +23,7 @@ import {
   LuPlus,
   LuTrash2,
 } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { copyText } from '../../lib/copyIssue';
 import { reorderKey } from '../../lib/milestones';
 import {

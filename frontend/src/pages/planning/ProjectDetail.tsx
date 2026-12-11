@@ -122,7 +122,7 @@ import { RENAME_ISSUE_KEYS } from '../../components/issues/view/propertyKeys';
 import { COPY_ISSUE_URL_KEYS, copyText } from '../../lib/copyIssue';
 import { canWriteIssues, isTeamAdmin } from '../../lib/capabilities';
 import { PRINT_KEYS, PRINT_LABEL, printPage } from '../../lib/print';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage, hasStatus, NOT_FOUND } from '../../lib/errors';
 import type { BreakdownField } from '../../lib/cycleBreakdown';
 import { personLabel } from '../../lib/issuePeople';

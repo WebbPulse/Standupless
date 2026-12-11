@@ -25,7 +25,7 @@ import {
 import { listTeamMembers } from '../../api/teams';
 import { getTriageSettings, updateTriageSettings } from '../../api/triage';
 import { listMembers } from '../../api/workspaces';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { personLabel } from '../../lib/issuePeople';
 import {

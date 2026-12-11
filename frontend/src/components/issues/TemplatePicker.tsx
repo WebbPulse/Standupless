@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { LuFileText } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { TEMPLATE_GROUPS } from '../../lib/issueTemplates';
 import type { TemplateRead } from '../../types/Api';
 import { Combobox, type ComboboxOption } from '../ui/combobox';

@@ -39,7 +39,7 @@ import Spinner from '../../components/ui/spinner';
 import LeaveWorkspaceDialog from '../../components/workspace/LeaveWorkspaceDialog';
 import { useAuth } from '../../hooks/useAuth';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { readLastWorkspace, wantsResume } from '../../lib/lastWorkspace';
 import { NEW_WORKSPACE_PATH, workspacePath } from '../../lib/paths';

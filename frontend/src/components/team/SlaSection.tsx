@@ -39,7 +39,7 @@ import type {
   SlaStartMode,
   StatusCategory,
 } from '../../types/Api';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { PRIORITY_LABELS } from '../../lib/issueDisplay';
 import { SLA_HOUR_CHOICES, SLA_PRIORITIES, slaHoursLabel } from '../../lib/sla';

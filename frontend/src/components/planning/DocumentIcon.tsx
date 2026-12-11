@@ -6,7 +6,7 @@
 
 import type React from 'react';
 import { LuFileText } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { PROJECT_ICON_GLYPHS } from '../../lib/projectLook';
 import type { ProjectIconName } from '../../types/Api';
 

@@ -34,7 +34,7 @@ import { useDesktopTabTitle } from '../../hooks/useDesktopTabTitle';
 import { useInSettings } from '../../hooks/useSettingsLayout';
 import { useSidebarLayout } from '../../hooks/useSidebarLayout';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import BootSplash from '../layout/BootSplash';
 import { ErrorAlert } from '../ui/alert';

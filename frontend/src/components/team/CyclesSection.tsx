@@ -39,7 +39,7 @@ import {
   weeksLabel,
   type CycleSchedule,
 } from '../../lib/cycleSettings';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import {
   cycleSettingsKey,

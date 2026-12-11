@@ -11,7 +11,7 @@ import { useContext } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
 import { useMemberById } from '../../contexts/MentionMembersContextDefinition';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { memberPath } from '../../lib/paths';
 import { MemberHoverTrigger } from '../ui/MemberHoverCard';
 

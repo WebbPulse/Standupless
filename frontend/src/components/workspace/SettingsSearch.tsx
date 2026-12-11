@@ -15,7 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { TeamsContext } from '../../contexts/TeamsContextDefinition';
 import { useSettingsHighlight } from '../../hooks/useSettingsHighlight';
 import { useShortcut } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   buildSettingsIndex,
   rankSettings,

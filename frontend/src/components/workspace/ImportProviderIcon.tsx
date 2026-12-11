@@ -6,7 +6,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Where the import assistant can bring work over from. */
 export type ImportProvider =

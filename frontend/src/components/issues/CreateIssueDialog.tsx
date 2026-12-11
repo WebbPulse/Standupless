@@ -87,7 +87,7 @@ import { useTeamOptions } from '../../hooks/useTeamOptions';
 import { useTriageOn } from '../../hooks/useTriageTeams';
 import { canWriteIssues } from '../../lib/capabilities';
 import { dragHasFiles, filesFrom } from '../../lib/attachments';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   ISSUE_DRAFT_LIMIT_MESSAGE,
   discardIssueDraft,

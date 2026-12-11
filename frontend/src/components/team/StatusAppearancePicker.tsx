@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   CATEGORY_DEFAULT_COLOR,
   ICONS_BY_CATEGORY,
