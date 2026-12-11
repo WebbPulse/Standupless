@@ -884,7 +884,7 @@ def test_the_channel_tools_manage_workspace_channels_without_a_team(
     from tests.domains.integrations.test_mcp import tool
     from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
 
-    admin = mint_for(repositories, ADMIN, ("teams:read", "teams:write"))
+    admin = mint_for(repositories, ADMIN, ("teams:read", "teams:write", "admin"))
     member = mint_for(repositories, MEMBER, ("teams:read", "teams:write"))
     arguments = {"slack_channel_id": "C0ENG", "slack_channel_name": "eng", "events": ["issue_created"]}
 

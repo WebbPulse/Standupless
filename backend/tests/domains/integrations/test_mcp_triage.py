@@ -75,7 +75,7 @@ def test_create_issue_says_and_does_what_triage_does_to_planned_work(
 def test_the_switch_routes_outside_issues_into_triage(client: TestClient, repositories: Any, workspace: str) -> None:
     """An admin turns triage on, a member outside the team files into it, and get_team says so."""
     add_team_member(repositories, WORKSPACE, TEAM, OWNER, "admin")
-    admin = mint_for(repositories, ADMIN, SCOPES)
+    admin = mint_for(repositories, ADMIN, (*SCOPES, "admin"))
     member = mint_for(repositories, MEMBER, SCOPES)
 
     switched = answer(tool(client, admin, "update_team_triage_settings", {"team_id": "ABC", "enabled": True}))
@@ -179,7 +179,7 @@ def test_triage_issue_refuses_a_bad_snooze_and_a_settled_issue(
 def test_the_switch_needs_a_plan_with_triage(client: TestClient, repositories: Any, workspace: str) -> None:
     """On Free the tool answers the plan refusal and the switch stays off."""
     repositories.workspaces.set_billing(WORKSPACE, plan="free")
-    admin = mint_for(repositories, ADMIN, SCOPES)
+    admin = mint_for(repositories, ADMIN, (*SCOPES, "admin"))
 
     refused = refusal(tool(client, admin, "update_team_triage_settings", {"team_id": "ABC", "enabled": True}))
 
@@ -284,7 +284,7 @@ def test_update_issue_out_of_triage_is_held_to_the_priority_rule(
 
 def test_a_guest_cannot_be_put_on_duty(client: TestClient, repositories: Any, workspace: str) -> None:
     """Duty may assign issues, so only members who can see the team hold it."""
-    admin = mint_for(repositories, ADMIN, SCOPES)
+    admin = mint_for(repositories, ADMIN, (*SCOPES, "admin"))
 
     refused = refusal(
         tool(client, admin, "update_team_triage_settings", {"team_id": "ABC", "responsible_user_ids": [GUEST]})

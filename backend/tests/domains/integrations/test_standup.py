@@ -328,7 +328,7 @@ def test_the_mcp_tool_returns_the_route_digest(client: TestClient, workspace: st
 
 def test_the_settings_tool_needs_team_admin(client: TestClient, workspace: str, repositories: Any) -> None:
     """A team admin changes the schedule through MCP; a bad zone is a tool error."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     saved = answer(tool(client, secret, "update_standup_settings", {"team_id": TEAM, "cadence": "daily"}))
     bad = refusal(tool(client, secret, "update_standup_settings", {"team_id": TEAM, "timezone": "Nowhere/Land"}))
