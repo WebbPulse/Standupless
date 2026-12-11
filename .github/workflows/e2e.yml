@@ -8,6 +8,12 @@ on:
   push:
     branches: [staging, main]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "Deployed commit to verify and publish the check run on. Empty verifies the dispatched ref."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -15,13 +21,37 @@ permissions:
   id-token: write
 
 concurrency:
-  group: e2e-${{ github.event.workflow_run.head_branch || github.ref_name }}-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: e2e-${{ github.event_name }}-${{ github.event.workflow_run.head_branch || github.ref_name }}-${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
+  dispatch-staging:
+    name: Run the staging suite from the staging branch
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'staging' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch this workflow on staging once every deploy of the commit has finished
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          DEPLOY_WORKFLOWS: '["Deploy Backend", "Frontend Deploy"]'
+        run: |
+          UNSETTLED=$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${HEAD_SHA}&per_page=100" \
+            | jq -r --argjson names "$DEPLOY_WORKFLOWS" \
+              '[.workflow_runs[] | select(.name as $name | $names | index($name))] | group_by(.name) | map(max_by(.id)) | map(select(.status != "completed" or .conclusion != "success")) | map("\(.name) is \(.status) \(.conclusion // "")") | join(", ")')
+          if [ -n "$UNSETTLED" ]; then
+            echo "::notice::Not dispatching for ${HEAD_SHA}: ${UNSETTLED}. The last deploy to succeed dispatches the suite."
+            exit 0
+          fi
+          gh workflow run e2e.yml --ref staging -f sha="$HEAD_SHA"
+
   staging:
     name: Suite (staging)
-    if: (github.event.workflow_run.head_branch || github.ref_name) != 'main'
+    if: github.event_name != 'workflow_run' && github.ref_name != 'main'
     permissions:
       contents: read
       actions: read
@@ -29,6 +59,7 @@ jobs:
       checks: write
     uses: WebbPulse/.github/.github/workflows/e2e.yml@f43ba9f19d6693154f810cb346980757f6b6d2b5 # v3.46.0
     with:
+      sha: ${{ inputs.sha }}
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       working-directory: backend
       install-command: uv sync --locked --group e2e
@@ -48,6 +79,7 @@ jobs:
       checks: write
     uses: WebbPulse/.github/.github/workflows/e2e.yml@f43ba9f19d6693154f810cb346980757f6b6d2b5 # v3.46.0
     with:
+      sha: ${{ inputs.sha }}
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       working-directory: backend
       install-command: uv sync --locked --group e2e
