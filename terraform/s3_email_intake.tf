@@ -12,7 +12,7 @@ module "email_intake_bucket" {
   count = local.email_intake_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/s3-bucket"
-  version = "2.64.1"
+  version = "2.76.0"
 
   bucket = "${local.prefix}-email-intake-${data.aws_caller_identity.current.account_id}"
 
