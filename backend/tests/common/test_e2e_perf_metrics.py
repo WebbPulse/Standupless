@@ -1,0 +1,107 @@
+"""Unit tests for the page-load metrics the staging performance measurement reports."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+
+def _load_perf_metrics() -> ModuleType:
+    """Load `e2e/perf_metrics.py` by path, since the e2e suite is not an installed package.
+
+    Returns:
+        The loaded module.
+    """
+    path = Path(__file__).resolve().parents[2] / "e2e" / "perf_metrics.py"
+    spec = importlib.util.spec_from_file_location("perf_metrics_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+pm = _load_perf_metrics()
+
+API = "https://api.example.test/api/workspaces/01HZX3Y4ABCDEFGHJKMNPQRSTV"
+
+
+def _call(path: str, start: float, end: float, *, method: str = "GET", wait: float = -1.0) -> object:
+    """An `ApiCall` against the test workspace.
+
+    Args:
+        path: The path after the workspace segment, with any query.
+        start: The start offset in milliseconds.
+        end: The end offset in milliseconds.
+        method: The HTTP method.
+        wait: The server wait in milliseconds.
+
+    Returns:
+        The call.
+    """
+    return pm.ApiCall(method, f"{API}{path}", start, end, 200, wait)
+
+
+def test_templated_path_replaces_ids_and_keeps_only_query_names() -> None:
+    """Ids, issue keys and query values never reach the report."""
+    url = f"{API}/issues/STUP-12?team_id=01HZX3Y4ABCDEFGHJKMNPQRSTW&limit=50&limit=10"
+    assert pm.templated_path(url) == "/api/workspaces/{id}/issues/{id}?limit&team_id"
+
+
+def test_critical_path_follows_calls_that_start_right_after_another_ends() -> None:
+    """A call that starts within the gap after another ends extends that chain."""
+    calls = [
+        _call("/members", 0, 100),
+        _call("/teams", 0, 50),
+        _call("/display-defaults", 120, 300),
+        _call("/issues", 350, 900),
+        _call("/labels", 2000, 2100),
+    ]
+    chain = pm.critical_path(calls)
+    assert [call.url.rsplit("/", 1)[1] for call in chain] == ["members", "display-defaults", "issues"]
+
+
+def test_critical_path_treats_parallel_calls_as_depth_one() -> None:
+    """Calls that all start together form no chain."""
+    calls = [_call(f"/teams/{index}/statuses", 0, 100 + index) for index in range(5)]
+    assert len(pm.critical_path(calls)) == 1
+
+
+def test_duplicates_counts_only_identical_requests() -> None:
+    """Two reads of the same URL are one duplicate; a different id is not."""
+    calls = [
+        _call("/inbox/count", 0, 10),
+        _call("/inbox/count", 20, 30),
+        _call("/inbox/count", 40, 50),
+        _call("/inbox/count", 40, 50, method="POST"),
+    ]
+    assert pm.duplicates(calls) == {"GET /api/workspaces/{id}/inbox/count": 2}
+
+
+def test_fan_outs_catch_per_entity_reads_in_path_and_query() -> None:
+    """Reads repeated per team show up whether the id is in the path or the query."""
+    teams = ["01HZX3Y4ABCDEFGHJKMNPQRS0" + suffix for suffix in "ABC"]
+    calls = [_call(f"/teams/{team}/labels", 0, 10) for team in teams]
+    calls += [_call(f"/cycles?team_id={team}", 0, 10) for team in teams]
+    calls += [_call("/projects", 0, 10)]
+    assert pm.fan_outs(calls) == {
+        "GET /api/workspaces/{id}/teams/{id}/labels": 3,
+        "GET /api/workspaces/{id}/cycles?team_id": 3,
+    }
+
+
+def test_summarize_reports_structure_then_timings() -> None:
+    """The report carries count and depth plus the timings relative to navigation."""
+    calls = [_call("/home", 1000, 1500, wait=400), _call("/projects", 1520, 1700, wait=100)]
+    report = pm.summarize(
+        "home", calls, navigation_start_ms=900, usable_ms=1800, browser="Chrome for Testing 1", network="none"
+    )
+    assert (report.request_count, report.waterfall_depth) == (2, 2)
+    assert report.time_to_usable_ms == pytest.approx(900)
+    assert report.last_api_response_ms == pytest.approx(800)
+    assert report.server_wait_ms == pytest.approx(500)
+    assert report.critical_wait_ms == pytest.approx(500)
