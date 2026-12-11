@@ -80,7 +80,7 @@ def test_create_team_refuses_a_guest_and_a_taken_prefix(client: TestClient, repo
 
 def test_update_team_by_name_and_key(client: TestClient, repositories: Any, workspace: str) -> None:
     """A workspace admin renames a team by its name and moves its prefix by its key."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     renamed = answer(tool(client, secret, "update_team", {"team_id": "Abc", "name": "Alpha"}))
     moved = answer(tool(client, secret, "update_team", {"team_id": "abc", "key_prefix": "ALP"}))
@@ -95,7 +95,7 @@ def test_update_team_turns_pull_request_label_sync_off_and_on(
     client: TestClient, repositories: Any, workspace: str
 ) -> None:
     """The label sync setting reads back from the tool and lands on the team row."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     off = answer(tool(client, secret, "update_team", {"team_id": "ABC", "sync_pr_labels": False}))
     assert off["sync_pr_labels"] is False
@@ -107,7 +107,7 @@ def test_update_team_turns_pull_request_label_sync_off_and_on(
 
 def test_update_team_sets_the_estimate_settings(client: TestClient, repositories: Any, workspace: str) -> None:
     """The scale and its three toggles read back from the tool and land on the team row."""
-    secret = mint_for(repositories, ADMIN, ("teams:write",))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))
 
     updated = answer(
         tool(
@@ -135,7 +135,7 @@ def test_update_team_sets_the_estimate_settings(client: TestClient, repositories
 
 def test_update_team_sets_and_clears_the_parent_team(client: TestClient, repositories: Any, workspace: str) -> None:
     """A parent named by key nests the team, the listing filters by it, and null makes the team top-level."""
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     nested = answer(tool(client, secret, "update_team", {"team_id": "XYZ", "parent_team_id": "ABC"}))
     assert nested["parent_team_id"] == TEAM
@@ -271,7 +271,7 @@ def test_delete_team_needs_the_admin_scope(client: TestClient, repositories: Any
 
 def test_cycle_settings_enable_and_create_cycles(client: TestClient, repositories: Any, workspace: str) -> None:
     """Turning cycles on saves the settings and creates the due cycles at once."""
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     member = mint_for(repositories, MEMBER, ("teams:write",))
 
     saved = answer(
@@ -288,7 +288,7 @@ def test_cycle_settings_enable_and_create_cycles(client: TestClient, repositorie
 
 def test_archive_settings_set_and_validate(client: TestClient, repositories: Any, workspace: str) -> None:
     """The period is one of the route's choices, and a member may not change it."""
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     member = mint_for(repositories, MEMBER, ("teams:write",))
 
     saved = answer(tool(client, admin, "update_team_archive_settings", {"team_id": "Abc", "period_months": 3}))
@@ -305,7 +305,7 @@ def test_archive_settings_set_and_validate(client: TestClient, repositories: Any
 def test_sla_settings_set_clear_and_validate(client: TestClient, repositories: Any, workspace: str) -> None:
     """An admin turns SLAs on and clears a rule with null; hours are bounded and members are refused."""
     repositories.workspaces.set_billing(WORKSPACE, plan="business")
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     member = mint_for(repositories, MEMBER, ("teams:write",))
 
     saved = answer(
@@ -339,7 +339,7 @@ def test_sla_settings_set_clear_and_validate(client: TestClient, repositories: A
 def test_sla_paused_statuses_take_ids_or_names(client: TestClient, repositories: Any, workspace: str) -> None:
     """A status name resolves within the team, an unknown name or a finished status is refused, null clears."""
     repositories.workspaces.set_billing(WORKSPACE, plan="business")
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     statuses = {row.name: row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM)}
     done = next(row for row in statuses.values() if row.category == "completed")
 
@@ -364,7 +364,7 @@ def test_sla_paused_statuses_take_ids_or_names(client: TestClient, repositories:
 
 def test_sla_settings_need_business(client: TestClient, repositories: Any, workspace: str) -> None:
     """Below Business the tool answers the plan refusal and the rules stay unsaved."""
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     refused = refusal(tool(client, admin, "update_team_sla_settings", {"team_id": "ABC", "enabled": True}))
 
@@ -378,7 +378,7 @@ def test_sla_settings_need_business(client: TestClient, repositories: Any, works
 
 def test_auto_close_settings_set_clear_and_validate(client: TestClient, repositories: Any, workspace: str) -> None:
     """The period is one of the route's choices, the status must be cancelled, and a member may not change it."""
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     member = mint_for(repositories, MEMBER, ("teams:write",))
     cancelled = next(
         row for row in repositories.team_config.list_statuses(WORKSPACE, TEAM) if row.category == "cancelled"
@@ -411,7 +411,7 @@ def test_auto_close_settings_set_clear_and_validate(client: TestClient, reposito
 
 def test_display_defaults_set_clear_and_validate(client: TestClient, repositories: Any, workspace: str) -> None:
     """A team admin sets each page's display default, get_team reads it back, and a member may not change it."""
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
     member = mint_for(repositories, MEMBER, ("teams:write",))
 
     saved = answer(
@@ -483,7 +483,7 @@ def test_list_team_members_by_key(client: TestClient, repositories: Any, workspa
 
 def test_add_and_update_team_member_by_email(client: TestClient, repositories: Any, workspace: str) -> None:
     """An admin adds a member by email, promotes them, and outsiders are the route's 400."""
-    secret = mint_for(repositories, ADMIN, ("members:write",))
+    secret = mint_for(repositories, ADMIN, ("members:write", "admin"))
 
     added = answer(tool(client, secret, "add_team_member", {"team_id": "XYZ", "user": "member@example.com"}))
     promoted = answer(
@@ -516,7 +516,7 @@ def test_member_writes_refuse_a_non_admin(client: TestClient, repositories: Any,
 def test_remove_team_member_and_the_last_admin(client: TestClient, repositories: Any, workspace: str) -> None:
     """An admin removes a guest by email, and the team's only admin cannot be removed."""
     add_team_member(repositories, WORKSPACE, TEAM, MEMBER, "admin")
-    secret = mint_for(repositories, ADMIN, ("members:write",))
+    secret = mint_for(repositories, ADMIN, ("members:write", "admin"))
 
     removed = answer(tool(client, secret, "remove_team_member", {"team_id": "ABC", "user": "guest@example.com"}))
     last = refusal(tool(client, secret, "remove_team_member", {"team_id": "ABC", "user": MEMBER}))
@@ -557,7 +557,7 @@ def test_the_last_admin_cannot_leave(client: TestClient, repositories: Any, work
 
 def test_status_create_update_and_delete_by_name(client: TestClient, repositories: Any, workspace: str) -> None:
     """An admin adds a status, renames and moves it by name, then deletes it by name."""
-    secret = mint_for(repositories, ADMIN, ("statuses:write", "statuses:read"))
+    secret = mint_for(repositories, ADMIN, ("statuses:write", "statuses:read", "admin"))
 
     created = answer(tool(client, secret, "create_status", {"team_id": "ABC", "name": "Review", "category": "started"}))
     updated = answer(
@@ -576,7 +576,7 @@ def test_status_create_update_and_delete_by_name(client: TestClient, repositorie
 
 def test_status_tools_carry_color_and_icon(client: TestClient, repositories: Any, workspace: str) -> None:
     """The tools take both fields, clear them with null and refuse an icon from another category."""
-    secret = mint_for(repositories, ADMIN, ("statuses:write", "statuses:read"))
+    secret = mint_for(repositories, ADMIN, ("statuses:write", "statuses:read", "admin"))
 
     created = answer(
         tool(
@@ -596,7 +596,7 @@ def test_status_tools_carry_color_and_icon(client: TestClient, repositories: Any
 
 def test_status_delete_keeps_one_per_category(client: TestClient, repositories: Any, workspace: str) -> None:
     """The last status of a category is the route's conflict."""
-    secret = mint_for(repositories, ADMIN, ("statuses:write",))
+    secret = mint_for(repositories, ADMIN, ("statuses:write", "admin"))
     rows = repositories.team_config.list_statuses(WORKSPACE, TEAM)
     categories = [row.category for row in rows]
     only = next(row for row in rows if categories.count(row.category) == 1)
@@ -610,7 +610,7 @@ def test_status_delete_keeps_one_per_category(client: TestClient, repositories: 
 def test_status_writes_refuse_a_member_and_unknown_names(client: TestClient, repositories: Any, workspace: str) -> None:
     """A member may not change a team's workflow, and an unknown status is not found."""
     member = mint_for(repositories, MEMBER, ("statuses:write",))
-    admin = mint_for(repositories, ADMIN, ("statuses:write",))
+    admin = mint_for(repositories, ADMIN, ("statuses:write", "admin"))
 
     assert FORBIDDEN in refusal(
         tool(client, member, "create_status", {"team_id": "ABC", "name": "No", "category": "started"})
@@ -622,7 +622,7 @@ def test_status_writes_refuse_a_member_and_unknown_names(client: TestClient, rep
 def test_label_update_and_delete_by_name(client: TestClient, repositories: Any, workspace: str) -> None:
     """An admin recolours and renames a label by name, then deletes it; a member may not."""
     create_label(repositories, WORKSPACE, TEAM, LabelCreate(name="Bug", color="#ff0000"))
-    admin = mint_for(repositories, ADMIN, ("labels:write",))
+    admin = mint_for(repositories, ADMIN, ("labels:write", "admin"))
     member = mint_for(repositories, MEMBER, ("labels:write",))
 
     refused = refusal(tool(client, member, "update_label", {"team_id": "ABC", "label": "bug", "name": "No"}))
@@ -731,7 +731,7 @@ def test_merge_labels_folds_one_label_into_another_by_name(
             created_by=OWNER,
         )
     )
-    admin = mint_for(repositories, ADMIN, ("labels:write",))
+    admin = mint_for(repositories, ADMIN, ("labels:write", "admin"))
     member = mint_for(repositories, MEMBER, ("labels:write",))
 
     blocked = refusal(tool(client, member, "merge_labels", {"team_id": "ABC", "label": "Defect", "into": "Bug"}))
@@ -754,7 +754,7 @@ def test_a_retired_team_leaves_the_list_and_refuses_writes_until_unretired(
     client: TestClient, repositories: Any, workspace: str
 ) -> None:
     """`retire_team` hides the team from `list_teams`, write tools naming it refuse, and `unretire_team` undoes it."""
-    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "issues:write", "issues:read"))
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "issues:write", "issues:read", "admin"))
 
     retired = answer(tool(client, secret, "retire_team", {"team_id": "ABC"}))
     listed = answer(tool(client, secret, "list_teams", {}))["teams"]
@@ -776,7 +776,7 @@ def test_a_retired_team_leaves_the_list_and_refuses_writes_until_unretired(
 
 def test_display_defaults_set_and_clear_insights(client: TestClient, repositories: Any, workspace: str) -> None:
     """The panel default is one more page of the same tool, set and cleared without moving the others."""
-    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read"))
+    admin = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
 
     saved = answer(
         tool(
