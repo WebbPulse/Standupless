@@ -83,6 +83,7 @@ import {
 } from './home/HomeParts';
 import { cachedHome, rememberHome } from './home/homeCache';
 import {
+  contextTeamIds,
   countLabel,
   focusGroups,
   greetingFor,
@@ -274,9 +275,13 @@ const WorkspaceHome: React.FC = () => {
     ],
     [groups]
   );
+  const contextTeams = useMemo(
+    () => contextTeamIds(teams ?? [], issueTeamIds),
+    [teams, issueTeamIds]
+  );
   const { context, forTeam, createLabel } = useIssueContext(
     workspaceId,
-    issueTeamIds,
+    contextTeams,
     user?.id
   );
 

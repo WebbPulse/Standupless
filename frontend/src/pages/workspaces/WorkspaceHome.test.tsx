@@ -2,8 +2,9 @@
  * The workspace home: the setup steps for a workspace with no team, the
  * ask-an-admin note for someone who may not create one, the focus groups and
  * the summary line drawn from the one home read, the focus rows' inline
- * pickers, the side sections, keyboard movement across sections, and a warm
- * return that draws without a skeleton.
+ * pickers, the side sections, keyboard movement across sections, a warm
+ * return that draws without a skeleton, and the per-team lists read beside
+ * the home read rather than after it.
  */
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -13,6 +14,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
+import type { IssueContextState } from '../../hooks/useIssueContext';
 import type { UseTeamsResult } from '../../hooks/useTeams';
 import type {
   CycleRead,
@@ -30,6 +32,8 @@ const useTeamsMock = vi.fn<() => UseTeamsResult>();
 const openCreateTeam = vi.fn<() => void>();
 const canCreateTeam = vi.fn<() => boolean>();
 const membersMock = vi.fn<() => MemberRead[]>();
+const issueContextTeams =
+  vi.fn<(workspaceId: string, teamIds: readonly string[]) => void>();
 const updateIssue =
   vi.fn<
     (
@@ -124,18 +128,30 @@ vi.mock('../../hooks/useCreateIssue', () => ({
 }));
 
 vi.mock('../../hooks/useIssueContext', () => ({
-  useIssueContext: () => ({
-    context: { statuses: [], labels: [], people: [], projects: [], cycles: [] },
-    forTeam: () => ({
-      statuses: [],
-      labels: [],
-      people: [],
-      projects: [],
-      cycles: [],
-    }),
-    isLoading: false,
-    createLabel: () => Promise.resolve(null),
-  }),
+  useIssueContext: (
+    workspaceId: string,
+    teamIds: readonly string[]
+  ): IssueContextState => {
+    issueContextTeams(workspaceId, teamIds);
+    return {
+      context: {
+        statuses: [],
+        labels: [],
+        people: [],
+        projects: [],
+        cycles: [],
+      },
+      forTeam: () => ({
+        statuses: [],
+        labels: [],
+        people: [],
+        projects: [],
+        cycles: [],
+      }),
+      isLoading: false,
+      createLabel: () => Promise.resolve(null),
+    };
+  },
 }));
 
 vi.mock('../../components/workspace/WorkspaceShell', () => ({
@@ -401,6 +417,7 @@ const renderPage = () =>
 beforeEach(() => {
   clearHomeCache();
   getHome.mockReset();
+  issueContextTeams.mockReset();
   openCreateTeam.mockReset();
   canCreateTeam.mockReturnValue(true);
   useTeamsMock.mockReturnValue(teamsResult([team]));
@@ -593,6 +610,32 @@ describe('WorkspaceHome', () => {
     await user.keyboard('{Enter}');
 
     expect(await screen.findByText('Issue page')).toBeVisible();
+  });
+
+  it('reads the caller teams lists while the home read is still in flight', () => {
+    const other: TeamRead = {
+      ...team,
+      id: 'team-2',
+      name: 'Design',
+      key_prefix: 'DES',
+      role: null,
+      is_member: false,
+    };
+    const platform: TeamRead = {
+      ...team,
+      id: 'team-3',
+      name: 'Platform',
+      key_prefix: 'PLT',
+    };
+    useTeamsMock.mockReturnValue(teamsResult([platform, other, team]));
+    getHome.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    expect(screen.getByLabelText('Loading your home')).toBeInTheDocument();
+    expect(issueContextTeams).toHaveBeenCalledWith('ws-1', [
+      'team-1',
+      'team-3',
+    ]);
   });
 
   it('draws the last read at once on a return visit', async () => {

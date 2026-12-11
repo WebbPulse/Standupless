@@ -1,12 +1,14 @@
 /**
  * The home's pure shape: each attention issue sits under its most urgent
  * reason only, and section jumps land on the first row of the next or
- * previous section without running off either end.
+ * previous section without running off either end, and the teams whose
+ * lists the rows need are known from the team list before the home read.
  */
 
 import { describe, expect, it } from 'vitest';
-import type { HomeFocusRead, IssueRead } from '../../../types/Api';
+import type { HomeFocusRead, IssueRead, TeamRead } from '../../../types/Api';
 import {
+  contextTeamIds,
   focusGroups,
   greetingFor,
   jumpSection,
@@ -88,5 +90,49 @@ describe('greetingFor', () => {
     expect(greetingFor(8)).toBe('Good morning');
     expect(greetingFor(14)).toBe('Good afternoon');
     expect(greetingFor(21)).toBe('Good evening');
+  });
+});
+
+/** A team `id` the caller is or is not on, active unless `retiredAt` is set. */
+const teamOf = (
+  id: string,
+  isMember: boolean,
+  retiredAt: string | null = null
+): TeamRead => ({
+  id,
+  workspace_id: 'ws-1',
+  name: id,
+  key_prefix: id.toUpperCase(),
+  description: null,
+  estimate_scale: 'off',
+  created_at: '2026-09-17T00:00:00Z',
+  updated_at: '2026-09-17T00:00:00Z',
+  is_member: isMember,
+  retired_at: retiredAt,
+});
+
+describe('contextTeamIds', () => {
+  it('reads the caller own active teams, before any focus row is known', () => {
+    const teams = [
+      teamOf('b', true),
+      teamOf('a', true),
+      teamOf('c', false),
+      teamOf('d', true, '2026-09-18T00:00:00Z'),
+    ];
+    expect(contextTeamIds(teams, [])).toEqual(['a', 'b']);
+  });
+
+  it('reads every active team for a caller on none', () => {
+    const teams = [
+      teamOf('b', false),
+      teamOf('a', false),
+      teamOf('d', false, '2026-09-18T00:00:00Z'),
+    ];
+    expect(contextTeamIds(teams, [])).toEqual(['a', 'b']);
+  });
+
+  it('adds a team a focus row sits on outside the caller teams', () => {
+    const teams = [teamOf('a', true), teamOf('c', false)];
+    expect(contextTeamIds(teams, ['c', 'a'])).toEqual(['a', 'c']);
   });
 });
