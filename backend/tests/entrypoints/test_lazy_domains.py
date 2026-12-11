@@ -17,11 +17,12 @@ from typing import Any, Dict, Iterator, List, Tuple
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.routing import compile_path
 
 from app import lambda_api
 from app.common.composition import lazy_domains
 from app.common.composition.domains import DOMAIN_NAMES, DOMAINS
-from app.common.composition.lazy_domains import DomainLoader, build_lazy_app
+from app.common.composition.lazy_domains import DomainLoader, build_lazy_app, path_matcher
 from app.common.composition.route_manifest import ROUTE_TEMPLATES
 from app.common.composition.wiring import build_domain_app
 from app.common.core.config import Settings, settings
@@ -287,3 +288,51 @@ def test_the_api_app_is_lazy() -> None:
     app = lambda_api.build_app()
 
     assert app.state.domain_loader.pending == frozenset(DOMAIN_NAMES)
+
+
+def _probes(template: str) -> List[str]:
+    """Request paths around a template that a segment matcher could get wrong.
+
+    Args:
+        template: A route path template.
+
+    Returns:
+        Each parameter filled with a value, an empty string, a slash and a newline, and each
+        of those with a trailing slash, a trailing newline, a last character dropped and an
+        extra segment.
+    """
+    paths: List[str] = []
+    for fill in ("x", "", "a/b", "x\n", "\n"):
+        filled = re.sub(r"\{[^}]+\}", fill, template)
+        paths.extend((filled, f"{filled}/", f"{filled}\n", filled[:-1], f"{filled}/extra"))
+    return paths
+
+
+def test_every_manifest_template_matches_as_starlette_compiles_it() -> None:
+    """The segment matcher gives Starlette's compiled pattern's answer for every template."""
+    for template in (path for paths in ROUTE_TEMPLATES.values() for path in paths):
+        pattern = compile_path(template)[0]
+        matches = path_matcher(template)
+        for path in _probes(template):
+            assert matches(path) == (pattern.match(path) is not None), (template, path)
+
+
+@pytest.mark.parametrize(
+    ("template", "path", "expected"),
+    [
+        ("/api/items/{item_id}", "/api/items/7", True),
+        ("/api/items/{item_id}", "/api/items/", False),
+        ("/api/items/{item_id}", "/api/items/7/", False),
+        ("/api/items/{item_id}", "/api/items/7/more", False),
+        ("/api/items", "/api/items\n", True),
+        ("/api/items", "/api/item", False),
+        ("/api/files/{rest:path}", "/api/files/a/b", True),
+        ("/api/files/{rest:path}", "/api/other/a", False),
+        ("/api/report.{fmt}", "/api/report.csv", True),
+        ("/api/report.{fmt}", "/api/report", False),
+    ],
+)
+def test_path_matcher_agrees_with_starlette(template: str, path: str, expected: bool) -> None:
+    """Whole-segment parameters match segment by segment; converters and mixed segments use Starlette's pattern."""
+    assert path_matcher(template)(path) is expected
+    assert (compile_path(template)[0].match(path) is not None) is expected
