@@ -1908,6 +1908,13 @@ export const ProjectReadSchema = z.looseObject({
   customer_request_count: z.number().nullable().default(null),
   customer_revenue: z.number().nullable().default(null),
   description: z.string().nullable().default(null),
+  description_updated_at: z.string().nullable().default(null),
+  description_updated_by: z.string().nullable().default(null),
+  description_updated_by_kind: z.enum(['user', 'app']).nullable().default(null),
+  description_updated_source: z
+    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
+    .nullable()
+    .default(null),
   health: z.enum(['on_track', 'at_risk', 'off_track']).nullable().default(null),
   icon: z
     .enum([
@@ -2106,10 +2113,18 @@ export const InitiativeRefReadSchema = z.looseObject({
 /** One initiative as the API returns it, rolled up from the projects the caller can see. */
 export const InitiativeReadSchema = z.looseObject({
   ancestors: z.array(InitiativeRefReadSchema).default(() => []),
+  body_version: z.string().default(''),
   counts: CountsReadSchema.default(() => CountsReadSchema.parse({})),
   created_at: z.string(),
   created_by: z.string(),
   description: z.string().nullable().default(null),
+  description_updated_at: z.string().nullable().default(null),
+  description_updated_by: z.string().nullable().default(null),
+  description_updated_by_kind: z.enum(['user', 'app']).nullable().default(null),
+  description_updated_source: z
+    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
+    .nullable()
+    .default(null),
   health: z.enum(['on_track', 'at_risk', 'off_track']).nullable().default(null),
   initiative_id: z.string(),
   last_update_at: z.string().nullable().default(null),
