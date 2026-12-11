@@ -1045,11 +1045,20 @@ def _check_team(
     return team_role
 
 
+STAND_IN_REFUSED_SCOPES = frozenset({"members:write"})
+"""Write scopes that never stand in for team admin, because they hand out team roles.
+
+A key that may set team roles could make anyone a team admin, so it would grant
+the admin power a credential without `admin` may not hold.
+"""
+
+
 def _is_plain_write_requirement(required: Optional[tuple[str, ...]]) -> bool:
     """Whether a route's scope requirement is one or more `*:write` scopes and nothing else.
 
     `NO_KEY_ACCESS`, a missing entry and any pair carrying `admin` are not, so a
     route an admin decided no key or only an admin key may reach keeps that rule.
+    Nor is a requirement naming a scope in `STAND_IN_REFUSED_SCOPES`.
 
     Args:
         required: The route's entry in `ROUTE_SCOPES`, or `None` when it has none.
@@ -1059,7 +1068,7 @@ def _is_plain_write_requirement(required: Optional[tuple[str, ...]]) -> bool:
     """
     if not required:
         return False
-    return all(scope.endswith(":write") for scope in required)
+    return all(scope.endswith(":write") and scope not in STAND_IN_REFUSED_SCOPES for scope in required)
 
 
 def _team_admin_stand_in_scopes(request: Request, capability: Capability, user_id: str) -> Optional[tuple[str, ...]]:

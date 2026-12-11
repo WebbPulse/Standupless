@@ -244,3 +244,14 @@ def test_a_workspace_key_still_cannot_reach_a_no_key_access_team_admin_route(
     response = client.get(f"{BASE}/teams/{TEAM}/webhooks")
 
     assert response.status_code == 403, response.text
+
+
+def test_a_workspace_key_with_members_write_cannot_set_a_team_role(client: TestClient, workspace: str) -> None:
+    """Setting team roles could mint a team admin, so `members:write` never stands in for team admin."""
+    secret = mint(client, OWNER, "workspace", ["members:read", "members:write"])
+    as_key(client, secret)
+
+    response = client.put(f"{BASE}/teams/{TEAM}/members/{MEMBER}", json={"role": "admin"})
+
+    assert response.status_code == 403, response.text
+    assert "team admin" in response.json()["message"]
