@@ -55,8 +55,10 @@ def build_identity_settings(settings: "Settings") -> Any:
     server may grant only what a route will honour, and an environment that could set
     the two apart would mint tokens carrying scopes no route has ever heard of.
 
-    `unverified_sessions` signs a new account in at registration, so the person lands
-    on the pending verification screen rather than a sign in form they cannot pass.
+    `unverified_sessions` is off, so registration answers a new address and a taken one
+    with the same 403 `EMAIL_VERIFICATION_REQUIRED` and no session, and the answer never
+    says which addresses have accounts (SEC-53). An unconfirmed account may still sign in,
+    so the pending verification screen stays reachable after sign up.
 
     The email logo, accents and theme come from `app.common.email.brand`, so the sign
     in and password emails the package sends share the product emails' brand. The logo URL is
@@ -70,7 +72,7 @@ def build_identity_settings(settings: "Settings") -> Any:
     del settings
     return IdentitySettings(  # pyright: ignore[reportCallIssue]
         mcp_scopes_supported=list(MCP_SCOPES),
-        unverified_sessions=True,
+        unverified_sessions=False,
         registration_attributes=["display_name"],
         logo_url=logo_url(),
         email_accent_color=BRAND_ACCENT,
