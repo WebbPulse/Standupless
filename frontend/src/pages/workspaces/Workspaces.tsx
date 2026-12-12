@@ -40,6 +40,7 @@ import LeaveWorkspaceDialog from '../../components/workspace/LeaveWorkspaceDialo
 import { useAuth } from '../../hooks/useAuth';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { cn } from '@webbpulse/ui';
+import { roleLabel as memberRoleLabel } from '../../lib/capabilities';
 import { errorMessage } from '../../lib/errors';
 import { readLastWorkspace, wantsResume } from '../../lib/lastWorkspace';
 import { NEW_WORKSPACE_PATH, workspacePath } from '../../lib/paths';
@@ -55,11 +56,9 @@ import {
 /** How often the workspace list is re-read while this page is open. */
 const POLL_MS = 60000;
 
-/** How a workspace role reads beside its name. */
-const roleLabel = (role: WorkspaceRead['role']): string | null => {
-  if (role === undefined || role === null) return null;
-  return role.charAt(0).toUpperCase() + role.slice(1);
-};
+/** How a workspace role reads beside its name; an agent's `app` role reads as Agent. */
+const roleLabel = (role: WorkspaceRead['role']): string | null =>
+  role === undefined || role === null ? null : memberRoleLabel(role);
 
 /** Chooses a workspace, forwarding past the choice when there is none. */
 const Workspaces: React.FC = () => {
