@@ -2,8 +2,8 @@
  * Every project the caller can see, or the projects of one team, read to the
  * end of the cursor. The projects list and the roadmap group, filter and draw
  * the whole set at once, and a workspace holds tens of projects rather than
- * thousands, so they follow the cursor in one read instead of paging on
- * request.
+ * thousands, so they are read whole in the largest pages the server serves
+ * instead of paging on request.
  */
 
 import { useCallback } from 'react';
@@ -21,6 +21,9 @@ import { ProjectReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the projects re-read. */
 const POLL_MS = 60000;
+
+/** The largest page the projects list serves, so a workspace reads in one request. */
+export const PROJECTS_PAGE_LIMIT = 100;
 
 /** The customer filter and sort the server applies, which only the projects page asks for. */
 export type ProjectNarrowing = Pick<
@@ -40,9 +43,11 @@ export interface WorkspaceProjects {
 }
 
 /**
- * Reads every project to the end of the cursor, narrowed to one team when
- * `teamId` is not empty, and to that team with its visible sub-teams when
- * `includeSubTeams` is set. Stops on a repeated cursor rather than looping on it.
+ * Reads every project in pages of the largest size the server serves, so a
+ * workspace of up to a hundred projects is one request, following the cursor
+ * only when more remain. Narrowed to one team when `teamId` is not empty, and
+ * to that team with its visible sub-teams when `includeSubTeams` is set. Stops
+ * on a repeated cursor rather than looping on it.
  * The workspace wide read is the one every surface shares, so callers that
  * need several teams' projects filter it rather than reading per team.
  */
@@ -60,6 +65,7 @@ export const listAllProjects = async (
       workspaceId,
       {
         ...narrowing,
+        limit: PROJECTS_PAGE_LIMIT,
         ...(teamId === '' ? {} : { team_id: teamId }),
         ...(teamId !== '' && includeSubTeams
           ? { include_sub_teams: true }
