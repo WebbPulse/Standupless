@@ -439,9 +439,7 @@ def test_an_issue_create_names_its_creator_as_the_actor(repositories: Any, works
 
 def test_an_agents_update_names_the_agent(repositories: Any, workspace: str) -> None:
     """An update written by an agent app user names it with the `agent` type."""
-    repositories.users.create(
-        User(id=AGENT_ACTOR, email="agent@agents.invalid", display_name="builder", kind=APP_KIND)
-    )
+    repositories.users.create(User(id=AGENT_ACTOR, email="agent@agents.invalid", display_name="builder", kind=APP_KIND))
     old = issue_image(updated_by=OWNER)
     new = issue_image(title="Second", updated_by=AGENT_ACTOR, updated_source="mcp")
 
