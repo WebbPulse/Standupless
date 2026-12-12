@@ -17,7 +17,7 @@ import { getAppAccessRequest, requestAppAccess } from '../../api/appApprovals';
 import AccountShell from '../../components/layout/AccountShell';
 import { ErrorAlert } from '../../components/ui/alert';
 import Button from '../../components/ui/button';
-import { Textarea } from '../../components/ui/input';
+import { Textarea } from '@webbpulse/ui';
 import TextLink from '../../components/ui/link';
 import Spinner from '../../components/ui/spinner';
 import { errorMessage } from '../../lib/errors';

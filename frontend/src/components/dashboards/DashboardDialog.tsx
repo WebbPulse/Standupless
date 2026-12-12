@@ -11,7 +11,7 @@ import type { DashboardScope, TeamRead } from '../../types/Api';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';
 import Field from '../ui/field';
-import { Textarea } from '../ui/input';
+import { Textarea } from '@webbpulse/ui';
 import Label from '../ui/label';
 import { Select } from '../ui/select';
 

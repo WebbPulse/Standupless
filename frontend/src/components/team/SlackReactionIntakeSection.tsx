@@ -37,7 +37,7 @@ import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { Input } from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
 import { SlackIntakeReadSchema } from '../../api/schemas.generated';

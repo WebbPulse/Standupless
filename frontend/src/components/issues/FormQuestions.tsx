@@ -7,7 +7,7 @@
 import type React from 'react';
 import type { FormFieldRead } from '../../types/Api';
 import { Checkbox } from '../ui/checkbox';
-import { Input, Textarea } from '../ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 import Label from '../ui/label';
 import { Select } from '../ui/select';
 

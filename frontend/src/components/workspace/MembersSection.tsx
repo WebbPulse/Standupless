@@ -45,7 +45,7 @@ import {
   canManageMembers,
   roleLabel,
 } from '../../lib/capabilities';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import { toCsv } from '../../lib/csv';
 import { downloadText, fileSlug, todayStamp } from '../../lib/download';
 import { memberPath } from '../../lib/paths';
@@ -85,7 +85,6 @@ import RelativeTime from '../ui/relative-time';
 import Button, { IconButton } from '../ui/button';
 import Dialog from '../ui/dialog';
 import FilterButton from '../ui/filter-button';
-import Input from '../ui/input';
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 import Spinner from '../ui/spinner';
 import MemberLink from '../members/MemberLink';

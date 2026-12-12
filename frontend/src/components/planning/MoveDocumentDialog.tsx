@@ -15,7 +15,7 @@ import useWorkspaceProjects from '../../hooks/useWorkspaceProjects';
 import type { DocumentParentKind, DocumentRead } from '../../types/Api';
 import Avatar from '../ui/avatar';
 import Dialog from '../ui/dialog';
-import { Input } from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import ProjectIcon from './ProjectIcon';
 
 /** Props for MoveDocumentDialog. */

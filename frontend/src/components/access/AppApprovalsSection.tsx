@@ -38,7 +38,7 @@ import { ErrorAlert } from '../ui/alert';
 import Badge, { type BadgeTone } from '../ui/badge';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';
-import { Textarea } from '../ui/input';
+import { Textarea } from '@webbpulse/ui';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
 import { AppApprovalListReadSchema } from '../../api/schemas.generated';

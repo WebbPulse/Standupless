@@ -18,7 +18,7 @@ import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { ErrorAlert } from '../../components/ui/alert';
 import Button from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
-import Input from '../../components/ui/input';
+import { Input } from '@webbpulse/ui';
 import Label from '../../components/ui/label';
 import TextLink from '../../components/ui/link';
 import RelativeTime from '../../components/ui/relative-time';

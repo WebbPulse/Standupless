@@ -17,12 +17,11 @@ import {
   normalizeAccent,
   paintAccent,
 } from '../../lib/accent';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import type { WorkspaceRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
-import Input from '../ui/input';
 
 /** How long the native color picker waits after the last drag before saving. */
 const CUSTOM_SAVE_DELAY_MS = 500;

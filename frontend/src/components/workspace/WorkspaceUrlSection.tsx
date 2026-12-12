@@ -17,7 +17,7 @@ import { validateSlug } from '../../lib/validation';
 import type { SlugAvailabilityRead, WorkspaceRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
-import Input from '../ui/input';
+import { Input } from '@webbpulse/ui';
 
 /** How long the field waits after the last keystroke before asking the server. */
 export const AVAILABILITY_DELAY_MS = 300;

@@ -35,7 +35,7 @@ import Badge from '../ui/badge';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';
 import Field from '../ui/field';
-import { Textarea } from '../ui/input';
+import { Textarea } from '@webbpulse/ui';
 import Label from '../ui/label';
 import Spinner from '../ui/spinner';
 import AgentKeysPanel from './AgentKeysPanel';

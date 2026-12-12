@@ -21,7 +21,7 @@ import {
   LuUsers,
   LuX,
 } from 'react-icons/lu';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import {
   dayBoundChip,
   dayLabel,
@@ -45,7 +45,6 @@ import type { IssuePriority } from '../../types/Api';
 import Avatar from '../ui/avatar';
 import { Combobox, type ComboboxOption } from '../ui/combobox';
 import { PriorityGlyph } from '../ui/glyphs';
-import { Input } from '../ui/input';
 import { Popover } from '../ui/popover';
 import ProjectHealthGlyph from './ProjectHealthGlyph';
 

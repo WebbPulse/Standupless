@@ -30,7 +30,7 @@ import Avatar from '../../components/ui/avatar';
 import Badge from '../../components/ui/badge';
 import Button, { IconButton } from '../../components/ui/button';
 import EmptyState from '../../components/ui/empty-state';
-import { Input, Textarea } from '../../components/ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 import { Select } from '../../components/ui/select';
 import Spinner from '../../components/ui/spinner';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';

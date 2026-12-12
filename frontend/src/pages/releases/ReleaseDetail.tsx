@@ -47,7 +47,7 @@ import Button, { IconButton } from '../../components/ui/button';
 import Dialog from '../../components/ui/dialog';
 import EmptyState from '../../components/ui/empty-state';
 import Field from '../../components/ui/field';
-import { Input, Textarea } from '../../components/ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 import Label from '../../components/ui/label';
 import RelativeTime from '../../components/ui/relative-time';
 import { SkeletonRows } from '../../components/ui/skeleton';

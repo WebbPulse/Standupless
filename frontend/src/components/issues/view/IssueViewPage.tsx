@@ -63,7 +63,7 @@ import {
   releaseContext,
   useReleaseIndex,
 } from '../../../hooks/useReleaseIndex';
-import { cn } from '@webbpulse/ui';
+import { cn, Input, Textarea } from '@webbpulse/ui';
 import { errorMessage } from '../../../lib/errors';
 import { FOCUS_SAVE_REFUSED } from '../../../lib/focusGrouping';
 import {
@@ -104,7 +104,6 @@ import FavoriteButton from '../../ui/FavoriteButton';
 import ViewSubscribeButton from './ViewSubscribeButton';
 import ViewHeaderMenu from '../../views/ViewOwnerActions';
 import Dialog from '../../ui/dialog';
-import { Input, Textarea } from '../../ui/input';
 import { Menu, MenuItem, MenuLabel } from '../../ui/menu';
 import { Popover } from '../../ui/popover';
 import { Select } from '../../ui/select';
