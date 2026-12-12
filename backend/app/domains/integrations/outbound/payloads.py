@@ -13,6 +13,12 @@ change is described, so they never make an update on their own.
 server, so it carries what identifies the row and what a receiver acts on, never
 internal index attributes, and long text is cut to a bound so one body always fits the
 queue message and the delivery log row that carry it.
+
+Issue and Comment bodies also carry `actor`, Linear's name for who made the change:
+`{id, type, name}`, where `type` is `user`, `agent` for an agent app user, or `app`
+for a workspace API key, the GitHub integration or a Standupless job. An issue names
+its creator on create and its last writer on update and remove; a comment names its
+author. `actor` is null when the row names nobody.
 """
 
 from __future__ import annotations
@@ -24,9 +30,12 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from app.common.api.dependencies.repositories import Repositories
+from app.common.change_source import GITHUB, SYSTEM
 from app.common.core.config import settings
 from app.common.customer_fields import legacy_tier_id
+from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.planning import Initiative
+from app.common.discussion_reads import PLACEHOLDER_AUTHORS, workspace_author
 from app.common.issue_keys import display_key
 from app.common.readable_ids import readable_id
 
@@ -141,6 +150,12 @@ CUSTOMER_REQUEST_FIELDS: dict[str, str] = {
 
 ACTIONS = {"INSERT": "create", "MODIFY": "update", "REMOVE": "remove"}
 
+AUTOMATED_ACTORS: dict[str, dict[str, str]] = {
+    SYSTEM: {"id": SYSTEM, "type": "app", "name": "Standupless"},
+    GITHUB: {"id": GITHUB, "type": "app", "name": "GitHub"},
+}
+"""The actor a job or the GitHub integration is named as, keyed by its actor id and its source."""
+
 
 @dataclass(frozen=True, slots=True)
 class OutboundEvent:
@@ -155,6 +170,8 @@ class OutboundEvent:
     url: str
     created_at: str
     updated_from: dict[str, Any] | None = field(default=None)
+    actor: dict[str, Any] | None = field(default=None)
+    names_actor: bool = field(default=False)
 
     def body(self, *, webhook_id: str, delivery_id: str, timestamp_ms: int) -> dict[str, Any]:
         """The JSON body one endpoint is sent for this event."""
@@ -171,6 +188,8 @@ class OutboundEvent:
         }
         if self.updated_from is not None:
             body["updatedFrom"] = self.updated_from
+        if self.names_actor:
+            body["actor"] = self.actor
         return body
 
 
@@ -609,6 +628,62 @@ def _customer_request(repositories: Repositories, links: Links, workspace_id: st
     return data, url, team_ids
 
 
+type ActorPick = Callable[[str, Mapping[str, Any]], tuple[str | None, str | None]]
+"""The actor id and change source one image names for one action."""
+
+
+def _issue_actor(action: str, image: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The creator on create; the last writer on update and remove, which a soft delete stamps."""
+    if action == "create":
+        return _text(image.get("created_by")), _text(image.get("updated_source"))
+    actor_id = _text(image.get("updated_by"))
+    source = _text(image.get("updated_source"))
+    if action == "remove" and actor_id is None and source is None:
+        actor_id = _text(image.get("deleted_by"))
+    return actor_id, source
+
+
+def _comment_actor(action: str, image: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The comment's author, who is the only one who can write its body."""
+    return _text(image.get("author_id")), _text(image.get("source"))
+
+
+def _text(value: Any) -> str | None:
+    """A stored string attribute, or `None` when it is absent or empty."""
+    return value if isinstance(value, str) and value else None
+
+
+def resolve_actor(repositories: Repositories, actor_id: str | None, source: str | None) -> dict[str, Any] | None:
+    """Who made a change, in Linear's `actor` shape, or `None` when nobody is named.
+
+    Args:
+        repositories: Where users and workspaces are read from.
+        actor_id: The user, agent, `svc#` key principal, external placeholder or job id the row names.
+        source: The change source the row names, which identifies GitHub and job writes with no actor.
+
+    Returns:
+        `{id, type, name}` with `type` one of `user`, `agent` or `app`.
+    """
+    if actor_id is None:
+        automated = AUTOMATED_ACTORS.get(source or "")
+        return dict(automated) if automated is not None else None
+    if actor_id in AUTOMATED_ACTORS:
+        return dict(AUTOMATED_ACTORS[actor_id])
+    if is_service_subject(actor_id):
+        return {"id": actor_id, "type": "app", "name": workspace_author(repositories, actor_id).display_name}
+    for prefix, origin in PLACEHOLDER_AUTHORS:
+        if actor_id.startswith(prefix):
+            return {"id": actor_id, "type": "user", "name": f"{actor_id.removeprefix(prefix)} ({origin})"}
+    user = repositories.users.get(actor_id)
+    if user is None:
+        return {"id": actor_id, "type": "user", "name": actor_id}
+    return {
+        "id": actor_id,
+        "type": "agent" if user.is_app else "user",
+        "name": user.full_name or user.display_name or actor_id,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Kind:
     """How one resource type is recognised and described.
@@ -616,7 +691,8 @@ class Kind:
     `team_field` names the row attribute that holds its teams when a change can
     move the row between teams, so an update also reaches the teams it left.
     `teams_from_parent` says the teams come from a parent row instead, so an
-    update also reaches the teams of the parent the old image names.
+    update also reaches the teams of the parent the old image names. `actor`
+    picks who made the change, for the types whose bodies carry `actor`.
     """
 
     resource_type: str
@@ -626,10 +702,11 @@ class Kind:
     time_field: str = "updated_at"
     team_field: str | None = None
     teams_from_parent: bool = False
+    actor: ActorPick | None = None
 
 
-ISSUE = Kind("issues", "Issue", ISSUE_FIELDS, _issue)
-COMMENT = Kind("comments", "Comment", COMMENT_FIELDS, _comment, "created_at")
+ISSUE = Kind("issues", "Issue", ISSUE_FIELDS, _issue, actor=_issue_actor)
+COMMENT = Kind("comments", "Comment", COMMENT_FIELDS, _comment, "created_at", actor=_comment_actor)
 PROJECT = Kind("projects", "Project", PROJECT_FIELDS, _project, team_field="team_ids")
 CYCLE = Kind("cycles", "Cycle", CYCLE_FIELDS, _cycle)
 PROJECT_UPDATE = Kind("project_updates", "ProjectUpdate", PROJECT_UPDATE_FIELDS, _project_update, "created_at")
@@ -686,6 +763,7 @@ def describe(
         )
         team_ids = tuple(dict.fromkeys((*team_ids, *(previous or ()))))
     moment = new_image.get(kind.time_field) if action != "remove" else None
+    actor = resolve_actor(repositories, *kind.actor(action, image)) if kind.actor is not None else None
     return OutboundEvent(
         workspace_id=workspace_id,
         resource_type=kind.resource_type,
@@ -696,6 +774,8 @@ def describe(
         url=url,
         created_at=str(moment) if moment else _now(),
         updated_from=changes,
+        actor=actor,
+        names_actor=kind.actor is not None,
     )
 
 

@@ -22,6 +22,7 @@ from webbpulse.dynamodb import ConditionFailed
 
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
+from app.common.change_source import source_for
 from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import TRASH_RETENTION_DAYS, Issue
@@ -137,7 +138,7 @@ def delete_issue(repositories: Repositories, context: AuthzContext, issue: Issue
     """
     require_may_trash(repositories, context, issue)
     try:
-        stored = repositories.issues.soft_delete(issue, context.user_id, utc_now())
+        stored = repositories.issues.soft_delete(issue, context.user_id, utc_now(), source=context.source)
     except ConditionFailed as exc:
         if repositories.issues.get(context.workspace_id, issue.issue_id) is None:
             raise not_found() from exc
@@ -244,8 +245,9 @@ def purge_issue(
     tombstone is written so a list that still caches the issue drops it.
     """
     children = repositories.issues.iter_children(workspace_id, issue.issue_id)
+    orphaned = {"parent_id": None, "updated_by": actor_id, "updated_source": source_for(source, actor_kind)}
     for child in children:
-        repositories.issues.replace_with(child, lambda current: current.model_copy(update={"parent_id": None}))
+        repositories.issues.replace_with(child, lambda current: current.model_copy(update=orphaned))
     repositories.activity.record_many(
         [
             build_activity(

@@ -950,7 +950,14 @@ def _delete_label(call: ToolCall) -> Any:
     """Delete a label from a team."""
     team = admin_team(call)
     found = label_ref(call, team.team_id, call.require("label"))
-    team_workflow.delete_label(call.repositories, call.context.workspace_id, team.team_id, found.label_id)
+    team_workflow.delete_label(
+        call.repositories,
+        call.context.workspace_id,
+        team.team_id,
+        found.label_id,
+        actor_id=call.context.user_id,
+        source=call.context.source,
+    )
     return {"deleted": True, "label_id": found.label_id, "name": found.name}
 
 

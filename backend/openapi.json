@@ -39286,6 +39286,197 @@
         ]
       }
     },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/deliveries": {
+      "get": {
+        "description": "The agent webhook's most recent deliveries, newest first, with each one's state and response.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    Up to `DELIVERY_LOG_LIMIT` deliveries.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "list_agent_webhook_deliveries_api_workspaces__workspace_id__agents__agent_id__webhook_deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookDeliveryRead"
+                  },
+                  "title": "Response List Agent Webhook Deliveries Api Workspaces  Workspace Id  Agents  Agent Id  Webhook Deliveries Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Agent Webhook Deliveries",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/deliveries/{delivery_id}/redeliver": {
+      "post": {
+        "description": "Send one logged delivery of the agent's webhook again now, as a new entry pointing back at it.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n    delivery_id: The logged delivery to send again.\n\nReturns:\n    The new delivery.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent, a missing webhook or delivery.",
+        "operationId": "redeliver_agent_webhook_delivery_api_workspaces__workspace_id__agents__agent_id__webhook_deliveries__delivery_id__redeliver_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Delivery Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Redeliver Agent Webhook Delivery",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/ping": {
+      "post": {
+        "description": "Send a signed test ping to the agent's webhook now and log it, even while it is disabled.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The logged test delivery.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "ping_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_ping_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Ping Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
     "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/rotate": {
       "post": {
         "description": "Mint a new secret for an agent's webhook, invalidating the old one at once.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The agent's webhook with its new secret, shown this once.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",

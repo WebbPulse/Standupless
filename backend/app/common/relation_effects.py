@@ -233,6 +233,8 @@ def close_as_duplicate(
             update={
                 "status_id": target.status_id,
                 "updated_at": utc_now(),
+                "updated_by": actor_id,
+                "updated_source": source,
                 "in_triage": False,
                 "snoozed_until": None,
                 "snoozed_by": None,

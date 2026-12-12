@@ -461,7 +461,7 @@ def set_parent(
         )
     if parent_team_id is not None:
         inherit_settings(repositories, workspace_id, team_id, parent_team_id)
-        team_join.merge_labels(repositories, workspace_id, team_id, merges)
+        team_join.merge_labels(repositories, workspace_id, team_id, merges, actor_id=actor_id, source=source)
         team_join.merge_statuses(repositories, workspace_id, team_id, parent_team_id, actor_id=actor_id, source=source)
     return load_team(repositories, workspace_id, team_id)
 
@@ -494,7 +494,7 @@ def _leave_parent(
             team_workflow.move_issues(repositories, issues, first[row.category], actor_id, source)
         config.delete_override(workspace_id, team_id, "status", row.status_id)
     for label_id in label_ids:
-        team_workflow.strip_label(repositories, workspace_id, team_id, label_id)
+        team_workflow.strip_label(repositories, workspace_id, team_id, label_id, actor_id=actor_id, source=source)
         config.delete_override(workspace_id, team_id, "label", label_id)
 
 
