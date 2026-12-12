@@ -30,8 +30,8 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from app.common.api.dependencies.repositories import Repositories
-from app.common.core.config import settings
 from app.common.change_source import GITHUB, SYSTEM
+from app.common.core.config import settings
 from app.common.customer_fields import legacy_tier_id
 from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.planning import Initiative
