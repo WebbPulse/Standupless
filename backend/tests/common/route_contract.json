@@ -440,6 +440,24 @@
   {
     "auth": "workspace:admin",
     "domain": "integrations",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/deliveries"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/deliveries/{delivery_id}/redeliver"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/ping"
+  },
+  {
+    "auth": "workspace:admin",
+    "domain": "integrations",
     "method": "POST",
     "path": "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/rotate"
   },
