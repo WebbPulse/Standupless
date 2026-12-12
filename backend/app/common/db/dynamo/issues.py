@@ -119,6 +119,18 @@ REVISION_STEP: dict[str, int] = {":one": 1, ":zero": 0}
 REVISION_BUMP = "#rev = if_not_exists(#rev, :zero) + :one"
 """The `SET` clause every write to a user-owned field carries, so a stale `replace` is refused."""
 
+SYSTEM_ACTOR = "system"
+"""The actor id and source a planning job's write names, so its webhook says the system made it."""
+
+SYSTEM_STAMP = "#by = :system, #source = :system, "
+"""The `SET` clauses that name the system as the last writer, for jobs that move a public field."""
+
+SYSTEM_STAMP_NAMES: dict[str, str] = {"#by": "updated_by", "#source": "updated_source"}
+"""The expression names `SYSTEM_STAMP` reads."""
+
+SYSTEM_STAMP_VALUES: dict[str, str] = {":system": SYSTEM_ACTOR}
+"""The expression values `SYSTEM_STAMP` reads."""
+
 
 class IssueWriteConflict(ConditionFailed):
     """The issue was written by someone else after it was read, so this write was refused.
@@ -640,13 +652,16 @@ class IssueRepository:
                 return None
         return None
 
-    def soft_delete(self, issue: Issue, actor_id: str, now: datetime) -> Issue:
+    def soft_delete(self, issue: Issue, actor_id: str, now: datetime, *, source: str | None = None) -> Issue:
         """Move one live issue to its team's trash, raising `ConditionFailed` when it is gone or deleted.
 
         Children keep their `parent_id`, so a restore brings the tree back as it was;
-        the deleted parent simply drops out of every read that resolves it.
+        the deleted parent simply drops out of every read that resolves it. The
+        deleter becomes `updated_by`, so the row never names an earlier writer.
         """
-        deleted = issue.model_copy(update={"deleted_at": now, "deleted_by": actor_id})
+        deleted = issue.model_copy(
+            update={"deleted_at": now, "deleted_by": actor_id, "updated_by": actor_id, "updated_source": source}
+        )
         deleted.at_revision(issue.read_revision())
         return self.replace(deleted)
 
@@ -799,7 +814,8 @@ class IssueRepository:
         tells a carry-over from a planner's own move, and `cycle_added_at` is the
         close, so a carry-over reads as added after the new cycle's start unless
         it lands within that cycle's first day. `updated_at` is left alone,
-        because a close is not an edit and must not reorder the list view.
+        because a close is not an edit and must not reorder the list view, while
+        `updated_by` names the system so the webhook does not credit the last editor.
         """
         if not workspace_id or not issue_id or not from_cycle or not to_cycle:
             return None
@@ -807,6 +823,7 @@ class IssueRepository:
             item = self._repository.update(
                 {"workspace_id": workspace_id, "issue_id": issue_id},
                 update_expression="SET #cycle = :to, #carried = :from, #added = :changed, #changed = :changed, "
+                + SYSTEM_STAMP
                 + REVISION_BUMP,
                 expression_names={
                     "#cycle": "cycle_id",
@@ -814,8 +831,15 @@ class IssueRepository:
                     "#added": "cycle_added_at",
                     "#changed": CHANGED_AT,
                     "#rev": REVISION,
+                    **SYSTEM_STAMP_NAMES,
                 },
-                expression_values={":to": to_cycle, ":from": from_cycle, ":changed": changed_stamp(), **REVISION_STEP},
+                expression_values={
+                    ":to": to_cycle,
+                    ":from": from_cycle,
+                    ":changed": changed_stamp(),
+                    **SYSTEM_STAMP_VALUES,
+                    **REVISION_STEP,
+                },
                 condition=Attr("issue_id").exists() & Attr("deleted_at").not_exists() & Attr("cycle_id").eq(from_cycle),
                 return_values="ALL_NEW",
             )
@@ -829,21 +853,30 @@ class IssueRepository:
         Conditional on the issue carrying no cycle, so a planner's own choice made
         meanwhile always wins and a redelivered record is a no-op. It stamps
         `cycle_added_at` with the add. `updated_at` is
-        left alone, because the automatic add is not an edit to the issue.
+        left alone, because the automatic add is not an edit to the issue, while
+        `updated_by` names the system so the webhook does not credit the last editor.
         """
         if not workspace_id or not issue_id or not cycle_id:
             return None
         try:
             item = self._repository.update(
                 {"workspace_id": workspace_id, "issue_id": issue_id},
-                update_expression="SET #cycle = :cycle, #added = :changed, #changed = :changed, " + REVISION_BUMP,
+                update_expression="SET #cycle = :cycle, #added = :changed, #changed = :changed, "
+                + SYSTEM_STAMP
+                + REVISION_BUMP,
                 expression_names={
                     "#cycle": "cycle_id",
                     "#added": "cycle_added_at",
                     "#changed": CHANGED_AT,
                     "#rev": REVISION,
+                    **SYSTEM_STAMP_NAMES,
                 },
-                expression_values={":cycle": cycle_id, ":changed": changed_stamp(), **REVISION_STEP},
+                expression_values={
+                    ":cycle": cycle_id,
+                    ":changed": changed_stamp(),
+                    **SYSTEM_STAMP_VALUES,
+                    **REVISION_STEP,
+                },
                 condition=Attr("issue_id").exists() & Attr("deleted_at").not_exists() & Attr("cycle_id").not_exists(),
                 return_values="ALL_NEW",
             )
@@ -966,17 +999,22 @@ class IssueRepository:
         """Take one milestone off one issue, or `None` when it no longer carries it.
 
         Conditional on the issue still pointing at that milestone, so a move made
-        after the milestone was deleted is never undone. Like the progress write it
-        touches nothing else and leaves `updated_at` alone, because it is a
-        consequence of a planning change rather than an edit to the issue.
+        after the milestone was deleted is never undone. It leaves `updated_at`
+        alone, because it is a consequence of a planning change rather than an
+        edit to the issue, and names the system as `updated_by` for the webhook.
         """
         key = {"workspace_id": workspace_id, "issue_id": issue_id}
         try:
             item = self._repository.update(
                 key,
-                update_expression="REMOVE #milestone SET #changed = :changed, " + REVISION_BUMP,
-                expression_names={"#milestone": "project_milestone_id", "#changed": CHANGED_AT, "#rev": REVISION},
-                expression_values={":changed": changed_stamp(), **REVISION_STEP},
+                update_expression="REMOVE #milestone SET #changed = :changed, " + SYSTEM_STAMP + REVISION_BUMP,
+                expression_names={
+                    "#milestone": "project_milestone_id",
+                    "#changed": CHANGED_AT,
+                    "#rev": REVISION,
+                    **SYSTEM_STAMP_NAMES,
+                },
+                expression_values={":changed": changed_stamp(), **SYSTEM_STAMP_VALUES, **REVISION_STEP},
                 condition=Attr("issue_id").exists() & Attr("project_milestone_id").eq(milestone_id),
                 return_values="ALL_NEW",
             )
@@ -985,7 +1023,13 @@ class IssueRepository:
         return as_issue(item) if item is not None else None
 
     def archive(
-        self, issue: Issue, archived_at: datetime, *, expect_updated_at: datetime | None = None
+        self,
+        issue: Issue,
+        archived_at: datetime,
+        *,
+        actor_id: str,
+        source: str | None = None,
+        expect_updated_at: datetime | None = None,
     ) -> Issue | None:
         """Archive one issue, or `None` when it is gone, already archived or changed since it was read.
 
@@ -994,7 +1038,8 @@ class IssueRepository:
         status change landing meanwhile is never hidden. The sweep also passes the
         `updated_at` it saw, so an edit made after its read resets the clock rather
         than being archived out from under the editor. `updated_at` itself is left
-        alone: an archive is not an edit and must not reorder the list view.
+        alone: an archive is not an edit and must not reorder the list view, but
+        `updated_by` and `updated_source` name the archiver for the outbound webhook.
         """
         stamp = serialize_datetime(archived_at)
         condition = (
@@ -1009,15 +1054,19 @@ class IssueRepository:
             item = self._repository.update(
                 {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
                 update_expression="SET #archived = :archived, #status_key = :status_key, #changed = :changed, "
-                + REVISION_BUMP,
+                "#by = :by, #source = :source, " + REVISION_BUMP,
                 expression_names={
                     "#archived": "archived_at",
                     "#status_key": "ws_team_status",
                     "#changed": CHANGED_AT,
+                    "#by": "updated_by",
+                    "#source": "updated_source",
                     "#rev": REVISION,
                 },
                 expression_values={
                     **REVISION_STEP,
+                    ":by": actor_id,
+                    ":source": source,
                     ":archived": stamp,
                     ":changed": changed_stamp(),
                     ":status_key": archived_ws_team_status(issue.workspace_id, issue.team_id, issue.status_id),

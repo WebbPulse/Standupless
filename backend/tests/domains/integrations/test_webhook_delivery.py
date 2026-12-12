@@ -26,12 +26,13 @@ from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import WebhookEndpoint, new_webhook_id, webhook_key
 from app.common.db.dynamo.planning import Project, project_key, project_update_key
+from app.common.db.dynamo.users import APP_KIND, User
 from app.common.team_purge import Deadline, PurgeJob
 from app.domains.integrations.consumers import purge, stream
 from app.domains.integrations.outbound import delivery, payloads, ssrf
 from app.domains.integrations.service import mint_secret
 from tests.domains.helpers import add_team_member
-from tests.domains.integrations.conftest import OTHER_TEAM, OWNER, TEAM, WORKSPACE
+from tests.domains.integrations.conftest import MEMBER, OTHER_TEAM, OWNER, TEAM, WORKSPACE
 
 SERIALIZER = TypeSerializer()
 
@@ -421,6 +422,106 @@ def test_the_body_has_the_linear_shape(repositories: Any, workspace: str) -> Non
     assert "updatedFrom" not in body
     assert removed.action == "remove"
     assert removed.data["id"] == issue_image()["issue_id"]
+
+
+AGENT_ACTOR = "01JB000000000000000000AGNT"
+
+
+def test_an_issue_create_names_its_creator_as_the_actor(repositories: Any, workspace: str) -> None:
+    """A person's create carries `actor` with their id, `user` type and display name."""
+    event = payloads.describe(repositories, payloads.ISSUE, "INSERT", issue_image(), {})
+    assert event is not None
+
+    body = event.body(webhook_id="w", delivery_id="d", timestamp_ms=1)
+
+    assert body["actor"] == {"id": OWNER, "type": "user", "name": "Olive Owner"}
+
+
+def test_an_agents_update_names_the_agent(repositories: Any, workspace: str) -> None:
+    """An update written by an agent app user names it with the `agent` type."""
+    repositories.users.create(
+        User(id=AGENT_ACTOR, email="agent@agents.invalid", display_name="builder", kind=APP_KIND)
+    )
+    old = issue_image(updated_by=OWNER)
+    new = issue_image(title="Second", updated_by=AGENT_ACTOR, updated_source="mcp")
+
+    event = payloads.describe(repositories, payloads.ISSUE, "MODIFY", new, old)
+
+    assert event is not None
+    assert event.actor == {"id": AGENT_ACTOR, "type": "agent", "name": "builder"}
+
+
+def test_a_workspace_keys_update_names_the_workspace(repositories: Any, workspace: str) -> None:
+    """An update made with a workspace API key names the workspace as an `app` actor."""
+    subject = f"svc#{WORKSPACE}"
+    new = issue_image(title="Second", updated_by=subject, updated_source="api")
+
+    event = payloads.describe(repositories, payloads.ISSUE, "MODIFY", new, issue_image())
+
+    assert event is not None
+    assert event.actor == {"id": subject, "type": "app", "name": "Acme"}
+
+
+def test_job_and_github_writes_name_an_app_actor(repositories: Any, workspace: str) -> None:
+    """A job's write and a GitHub write with no user name Standupless and GitHub."""
+    archived = issue_image(archived_at="2026-09-27T00:00:00+00:00", updated_by="system", updated_source="system")
+    synced = issue_image(title="Synced", updated_by=None, updated_source="github")
+
+    by_job = payloads.describe(repositories, payloads.ISSUE, "MODIFY", archived, issue_image())
+    by_github = payloads.describe(repositories, payloads.ISSUE, "MODIFY", synced, issue_image())
+
+    assert by_job is not None and by_github is not None
+    assert by_job.actor == {"id": "system", "type": "app", "name": "Standupless"}
+    assert by_github.actor == {"id": "github", "type": "app", "name": "GitHub"}
+
+
+def test_a_remove_names_whoever_deleted_the_issue(repositories: Any, workspace: str) -> None:
+    """A permanent delete names the last writer of the trashed row, which is the deleter."""
+    trashed = issue_image(deleted_at="2026-09-27T00:00:00+00:00", deleted_by=MEMBER, updated_by=MEMBER)
+
+    event = payloads.describe(repositories, payloads.ISSUE, "REMOVE", {}, trashed)
+
+    assert event is not None
+    assert event.actor is not None and event.actor["id"] == MEMBER
+
+
+def test_a_comment_names_its_author(repositories: Any, workspace: str) -> None:
+    """A comment body carries `actor` naming its author."""
+    comment = {
+        "workspace_id": WORKSPACE,
+        "team_id": TEAM,
+        "issue_id": "01JB0000000000000000000IS1",
+        "comment_id": "01JB0000000000000000000CM1",
+        "author_id": OWNER,
+        "body": "Looks good",
+        "created_at": "2026-09-26T00:00:00+00:00",
+    }
+
+    event = payloads.describe(repositories, payloads.COMMENT, "INSERT", comment, {})
+
+    assert event is not None
+    assert event.body(webhook_id="w", delivery_id="d", timestamp_ms=1)["actor"] == {
+        "id": OWNER,
+        "type": "user",
+        "name": "Olive Owner",
+    }
+
+
+def test_other_types_carry_no_actor(repositories: Any, workspace: str) -> None:
+    """Only Issue and Comment bodies carry `actor`, so other types keep their shape."""
+    label = {
+        "workspace_id": WORKSPACE,
+        "team_id": TEAM,
+        "label_id": "01JB0000000000000000000LB1",
+        "name": "bug",
+        "color": "#ff0000",
+        "created_at": "2026-09-26T00:00:00+00:00",
+    }
+
+    event = payloads.describe(repositories, payloads.LABEL, "INSERT", label, {})
+
+    assert event is not None
+    assert "actor" not in event.body(webhook_id="w", delivery_id="d", timestamp_ms=1)
 
 
 def test_an_issue_without_an_sla_rule_carries_null_sla_fields(repositories: Any, workspace: str) -> None:

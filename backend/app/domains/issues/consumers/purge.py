@@ -14,6 +14,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.common.api.dependencies.repositories import Repositories
+from app.common.change_source import SYSTEM
 from app.common.db.dynamo.issues import Issue
 from app.common.relation_effects import delete_relations
 from app.common.team_purge import Deadline, PurgeJob
@@ -25,8 +26,8 @@ PAGE = 25
 
 
 def _orphaned(child: Issue) -> Issue:
-    """One child with its parent link cleared."""
-    return child.model_copy(update={"parent_id": None})
+    """One child with its parent link cleared, attributed to the system purge."""
+    return child.model_copy(update={"parent_id": None, "updated_by": SYSTEM, "updated_source": SYSTEM})
 
 
 def purge_issue(repositories: Repositories, workspace_id: str, team_id: str, issue_id: str) -> None:

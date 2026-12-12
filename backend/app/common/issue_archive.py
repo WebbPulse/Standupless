@@ -27,7 +27,7 @@ def archive_issue(repositories: Repositories, context: AuthzContext, issue: Issu
     require_team_member(repositories, context, issue.team_id)
     if issue.archived_at is not None:
         return issue
-    stored = repositories.issues.archive(issue, utc_now())
+    stored = repositories.issues.archive(issue, utc_now(), actor_id=context.user_id, source=context.source)
     if stored is None:
         return _reread(repositories, issue)
     repositories.activity.record(

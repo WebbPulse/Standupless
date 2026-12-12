@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from app.common.change_source import SYSTEM
 from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.team_config import ARCHIVE_PERIODS, DEFAULT_ARCHIVE_PERIOD_MONTHS, ArchiveTarget
@@ -79,7 +80,9 @@ def archive_team(repositories: Any, target: ArchiveTarget, now: datetime) -> tup
             target.workspace_id, target.team_id, status_id, cutoff, max_items=MAX_PER_STATUS
         )
         for issue in due:
-            stored = repositories.issues.archive(issue, now, expect_updated_at=issue.updated_at)
+            stored = repositories.issues.archive(
+                issue, now, actor_id=SYSTEM_ACTOR, source=SYSTEM, expect_updated_at=issue.updated_at
+            )
             if stored is None:
                 skipped += 1
                 continue

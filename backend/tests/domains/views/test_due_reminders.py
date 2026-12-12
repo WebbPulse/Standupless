@@ -315,7 +315,7 @@ def test_an_archived_issue_is_never_reminded(
     """An archived issue has left the status column the sweep reads."""
     seeded = _due_issue(issues_client, workspace, status_id=statuses["completed"].status_id)
     issue = repositories.issues.get(workspace, seeded["id"])
-    assert repositories.issues.archive(issue, DAY_BEFORE) is not None
+    assert repositories.issues.archive(issue, DAY_BEFORE, actor_id="system") is not None
 
     run_due_reminders(repositories, DAY_AFTER)
 
