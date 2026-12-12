@@ -1,8 +1,8 @@
 """Sign-ins, session revocations and failed sign-ins in the workspace audit log.
 
-The identity package writes sessions and login attempts through stores it is
-handed, so the product hands it subclasses that write the audit row after the
-package's own write lands. A session is a refresh family: the first generation is
+The identity package's refresh token and login attempt stores tell an
+`IdentityEventSink` of each write after it lands, and `SessionAuditSink` is the one
+this product hands them. A session is a refresh family: the first generation is
 the sign-in, and rotation writes later generations, which record nothing, so a
 refresh never adds a row.
 
@@ -31,10 +31,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, AsyncIterator, Mapping
 
 from fastapi import Request
-from webbpulse.identity import DynamoLoginAttemptStore, DynamoRefreshTokenStore
+from webbpulse.identity import DynamoRefreshTokenStore, IgnoreIdentityEvents
 
 if TYPE_CHECKING:  # pragma: no cover
-    from webbpulse.identity import LoginAttempt, RefreshTokenRecord
+    from webbpulse.identity import LoginAttempt, LoginAttemptStore, RefreshTokenRecord
 
 _log = logging.getLogger(__name__)
 
@@ -226,75 +226,32 @@ def _lookup_name(client_names: ClientNames | None, client_id: str) -> str:
         return ""
 
 
-class AuditedRefreshTokenStore(DynamoRefreshTokenStore):
-    """The package's refresh token store, recording each sign-in and each revoked session."""
+class SessionAuditSink(IgnoreIdentityEvents):
+    """The identity event sink recording sign-ins, revoked sessions and failed sign-ins.
 
-    def __init__(self, repository: Any, *, client_names: ClientNames | None = None, **kwargs: Any) -> None:
-        """Bind the store, with `client_names` resolving an OAuth client id to its registered name."""
-        super().__init__(repository, **kwargs)
+    The package's refresh token and login attempt stores call it after each write
+    lands, and log any failure it raises rather than failing the write.
+    """
+
+    def __init__(self, *, client_names: ClientNames | None = None, attempts: LoginAttemptStore | None = None) -> None:
+        """Bind the sink.
+
+        Args:
+            client_names: Resolves an OAuth client id to its registered name.
+            attempts: Reads recent login attempts, which throttles failed sign-ins; with
+                none, no failed sign-in is recorded.
+        """
         self._client_names = client_names
+        self._attempts = attempts
 
-    def put(self, record: "RefreshTokenRecord") -> None:
-        """Write the generation, then audit the sign-in when it starts a family."""
-        super().put(record)
+    def on_refresh_token_issued(self, record: RefreshTokenRecord) -> None:
+        """Record `session.created` when the generation starts a family.
+
+        Args:
+            record: The generation as it was written.
+        """
         if record.generation != 1:
             return
-        try:
-            self._audit_created(record)
-        except Exception:
-            _log.warning("session_audit_failed", extra={"event": "session.created"}, exc_info=True)
-
-    def revoke_family(self, family_id: str) -> int:
-        """Revoke a family, then audit it when it was live and this call ended it."""
-        before = self._newest(family_id)
-        revoked = super().revoke_family(family_id)
-        if revoked and before is not None and self._was_live(before):
-            self._audit_revoked(before)
-        return revoked
-
-    def revoke_all_for_user(self, user_id: str, *, except_family_id: str = "") -> int:
-        """Revoke every family of a user but one, then audit each family that was live."""
-        try:
-            live = [
-                record
-                for record in self.latest_by_family_for_user(user_id)
-                if record.family_id != except_family_id and self._was_live(record)
-            ]
-        except Exception:
-            live = []
-        revoked = super().revoke_all_for_user(user_id, except_family_id=except_family_id)
-        if revoked:
-            for record in live:
-                self._audit_revoked(record)
-        return revoked
-
-    def _newest(self, family_id: str) -> "RefreshTokenRecord | None":
-        """The newest generation of a family, or `None` when it cannot be read."""
-        from boto3.dynamodb.conditions import Key
-        from webbpulse.identity import REFRESH_FAMILY_INDEX
-
-        try:
-            page = self._repo.query(
-                Key("family_id").eq(family_id),
-                index_name=REFRESH_FAMILY_INDEX,
-                limit=1,
-                ascending=False,
-            )
-            if not page.items:
-                return None
-            return self.get(str(page.items[0]["token_hash"]))
-        except Exception:
-            return None
-
-    @staticmethod
-    def _was_live(record: "RefreshTokenRecord") -> bool:
-        """Whether a family was still signed in, so ending an expired one records nothing."""
-        from webbpulse.identity import is_expired
-
-        return not record.revoked and not is_expired(record.expires_at)
-
-    def _audit_created(self, record: "RefreshTokenRecord") -> None:
-        """Record `session.created` for the family `record` starts."""
         client_id = _client_id(record.device)
         client_name = _lookup_name(self._client_names, client_id)
         captured = _request.get()
@@ -324,64 +281,66 @@ class AuditedRefreshTokenStore(DynamoRefreshTokenStore):
             after=after,
         )
 
-    def _audit_revoked(self, record: "RefreshTokenRecord") -> None:
-        """Record `session.revoked` for the family `record` belongs to, never raising."""
-        try:
-            revoker = _route_revoker(record.user_id)
-            client_id = _client_id(record.device)
-            client_name = _lookup_name(self._client_names, client_id)
-            after: dict[str, Any] = {"reason": revoker.reason, "user_id": record.user_id, "device": record.device}
-            if client_id:
-                after["client_id"] = client_id
-            _write(
-                _workspaces(record.user_id, record.device, revoker.workspace_ids),
-                "session.revoked",
-                actor_id=revoker.id,
-                actor_kind=revoker.kind,
-                source=revoker.source,
-                ip=revoker.ip,
-                target_type="session",
-                target_id=record.family_id,
-                target_label=_label(record, client_name),
-                after=after,
-            )
-        except Exception:
-            _log.warning("session_audit_failed", extra={"event": "session.revoked"}, exc_info=True)
+    def on_refresh_token_revoked(self, record: RefreshTokenRecord) -> None:
+        """Record `session.revoked` for the live family this call ended.
 
+        Args:
+            record: The family's newest generation as it was before the revocation.
+        """
+        revoker = _route_revoker(record.user_id)
+        client_id = _client_id(record.device)
+        client_name = _lookup_name(self._client_names, client_id)
+        after: dict[str, Any] = {"reason": revoker.reason, "user_id": record.user_id, "device": record.device}
+        if client_id:
+            after["client_id"] = client_id
+        _write(
+            _workspaces(record.user_id, record.device, revoker.workspace_ids),
+            "session.revoked",
+            actor_id=revoker.id,
+            actor_kind=revoker.kind,
+            source=revoker.source,
+            ip=revoker.ip,
+            target_type="session",
+            target_id=record.family_id,
+            target_label=_label(record, client_name),
+            after=after,
+        )
 
-class AuditedLoginAttemptStore(DynamoLoginAttemptStore):
-    """The package's login attempt store, recording failed sign-ins to existing accounts."""
+    def on_login_attempt_failed(self, attempt: LoginAttempt) -> None:
+        """Record `auth.sign_in_failed` against a known account, a few per window.
 
-    def record(self, attempt: "LoginAttempt") -> None:
-        """Write the attempt, then audit a failure against a known account, a few per window."""
+        Args:
+            attempt: The attempt as it was passed to the store, already written.
+        """
         method = _failure_method(attempt)
-        prior = self._recent_failures(attempt.identity_key) if method else FAILURES_PER_WINDOW
-        super().record(attempt)
-        if not method or prior >= FAILURES_PER_WINDOW:
+        if not method or self._recent_failures(attempt.identity_key) > FAILURES_PER_WINDOW:
             return
-        try:
-            _write(
-                _workspaces(attempt.user_id, ""),
-                "auth.sign_in_failed",
-                actor_id=attempt.user_id,
-                actor_kind="user",
-                source="web",
-                ip=attempt.ip,
-                target_type="member",
-                target_id=attempt.user_id,
-                target_label="",
-                after={"method": method, "device": attempt.user_agent},
-            )
-        except Exception:
-            _log.warning("session_audit_failed", extra={"event": "auth.sign_in_failed"}, exc_info=True)
+        _write(
+            _workspaces(attempt.user_id, ""),
+            "auth.sign_in_failed",
+            actor_id=attempt.user_id,
+            actor_kind="user",
+            source="web",
+            ip=attempt.ip,
+            target_type="member",
+            target_id=attempt.user_id,
+            target_label="",
+            after={"method": method, "device": attempt.user_agent},
+        )
 
     def _recent_failures(self, identity_key: str) -> int:
-        """How many failures this key recorded inside the window, or the cap when unreadable."""
+        """How many failures this key holds inside the window, this one included.
+
+        Answers past the cap when there is no reader or the rows cannot be read, so an
+        unreadable window records nothing.
+        """
+        if self._attempts is None:
+            return FAILURES_PER_WINDOW + 1
         cutoff = datetime.now(UTC) - FAILURE_WINDOW
         try:
-            rows = self.recent(identity_key, limit=FAILURES_PER_WINDOW * 4)
+            rows = self._attempts.recent(identity_key, limit=FAILURES_PER_WINDOW * 4)
         except Exception:
-            return FAILURES_PER_WINDOW
+            return FAILURES_PER_WINDOW + 1
         return sum(1 for row in rows if row.outcome == "failure" and _after(row.attempted_at, cutoff))
 
 
@@ -410,33 +369,38 @@ def _after(stamp: str, cutoff: datetime) -> bool:
     return moment > cutoff
 
 
-def refresh_token_store(settings: Any, *, client_names: ClientNames | None = None) -> AuditedRefreshTokenStore:
-    """The audited refresh token store over this environment's `refresh-tokens` table."""
+def refresh_token_store(settings: Any, *, client_names: ClientNames | None = None) -> DynamoRefreshTokenStore:
+    """The package's refresh token store over this environment's table, auditing through `SessionAuditSink`."""
     from webbpulse.dynamodb import Repository
     from webbpulse.identity import REFRESH_TOKENS_TABLE
 
-    return AuditedRefreshTokenStore(
+    return DynamoRefreshTokenStore(
         Repository(
             REFRESH_TOKENS_TABLE,
             prefix=settings.dynamodb_table_prefix,
             endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None,
         ),
-        client_names=client_names,
+        events=SessionAuditSink(client_names=client_names),
     )
 
 
-def login_attempt_store(settings: Any) -> AuditedLoginAttemptStore:
-    """The audited login attempt store over this environment's `login-attempts` table."""
-    from webbpulse.dynamodb import Repository
-    from webbpulse.identity import LOGIN_ATTEMPTS_TABLE
+def login_attempt_store(settings: Any) -> LoginAttemptStore:
+    """The package's login attempt store over this environment's table, auditing through `SessionAuditSink`."""
+    from webbpulse.identity import dynamo_login_attempts
 
-    return AuditedLoginAttemptStore(
-        Repository(
-            LOGIN_ATTEMPTS_TABLE,
-            prefix=settings.dynamodb_table_prefix,
-            endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None,
-        )
+    return dynamo_login_attempts(
+        settings.dynamodb_table_prefix,
+        endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None,
+        events=session_audit_sink(settings),
     )
+
+
+def session_audit_sink(settings: Any, *, client_names: ClientNames | None = None) -> SessionAuditSink:
+    """The session audit sink, reading recent attempts from this environment's `login-attempts` table."""
+    from webbpulse.identity import dynamo_login_attempts
+
+    reader = dynamo_login_attempts(settings.dynamodb_table_prefix, endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None)
+    return SessionAuditSink(client_names=client_names, attempts=reader)
 
 
 def client_names_from(clients: Any) -> ClientNames:
