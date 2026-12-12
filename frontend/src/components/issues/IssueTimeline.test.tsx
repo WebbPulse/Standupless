@@ -2,8 +2,9 @@
  * The issue timeline's activity filter. Covers that all activity shows changes,
  * collapsed runs and comments together, that comments only hides every change
  * and keeps the comments, that the choice saves to the account and is restored
- * from it, that comments only still reads older comment pages, and the empty
- * state when an issue has no comments.
+ * from it, that comments only still reads older comment pages, the empty
+ * state when an issue has no comments, and the Agent marker on an agent's
+ * changes.
  */
 
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -11,6 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
+import { MentionAgentsContext } from '../../contexts/MentionMembersContextDefinition';
 import type {
   ActivityFilter,
   ActivityListRead,
@@ -423,5 +425,57 @@ describe('agent sessions', () => {
     expect(text.indexOf('Claude')).toBeLessThan(
       text.indexOf('Thanks for the fix')
     );
+  });
+});
+
+describe('agent changes', () => {
+  it('marks a change an agent made and leaves a workspace key change unmarked', async () => {
+    listActivity.mockResolvedValue({
+      activity: [
+        change('ac-1', '2026-09-17T01:00:00Z', {
+          actor_kind: 'app',
+          actor_id: 'agent-omni',
+        }),
+        change('ac-2', '2026-09-17T03:00:00Z', {
+          actor_kind: 'app',
+          actor_id: 'svc#ws-1',
+        }),
+      ],
+      next_cursor: null,
+    });
+    listComments.mockResolvedValue({ comments: [], next_cursor: null });
+    render(
+      <MemoryRouter>
+        <MentionAgentsContext.Provider
+          value={[
+            {
+              user_id: 'agent-omni',
+              email: 'agent-omni@agents.invalid',
+              display_name: 'omnissiah',
+              avatar_url: null,
+              kind: 'app',
+            },
+          ]}
+        >
+          <IssueTimeline
+            workspaceId="ws-1"
+            issueId="iss-1"
+            currentUserId="user-1"
+            canComment={false}
+            isAdmin={false}
+            context={context}
+            slug="mine"
+            teamKeyPrefix="ENG"
+          />
+        </MentionAgentsContext.Provider>
+      </MemoryRouter>
+    );
+
+    const timeline = await screen.findByRole('list', { name: 'Timeline' });
+    await waitFor(() => {
+      expect(timeline).toHaveTextContent(/omnissiah\s*Agent\s*created/);
+    });
+    expect(timeline).toHaveTextContent(/Workspace API key\s*created/);
+    expect(within(timeline).getAllByText('Agent')).toHaveLength(1);
   });
 });
