@@ -202,6 +202,7 @@ def create_team(
             repositories.teams.create_action(team),
             repositories.memberships.put_action(membership),
             *(repositories.team_config.create_status_action(row) for row in statuses),
+            repositories.counters.seed_team_issue_counts_action(workspace_id, team.team_id),
         ]
         if payload.parent_team_id is not None:
             actions.append(repositories.team_config.parent_action(workspace_id, team.team_id, payload.parent_team_id))

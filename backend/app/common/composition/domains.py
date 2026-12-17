@@ -320,6 +320,7 @@ _ISSUES_REPOSITORIES = (
     "team_config",
     "comments",
     "agent_sessions",
+    "idempotency",
 )
 """What the issues image writes.
 
@@ -330,6 +331,9 @@ _ISSUES_REPOSITORIES = (
 
 `agent_sessions` is for delegating an issue to an agent, or mentioning one in its
 description, opening that agent's session.
+
+`idempotency` is for the rollup consumer claiming each stream record once as it
+moves the maintained issue counts.
 """
 
 _ISSUES_READ_REPOSITORIES = (

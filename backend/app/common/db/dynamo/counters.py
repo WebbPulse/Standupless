@@ -12,13 +12,20 @@ two racing creates at the last slot cannot both land.
 A one-off repair sweep records that it finished a team as `sweep#<team>#<name>`
 with the version it ran at, so a later version runs once more and an earlier
 one never again.
+
+Issue counts are one row per team and list scope under `count#<team>#`: the team
+itself, and its slice for one assignee, creator or project. Each row holds `total`
+(live issues: not deleted, not archived, not awaiting triage), `triage`, one
+`status#<status_id>` per status, and a `version` every move steps. The team row's
+existence is what says the team's counts are kept: until it is seeded a reader
+falls back, and once it is an absent slice row means zero.
 """
 
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
 from boto3.dynamodb.conditions import Attr, Key
 from webbpulse.dynamodb import ConditionFailed, Repository
@@ -68,6 +75,70 @@ GUESTS_ATTRIBUTE = "guests"
 VERSION_ATTRIBUTE = "version"
 
 CHANGED_AT_ATTRIBUTE = "changed_at"
+
+
+ISSUE_COUNT_PREFIX = "count#"
+
+COUNT_TOTAL_ATTRIBUTE = "total"
+
+COUNT_TRIAGE_ATTRIBUTE = "triage"
+
+COUNT_STATUS_PREFIX = "status#"
+
+IssueCountScope = Literal["assignee", "creator", "project"]
+
+
+def issue_count_prefix(team_id: str) -> str:
+    """The sort key prefix every issue count row of one team shares."""
+    return f"{ISSUE_COUNT_PREFIX}{team_id}#"
+
+
+def team_count_key(team_id: str) -> str:
+    """The sort key of one team's issue count row, whose existence marks the team as counted."""
+    return f"{issue_count_prefix(team_id)}team"
+
+
+def scope_count_key(team_id: str, scope: IssueCountScope, subject_id: str) -> str:
+    """The sort key of one team's issue count slice for one assignee, creator or project."""
+    return f"{issue_count_prefix(team_id)}{scope}#{subject_id}"
+
+
+def status_count_attribute(status_id: str) -> str:
+    """The attribute one status's live issue count is kept under."""
+    return f"{COUNT_STATUS_PREFIX}{status_id}"
+
+
+@dataclass(frozen=True)
+class IssueCounts:
+    """One issue count row as it reads now.
+
+    `statuses` maps each status id to its live issue count, triage excluded.
+    `version` grows on every move, so a recount can be pinned to the row it read.
+    """
+
+    total: int
+    triage: int
+    statuses: Mapping[str, int]
+    version: int
+
+
+EMPTY_ISSUE_COUNTS = IssueCounts(total=0, triage=0, statuses={}, version=0)
+"""The counts an absent slice row of a counted team stands for."""
+
+
+def as_issue_counts(item: Mapping[str, Any]) -> IssueCounts:
+    """One stored issue count row as `IssueCounts`, never below zero."""
+    statuses = {
+        name.removeprefix(COUNT_STATUS_PREFIX): max(0, int(value or 0))
+        for name, value in item.items()
+        if name.startswith(COUNT_STATUS_PREFIX)
+    }
+    return IssueCounts(
+        total=max(0, int(item.get(COUNT_TOTAL_ATTRIBUTE, 0) or 0)),
+        triage=max(0, int(item.get(COUNT_TRIAGE_ATTRIBUTE, 0) or 0)),
+        statuses=statuses,
+        version=int(item.get(VERSION_ATTRIBUTE, 0) or 0),
+    )
 
 
 def plan_usage_key(resource: str) -> str:
@@ -193,7 +264,7 @@ class CounterRepository:
         """
         retired = [
             item
-            for prefix in (moved_prefix(team_id), sweep_prefix(team_id))
+            for prefix in (moved_prefix(team_id), sweep_prefix(team_id), issue_count_prefix(team_id))
             for item in self._repository.iter_query(
                 Key("workspace_id").eq(workspace_id) & Key("counter_key").begins_with(prefix)
             )
@@ -307,4 +378,112 @@ class CounterRepository:
         return self._repository.condition_check(
             self._usage_key(workspace_id, resource),
             condition=Attr(VERSION_ATTRIBUTE).eq(version),
+        )
+
+    def issue_counts(self, workspace_id: str, counter_keys: Sequence[str]) -> dict[str, IssueCounts]:
+        """The issue count rows named, by sort key, in one batched read; an absent row is left out."""
+        if not workspace_id or not counter_keys:
+            return {}
+        keys = [{"workspace_id": workspace_id, "counter_key": key} for key in dict.fromkeys(counter_keys)]
+        return {str(item["counter_key"]): as_issue_counts(item) for item in self._repository.batch_get(keys)}
+
+    def team_issue_counts(self, workspace_id: str, team_id: str) -> dict[str, IssueCounts]:
+        """Every issue count row of one team, by sort key, read strongly for a recount to pin to."""
+        if not workspace_id or not team_id:
+            return {}
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("counter_key").begins_with(issue_count_prefix(team_id)),
+            consistent=True,
+        )
+        return {str(item["counter_key"]): as_issue_counts(item) for item in items}
+
+    def seed_team_issue_counts_action(self, workspace_id: str, team_id: str) -> dict[str, Any]:
+        """A transaction Put starting a new team's issue counts at zero, so they are kept from its first issue."""
+        return self._repository.put_action(
+            {
+                "workspace_id": workspace_id,
+                "counter_key": team_count_key(team_id),
+                COUNT_TOTAL_ATTRIBUTE: 0,
+                COUNT_TRIAGE_ATTRIBUTE: 0,
+                VERSION_ATTRIBUTE: 0,
+                CHANGED_AT_ATTRIBUTE: int(time.time()),
+            },
+            condition=Attr("counter_key").not_exists(),
+        )
+
+    def replace_issue_counts(
+        self,
+        workspace_id: str,
+        counter_key: str,
+        *,
+        total: int,
+        triage: int,
+        statuses: Mapping[str, int],
+        seen_version: int | None,
+    ) -> bool:
+        """Overwrite one issue count row with a recount, only if no move changed it since it was read.
+
+        Args:
+            workspace_id: The workspace the row belongs to.
+            counter_key: The row's sort key.
+            total: The recounted live issues.
+            triage: The recounted issues awaiting triage.
+            statuses: The recounted live issues per status id; zero entries are dropped.
+            seen_version: The row's version when it was read, or `None` when it was absent.
+
+        Returns:
+            Whether the write landed; `False` means a move raced the recount.
+        """
+        condition = (
+            Attr("counter_key").not_exists() if seen_version is None else Attr(VERSION_ATTRIBUTE).eq(seen_version)
+        )
+        item: dict[str, Any] = {
+            "workspace_id": workspace_id,
+            "counter_key": counter_key,
+            COUNT_TOTAL_ATTRIBUTE: max(0, total),
+            COUNT_TRIAGE_ATTRIBUTE: max(0, triage),
+            VERSION_ATTRIBUTE: (seen_version or 0) + 1,
+            CHANGED_AT_ATTRIBUTE: int(time.time()),
+        }
+        item.update({status_count_attribute(status_id): n for status_id, n in statuses.items() if n})
+        try:
+            self._repository.put(item, condition=condition)
+        except ConditionFailed:
+            return False
+        return True
+
+    def move_issue_counts_action(
+        self, workspace_id: str, counter_key: str, delta: Mapping[str, int], *, require_existing: bool
+    ) -> dict[str, Any]:
+        """A transaction Update adding `delta` to one issue count row's attributes and stepping its version.
+
+        Args:
+            workspace_id: The workspace the row belongs to.
+            counter_key: The row's sort key.
+            delta: The signed change per attribute, such as `total` or `status#<id>`.
+            require_existing: Refuse the write when the row is absent, as for a team row.
+
+        Returns:
+            The Update action, for `transact_write`.
+        """
+        names: dict[str, str] = {"#version": VERSION_ATTRIBUTE, "#changed": CHANGED_AT_ATTRIBUTE}
+        values: dict[str, Any] = {":one": 1, ":now": int(time.time())}
+        additions = ["#version :one"]
+        for index, (attribute, amount) in enumerate(sorted(delta.items())):
+            names[f"#a{index}"] = attribute
+            values[f":a{index}"] = amount
+            additions.append(f"#a{index} :a{index}")
+        return self._repository.update_action(
+            {"workspace_id": workspace_id, "counter_key": counter_key},
+            update_expression=f"ADD {', '.join(additions)} SET #changed = :now",
+            expression_names=names,
+            expression_values=values,
+            condition=Attr("counter_key").exists() if require_existing else None,
+        )
+
+    def counted_team_check(self, workspace_id: str, team_id: str) -> dict[str, Any]:
+        """A transaction ConditionCheck that one team's issue counts are still kept."""
+        return self._repository.condition_check(
+            {"workspace_id": workspace_id, "counter_key": team_count_key(team_id)},
+            condition=Attr("counter_key").exists(),
         )

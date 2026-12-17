@@ -82,6 +82,19 @@ def test_a_member_creates_a_team_and_becomes_its_admin(client: TestClient, works
     assert membership.role == "admin"
 
 
+def test_creating_seeds_the_team_issue_counts_at_zero(client: TestClient, workspace: str, repositories: Any) -> None:
+    """A new team's counts are kept from its first issue, so no backfill is needed for it."""
+    from app.common.db.dynamo.counters import team_count_key
+
+    sign_in(client, MEMBER)
+    team_id = client.post(f"/api/workspaces/{workspace}/teams", json={"name": "Apollo", "key_prefix": "APO"}).json()[
+        "id"
+    ]
+
+    counts = repositories.counters.issue_counts(workspace, [team_count_key(team_id)])[team_count_key(team_id)]
+    assert (counts.total, counts.triage, counts.statuses) == (0, 0, {})
+
+
 def test_creating_seeds_the_five_default_statuses(client: TestClient, workspace: str) -> None:
     """The seed the contract fixes, in the order and categories it names."""
     sign_in(client, MEMBER)
