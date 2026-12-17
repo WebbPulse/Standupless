@@ -297,7 +297,24 @@ export const ProjectDetail: React.FC = () => {
   const closePrompt = useCloseProjectPrompt({ workspaceId, project, update });
   const projectLabels = useProjectLabels(workspaceId);
 
-  const serverTeamIds = project?.team_ids;
+  const issuesKey = ['projectIssues', workspaceId, projectId] as const;
+  const issues = usePlanningIssues(
+    workspaceId,
+    { project_id: projectId },
+    issuesKey,
+    projectId !== ''
+  );
+
+  const milestones = useProjectMilestones(workspaceId, projectId);
+
+  const updates = useProjectUpdates(workspaceId, projectId);
+  const history = useProjectHistory(workspaceId, projectId);
+  const dependencies = useProjectDependencies(workspaceId, project);
+  const { projects: workspaceProjects } = useWorkspaceProjects(workspaceId, '');
+  const listedTeamIds = workspaceProjects.find(
+    (candidate) => candidate.project_id === projectId
+  )?.team_ids;
+  const serverTeamIds = project?.team_ids ?? listedTeamIds;
   const teamIds = useMemo(() => serverTeamIds ?? [], [serverTeamIds]);
   const { statuses, labels, people } = usePlanningTeamLists(
     workspaceId,
@@ -306,28 +323,6 @@ export const ProjectDetail: React.FC = () => {
   const breakdownContext = useMemo(
     () => ({ labels, people, projects: [] }),
     [labels, people]
-  );
-  const issuesKey = ['projectIssues', workspaceId, projectId] as const;
-  const issues = usePlanningIssues(
-    workspaceId,
-    { project_id: projectId },
-    issuesKey,
-    project !== null
-  );
-
-  const milestones = useProjectMilestones(
-    workspaceId,
-    projectId,
-    project !== null
-  );
-
-  const updates = useProjectUpdates(workspaceId, projectId, project !== null);
-  const history = useProjectHistory(workspaceId, projectId, project !== null);
-  const dependencies = useProjectDependencies(workspaceId, project);
-  const { projects: workspaceProjects } = useWorkspaceProjects(
-    workspaceId,
-    '',
-    project !== null
   );
   const dependencyCandidates = useMemo(
     () =>
@@ -339,12 +334,11 @@ export const ProjectDetail: React.FC = () => {
   const updateTemplates = useDocumentTemplates(
     workspaceId,
     'project',
-    projectId,
-    project !== null
+    projectId
   );
   const { initiatives } = useInitiatives(
     workspaceId,
-    project !== null && workspace?.role !== 'guest'
+    workspace?.role !== 'guest'
   );
 
   const projectTeams = useMemo(

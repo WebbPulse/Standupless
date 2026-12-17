@@ -2,7 +2,9 @@
  * The triage inbox keys: with an issue selected, 3 and M then M both open the
  * duplicate picker, as Linear binds them, and the help sheet lists both on one
  * row. The requester filter reaches the server-paged list, and grouping
- * puts each requester's rows under a heading with no requester last.
+ * puts each requester's rows under a heading with no requester last. A
+ * selection in the address starts the peek's issue and team reads while the
+ * list read is still in flight.
  */
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -15,6 +17,9 @@ import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefini
 import type { IssueRead, TeamRead } from '../../types/Api';
 import BoundKeys from '../../test/BoundKeys';
 import { keysBound } from '../../test/shortcuts';
+import { getIssue } from '../../api/issues';
+import { listCycles, listProjects } from '../../api/planning';
+import { listLabels } from '../../api/teams';
 import { listTriage } from '../../api/triage';
 import TeamTriage from './TeamTriage';
 
@@ -116,6 +121,8 @@ vi.mock('../../api/triage', () => ({
 
 vi.mock('../../api/teams', () => ({
   listTeamMembers: () => Promise.resolve([]),
+  listLabels: vi.fn(() => Promise.resolve([])),
+  createTeamLabel: vi.fn(),
   listStatuses: () =>
     Promise.resolve([
       { id: 'st-todo', name: 'Todo', category: 'unstarted', position: 0 },
@@ -130,8 +137,16 @@ vi.mock('../../api/issues', async () => {
   return {
     ...actual,
     listIssues: () => Promise.resolve({ issues: [], next_cursor: null }),
+    getIssue: vi.fn(() => Promise.resolve(waiting)),
   };
 });
+
+vi.mock('../../api/planning', () => ({
+  listCycles: vi.fn(() => Promise.resolve({ cycles: [] })),
+  listProjects: vi.fn(() =>
+    Promise.resolve({ projects: [], next_cursor: null })
+  ),
+}));
 
 vi.mock('../../components/issues/IssuePeek', () => ({
   default: ({ issueId }: { issueId: string }) => (
@@ -281,5 +296,36 @@ describe('TeamTriage requesters', () => {
       .getAllByText(/^ENG-\d$/)
       .map((node) => node.textContent);
     expect(keys).toEqual(['ENG-2', 'ENG-1']);
+  });
+});
+
+describe('TeamTriage loading', () => {
+  it('reads the selected peek while the triage list is still in flight', async () => {
+    vi.clearAllMocks();
+    vi.mocked(listTriage).mockImplementation(
+      () => new Promise(() => undefined)
+    );
+    renderPage();
+
+    await waitFor(() => {
+      expect(listProjects).toHaveBeenCalled();
+    });
+    expect(screen.queryByLabelText('Peek iss-1')).not.toBeInTheDocument();
+    expect(vi.mocked(getIssue).mock.calls[0]?.slice(0, 2)).toEqual([
+      'ws-1',
+      'iss-1',
+    ]);
+    expect(vi.mocked(listLabels).mock.calls[0]?.slice(0, 2)).toEqual([
+      'ws-1',
+      'team-1',
+    ]);
+    expect(vi.mocked(listCycles).mock.calls[0]?.slice(0, 2)).toEqual([
+      'ws-1',
+      { team_id: 'team-1' },
+    ]);
+    expect(vi.mocked(listProjects).mock.calls[0]?.slice(0, 2)).toEqual([
+      'ws-1',
+      { team_id: 'team-1' },
+    ]);
   });
 });

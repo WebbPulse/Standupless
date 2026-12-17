@@ -2,7 +2,8 @@
  * One team's triage inbox: issues filed by guests, integrations and people
  * outside the team, waiting for a member to decide what happens to them. The
  * list sits beside the selected issue's peek, so triage runs down the list
- * without leaving it, and the selection lives in the URL.
+ * without leaving it, and the selection lives in the URL. A selection already
+ * in the URL starts its peek's reads beside the list rather than after it.
  *
  * Triage runs from the keyboard in Linear's order: J and K move, 1 accepts, 2
  * declines with an optional reason, 3 or M M marks as a duplicate of another
@@ -45,7 +46,7 @@ import {
   LuX,
 } from 'react-icons/lu';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { appendIssues, listIssues } from '../../api/issues';
+import { appendIssues, getIssue, listIssues } from '../../api/issues';
 import { listStatuses, listTeamMembers } from '../../api/teams';
 import {
   acceptTriage,
@@ -72,6 +73,7 @@ import TeamTitle from '../../components/workspace/TeamTitle';
 import { useCursorPages } from '../../hooks/useCursorPages';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useTeam } from '../../hooks/useTeam';
+import { useTeamOptions } from '../../hooks/useTeamOptions';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { canWriteIssues } from '../../lib/capabilities';
 import { cn } from '@webbpulse/ui';
@@ -80,6 +82,7 @@ import { timestampLabel } from '../../lib/issueDisplay';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { teamSettingsPath } from '../../lib/paths';
 import {
+  issueKey,
   statusesKey,
   teamMembersKey,
   triageKey,
@@ -464,6 +467,19 @@ export const TeamTriage: React.FC = () => {
       auth,
     }
   );
+
+  const peekId = selectedId ?? '';
+  usePolledQuery((context) => getIssue(workspaceId, peekId, context), {
+    parse: IssueReadSchema,
+    intervalMs: POLL_MS,
+    enabled: workspaceId !== '' && peekId !== '',
+    queryKey: issueKey(workspaceId, peekId),
+    auth,
+  });
+  useTeamOptions(workspaceId, peekId === '' ? '' : teamId, {
+    planning: true,
+    parents: true,
+  });
 
   const {
     mutate: accept,
