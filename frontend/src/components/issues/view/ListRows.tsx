@@ -649,7 +649,7 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
   const isSelected = env.selected.has(issue.id);
   const selecting = env.selected.size > 0;
   const archived = (issue.archived_at ?? null) !== null;
-  const prefetch = useIssuePrefetch(issue.key, isFocused);
+  const prefetch = useIssuePrefetch(issue.key, isFocused, issue);
   const depth = tree?.depth ?? 0;
   const parent =
     depth === 0 ? (env.parentOf?.(issue) ?? parentRefOf(issue)) : undefined;

@@ -12,8 +12,9 @@ import {
   WorkspaceContext,
   type WorkspaceContextType,
 } from '../contexts/WorkspaceContextDefinition';
-import type { WorkspaceRead } from '../types/Api';
+import type { IssueRead, WorkspaceRead } from '../types/Api';
 import { issueKey } from '../lib/queryKeys';
+import { forgetOpenedIssues, openedIssue } from '../lib/openedIssues';
 import { ISSUE_PREFETCH_DELAY_MS, useIssuePrefetch } from './useIssuePrefetch';
 
 const prefetch =
@@ -55,11 +56,12 @@ const workspaceValue = (id: string): WorkspaceContextType => ({
 });
 
 /** A link that prefetches `issueKeyValue`, as a row or card renders it. */
-const Row: React.FC<{ issueKeyValue: string; focused?: boolean }> = ({
-  issueKeyValue,
-  focused = false,
-}) => {
-  const handlers = useIssuePrefetch(issueKeyValue, focused);
+const Row: React.FC<{
+  issueKeyValue: string;
+  focused?: boolean;
+  row?: IssueRead;
+}> = ({ issueKeyValue, focused = false, row }) => {
+  const handlers = useIssuePrefetch(issueKeyValue, focused, row);
   return (
     <a href={`#${issueKeyValue}`} {...handlers}>
       {issueKeyValue}
@@ -70,7 +72,7 @@ const Row: React.FC<{ issueKeyValue: string; focused?: boolean }> = ({
 /** Renders a row inside a workspace, or outside one when `id` is null. */
 const renderRow = (
   id: string | null,
-  props: { issueKeyValue: string; focused?: boolean }
+  props: { issueKeyValue: string; focused?: boolean; row?: IssueRead }
 ) =>
   render(
     id === null ? (
@@ -91,6 +93,32 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  forgetOpenedIssues();
+});
+
+/** The list row a row or card hands over for `key`. */
+const listed = (key: string): IssueRead => ({
+  id: `id-${key}`,
+  workspace_id: WS,
+  team_id: 'team-1',
+  key,
+  number: 1,
+  title: `Issue ${key}`,
+  body: null,
+  status_id: 'st-todo',
+  priority: 'none',
+  assignee_id: null,
+  label_ids: [],
+  estimate: null,
+  start_date: null,
+  due_date: null,
+  parent_id: null,
+  cycle_id: null,
+  project_id: null,
+  progress: { total: 0, completed: 0 },
+  created_by: 'user-1',
+  created_at: '2026-09-18T00:00:00Z',
+  updated_at: '2026-09-18T00:00:00Z',
 });
 
 describe('useIssuePrefetch', () => {
@@ -182,5 +210,25 @@ describe('useIssuePrefetch', () => {
     });
 
     expect(prefetch).not.toHaveBeenCalled();
+  });
+
+  it('hands its row to the issue view when pressed', () => {
+    const row = listed('ENG-7');
+    renderRow(WS, { issueKeyValue: 'ENG-7', row });
+
+    expect(openedIssue(WS, 'ENG-7')).toBeUndefined();
+    fireEvent.pointerDown(screen.getByText('ENG-7'));
+
+    expect(openedIssue(WS, 'ENG-7')).toBe(row);
+    expect(openedIssue(WS, 'id-ENG-7')).toBe(row);
+  });
+
+  it('hands its row to the issue view when focused', () => {
+    const row = listed('ENG-8');
+    renderRow(WS, { issueKeyValue: 'ENG-8', row });
+
+    fireEvent.focus(screen.getByText('ENG-8'));
+
+    expect(openedIssue(WS, 'ENG-8')).toBe(row);
   });
 });

@@ -82,8 +82,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   archiveIssue,
   deleteIssue,
-  getIssue,
-  getIssueByKey,
   listLinks,
   restoreIssue,
   unarchiveIssue,
@@ -92,6 +90,7 @@ import {
 import { listCycles, listProjects } from '../../api/planning';
 import { useAttachFiles } from '../../hooks/useAttachFiles';
 import { useAuth } from '../../hooks/useAuth';
+import { useIssueRead } from '../../hooks/useIssueRead';
 import { useBranchNaming } from '../../hooks/useBranchNaming';
 import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useQuoteRequest } from '../../hooks/useQuoteRequest';
@@ -225,7 +224,6 @@ import {
 } from './view/propertyKeys';
 import {
   CycleListReadSchema,
-  IssueReadSchema,
   ProjectListReadSchema,
 } from '../../api/schemas.generated';
 import { LinkReadArraySchema } from '../../api/derivedSchemas';
@@ -334,20 +332,12 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const [editingBody, setEditingBody] = useState(false);
   const wide = useMediaQuery(WIDER_THAN_PHONE);
   const [sharing, setSharing] = useState(false);
-  const enabled = workspaceId !== '' && issueRef !== '';
 
-  const { data, error, isLoading } = usePolledQuery(
-    (context) =>
-      lookup === 'id'
-        ? getIssue(workspaceId, issueRef, context)
-        : getIssueByKey(workspaceId, issueRef, context),
-    {
-      parse: IssueReadSchema,
-      intervalMs: POLL_MS,
-      enabled,
-      queryKey: issueKey(workspaceId, issueRef),
-      auth,
-    }
+  const { data, error, isLoading } = useIssueRead(
+    workspaceId,
+    issueRef,
+    lookup,
+    { intervalMs: POLL_MS, auth }
   );
 
   const issueId = data?.id ?? (lookup === 'id' ? issueRef : '');
