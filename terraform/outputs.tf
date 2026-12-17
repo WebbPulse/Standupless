@@ -178,6 +178,11 @@ output "realtime_url" {
   value       = local.realtime_enabled ? "${aws_apigatewayv2_api.realtime[0].api_endpoint}/${local.realtime_stage}" : ""
 }
 
+output "realtime_custom_url" {
+  description = "WebSocket URL on the realtime custom host, wss://realtime.<domain>, or empty where the environment has no custom domain or no WebSocket API"
+  value       = local.realtime_custom_domain ? "wss://${local.realtime_host}" : ""
+}
+
 output "slack_config_role_arn" {
   description = "The role the deploy pipeline assumes to read and rotate the Slack App configuration refresh token. The production workspace creates it; staging reports the ARN it was given in slack_config_role_arn."
   value       = local.slack_config_role_arn
