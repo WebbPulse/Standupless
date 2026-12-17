@@ -10,7 +10,7 @@ would name them, and every destructive tool says so in its annotations.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -230,13 +230,27 @@ def test_update_cycle_refuses_a_started_cycles_start(
     assert repositories.planning.get_cycle(WORKSPACE, TEAM, planning["cycle_id"]).start_date == "2026-01-01"
 
 
+@pytest.mark.parametrize(
+    "moment",
+    (
+        datetime(2026, 12, 16, 23, 59, 59, tzinfo=timezone.utc),
+        datetime(2026, 12, 17, 0, 0, 1, tzinfo=timezone.utc),
+    ),
+    ids=lambda moment: moment.isoformat(),
+)
 def test_end_cycle_today_ends_the_current_cycle(
-    client: TestClient, repositories: Any, planning: dict[str, str]
+    client: TestClient,
+    repositories: Any,
+    planning: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    moment: datetime,
 ) -> None:
-    """The current cycle ends today; an upcoming one is refused."""
+    """The current cycle ends today; an upcoming one is refused, either side of a UTC midnight."""
+    monkeypatch.setattr("app.common.team_time.utc_now", lambda: moment)
+    today = moment.date()
     secret = mint_for(repositories, MEMBER, CYCLES)
-    start = (date.today() + timedelta(days=30)).isoformat()
-    end = (date.today() + timedelta(days=43)).isoformat()
+    start = (today + timedelta(days=30)).isoformat()
+    end = (today + timedelta(days=43)).isoformat()
     upcoming = answer(
         tool(client, secret, "create_cycle", {"team_id": TEAM, "name": "Later", "start_date": start, "end_date": end})
     )
@@ -245,7 +259,7 @@ def test_end_cycle_today_ends_the_current_cycle(
     text = refusal(tool(client, secret, "end_cycle_today", {"team_id": TEAM, "cycle_id": upcoming["cycle_id"]}))
 
     assert ended["cycle_id"] == planning["cycle_id"]
-    assert ended["end_date"] == date.today().isoformat()
+    assert ended["end_date"] == today.isoformat()
     assert text == "Only the current cycle can end today"
 
 
