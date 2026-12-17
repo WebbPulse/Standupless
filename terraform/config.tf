@@ -1,6 +1,6 @@
 module "config" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/operator-config"
-  version = "2.78.0"
+  version = "2.83.0"
 
   name_prefix = local.prefix
 }
