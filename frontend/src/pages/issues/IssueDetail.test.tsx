@@ -384,6 +384,9 @@ describe('resolving the issue', () => {
     ).toBeInTheDocument();
     getIssueByKey.mockClear();
     getIssueByKey.mockRejectedValue(new Error('Load failed'));
+    const stale = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.now() + 60 * 60 * 1000);
 
     await waitFor(
       () => {
@@ -396,6 +399,7 @@ describe('resolving the issue', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    stale.mockRestore();
     expect(
       screen.queryByText('Could not load this issue.')
     ).not.toBeInTheDocument();
