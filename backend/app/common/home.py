@@ -211,6 +211,7 @@ def home_for(
                 moment,
                 max_items=SHIPPED_FEED_ROWS,
                 field="status_id",
+                newest_first=True,
             )
         )
         for team_id in scope
