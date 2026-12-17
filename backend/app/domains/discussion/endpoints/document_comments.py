@@ -18,6 +18,7 @@ from app.common.api.dependencies.authz import AuthzContext, Capability, require
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.api.schemas.issues import SubscribersRead
 from app.common.comment_writes import CommentOrder
+from app.common.db.dynamo.comments import Comment
 from app.common.document_comments import (
     create_document_comment,
     delete_document_comment,
@@ -46,9 +47,21 @@ Context = Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))]
 Repos = Annotated[Repositories, Depends(get_repositories)]
 
 
-def _counts(repositories: Repositories, context: AuthzContext, document_id: str) -> dict[str, int]:
-    """Direct reply counts across the whole thread, so a parent near a page boundary is counted right."""
-    return repositories.comments.count_replies(repositories.comments.iter_for_issue(context.workspace_id, document_id))
+def _counts(
+    repositories: Repositories, context: AuthzContext, document_id: str, comments: list[Comment]
+) -> dict[str, int]:
+    """Direct reply counts for `comments`, from the counts their rows keep.
+
+    Args:
+        repositories: The request's repositories.
+        context: The caller's authorization context.
+        document_id: The document the thread hangs off.
+        comments: The rows being rendered.
+
+    Returns:
+        Each comment's direct reply count, keyed by its id.
+    """
+    return repositories.comments.reply_counts(context.workspace_id, document_id, comments)
 
 
 @router.get("/{workspace_id}/documents/{document_id}/comments", response_model=CommentListRead)
@@ -65,7 +78,7 @@ def list_document_comments(
         repositories, context, document_id, cursor=cursor, limit=limit, order=order
     )
     return CommentListRead(
-        items=_render(repositories, context, rows, reply_counts=_counts(repositories, context, document_id)),
+        items=_render(repositories, context, rows, reply_counts=_counts(repositories, context, document_id, rows)),
         next_cursor=next_cursor,
     )
 
@@ -103,7 +116,9 @@ def patch_document_comment(
 ) -> CommentRead:
     """Rewrite one's own comment on a document."""
     updated = edit_document_comment(repositories, context, document_id, comment_id, payload.body)
-    return _render(repositories, context, [updated], reply_counts=_counts(repositories, context, document_id))[0]
+    return _render(
+        repositories, context, [updated], reply_counts=_counts(repositories, context, document_id, [updated])
+    )[0]
 
 
 @router.delete(
@@ -127,7 +142,9 @@ def resolve_document_thread(
 ) -> CommentRead:
     """Resolve one thread on a document, answering its root comment."""
     comment = set_document_thread_resolution(repositories, context, document_id, comment_id, resolved=True)
-    return _render(repositories, context, [comment], reply_counts=_counts(repositories, context, document_id))[0]
+    return _render(
+        repositories, context, [comment], reply_counts=_counts(repositories, context, document_id, [comment])
+    )[0]
 
 
 @router.delete(
@@ -139,7 +156,9 @@ def unresolve_document_thread(
 ) -> CommentRead:
     """Reopen one resolved thread on a document, answering its root comment."""
     comment = set_document_thread_resolution(repositories, context, document_id, comment_id, resolved=False)
-    return _render(repositories, context, [comment], reply_counts=_counts(repositories, context, document_id))[0]
+    return _render(
+        repositories, context, [comment], reply_counts=_counts(repositories, context, document_id, [comment])
+    )[0]
 
 
 @router.get("/{workspace_id}/documents/{document_id}/subscribers", response_model=SubscribersRead)
