@@ -52,7 +52,6 @@ import { errorMessage } from '../../lib/errors';
 import {
   CURRENT_USER_KEY,
   discordLinkKey,
-  inboxCountKey,
   inboxCountsKey,
   slackLinkKey,
 } from '../../lib/queryKeys';
@@ -414,11 +413,7 @@ const NotificationsSettings: React.FC = () => {
       .then((stored) => {
         setSaved(stored);
         login(stored);
-        invalidateQueries([
-          CURRENT_USER_KEY,
-          inboxCountKey(workspaceId),
-          inboxCountsKey(workspaceId),
-        ]);
+        invalidateQueries([CURRENT_USER_KEY, inboxCountsKey(workspaceId)]);
       })
       .catch((failure: unknown) => {
         setSaveError(failure);

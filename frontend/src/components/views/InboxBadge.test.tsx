@@ -7,8 +7,9 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import InboxBadge from './InboxBadge';
+import type { InboxCountRead } from '../../types/Api';
 
-const getInboxCount = vi.fn<() => Promise<number>>();
+const getInboxCounts = vi.fn<() => Promise<InboxCountRead>>();
 const listInbox = vi.fn<() => Promise<never>>();
 
 vi.mock('../../api/views', async () => {
@@ -16,7 +17,7 @@ vi.mock('../../api/views', async () => {
     await vi.importActual<typeof import('../../api/views')>('../../api/views');
   return {
     ...actual,
-    getInboxCount: () => getInboxCount(),
+    getInboxCounts: () => getInboxCounts(),
     listInbox: () => listInbox(),
   };
 });
@@ -32,9 +33,9 @@ vi.mock('@webbpulse/auth/react', async () => {
 });
 
 beforeEach(() => {
-  getInboxCount.mockReset();
+  getInboxCounts.mockReset();
   listInbox.mockReset();
-  getInboxCount.mockResolvedValue(3);
+  getInboxCounts.mockResolvedValue({ unread: 3, badge: 3 });
 });
 
 describe('inbox badge', () => {
@@ -48,23 +49,23 @@ describe('inbox badge', () => {
     render(<InboxBadge workspaceId="ws-1" />);
 
     await waitFor(() => {
-      expect(getInboxCount).toHaveBeenCalled();
+      expect(getInboxCounts).toHaveBeenCalled();
     });
     expect(listInbox).not.toHaveBeenCalled();
   });
 
   it('shows nothing at all when there is nothing unread', async () => {
-    getInboxCount.mockResolvedValue(0);
+    getInboxCounts.mockResolvedValue({ unread: 0, badge: 0 });
     const { container } = render(<InboxBadge workspaceId="ws-1" />);
 
     await waitFor(() => {
-      expect(getInboxCount).toHaveBeenCalled();
+      expect(getInboxCounts).toHaveBeenCalled();
     });
     expect(container).toBeEmptyDOMElement();
   });
 
   it('saturates rather than printing the raw count', async () => {
-    getInboxCount.mockResolvedValue(100);
+    getInboxCounts.mockResolvedValue({ unread: 100, badge: 100 });
     render(<InboxBadge workspaceId="ws-1" />);
 
     expect(await screen.findByText('99+')).toBeInTheDocument();
@@ -80,7 +81,7 @@ describe('inbox badge', () => {
     render(<InboxBadge workspaceId="" />);
 
     await waitFor(() => {
-      expect(getInboxCount).not.toHaveBeenCalled();
+      expect(getInboxCounts).not.toHaveBeenCalled();
     });
   });
 });

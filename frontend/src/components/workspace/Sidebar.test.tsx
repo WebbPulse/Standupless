@@ -45,6 +45,7 @@ import type { OrderedIssueRead } from '../../api/issues';
 import type {
   CycleSettingsRead,
   FavoriteRead,
+  InboxCountRead,
   MemberRead,
   ReviewsRead,
   SavedViewRead,
@@ -58,7 +59,7 @@ import Sidebar from './Sidebar';
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const setTeamOrder =
   vi.fn<(workspaceId: string, teamIds: string[]) => Promise<TeamRead[]>>();
-const getInboxCount = vi.fn<() => Promise<number>>();
+const getInboxCounts = vi.fn<() => Promise<InboxCountRead>>();
 const listViews = vi.fn<() => Promise<SavedViewRead[]>>();
 const listFavorites = vi.fn<() => Promise<FavoriteRead[]>>();
 const getTriageSummary = vi.fn<() => Promise<TriageSummaryRead>>();
@@ -125,7 +126,7 @@ vi.mock('../../api/workspaces', async (importOriginal) => ({
 }));
 
 vi.mock('../../api/views', () => ({
-  getInboxCount: () => getInboxCount(),
+  getInboxCounts: () => getInboxCounts(),
   listViews: () => listViews(),
 }));
 
@@ -336,9 +337,9 @@ beforeEach(() => {
   getCycleSettings.mockReset();
   getCycleSettings.mockResolvedValue(cycleSettings(false));
   setTeamOrder.mockReset();
-  getInboxCount.mockReset();
+  getInboxCounts.mockReset();
   listTeams.mockResolvedValue([engine, design]);
-  getInboxCount.mockResolvedValue(0);
+  getInboxCounts.mockResolvedValue({ unread: 0 });
   listViews.mockReset();
   listViews.mockResolvedValue([]);
   listFavorites.mockReset();

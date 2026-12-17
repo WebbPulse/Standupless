@@ -11,7 +11,7 @@ import { getPulseCount } from '../api/pulse';
 import { getReviews } from '../api/reviews';
 import { getTriageSummary } from '../api/triage';
 import {
-  getInboxCount,
+  getInboxCounts,
   listViews,
   type SavedViewDisplayRead,
 } from '../api/views';
@@ -20,15 +20,20 @@ import {
   type SidebarDataContextType,
 } from '../contexts/SidebarDataContextDefinition';
 import {
-  inboxCountKey,
+  inboxCountsKey,
   pulseCountKey,
   reviewsKey,
   triageSummaryKey,
   viewsKey,
 } from '../lib/queryKeys';
-import type { ReviewsRead, TriageSummaryRead } from '../types/Api';
+import type {
+  InboxCountRead,
+  ReviewsRead,
+  TriageSummaryRead,
+} from '../types/Api';
 import { LOOKUP_POLL_MS } from '../lib/polling';
 import {
+  InboxCountReadSchema,
   ReviewsReadSchema,
   TriageSummaryReadSchema,
 } from '../api/schemas.generated';
@@ -86,21 +91,34 @@ export const useOwnViews = (
   return shared === undefined ? own.data : shared.views;
 };
 
-/** Returns the caller's unread inbox count in the workspace. */
-export const useInboxCount = (workspaceId: string): number | null => {
+/**
+ * Returns every unread count of the caller in the workspace: the total, each
+ * tab of the split inbox and the badge. The sidebar badge and the inbox tabs
+ * read this one entry, so the endpoint is polled once for both.
+ */
+export const useInboxCounts = (workspaceId: string): InboxCountRead | null => {
   const shared = useShared(workspaceId);
   const auth = useQueryAuth();
   const own = usePolledQuery(
-    ({ signal }) => getInboxCount(workspaceId, signal),
+    ({ signal }) => getInboxCounts(workspaceId, signal),
     {
-      parse: NumberSchema,
+      parse: InboxCountReadSchema,
       intervalMs: POLL_MS,
       enabled: shared === undefined && workspaceId !== '',
-      queryKey: inboxCountKey(workspaceId),
+      queryKey: inboxCountsKey(workspaceId),
       auth,
     }
   );
-  return shared === undefined ? own.data : shared.inboxCount;
+  return shared === undefined ? own.data : shared.inboxCounts;
+};
+
+/**
+ * Returns the caller's unread badge count in the workspace, which keeps to the
+ * Priority tab while the split inbox is on.
+ */
+export const useInboxCount = (workspaceId: string): number | null => {
+  const counts = useInboxCounts(workspaceId);
+  return counts === null ? null : (counts.badge ?? counts.unread);
 };
 
 /**
