@@ -60,20 +60,18 @@ def intake_team(
     api: Any,
     e2e_env: Any,
     request: pytest.FixtureRequest,
-    track: Callable[..., str],
     schedule_workspace_deletion: Callable[[str], None],
 ) -> Iterator[IntakeTeam]:
     """A workspace and team this run owns, with an escalation policy and an alert integration key.
 
     Named with the worker id because a workspace slug is unique across every tenant and
-    module fixtures are per worker under xdist. The policy and integration are tracked
-    for the session end sweep, and the workspace is scheduled for deletion afterwards.
+    module fixtures are per worker under xdist. The integration and policy are deleted
+    afterwards, and the workspace is scheduled for deletion.
 
     Args:
         api: The signed in client.
         e2e_env: The stage under test.
         request: The requesting test, for the xdist worker id.
-        track: Registers a delete path with the session end sweep.
         schedule_workspace_deletion: Schedules this run's workspace for deletion.
 
     Yields:
@@ -83,10 +81,12 @@ def intake_team(
     prefix = e2e_env.resource_prefix if worker == "master" else f"{e2e_env.resource_prefix}{worker}-"
     workspace_body = {"name": f"{prefix}alerts", "slug": f"{prefix}alerts".replace("_", "-")[-40:].strip("-")}
     workspace_id = _created_id(api.post("/api/workspaces", json=workspace_body), "workspace", "id")
+    created: list[str] = []
     try:
         teams = f"/api/workspaces/{workspace_id}/teams"
         team_body = {"name": f"{prefix}alerts-team", "key_prefix": "ALR"}
         team_path = f"{teams}/{_created_id(api.post(teams, json=team_body), 'team', 'id')}"
+        created.append(team_path)
         user_id = str(api.get("/api/users/me").json()["id"])
         policy = {
             "name": f"{prefix}alerts-policy",
@@ -94,14 +94,16 @@ def intake_team(
         }
         policies = f"{team_path}/escalation-policies"
         policy_id = _created_id(api.post(policies, json=policy), "escalation policy", "id")
-        track(f"{policies}/{policy_id}")
+        created.append(f"{policies}/{policy_id}")
         integrations = f"{team_path}/alert-integrations"
         integration = {"name": f"{prefix}alerts-intake", "default_policy_id": policy_id, "routes": []}
         minted = api.post(integrations, json=integration)
         integration_id = _created_id(minted, "alert integration", "integration_id")
-        track(f"{integrations}/{integration_id}")
+        created.append(f"{integrations}/{integration_id}")
         yield IntakeTeam(workspace_id=workspace_id, team_path=team_path, secret=str(minted.json()["secret"]))
     finally:
+        for path in reversed(created):
+            api.delete(path)
         schedule_workspace_deletion(workspace_id)
 
 
