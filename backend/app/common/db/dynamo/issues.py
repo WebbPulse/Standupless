@@ -53,6 +53,34 @@ Filed in the planning table's migration partition beside the other list markers,
 since a row in the issues table would reach every issues stream consumer.
 """
 
+STATUS_CREATED_INDEX = "ws_team-status_created-index"
+"""Each status group's issues newest created first, ranged on `status_created_order`."""
+
+STATUS_PRIORITY_INDEX = "ws_team-status_priority-index"
+"""Each status group's issues highest priority first, ranged on `status_priority_order`."""
+
+STATUS_DUE_INDEX = "ws_team-status_due-index"
+"""Each status group's issues soonest due first, undated last, ranged on `status_due_order`."""
+
+STATUS_CREATED_ORDER = "status_created_order"
+"""`<created_at>#<issue_id>`, fixed width, so the index order is the created sort's own and has no ties."""
+
+STATUS_PRIORITY_ORDER = "status_priority_order"
+"""`<priority rank>#<created_at>#<issue_id>`, read descending for urgent first, then newest created."""
+
+STATUS_DUE_ORDER = "status_due_order"
+"""`0#<due_date>#<issue_id>` for a dated issue and `1#<issue_id>` for an undated one, read ascending."""
+
+SORT_ORDER_ATTRIBUTES: tuple[str, ...] = (STATUS_CREATED_ORDER, STATUS_PRIORITY_ORDER, STATUS_DUE_ORDER)
+"""The status group sort keys stamped on every row, which the backfill writes onto older rows."""
+
+STATUS_SORT_READY_KEY = "status_sort_index"
+"""The marker the status sort backfill writes once every row is stamped and the indexes are active.
+
+Filed in the planning table's migration partition beside the other list markers.
+Until it exists the issue list keeps reading a status group through its team walk.
+"""
+
 CHANGED_AT = "changed_at"
 """The stamp every write moves, which the change feed index is ranged on.
 
@@ -415,7 +443,71 @@ def index_attributes(issue: Issue, status_id: str) -> dict[str, Any]:
         attributes["ws_assignee"] = ws_assignee(issue.workspace_id, issue.assignee_id)
     if issue.parent_id:
         attributes["ws_parent"] = ws_parent(issue.workspace_id, issue.parent_id)
+    attributes.update(sort_order_attributes(issue))
     return attributes
+
+
+def created_order(issue: Issue) -> str:
+    """The created sort's range value: the fixed width creation stamp, then the id as the tiebreaker.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        A string whose byte order is `(created_at, issue_id)` order.
+    """
+    return f"{fixed_width_stamp(issue.created_at)}#{issue.issue_id}"
+
+
+def priority_order(issue: Issue) -> str:
+    """The priority sort's range value, which read descending lists urgent first, then newest created.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        The inverted priority rank, the fixed width creation stamp and the id.
+    """
+    lowest = max(PRIORITY_ORDER.values())
+    rank = lowest - PRIORITY_ORDER.get(issue.priority, lowest)
+    return f"{rank}#{created_order(issue)}"
+
+
+DUE_SET_PREFIX = "0#"
+"""The `status_due_order` prefix of an issue with a due date, which sorts before every undated one."""
+
+DUE_UNSET_PREFIX = "1#"
+"""The `status_due_order` prefix of an issue with no due date."""
+
+
+def due_order(issue: Issue) -> str:
+    """The due sort's range value, which read ascending lists the soonest due first and undated issues last.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        The dated or undated prefix, the due date when there is one, and the id.
+    """
+    if issue.due_date:
+        return f"{DUE_SET_PREFIX}{issue.due_date}#{issue.issue_id}"
+    return f"{DUE_UNSET_PREFIX}{issue.issue_id}"
+
+
+def sort_order_attributes(issue: Issue) -> dict[str, str]:
+    """Every status group sort key of one issue, as stored.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        The range value of each status sort index, by attribute name.
+    """
+    return {
+        STATUS_CREATED_ORDER: created_order(issue),
+        STATUS_PRIORITY_ORDER: priority_order(issue),
+        STATUS_DUE_ORDER: due_order(issue),
+    }
 
 
 INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = (
@@ -423,6 +515,7 @@ INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = (
     "ws_team_status",
     "ws_assignee",
     "ws_parent",
+    *SORT_ORDER_ATTRIBUTES,
 )
 """Every denormalised composite, so a read can strip them back off the row."""
 
@@ -497,7 +590,19 @@ def changed_bound(since: datetime) -> str:
     bound without a fraction would sort after rows written later in the same
     second. A fixed width bound can only let such a row in twice, never drop it.
     """
-    moment = since if since.tzinfo is not None else since.replace(tzinfo=UTC)
+    return fixed_width_stamp(since)
+
+
+def fixed_width_stamp(value: datetime) -> str:
+    """One moment in UTC with microseconds always written, so string order is time order.
+
+    Args:
+        value: The moment, naive ones read as UTC.
+
+    Returns:
+        The stamp as `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
+    """
+    moment = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
@@ -522,6 +627,7 @@ class IssueRepository:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(ISSUES, repository)
         self._team_updated_ready = False
+        self._status_sort_ready = False
 
     def team_updated_ready(self) -> bool:
         """Whether `ws_team-updated_at-index` is active, so the issue list may page off it.
@@ -595,6 +701,119 @@ class IssueRepository:
                 items.extend(tied.items)
                 resume = tied.last_evaluated_key
         return [(as_issue(item), str(item["updated_at"])) for item in items], page.has_more
+
+    def status_sort_ready(self) -> bool:
+        """Whether every row carries the status sort keys and their indexes are active.
+
+        Read from the marker the status sort backfill writes. Until then the issue
+        list reads a status group through its team walk, so deploying before the
+        backfill runs changes nothing. A true answer is kept for the life of this
+        repository, since the marker is never removed.
+
+        Returns:
+            True once the marker exists.
+        """
+        if self._status_sort_ready:
+            return True
+        marker = build_repository(PLANNING).get(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": STATUS_SORT_READY_KEY}
+        )
+        self._status_sort_ready = marker is not None
+        return self._status_sort_ready
+
+    def mark_status_sort_ready(self) -> None:
+        """Record that the status sort indexes are complete, switching status group reads onto them."""
+        build_repository(PLANNING).put(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": STATUS_SORT_READY_KEY, "kind": "migration"}
+        )
+        self._status_sort_ready = True
+
+    def read_status_sorted(
+        self,
+        workspace_id: str,
+        team_id: str,
+        status_id: str,
+        *,
+        index_name: str,
+        attribute: str,
+        span: tuple[str, str] | None,
+        bound: str | None,
+        ascending: bool,
+        start_key: dict[str, Any] | None,
+        max_items: int,
+    ) -> Page:
+        """One page of a live status group's issues in the order of one of its sort indexes.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose status group is read.
+            status_id: The status whose live column is read.
+            index_name: The status sort index to read.
+            attribute: The index's range attribute.
+            span: The inclusive range of values to read, or `None` for the whole group.
+            bound: The value to resume from, inclusive, or `None` for the start of the span.
+            ascending: Whether the read climbs the range rather than descending it.
+            start_key: The previous page's `LastEvaluatedKey` within the same read.
+            max_items: How many items the page reads.
+
+        Returns:
+            The raw page, items carrying their range values.
+        """
+        partition = Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id))
+        value = Key(attribute)
+        low, high = span if span is not None else (None, None)
+        if bound is not None:
+            if ascending:
+                low = bound
+            else:
+                high = bound
+        condition = partition
+        if low is not None and high is not None:
+            condition = partition & value.between(low, high)
+        elif low is not None:
+            condition = partition & value.gte(low)
+        elif high is not None:
+            condition = partition & value.lte(high)
+        return self._repository.query(
+            condition, index_name=index_name, limit=max_items, start_key=start_key, ascending=ascending
+        )
+
+    def stamp_sort_orders(self, item: Mapping[str, Any]) -> bool | None:
+        """Write the status sort keys onto one stored row that lacks them, for the backfill.
+
+        Conditioned on the row still standing at the revision it was read at, so a
+        write landing in between is never overwritten with keys built from stale
+        fields.
+
+        Args:
+            item: The stored row, as a scan read it.
+
+        Returns:
+            True when written, False when it already carried the right keys, and
+            `None` when it changed or went since it was read and needs another run.
+        """
+        wanted = sort_order_attributes(as_issue(item))
+        if all(item.get(name) == value for name, value in wanted.items()):
+            return False
+        revision = int(item.get(REVISION) or 0)
+        guard = Attr("issue_id").exists()
+        if revision:
+            guard = guard & Attr(REVISION).eq(revision)
+        else:
+            guard = guard & Attr(REVISION).not_exists()
+        names = {f"#s{index}": name for index, name in enumerate(wanted)}
+        values = {f":s{index}": value for index, value in enumerate(wanted.values())}
+        try:
+            self._repository.update(
+                {"workspace_id": item["workspace_id"], "issue_id": item["issue_id"]},
+                update_expression="SET " + ", ".join(f"#s{index} = :s{index}" for index in range(len(wanted))),
+                expression_names=names,
+                expression_values=values,
+                condition=guard,
+            )
+        except ConditionFailed:
+            return None
+        return True
 
     def delete_workspace_rows(self, workspace_id: str) -> int:
         """Delete every row this table holds for one workspace, for the workspace purge."""

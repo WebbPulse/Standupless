@@ -248,10 +248,34 @@ ISSUES = TableSpec(
             hash_key=KeyAttribute("ws_team"),
             range_key=KeyAttribute("updated_at"),
         ),
+        IndexSpec(
+            name="ws_team-status_created-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_created_order"),
+        ),
+        IndexSpec(
+            name="ws_team-status_priority-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_priority_order"),
+        ),
+        IndexSpec(
+            name="ws_team-status_due-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_due_order"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
-"""The six design section 3 indexes, the creator index, the change feed, the list order, and the rollup stream.
+"""The design section 3 indexes, the creator index, change feed, list order, status sorts and rollup stream.
+
+The three status sort indexes share `ws_team_status` with the board column's
+`ws_team-status_updated-index`, so each status group of the issue list pages in
+created, priority or due order, as well as by update, without reading the whole
+group. A GSI has one range key, so each further order is its own index. Each is
+ranged on a composite that ends in the issue id, so its order is total and
+matches the list's in-memory sort exactly, ties included. Rows written before the
+indexes existed carry none of the three until the status sort backfill stamps
+them, and the list waits for its marker.
 
 `ws_team-changed_at-index` is what list delta polling reads. `changed_at` moves on
 every write, including the archive and rollup writes that leave `updated_at`
