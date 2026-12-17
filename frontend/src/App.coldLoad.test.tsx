@@ -77,6 +77,32 @@ const answer = (url: URL): unknown => {
       ],
     };
   }
+  if (/\/teams\/config\/?$/.test(path)) {
+    return {
+      teams: teams.map((team) => ({
+        team_id: team.id,
+        statuses: [
+          {
+            id: `${team.id}-todo`,
+            name: 'Todo',
+            category: 'unstarted',
+            position: 0,
+          },
+        ],
+        labels: [],
+        members: [
+          {
+            user_id: USER_ID,
+            email: 'maya@example.com',
+            display_name: 'Maya Chen',
+            role: 'admin',
+            added_at: '2026-09-01T00:00:00Z',
+          },
+        ],
+        cycles: [],
+      })),
+    };
+  }
   const teamMatch = /\/teams\/([^/]+)\/(statuses|labels|members)\/?$/.exec(
     path
   );
@@ -253,7 +279,7 @@ describe('cold workspace load', () => {
     await screen.findAllByText(/Issue 1 of Team 6/);
     await waitFor(() => {
       expect(
-        gets.filter((url) => url.includes('/teams/team-6/members'))
+        gets.filter((url) => url.includes('/teams/config'))
       ).not.toHaveLength(0);
     });
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -268,10 +294,11 @@ describe('cold workspace load', () => {
     expect(
       gets.filter((url) => /\/projects(\?|$)/.test(url)).length
     ).toBeLessThanOrEqual(1);
-    for (const team of teams) {
-      expect(
-        gets.filter((url) => url.includes(`/teams/${team.id}/statuses`))
-      ).toHaveLength(1);
-    }
+    expect(gets.filter((url) => url.includes('/teams/config'))).toHaveLength(1);
+    expect(
+      gets.filter((url) =>
+        /\/teams\/[^/]+\/(statuses|labels|members)(\?|$)/.test(url)
+      )
+    ).toEqual([]);
   });
 });

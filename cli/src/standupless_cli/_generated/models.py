@@ -6181,6 +6181,14 @@ class StandupDigest(TypedDict):
     window_start: str
 
 
+class TeamConfigRead(TypedDict):
+    cycles: list[CycleRead]
+    labels: list[LabelRead]
+    members: list[TeamMemberRead]
+    statuses: list[StatusRead]
+    team_id: str
+
+
 class TeamMemberListRead(TypedDict):
     members: list[TeamMemberRead]
 
@@ -6200,3 +6208,7 @@ class MemberBulkRead(TypedDict):
 
 class PolicyListRead(TypedDict):
     escalation_policies: list[PolicyRead]
+
+
+class TeamConfigListRead(TypedDict):
+    teams: list[TeamConfigRead]

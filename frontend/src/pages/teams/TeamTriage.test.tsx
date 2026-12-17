@@ -22,6 +22,8 @@ import { listCycles, listProjects } from '../../api/planning';
 import { listLabels } from '../../api/teams';
 import { listTriage } from '../../api/triage';
 import TeamTriage from './TeamTriage';
+import type { StatusRead } from '../../types/Api';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const team: TeamRead = {
   id: 'team-1',
@@ -119,14 +121,19 @@ vi.mock('../../api/triage', () => ({
   snoozeTriage: vi.fn(),
 }));
 
+const triageStatuses: StatusRead[] = [
+  { id: 'st-todo', name: 'Todo', category: 'unstarted', position: 0 },
+];
+
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['team-1'], {
+      statuses: () => Promise.resolve(triageStatuses),
+    }),
   listTeamMembers: () => Promise.resolve([]),
   listLabels: vi.fn(() => Promise.resolve([])),
   createTeamLabel: vi.fn(),
-  listStatuses: () =>
-    Promise.resolve([
-      { id: 'st-todo', name: 'Todo', category: 'unstarted', position: 0 },
-    ]),
+  listStatuses: () => Promise.resolve(triageStatuses),
 }));
 
 vi.mock('../../api/issues', async () => {

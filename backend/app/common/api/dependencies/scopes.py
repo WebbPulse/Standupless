@@ -112,6 +112,9 @@ LABELS_WRITE_ADMIN = ("labels:write", "admin")
 TEAMS_WRITE_ADMIN = ("teams:write", "admin")
 """Workspace template writes, which every team offers, so held to workspace administration."""
 
+TEAM_CONFIG_READ = ("teams:read", "statuses:read", "labels:read", "members:read", "cycles:read")
+"""Every team's config at once, which answers what each team's statuses, labels, members and cycles routes answer."""
+
 ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/{workspace_id}"): SETTINGS_READ,
     ("PATCH", "/{workspace_id}"): SETTINGS_WRITE_ADMIN,
@@ -213,6 +216,7 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/{workspace_id}/app-approvals/{client_id}/deny"): NO_KEY_ACCESS,
     ("POST", "/{workspace_id}/app-approvals/{client_id}/revoke"): NO_KEY_ACCESS,
     ("GET", "/{workspace_id}/teams"): TEAMS_READ,
+    ("GET", "/{workspace_id}/teams/config"): TEAM_CONFIG_READ,
     ("POST", "/{workspace_id}/teams"): TEAMS_WRITE,
     ("PUT", "/{workspace_id}/teams/order"): TEAMS_WRITE,
     ("GET", "/{workspace_id}/teams/{team_id}"): TEAMS_READ,
