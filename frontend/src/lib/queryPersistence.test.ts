@@ -11,7 +11,12 @@ import {
   serializeQueryKey,
   type QueryCacheStore,
 } from '@webbpulse/api-client/react';
-import { issueKey, memberDirectoryKey, membersKey } from './queryKeys';
+import {
+  issueKey,
+  memberDirectoryKey,
+  membersKey,
+  teamsKey,
+} from './queryKeys';
 import {
   PERSISTED_COLLECTION_LIMIT,
   PERSISTED_ISSUE_LIMIT,
@@ -84,6 +89,12 @@ describe('queryPersistence', () => {
         expect(prefix[1]).toBe('ws-1');
       }
     }
+  });
+
+  it('stores each team display defaults beside the teams list', () => {
+    const prefixes = persistedQueryPrefixes('ws-1');
+    expect(prefixes).toContainEqual(teamsKey('ws-1'));
+    expect(prefixes).toContainEqual(['team-display-defaults', 'ws-1']);
   });
 
   it('stores the members but never the admin directory', () => {

@@ -81,7 +81,7 @@ export const persistedNamespace = (
 
 /**
  * The key prefixes stored for one workspace: the workspace list, the team
- * list, every issue list and board with the statuses, labels and people its
+ * list, each team's display defaults, every issue list and board with the statuses, labels and people its
  * rows resolve against, every team's config in one entry, the issues opened, the workspace's members, each
  * team's statuses and labels, the inbox, and the sidebar's views, favorites
  * and badges. Statuses and labels are keyed by team alone, which the
@@ -90,6 +90,7 @@ export const persistedNamespace = (
 export const persistedQueryPrefixes = (workspaceId: string): QueryKey[] => [
   WORKSPACES_KEY,
   teamsKey(workspaceId),
+  ['team-display-defaults', workspaceId],
   ['issue-collection', workspaceId],
   teamConfigKey(workspaceId),
   ['issue-context', workspaceId],
