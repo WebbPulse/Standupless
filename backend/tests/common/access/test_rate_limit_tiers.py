@@ -4,11 +4,17 @@ The single stage throttle and a per-principal class were the only limits, so one
 workspace spent the same allowance as everybody else. These tests hold that the
 resolver names only verified identities, that a workspace aggregate is spent only by
 its own members and credentials, and that the aggregate scales with the plan.
+
+The limiter counts in clock-aligned minutes, so every request through the middleware
+reads a `FrozenClock` pinned mid-minute: a test that ran across a real minute boundary
+would see its counters reset and serve a request it expects refused (STUP-1077).
 """
 
 from __future__ import annotations
 
+import functools
 import time
+from dataclasses import dataclass
 from typing import Any, Iterator
 
 import pytest
@@ -29,6 +35,37 @@ OTHER_WORKSPACE = "01JB00000000000000000000W2"
 TEAM = "01JB000000000000000000PRJ1"
 
 CALLER_IP = "198.51.100.41"
+
+MINUTE_START = 1_800_000_000.0
+
+PINNED_NOW = MINUTE_START + 30.0
+
+
+@dataclass
+class FrozenClock:
+    """An epoch clock that moves only when a test moves it.
+
+    Attributes:
+        now: The epoch seconds every call answers.
+    """
+
+    now: float = PINNED_NOW
+
+    def __call__(self) -> float:
+        """The pinned epoch time.
+
+        Returns:
+            The current value of `now`.
+        """
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        """Move the clock forward.
+
+        Args:
+            seconds: How far to move it.
+        """
+        self.now += seconds
 
 
 def _headers(sub: str | None = None, bearer: str | None = None) -> dict[str, str]:
@@ -180,8 +217,18 @@ def test_an_unverified_key_or_token_stays_on_the_ip(workspace: Any) -> None:
 
 
 @pytest.fixture
-def client(workspace: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """Every domain with the limiter on, a two-read person allowance and a three-request aggregate."""
+def clock() -> FrozenClock:
+    """A clock pinned to the middle of a minute, so no test straddles a window."""
+    return FrozenClock()
+
+
+@pytest.fixture
+def client(workspace: Any, clock: FrozenClock, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    """Every domain with the limiter on its own counters, read from `clock`.
+
+    The person allowance is two reads and the workspace aggregate three requests a minute.
+    The rate-limit table, the built middleware and the tier caches are all fresh per test.
+    """
     from webbpulse.dynamodb import table_name
     from webbpulse.ratelimit import RATE_LIMIT_TABLE
 
@@ -197,6 +244,11 @@ def client(workspace: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
         rate_limit_tiers, "USER_LIMITS", ScopeLimits(read=Quota(per_minute=2), write=Quota(per_minute=2))
     )
     monkeypatch.setattr(rate_limit_tiers, "PREVIEW_FREE_TENANT_PER_MINUTE", 3)
+    monkeypatch.setattr(
+        rate_limiter,
+        "build_rate_limit_middleware",
+        functools.partial(rate_limiter.build_rate_limit_middleware, clock=clock),
+    )
     rate_limiter.reset_rate_limit_middleware()
 
     app = build_domain_app(list(DOMAINS.values()))
@@ -248,4 +300,25 @@ def test_expired_claims_name_no_principal_and_count_against_the_ip(workspace: An
         assert '"get"' in refused.headers["ratelimit-policy"]
         assert '"user-read"' not in refused.headers["ratelimit-policy"]
     assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+
+
+def test_a_refusal_holds_to_the_last_instant_of_the_minute(client: TestClient, clock: FrozenClock) -> None:
+    """A spent person allowance is still spent a moment before the minute ends."""
+    path = f"/api/workspaces/{WORKSPACE}/teams"
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+    clock.now = MINUTE_START + 59.999
+    refused = client.get(path, headers=_headers(sub=MEMBER))
+    assert refused.status_code == 429
+    assert int(refused.headers["retry-after"]) == 1
+
+
+def test_the_allowance_returns_in_the_next_minute(client: TestClient, clock: FrozenClock) -> None:
+    """Counters are per clock minute, so a new minute serves the person again."""
+    path = f"/api/workspaces/{WORKSPACE}/teams"
+    for _ in range(2):
+        assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+    assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 429
+    clock.advance(60.0)
     assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
