@@ -33,6 +33,7 @@ import type {
 } from '../../types/Api';
 import type { SavedViewDisplayRead } from '../../api/views';
 import ViewDetail from './ViewDetail';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const listStatuses = vi.fn<() => Promise<StatusRead[]>>();
@@ -102,6 +103,12 @@ vi.mock('../../api/issues', async () => {
 });
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['team-1'], {
+      statuses: () => listStatuses(),
+      labels: () => listLabels(),
+      members: () => listTeamMembers(),
+    }),
   listTeams: () => listTeams(),
   listStatuses: () => listStatuses(),
   listLabels: () => listLabels(),

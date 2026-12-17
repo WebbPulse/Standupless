@@ -1,9 +1,9 @@
 /**
  * The lists an issue view resolves ids against, for one team or several. A
  * saved view can span every team the caller sees, and its groups, filters
- * and pickers need each team's statuses, labels and people, so every team is
- * read inside each polled query rather than one hook per team, which a
- * changing team count could not call.
+ * and pickers need each team's statuses, labels, people and cycles, so they
+ * come from the one workspace team config read rather than one hook per team,
+ * which a changing team count could not call.
  *
  * Every status and label carries the team it came from, so a status column
  * that merges "In Progress" across teams still moves each card to its own
@@ -18,69 +18,40 @@ import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { z } from 'zod';
-import {
-  CycleReadSchema,
-  ProjectReadSchema,
-  TeamMemberReadSchema,
-} from '../api/schemas.generated';
-import { ScopedLabelSchema, ScopedStatusSchema } from '../api/derivedSchemas';
+import { ProjectReadSchema } from '../api/schemas.generated';
 import { useSharedValue } from './useSharedValue';
-import { listCycles } from '../api/planning';
-import {
-  createLabel as createTeamLabel,
-  listLabels,
-  listStatuses,
-  listTeamMembers,
-} from '../api/teams';
+import { useTeamConfig } from './useTeamConfig';
+import { createLabel as createTeamLabel } from '../api/teams';
 import { errorMessage } from '../lib/errors';
 import type { Assignable } from '../lib/issuePeople';
 import type { IssueContext, ScopedLabel, ScopedStatus } from '../lib/issueView';
 import { labelColorFor } from '../lib/propertyOptions';
 import { withGroupNames } from '../lib/labelGroups';
-import { labelsKey } from '../lib/queryKeys';
+import { labelsKey, teamConfigKey } from '../lib/queryKeys';
 import { listAllProjects } from './useWorkspaceProjects';
 import { showErrorToast } from '../lib/toast';
-import type { CycleRead, LabelRead, ProjectRead } from '../types/Api';
+import type {
+  CycleRead,
+  LabelRead,
+  ProjectRead,
+  TeamConfigRead,
+} from '../types/Api';
 
 /** How often the lists are re-read. */
 const POLL_MS = 60000;
 
-/** A team's statuses and labels, the lists every row paints from. */
-interface TeamAppearance {
+/** Everything read for one team. */
+interface TeamLists {
   teamId: string;
   statuses: ScopedStatus[];
   labels: ScopedLabel[];
-}
-
-/** A team's people, projects and cycles, which only pickers and filters need. */
-interface TeamPlanning {
-  teamId: string;
   people: Assignable[];
   projects: ProjectRead[];
   cycles: CycleRead[];
 }
 
-/** Checks the polled {@link TeamAppearance} list. */
-const TeamAppearanceListSchema = z.array(
-  z.object({
-    teamId: z.string(),
-    statuses: z.array(ScopedStatusSchema),
-    labels: z.array(ScopedLabelSchema),
-  })
-);
-
-/** Checks the polled {@link TeamPlanning} list. */
-const TeamPlanningListSchema = z.array(
-  z.object({
-    teamId: z.string(),
-    people: z.array(TeamMemberReadSchema),
-    projects: z.array(ProjectReadSchema),
-    cycles: z.array(CycleReadSchema),
-  })
-);
-
-/** Everything read for one team. */
-type TeamLists = TeamAppearance & TeamPlanning;
+/** Checks the polled workspace project list. */
+const ProjectReadArraySchema = z.array(ProjectReadSchema);
 
 /** What {@link useIssueContext} hands back. */
 export interface IssueContextState {
@@ -102,70 +73,31 @@ const orEmpty = async <T>(read: Promise<T[]>): Promise<T[]> => {
   }
 };
 
-/** Reads one team's statuses and labels, keeping the statuses if labels fail. */
-const readAppearance = async (
-  workspaceId: string,
-  teamId: string,
-  signal: AbortSignal
-): Promise<TeamAppearance> => {
-  const [statuses, labels] = await Promise.all([
-    listStatuses(workspaceId, teamId, signal),
-    orEmpty(listLabels(workspaceId, teamId, signal)),
-  ]);
-  return {
-    teamId,
-    statuses: statuses.map((status) => ({ ...status, team_id: teamId })),
-    labels: withGroupNames(labels).map((label) => ({
-      ...label,
-      team_id: teamId,
-    })),
-  };
-};
-
 /**
- * Reads one team's people, projects and cycles, keeping what it can when one
- * of them fails. The team's projects are picked out of the workspace's, read
- * once by the caller.
+ * One team's lists from its config, each status and label tagged with the
+ * team, and its projects picked out of the workspace's.
  */
-const readPlanning = async (
-  workspaceId: string,
-  teamId: string,
-  workspaceProjects: Promise<ProjectRead[]>,
-  signal: AbortSignal
-): Promise<TeamPlanning> => {
-  const [people, projects, cycles] = await Promise.all([
-    orEmpty(listTeamMembers(workspaceId, teamId, signal)),
-    workspaceProjects.then((all) =>
-      all.filter(
-        (project) =>
-          project.team_id === teamId || project.team_ids.includes(teamId)
-      )
-    ),
-    orEmpty(
-      listCycles(workspaceId, { team_id: teamId }, signal).then(
-        (page) => page.cycles
-      )
-    ),
-  ]);
-  return { teamId, people, projects, cycles };
-};
-
-/** Pairs each team's appearance with its planning lists, empty until read. */
-const combine = (
-  appearance: readonly TeamAppearance[],
-  planning: readonly TeamPlanning[] | null
-): TeamLists[] => {
-  const byTeam = new Map(
-    (planning ?? []).map((team) => [team.teamId, team] as const)
-  );
-  return appearance.map((team) => ({
-    people: [],
-    projects: [],
-    cycles: [],
-    ...byTeam.get(team.teamId),
-    ...team,
-  }));
-};
+const teamLists = (
+  team: TeamConfigRead,
+  workspaceProjects: readonly ProjectRead[]
+): TeamLists => ({
+  teamId: team.team_id,
+  statuses: team.statuses.map((status) => ({
+    ...status,
+    team_id: team.team_id,
+  })),
+  labels: withGroupNames(team.labels).map((label) => ({
+    ...label,
+    team_id: team.team_id,
+  })),
+  people: team.members,
+  projects: workspaceProjects.filter(
+    (project) =>
+      project.team_id === team.team_id ||
+      project.team_ids.includes(team.team_id)
+  ),
+  cycles: team.cycles,
+});
 
 /** Joins several teams' lists, each person, project and cycle once. */
 const merge = (
@@ -201,11 +133,11 @@ const merge = (
 };
 
 /**
- * Reads the lists for the given teams. Statuses and labels are one query and
- * people, projects and cycles another, so the rows' appearance never waits on
- * the slower planning reads. Both are kept in the device copy of the
- * workspace's reads, so a reload paints the last known lists and the polls
- * refresh them in place.
+ * Reads the lists for the given teams. Statuses, labels, people and cycles
+ * come from the shared team config read and projects from the workspace's,
+ * so the rows' appearance never waits on the projects. Both are kept in the
+ * device copy of the workspace's reads, so a reload paints the last known
+ * lists and the polls refresh them in place.
  */
 export const useIssueContext = (
   workspaceId: string,
@@ -216,44 +148,17 @@ export const useIssueContext = (
   const ids = useMemo(() => [...new Set(teamIds)].sort(), [teamIds]);
   const idsJson = ids.join(',');
   const enabled = workspaceId !== '' && idsJson !== '';
-  const appearanceKey = useMemo(
-    () => ['issue-appearance', workspaceId, idsJson] as const,
-    [workspaceId, idsJson]
-  );
   const queryKey = useMemo(
-    () => ['issue-context', workspaceId, idsJson] as const,
-    [workspaceId, idsJson]
-  );
-  const teamList = useMemo(
-    (): string[] => (idsJson === '' ? [] : idsJson.split(',')),
-    [idsJson]
+    () => ['issue-context', workspaceId] as const,
+    [workspaceId]
   );
 
-  const appearance = usePolledQuery(
-    ({ signal }) =>
-      Promise.all(
-        teamList.map((teamId) => readAppearance(workspaceId, teamId, signal))
-      ),
-    {
-      parse: TeamAppearanceListSchema,
-      intervalMs: POLL_MS,
-      enabled,
-      queryKey: appearanceKey,
-      auth,
-    }
-  );
+  const config = useTeamConfig(workspaceId, ids, { intervalMs: POLL_MS });
 
-  const planning = usePolledQuery(
-    ({ signal }) => {
-      const projects = orEmpty(listAllProjects(workspaceId, '', signal));
-      return Promise.all(
-        teamList.map((teamId) =>
-          readPlanning(workspaceId, teamId, projects, signal)
-        )
-      );
-    },
+  const projects = usePolledQuery(
+    ({ signal }) => orEmpty(listAllProjects(workspaceId, '', signal)),
     {
-      parse: TeamPlanningListSchema,
+      parse: ProjectReadArraySchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey,
@@ -261,12 +166,13 @@ export const useIssueContext = (
     }
   );
 
-  const appearanceData = useSharedValue(appearance.data);
-  const planningData = useSharedValue(planning.data);
+  const projectData = useSharedValue(projects.data);
   const data = useMemo(
     () =>
-      appearanceData === null ? null : combine(appearanceData, planningData),
-    [appearanceData, planningData]
+      config.teams.length === 0 && config.isLoading
+        ? null
+        : config.teams.map((team) => teamLists(team, projectData ?? [])),
+    [config.teams, config.isLoading, projectData]
   );
 
   const context = useMemo(
@@ -295,7 +201,7 @@ export const useIssueContext = (
         color: labelColorFor(name),
       }).then(
         (label) => {
-          invalidateQueries([appearanceKey, queryKey, labelsKey(teamId)]);
+          invalidateQueries([teamConfigKey(workspaceId), labelsKey(teamId)]);
           return label;
         },
         (error: unknown) => {
@@ -303,13 +209,13 @@ export const useIssueContext = (
           return null;
         }
       ),
-    [workspaceId, appearanceKey, queryKey]
+    [workspaceId]
   );
 
   return {
     context,
     forTeam,
-    isLoading: enabled && appearance.isLoading,
+    isLoading: config.isLoading,
     createLabel,
   };
 };

@@ -54,12 +54,14 @@ team that hides a workspace group hides its children with it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
-from webbpulse.dynamodb import ConditionFailed, Repository, new_ulid
+from webbpulse.dynamodb import ConditionFailed, Repository, gather_reads, new_ulid
 
 from app.common.db.dynamo.base import as_item, build_repository, delete_partition, utc_now
 from app.common.db.dynamo.tables import TEAM_CONFIG
@@ -253,6 +255,9 @@ WORKSPACE_STATUS_PREFIX = "workspace#status#"
 
 WORKSPACE_LABEL_PREFIX = "workspace#label#"
 """The sort key prefix every workspace label shares."""
+
+TEAM_KEY_PREFIX = "team#"
+"""The sort key prefix every row of every team shares."""
 
 TEAM_SCOPE = "team"
 """The `scope` of a status or label a team owns."""
@@ -823,6 +828,104 @@ def _layered(parent: Override | None, own: Override | None) -> Override | None:
     )
 
 
+def effective_statuses(
+    team_id: str,
+    own: list[Status],
+    from_parent: list[Status],
+    inherited: list[Status],
+    overrides: Mapping[str, Override],
+    through: Mapping[str, Override],
+) -> list[Status]:
+    """One team's effective statuses from its rows, hidden ones included and last.
+
+    Args:
+        team_id: The team the set is resolved for.
+        own: The team's own statuses.
+        from_parent: The parent team's own statuses, empty for a top-level team.
+        inherited: The workspace statuses.
+        overrides: The team's own status overrides, by target id.
+        through: The parent team's status overrides, by target id.
+
+    Returns:
+        The statuses in board order.
+    """
+    rows = list(own)
+    rows.extend(_inherit(row, team_id, overrides.get(row.status_id), PARENT_SCOPE) for row in from_parent)
+    rows.extend(
+        _inherit(row, team_id, _layered(through.get(row.status_id), overrides.get(row.status_id))) for row in inherited
+    )
+    return sorted(rows, key=status_order)
+
+
+def effective_labels(
+    team_id: str,
+    own: list[Label],
+    from_parent: list[Label],
+    inherited: list[Label],
+    overrides: Mapping[str, Override],
+    through: Mapping[str, Override],
+) -> list[Label]:
+    """One team's effective labels from its rows, hidden ones included and last.
+
+    Args:
+        team_id: The team the set is resolved for.
+        own: The team's own labels.
+        from_parent: The parent team's own labels, empty for a top-level team.
+        inherited: The workspace labels.
+        overrides: The team's own label overrides, by target id.
+        through: The parent team's label overrides, by target id.
+
+    Returns:
+        The labels in name order, each child of a hidden group hidden with it.
+    """
+    rows = list(own)
+    rows.extend(_inherit(row, team_id, overrides.get(row.label_id), PARENT_SCOPE) for row in from_parent)
+    rows.extend(
+        _inherit(row, team_id, _layered(through.get(row.label_id), overrides.get(row.label_id))) for row in inherited
+    )
+    return sorted(_hide_children_of_hidden_groups(rows), key=label_order)
+
+
+class TeamWorkflow(BaseModel):
+    """One team's effective statuses and labels, as `TeamConfigRepository.list_workflows` resolves them."""
+
+    statuses: list[Status]
+    labels: list[Label]
+
+
+@dataclass
+class _WorkflowRows:
+    """One team's stored workflow rows, grouped out of a workspace read."""
+
+    parent_id: str | None = None
+    statuses: list[Status] = field(default_factory=list[Status])
+    labels: list[Label] = field(default_factory=list[Label])
+    overrides: dict[str, dict[str, Override]] = field(
+        default_factory=lambda: {"status": dict[str, Override](), "label": dict[str, Override]()}
+    )
+
+
+def _group_workflow_rows(items: Iterable[Mapping[str, Any]]) -> dict[str, _WorkflowRows]:
+    """The `team#` rows grouped by team, each told apart by the kind its sort key names."""
+    teams: dict[str, _WorkflowRows] = {}
+    for item in items:
+        parts = str(item["config_key"]).split("#", 3)
+        if len(parts) < 3:
+            continue
+        team = teams.setdefault(parts[1], _WorkflowRows())
+        kind = parts[2]
+        if kind == "status" and len(parts) == 4:
+            team.statuses.append(Status.model_validate(dict(item)))
+        elif kind == "label" and len(parts) == 4:
+            team.labels.append(Label.model_validate(dict(item)))
+        elif kind == "override" and len(parts) == 4:
+            override = Override.model_validate(dict(item))
+            team.overrides.setdefault(override.target, {})[override.target_id] = override
+        elif kind == "parent" and len(parts) == 3 and item.get("parent_team_id"):
+            team.parent_id = str(item["parent_team_id"])
+    return teams
+
+
 def status_order(row: Status) -> tuple[bool, int, str]:
     """A status's place in a team's list: visible first, then by position."""
     return (row.hidden, row.position, row.status_id)
@@ -1222,14 +1325,15 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
         from_parent = self._query(workspace_id, status_prefix(parent_id), limit) if parent_id else []
         inherited = self._query(workspace_id, WORKSPACE_STATUS_PREFIX, limit) if team_id else []
         overrides, through = self._overrides_for(workspace_id, team_id, parent_id, "status", bool(inherited))
-        rows = list(own)
-        for item in from_parent:
-            row = Status.model_validate(dict(item))
-            rows.append(_inherit(row, team_id, overrides.get(row.status_id), PARENT_SCOPE))
-        for item in inherited:
-            row = Status.model_validate(dict(item))
-            rows.append(_inherit(row, team_id, _layered(through.get(row.status_id), overrides.get(row.status_id))))
-        return sorted((row for row in rows if include_hidden or not row.hidden), key=status_order)
+        rows = effective_statuses(
+            team_id,
+            own,
+            [Status.model_validate(dict(item)) for item in from_parent],
+            [Status.model_validate(dict(item)) for item in inherited],
+            overrides,
+            through,
+        )
+        return [row for row in rows if include_hidden or not row.hidden]
 
     def list_labels(
         self, workspace_id: str, team_id: str, *, include_hidden: bool = True, limit: int = 200
@@ -1240,15 +1344,87 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
         from_parent = self._query(workspace_id, label_prefix(parent_id), limit) if parent_id else []
         inherited = self._query(workspace_id, WORKSPACE_LABEL_PREFIX, limit) if team_id else []
         overrides, through = self._overrides_for(workspace_id, team_id, parent_id, "label", bool(inherited))
-        rows = list(own)
-        for item in from_parent:
-            row = Label.model_validate(dict(item))
-            rows.append(_inherit(row, team_id, overrides.get(row.label_id), PARENT_SCOPE))
-        for item in inherited:
-            row = Label.model_validate(dict(item))
-            rows.append(_inherit(row, team_id, _layered(through.get(row.label_id), overrides.get(row.label_id))))
-        rows = _hide_children_of_hidden_groups(rows)
-        return sorted((row for row in rows if include_hidden or not row.hidden), key=label_order)
+        rows = effective_labels(
+            team_id,
+            own,
+            [Label.model_validate(dict(item)) for item in from_parent],
+            [Label.model_validate(dict(item)) for item in inherited],
+            overrides,
+            through,
+        )
+        return [row for row in rows if include_hidden or not row.hidden]
+
+    def list_workflows(self, workspace_id: str, team_ids: Sequence[str]) -> dict[str, TeamWorkflow]:
+        """Several teams' effective statuses and labels, hidden ones included, from three workspace queries.
+
+        Every team's rows share the workspace partition, so one query under the
+        `team#` prefix reads them all at once, with the workspace statuses and
+        labels read beside it. The read count therefore stays the same however
+        many teams are named, where `list_statuses` and `list_labels` would cost
+        several queries for each. The `team#` query keeps only the rows that can
+        be a status, label, override or parent pointer, and the sort key decides
+        which each one is, because other rows such as templates carry some of the
+        same attributes.
+
+        Args:
+            workspace_id: The workspace the teams belong to.
+            team_ids: The teams to resolve. A team with no rows resolves to the
+                workspace statuses and labels alone.
+
+        Returns:
+            Each named team's `TeamWorkflow`, keyed by team id, in the order each
+            list would read through `list_statuses` and `list_labels`.
+        """
+        if not workspace_id or not team_ids:
+            return {}
+        team_items, workspace_statuses, workspace_labels = gather_reads(
+            [
+                partial(self._query_workflow_rows, workspace_id),
+                partial(self._query, workspace_id, WORKSPACE_STATUS_PREFIX, 200),
+                partial(self._query, workspace_id, WORKSPACE_LABEL_PREFIX, 200),
+            ]
+        )
+        teams = _group_workflow_rows(team_items)
+        inherited_statuses = [Status.model_validate(dict(item)) for item in workspace_statuses]
+        inherited_labels = [Label.model_validate(dict(item)) for item in workspace_labels]
+        resolved: dict[str, TeamWorkflow] = {}
+        for team_id in dict.fromkeys(team_ids):
+            own = teams.get(team_id, _WorkflowRows())
+            parent = teams.get(own.parent_id, _WorkflowRows()) if own.parent_id else None
+            resolved[team_id] = TeamWorkflow(
+                statuses=effective_statuses(
+                    team_id,
+                    own.statuses,
+                    parent.statuses if parent else [],
+                    inherited_statuses,
+                    own.overrides["status"],
+                    parent.overrides["status"] if parent and inherited_statuses else {},
+                ),
+                labels=effective_labels(
+                    team_id,
+                    own.labels,
+                    parent.labels if parent else [],
+                    inherited_labels,
+                    own.overrides["label"],
+                    parent.overrides["label"] if parent and inherited_labels else {},
+                ),
+            )
+        return resolved
+
+    def _query_workflow_rows(self, workspace_id: str) -> list[Mapping[str, Any]]:
+        """Every row under the `team#` prefix that could be a status, label, override or parent pointer."""
+        return list(
+            self._repository.iter_query(
+                Key("workspace_id").eq(workspace_id) & Key("config_key").begins_with(TEAM_KEY_PREFIX),
+                filter_expression=(
+                    Attr("status_id").exists()
+                    | Attr("label_id").exists()
+                    | Attr("target_id").exists()
+                    | Attr("kind").eq(TEAM_PARENT)
+                ),
+                page_size=None,
+            )
+        )
 
     def _overrides_for(
         self, workspace_id: str, team_id: str, parent_id: str | None, target: str, any_inherited: bool

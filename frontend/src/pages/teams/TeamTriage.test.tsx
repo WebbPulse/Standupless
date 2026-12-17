@@ -14,14 +14,15 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ShortcutProvider from '../../components/shortcuts/ShortcutProvider';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
-import type { IssueRead, TeamRead } from '../../types/Api';
+import type { IssueRead, StatusRead, TeamRead } from '../../types/Api';
 import BoundKeys from '../../test/BoundKeys';
 import { keysBound } from '../../test/shortcuts';
 import { getIssue } from '../../api/issues';
-import { listCycles, listProjects } from '../../api/planning';
-import { listLabels } from '../../api/teams';
+import { listProjects } from '../../api/planning';
+import { listTeamConfigs } from '../../api/teams';
 import { listTriage } from '../../api/triage';
 import TeamTriage from './TeamTriage';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const team: TeamRead = {
   id: 'team-1',
@@ -119,14 +120,20 @@ vi.mock('../../api/triage', () => ({
   snoozeTriage: vi.fn(),
 }));
 
+const triageStatuses: StatusRead[] = [
+  { id: 'st-todo', name: 'Todo', category: 'unstarted', position: 0 },
+];
+
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: vi.fn(() =>
+    teamConfigsFrom(['team-1'], {
+      statuses: () => Promise.resolve(triageStatuses),
+    })
+  ),
   listTeamMembers: () => Promise.resolve([]),
   listLabels: vi.fn(() => Promise.resolve([])),
   createTeamLabel: vi.fn(),
-  listStatuses: () =>
-    Promise.resolve([
-      { id: 'st-todo', name: 'Todo', category: 'unstarted', position: 0 },
-    ]),
+  listStatuses: () => Promise.resolve(triageStatuses),
 }));
 
 vi.mock('../../api/issues', async () => {
@@ -315,14 +322,7 @@ describe('TeamTriage loading', () => {
       'ws-1',
       'iss-1',
     ]);
-    expect(vi.mocked(listLabels).mock.calls[0]?.slice(0, 2)).toEqual([
-      'ws-1',
-      'team-1',
-    ]);
-    expect(vi.mocked(listCycles).mock.calls[0]?.slice(0, 2)).toEqual([
-      'ws-1',
-      { team_id: 'team-1' },
-    ]);
+    expect(vi.mocked(listTeamConfigs).mock.calls[0]?.[0]).toBe('ws-1');
     expect(vi.mocked(listProjects).mock.calls[0]?.slice(0, 2)).toEqual([
       'ws-1',
       { team_id: 'team-1' },

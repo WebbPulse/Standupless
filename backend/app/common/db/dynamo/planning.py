@@ -3280,3 +3280,29 @@ class PlanningRepository:
             max_items=max_items,
         )
         return [as_cycle(item) for item in items if is_cycle(item)]
+
+    def list_workspace_cycles(self, workspace_id: str) -> list[Cycle]:
+        """Every cycle of every team in the workspace, from one query whatever the team count.
+
+        Every team's cycles sit under the workspace partition's `team#` prefix, so
+        one query reads them all where `list_for_roadmap` costs one per team. The
+        same prefix holds each team's daily cycle snapshots and calendar feeds,
+        which the `kind` filter leaves behind on the server; the query asks for
+        no page limit, so those rows cost read capacity but not extra round trips
+        until the partition passes a page of them.
+
+        Args:
+            workspace_id: The workspace whose cycles are read.
+
+        Returns:
+            Every cycle, each carrying its `team_id`, by start date ascending.
+        """
+        if not workspace_id:
+            return []
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with("team#"),
+            filter_expression=Attr("kind").eq(CYCLE),
+            page_size=None,
+        )
+        rows = [as_cycle(item) for item in items if is_cycle(item)]
+        return sorted(rows, key=lambda row: (row.start_date, row.cycle_id))

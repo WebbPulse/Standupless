@@ -27924,6 +27924,69 @@
         "title": "TargetRead",
         "type": "object"
       },
+      "TeamConfigListRead": {
+        "description": "The body the workspace team config route answers with, one entry per team the caller finds.",
+        "properties": {
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/TeamConfigRead"
+            },
+            "title": "Teams",
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams"
+        ],
+        "title": "TeamConfigListRead",
+        "type": "object"
+      },
+      "TeamConfigRead": {
+        "description": "One team's statuses, labels, members and cycles, each as its own list route answers it.\n\n`cycles` is every cycle of the team, by start date, and is empty for a\nprivate team a workspace admin administers without being in it, whose\nplanning stays hidden from them as its issues do.",
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleRead"
+            },
+            "title": "Cycles",
+            "type": "array"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/StatusRead"
+            },
+            "title": "Statuses",
+            "type": "array"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "statuses",
+          "labels",
+          "members",
+          "cycles"
+        ],
+        "title": "TeamConfigRead",
+        "type": "object"
+      },
       "TeamCreate": {
         "description": "The body `POST /api/workspaces/{workspace_id}/teams` takes.\n\n`parent_team_id` creates the team as a sub-team of a top-level team, whose\nstatuses and labels it inherits. `copy_settings_from_team_id` starts the team\nwith a copy of another team's workflow, labels, templates and settings\ninstead; a sub-team already inherits, so the two are exclusive.\n`timezone` is the IANA zone the team's cycles start and end at midnight\nin, UTC by default; a sub-team takes its parent's instead.",
         "properties": {
@@ -65406,6 +65469,55 @@
           }
         ],
         "summary": "Create Team",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/teams/config": {
+      "get": {
+        "description": "Every team the caller finds, with its statuses, labels, members and cycles, in one answer.\n\nA page over several teams reads this once rather than four routes a team. The\nreads behind it do not grow with the team count. The answer carries a weak\n`ETag`, so an unchanged poll gets a 304. The path sits under the teams\nprefix the gateway already routes to this function, and the router is\nregistered ahead of the one serving `/teams/{team_id}`, which a ULID team id\ncan never read as `config`.\n\nArgs:\n    request: The incoming request, for its `If-None-Match`.\n    context: The caller's resolved authorization.\n    repositories: The request's repository bundle.\n\nReturns:\n    The `TeamConfigListRead` body, or a 304 when it is unchanged.",
+        "operationId": "list_team_config_api_workspaces__workspace_id__teams_config_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamConfigListRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Team Config",
         "tags": [
           "teams"
         ]

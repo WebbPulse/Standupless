@@ -143,6 +143,7 @@ ROUTE_TEMPLATES: Mapping[str, Tuple[str, ...]] = {
         "/api/workspaces/{workspace_id}/statuses",
         "/api/workspaces/{workspace_id}/statuses/{status_id}",
         "/api/workspaces/{workspace_id}/teams",
+        "/api/workspaces/{workspace_id}/teams/config",
         "/api/workspaces/{workspace_id}/teams/order",
         "/api/workspaces/{workspace_id}/teams/{team_id}",
         "/api/workspaces/{workspace_id}/teams/{team_id}/alert-integrations",

@@ -153,6 +153,12 @@ export const workspaceLabelsKey = (workspaceId: string): QueryKey => [
   workspaceId,
 ];
 
+/** Every team's statuses, labels, members and cycles, read in one request. */
+export const teamConfigKey = (workspaceId: string): QueryKey => [
+  'team-config',
+  workspaceId,
+];
+
 /** One team's member list. */
 export const teamMembersKey = (teamId: string): QueryKey => [
   'team-members',

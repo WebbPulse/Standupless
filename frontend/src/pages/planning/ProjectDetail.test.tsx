@@ -49,6 +49,7 @@ import { projectPath } from '../../lib/paths';
 import BoundKeys from '../../test/BoundKeys';
 import { keysBound } from '../../test/shortcuts';
 import ProjectDetail from './ProjectDetail';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const network = vi.hoisted(() => ({ offline: false }));
 
@@ -237,6 +238,10 @@ vi.mock('../../api/initiatives', () => ({
 }));
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['team-1'], {
+      members: () => listTeamMembers(),
+    }),
   listTeams: () => listTeams(),
   listStatuses: () => Promise.resolve([]),
   listLabels: () => Promise.resolve([]),
