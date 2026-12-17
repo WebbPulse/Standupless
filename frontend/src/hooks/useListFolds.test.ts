@@ -25,6 +25,11 @@ const putListFolds =
     ) => Promise<{ list_key: string; collapsed_groups: string[] }>
   >();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../api/views', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getListFolds: (workspaceId: string, listKey: string) =>

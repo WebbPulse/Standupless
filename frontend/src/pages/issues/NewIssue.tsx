@@ -147,6 +147,7 @@ export const NewIssue: React.FC = () => {
       void navigate(landing, { replace: true });
       return;
     }
+    // eslint-disable-next-line webbpulse-perf/no-fetch-in-effect -- a one-shot redirect: the lookups run once in parallel to resolve the link's parameters and are never shown
     void loadNewIssueLookups(workspaceId, team, params).then((lookups) => {
       const options = resolveNewIssueOptions(params, {
         ...lookups,

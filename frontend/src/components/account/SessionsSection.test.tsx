@@ -43,6 +43,11 @@ vi.mock('../../api/identityClient', () => ({
   getIdentityClient: () => fakeClient,
 }));
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/connectedApps', () => ({
   listMyConnectedApps: () => Promise.resolve([]),
 }));

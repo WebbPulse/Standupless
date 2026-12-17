@@ -264,6 +264,12 @@ export const attachmentsKey = (issueId: string): QueryKey => [
   issueId,
 ];
 
+/** A signed URL that opens one attachment's bytes. */
+export const attachmentDownloadKey = (
+  workspaceId: string,
+  attachmentId: string
+): QueryKey => ['attachment-download', workspaceId, attachmentId];
+
 /** The media tokens that open one issue's inline images and videos. */
 export const mediaTokensKey = (issueId: string): QueryKey => [
   'media-tokens',
@@ -362,6 +368,16 @@ export const inboxKey = (
   workspaceId: string,
   filter: InboxFilter
 ): QueryKey => ['inbox', workspaceId, filter];
+
+/**
+ * The newest unread inbox rows, read once per change in the unread count that
+ * asks for them, so `read` names which change this read answers.
+ */
+export const newestUnreadKey = (
+  workspaceId: string,
+  limit: number,
+  read: number
+): QueryKey => ['inbox-newest-unread', workspaceId, limit, read];
 
 /** The caller's pending reminder on one issue. */
 export const issueReminderKey = (
@@ -958,6 +974,51 @@ export const cycleKey = (
   teamId: string,
   cycleId: string
 ): QueryKey => ['cycle', workspaceId, teamId, cycleId];
+
+/** One workspace's plan and billing state. */
+export const billingKey = (workspaceId: string): QueryKey => [
+  'billing',
+  workspaceId,
+];
+
+/** How much of one workspace's pooled storage is in use. */
+export const storageUsageKey = (workspaceId: string): QueryKey => [
+  'storage-usage',
+  workspaceId,
+];
+
+/** The app access request one signed ticket names. */
+export const appAccessRequestKey = (
+  workspaceId: string,
+  ticket: string
+): QueryKey => ['app-access-request', workspaceId, ticket];
+
+/** This environment's GitHub App status, read by platform admins. */
+export const GITHUB_APP_STATUS_KEY: QueryKey = ['github-app-status'];
+
+/** The caller's folded groups on one list that is not a saved view. */
+export const listFoldsKey = (
+  workspaceId: string,
+  listKey: string
+): QueryKey => ['list-folds', workspaceId, listKey];
+
+/** The caller's saved comment drafts on one issue, document or update thread. */
+export const commentDraftsKey = (
+  workspaceId: string,
+  parent: string
+): QueryKey => ['comment-drafts', workspaceId, parent];
+
+/** The caller's saved status update draft on one project or initiative. */
+export const updateDraftKey = (target: string): QueryKey => [
+  'update-draft',
+  target,
+];
+
+/** Whether the caller has an active cycle calendar feed for one team. */
+export const cycleCalendarFeedKey = (
+  workspaceId: string,
+  teamId: string
+): QueryKey => ['cycle-calendar-feed', workspaceId, teamId];
 
 /** One team's on-call schedules. */
 export const oncallSchedulesKey = (teamId: string): QueryKey => [

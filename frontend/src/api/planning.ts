@@ -267,11 +267,17 @@ const cycleCalendarFeedPath = (workspaceId: string): string =>
 /** Whether the caller holds a cycle calendar feed for a team, never its URL. */
 export const getCycleCalendarFeed = async (
   workspaceId: string,
-  teamId: string
+  teamId: string,
+  signal?: AbortSignal
 ): Promise<CycleCalendarFeedRead> => {
   const response = await apiClient.get<CycleCalendarFeedRead>(
     cycleCalendarFeedPath(workspaceId),
-    { query: { team_id: teamId }, parse: CycleCalendarFeedReadSchema }
+    {
+      ...(signal === undefined
+        ? { query: { team_id: teamId } }
+        : { query: { team_id: teamId }, signal }),
+      parse: CycleCalendarFeedReadSchema,
+    }
   );
   return response.data;
 };

@@ -11,9 +11,15 @@
  */
 
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import {
+  setPolledQueryData,
+  usePolledQuery,
+} from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import { getAppAccessRequest, requestAppAccess } from '../../api/appApprovals';
+import { AppAccessRequestReadSchema } from '../../api/schemas.generated';
 import AccountShell from '../../components/layout/AccountShell';
 import { ErrorAlert } from '../../components/ui/alert';
 import Button from '../../components/ui/button';
@@ -21,6 +27,8 @@ import { Textarea } from '@webbpulse/ui';
 import TextLink from '../../components/ui/link';
 import Spinner from '../../components/ui/spinner';
 import { errorMessage } from '../../lib/errors';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { appAccessRequestKey } from '../../lib/queryKeys';
 import type { AppAccessRequestRead, AppApprovalRead } from '../../types/Api';
 
 /** The longest reason the server keeps. */
@@ -50,26 +58,23 @@ const AppAccess: React.FC = () => {
   const [params] = useSearchParams();
   const workspaceId = params.get('workspace_id');
   const ticket = params.get('ticket');
-  const [request, setRequest] = useState<AppAccessRequestRead | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
+  const auth = useQueryAuth();
+  const requestKey = appAccessRequestKey(workspaceId ?? '', ticket ?? '');
+  const { data: request, error } = usePolledQuery(
+    ({ signal }) =>
+      getAppAccessRequest(workspaceId ?? '', ticket ?? '', signal),
+    {
+      parse: AppAccessRequestReadSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: workspaceId !== null && ticket !== null,
+      queryKey: requestKey,
+      auth,
+    }
+  );
+  const loadError = request === null ? error : null;
   const [reason, setReason] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<unknown>(null);
-
-  useEffect(() => {
-    if (workspaceId === null || ticket === null) return;
-    const controller = new AbortController();
-    getAppAccessRequest(workspaceId, ticket, controller.signal)
-      .then((loaded) => {
-        setRequest(loaded);
-      })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setLoadError(failure);
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [workspaceId, ticket]);
 
   if (workspaceId === null || ticket === null) {
     return (
@@ -112,7 +117,10 @@ const AppAccess: React.FC = () => {
     setSendError(null);
     void requestAppAccess(workspaceId, ticket, reason.trim())
       .then((stored) => {
-        setRequest({ ...request, approval: stored });
+        setPolledQueryData<AppAccessRequestRead>(requestKey, {
+          ...request,
+          approval: stored,
+        });
         setReason('');
       })
       .catch((failure: unknown) => {

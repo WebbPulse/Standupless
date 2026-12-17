@@ -9,8 +9,10 @@
  */
 
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AccountSession } from '@webbpulse/auth';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import { useSessionsPanel } from '@webbpulse/auth/panels';
 import { Link } from 'react-router-dom';
 import {
@@ -22,12 +24,15 @@ import {
   LuPlug,
 } from 'react-icons/lu';
 import { listMyConnectedApps } from '../../api/connectedApps';
+import { ConnectedAppReadArraySchema } from '../../api/derivedSchemas';
 import {
   getIdentityClient,
   type IdentityClient,
 } from '../../api/identityClient';
 import { sessionLabel } from '../../lib/account';
 import { signInMethodLabel } from '../../lib/amr';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { MY_CONNECTED_APPS_KEY } from '../../lib/queryKeys';
 import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import Badge from '../ui/badge';
@@ -113,29 +118,33 @@ const SessionRow: React.FC<{
   );
 };
 
-/** The connected app names by client id, read once any session belongs to one. */
+/**
+ * The connected app names by client id, read once any session belongs to one.
+ * Shares the connected apps page's query, so a visit to either is one read.
+ *
+ * @param sessions - The account's sessions, or null before they load.
+ * @returns Each connected app's name under its client id.
+ */
 const useConnectedAppNames = (
   sessions: AccountSession[] | null
 ): Record<string, string> => {
-  const [names, setNames] = useState<Record<string, string>>({});
+  const auth = useQueryAuth();
   const wanted = sessions?.some((session) => session.clientId !== '') ?? false;
+  const { data } = usePolledQuery(({ signal }) => listMyConnectedApps(signal), {
+    parse: ConnectedAppReadArraySchema,
+    intervalMs: LOOKUP_POLL_MS,
+    enabled: wanted,
+    queryKey: MY_CONNECTED_APPS_KEY,
+    auth,
+  });
 
-  useEffect(() => {
-    if (!wanted) return;
-    const controller = new AbortController();
-    listMyConnectedApps(controller.signal)
-      .then((apps) => {
-        setNames(
-          Object.fromEntries(
-            apps.map((app) => [app.client_id, app.client_name])
-          )
-        );
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [wanted]);
-
-  return names;
+  return useMemo(
+    () =>
+      Object.fromEntries(
+        (data ?? []).map((app) => [app.client_id, app.client_name])
+      ),
+    [data]
+  );
 };
 
 /** The confirm step before every other session is signed out. */

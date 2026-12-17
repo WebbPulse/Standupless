@@ -37,6 +37,11 @@ const syncThread =
 const listIssueDrafts =
   vi.fn<(parent: CommentDraftParent) => Promise<DraftRead[]>>();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/drafts', () => ({
   listIssueDrafts: (_w: string, parent: CommentDraftParent) =>
     listIssueDrafts(parent),

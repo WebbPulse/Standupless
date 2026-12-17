@@ -15,6 +15,24 @@ import { useRealtimeHealthy } from './realtime';
 /** How often lookup lists are re-read. */
 export const LOOKUP_POLL_MS = 300000;
 
+/** How often a read taken once per mount repeats while the caller stays mounted: a backstop only. */
+export const BACKSTOP_POLL_MS = 3600000;
+
+/**
+ * Query options for a read taken once each time its caller mounts or its key
+ * changes, such as a saved draft to restore. The answer counts as stale at once
+ * and a key nobody holds is dropped, so a remount reads again rather than
+ * painting an earlier answer, and focus, visibility and reconnect never read it.
+ */
+export const READ_ON_MOUNT = {
+  intervalMs: BACKSTOP_POLL_MS,
+  cacheTimeMs: 0,
+  staleTimeMs: 0,
+  refetchOnFocus: false,
+  refetchOnVisible: false,
+  refetchOnReconnect: false,
+} as const;
+
 /** How much longer a notice covered poll waits while the change socket is healthy. */
 export const REALTIME_POLL_FACTOR = 4;
 

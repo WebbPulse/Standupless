@@ -31,6 +31,11 @@ import type { DocumentRead, DocumentSummaryRead } from '../../types/Api';
 import { documentLinkQuery } from './DocumentLinkSuggestion';
 import { RichMarkdownEditor } from './RichMarkdownEditor';
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/documents', () => ({
   listWorkspaceDocuments: vi.fn(),
   createDocument: vi.fn(),

@@ -3,20 +3,29 @@
  * calendar app subscribes to, so a team's cycles show up as all-day events.
  *
  * The URL carries a secret and comes back only on the answer that minted it,
- * so it is held in state while the dialog is open and never read again. A
+ * so it is held in state while the dialog is open and never read again; the
+ * shared cache only ever holds whether a feed is active. A
  * person who already has a feed sees that it is active and can make a new
  * URL, which stops the old one working, or turn the feed off.
  */
 
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import {
+  setPolledQueryData,
+  usePolledQuery,
+} from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import { LuCalendarPlus, LuCheck, LuCopy } from 'react-icons/lu';
 import {
   createCycleCalendarFeed,
   getCycleCalendarFeed,
   revokeCycleCalendarFeed,
 } from '../../api/planning';
+import { CycleCalendarFeedReadSchema } from '../../api/schemas.generated';
 import { errorMessage } from '../../lib/errors';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { cycleCalendarFeedKey } from '../../lib/queryKeys';
 import type { CycleCalendarFeedRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
@@ -52,38 +61,39 @@ export const CycleCalendarDialog: React.FC<CycleCalendarDialogProps> = ({
   teamName,
   onClose,
 }) => {
-  const [feed, setFeed] = useState<CycleCalendarFeedRead | null>(null);
+  const auth = useQueryAuth();
+  const feedKey = cycleCalendarFeedKey(workspaceId, teamId);
+  const { data: feed, error: loadError } = usePolledQuery(
+    ({ signal }) => getCycleCalendarFeed(workspaceId, teamId, signal),
+    {
+      parse: CycleCalendarFeedReadSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      queryKey: feedKey,
+      auth,
+    }
+  );
   const [url, setUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
   const [isBusy, setIsBusy] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    getCycleCalendarFeed(workspaceId, teamId)
-      .then((read) => {
-        if (live) setFeed(read);
-      })
-      .catch((failure: unknown) => {
-        if (live) setError(failure);
-      });
-    return () => {
-      live = false;
-    };
-  }, [workspaceId, teamId]);
+  const error = actionError ?? (feed === null ? loadError : null);
 
   const onMint = (): void => {
     if (isBusy) return;
     setIsBusy(true);
-    setError(null);
+    setActionError(null);
     setCopied(false);
     createCycleCalendarFeed(workspaceId, teamId)
       .then((read) => {
-        setFeed(read);
+        setPolledQueryData<CycleCalendarFeedRead>(feedKey, {
+          team_id: read.team_id,
+          active: read.active,
+          created_at: read.created_at ?? null,
+        });
         setUrl(read.url ?? null);
       })
       .catch((failure: unknown) => {
-        setError(failure);
+        setActionError(failure);
       })
       .finally(() => {
         setIsBusy(false);
@@ -93,15 +103,19 @@ export const CycleCalendarDialog: React.FC<CycleCalendarDialogProps> = ({
   const onRevoke = (): void => {
     if (isBusy) return;
     setIsBusy(true);
-    setError(null);
+    setActionError(null);
     revokeCycleCalendarFeed(workspaceId, teamId)
       .then(() => {
-        setFeed({ team_id: teamId, active: false, created_at: null });
+        setPolledQueryData<CycleCalendarFeedRead>(feedKey, {
+          team_id: teamId,
+          active: false,
+          created_at: null,
+        });
         setUrl(null);
         setCopied(false);
       })
       .catch((failure: unknown) => {
-        setError(failure);
+        setActionError(failure);
       })
       .finally(() => {
         setIsBusy(false);

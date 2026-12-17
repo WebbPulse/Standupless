@@ -16,6 +16,11 @@ import AcceptInvite from './AcceptInvite';
 const listWorkspaces = vi.fn<() => Promise<WorkspaceRead[]>>();
 const acceptInvite = vi.fn<(token: string) => Promise<MemberRead>>();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/workspaces', () => ({
   listWorkspaces: () => listWorkspaces(),
   acceptInvite: (token: string) => acceptInvite(token),

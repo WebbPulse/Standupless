@@ -13,7 +13,10 @@
 
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import { getGithubAppStatus, startGithubApp } from '../../api/admin';
+import { GitHubAppStatusSchema } from '../../api/schemas.generated';
 import AccountShell from '../../components/layout/AccountShell';
 import { ErrorAlert } from '../../components/ui/alert';
 import Button from '../../components/ui/button';
@@ -23,6 +26,8 @@ import type {
   GithubAppManifestRead,
   GithubAppStatusRead,
 } from '../../types/Api';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { GITHUB_APP_STATUS_KEY } from '../../lib/queryKeys';
 import NotFound from '../NotFound';
 import { githubAppErrorMessage, isNotFound } from './githubAppErrors';
 
@@ -34,40 +39,50 @@ type Loaded =
   | { kind: 'ready'; status: GithubAppStatusRead };
 
 /**
+ * Folds the status query's answer into what the page shows: the status once it
+ * reads, not found for anyone who is not a platform admin, and any other
+ * failure as a message.
+ *
+ * @param data - The last status read, or null before one lands.
+ * @param error - The last failure, or null.
+ * @returns What the status read has settled on so far.
+ */
+const settledStatus = (
+  data: GithubAppStatusRead | null,
+  error: unknown
+): Loaded => {
+  if (data !== null) return { kind: 'ready', status: data };
+  if (error === null) return { kind: 'loading' };
+  if (isNotFound(error)) return { kind: 'not_found' };
+  return {
+    kind: 'failed',
+    message: githubAppErrorMessage(
+      error,
+      'The GitHub App status could not be read. Reload to try again.'
+    ),
+  };
+};
+
+/**
  * Reads the status, offers Create GitHub App when the environment can take
  * one, and submits the manifest form to GitHub once the server has signed it.
  */
 const GithubApp: React.FC = () => {
-  const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
+  const auth = useQueryAuth();
+  const { data, error } = usePolledQuery(
+    ({ signal }) => getGithubAppStatus(signal),
+    {
+      parse: GitHubAppStatusSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      queryKey: GITHUB_APP_STATUS_KEY,
+      auth,
+    }
+  );
+  const loaded = settledStatus(data, error);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [start, setStart] = useState<GithubAppManifestRead | null>(null);
   const form = useRef<HTMLFormElement>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    getGithubAppStatus(controller.signal)
-      .then((status) => {
-        if (!controller.signal.aborted) setLoaded({ kind: 'ready', status });
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoaded(
-          isNotFound(error)
-            ? { kind: 'not_found' }
-            : {
-                kind: 'failed',
-                message: githubAppErrorMessage(
-                  error,
-                  'The GitHub App status could not be read. Reload to try again.'
-                ),
-              }
-        );
-      });
-    return () => {
-      controller.abort();
-    };
-  }, []);
 
   useEffect(() => {
     if (start !== null) form.current?.submit();
