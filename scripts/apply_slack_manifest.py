@@ -70,7 +70,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 SLACK_API = "https://slack.com/api/"
 MANIFESTS = {
@@ -78,7 +78,8 @@ MANIFESTS = {
     "production": "manifest.production.json",
 }
 ACCESS_TOKEN_ENV = "SLACK_CONFIG_TOKEN"
-REFRESH_TOKEN_KEY = "SLACK_CONFIG_REFRESH_TOKEN"
+REFRESH_KEY_NAME = "SLACK_CONFIG_REFRESH_TOKEN"
+REFRESH_TOKEN_KEY = REFRESH_KEY_NAME
 DEFAULT_SECRET_ID = "standupless-production/slack-config"
 LEGACY_SECRET_ID = "standupless-production/app"
 DEFAULT_REGION = "us-west-2"
@@ -398,12 +399,16 @@ def resolve_token(
     return rotate_config_token(store, rotate)
 
 
+TokenAction = Literal["migrate", "rotate"]
+
+
 def planned_token_action(
     environ: Mapping[str, str],
     open_store: Callable[[], RefreshTokenSecret | TokenSecret],
-    legacy_secret_id: str | None = None,
-) -> str | None:
-    """Describe the token rotation or migration ``resolve_token`` would perform, without performing it.
+    *,
+    can_migrate: bool = True,
+) -> TokenAction | None:
+    """Decide which token step ``resolve_token`` would take, without taking it.
 
     Only reads: the dedicated secret is peeked to learn whether the migration is still
     pending, and no refresh token is spent and no secret is written.
@@ -411,30 +416,46 @@ def planned_token_action(
     Args:
         environ: The process environment, checked for ``SLACK_CONFIG_TOKEN``.
         open_store: Opens the secret that holds the refresh token.
-        legacy_secret_id: The shared app secret the token would be migrated out of, or
-            ``None`` when no migration is possible.
+        can_migrate: Whether an empty dedicated secret would be filled from the app secret.
 
     Returns:
         ``None`` when ``SLACK_CONFIG_TOKEN`` supplies an access token, so nothing would be
-        rotated; otherwise a sentence naming the key and secrets involved, never a value.
+        rotated; ``"migrate"`` while the dedicated secret holds no token; otherwise ``"rotate"``.
 
     Raises:
         TokenError: ``SLACK_CONFIG_TOKEN`` is an unresolved reference or the secret is malformed.
     """
-    token = environ.get(ACCESS_TOKEN_ENV, "")
-    if token.startswith("{{resolve:"):
+    access = environ.get(ACCESS_TOKEN_ENV, "")
+    if access.startswith("{{resolve:"):
         raise TokenError(f"{ACCESS_TOKEN_ENV} is an unresolved reference; run through asm-exec")
-    if token:
+    if access:
         return None
     store = open_store()
-    if legacy_secret_id is not None and isinstance(store, TokenSecret) and store.peek() is None:
+    if can_migrate and isinstance(store, TokenSecret) and store.peek() is None:
+        return "migrate"
+    return "rotate"
+
+
+def describe_token_action(action: TokenAction, store_name: str, legacy_store_name: str) -> str:
+    """Describe a planned token step by key and secret names, never by value.
+
+    Args:
+        action: The step ``planned_token_action`` chose.
+        store_name: The dedicated secret's id.
+        legacy_store_name: The shared app secret's id.
+
+    Returns:
+        One sentence naming the key, the secrets involved and the writes a real run would make.
+    """
+    if action == "migrate":
         return (
-            f"would migrate {store.key} from secret {legacy_secret_id} to secret {store.secret_id}: rotate it with "
-            f"tooling.tokens.rotate, write the successor to secret {store.secret_id} and remove the key from "
-            f"secret {legacy_secret_id}"
+            f"would migrate {REFRESH_KEY_NAME} from secret {legacy_store_name} to secret {store_name}: rotate it "
+            f"with tooling.tokens.rotate, write the successor to secret {store_name} and remove the key from "
+            f"secret {legacy_store_name}"
         )
     return (
-        f"would rotate {store.key} in secret {store.secret_id} with tooling.tokens.rotate and write the successor back"
+        f"would rotate {REFRESH_KEY_NAME} in secret {store_name} with tooling.tokens.rotate "
+        "and write the successor back"
     )
 
 
@@ -473,9 +494,14 @@ def main() -> int:
     parser.add_argument(
         "--dry-run", action="store_true", help="Change nothing: no manifest write, token rotation or secret write"
     )
-    parser.add_argument("--secret-id", default=DEFAULT_SECRET_ID, help="The secret holding the refresh token")
     parser.add_argument(
-        "--legacy-secret-id", default=LEGACY_SECRET_ID, help="The shared secret the token is migrated out of"
+        "--secret-id", dest="store_name", default=DEFAULT_SECRET_ID, help="The secret holding the refresh token"
+    )
+    parser.add_argument(
+        "--legacy-secret-id",
+        dest="legacy_store_name",
+        default=LEGACY_SECRET_ID,
+        help="The shared secret the token is migrated out of",
     )
     parser.add_argument("--role-arn", help="A role to assume for the refresh token secret, as the deploy pipeline does")
     parser.add_argument("--region", default=DEFAULT_REGION, help="The secrets' AWS region")
@@ -502,9 +528,7 @@ def main() -> int:
 
     try:
         plan = (
-            planned_token_action(
-                os.environ, lambda: open_secret(args.secret_id, args.region, args.role_arn), args.legacy_secret_id
-            )
+            planned_token_action(os.environ, lambda: open_secret(args.store_name, args.region, args.role_arn))
             if args.dry_run
             else None
         )
@@ -513,8 +537,8 @@ def main() -> int:
             if plan is not None
             else resolve_token(
                 os.environ,
-                lambda: open_secret(args.secret_id, args.region, args.role_arn),
-                open_legacy=lambda: open_legacy_secret(args.legacy_secret_id, args.region),
+                lambda: open_secret(args.store_name, args.region, args.role_arn),
+                open_legacy=lambda: open_legacy_secret(args.legacy_store_name, args.region),
             )
         )
     except WriteBackError as error:
@@ -534,7 +558,7 @@ def main() -> int:
         return 2
 
     if plan is not None:
-        print(f"dry run: {plan}")
+        print(f"dry run: {describe_token_action(plan, args.store_name, args.legacy_store_name)}")
         print(f"dry run: nothing rotated or written; set {ACCESS_TOKEN_ENV} to validate and diff against the live App")
         return 0
 
