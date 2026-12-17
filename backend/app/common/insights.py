@@ -387,11 +387,12 @@ def _names(
         for user_id, user in repositories.users.get_many(sorted(wanted)).items():
             names.labels[user_id] = user.display_name or user.email.split("@", 1)[0]
     elif dimension == "project" and wanted:
-        for project in repositories.planning.list_projects(workspace_id):
-            if project.project_id in wanted:
-                names.labels[project.project_id] = project.name
+        for project_id in sorted(wanted):
+            project = repositories.planning.get_project(workspace_id, project_id)
+            if project is not None:
+                names.labels[project_id] = project.name
                 if project.color:
-                    names.colors[project.project_id] = project.color
+                    names.colors[project_id] = project.color
     elif dimension == "cycle" and wanted:
         for team in teams:
             cycles, _ = repositories.planning.list_cycles(workspace_id, team, limit=500)

@@ -275,3 +275,44 @@ def test_a_project_breakdown_reads_no_more_as_unattached_work_grows(
 
     assert before["issue_count"] == after["issue_count"] == 1
     assert sum(rows_read) == read_before
+
+
+def test_project_names_read_no_more_as_unrelated_projects_grow(
+    client: TestClient,
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    rows_read: "list[int]",
+) -> None:
+    """A project breakdown names the projects its rows carry without reading the workspace's other projects."""
+    from app.common.db.dynamo.planning import Project, project_key
+
+    make_project(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    seed_issue(issues_client, workspace, title="Scoped", project_id=PROJECT)
+    sign_in(client, OWNER)
+
+    rows_read.clear()
+    before = insights(client, workspace, team_id=TEAM, group_by="project")
+    read_before = sum(rows_read)
+
+    for index in range(6):
+        other = f"01JB0000000000000000OTHER{index}"
+        repositories.planning.create_project(
+            Project(
+                workspace_id=workspace,
+                planning_key=project_key(other),
+                project_id=other,
+                team_ids=[TEAM],
+                name=f"Other {index}",
+                status="in_progress",
+                created_by=OWNER,
+            )
+        )
+    rows_read.clear()
+    after = insights(client, workspace, team_id=TEAM, group_by="project")
+
+    assert [(group["key"], group["label"]) for group in after["groups"]] == [(PROJECT, "Scope")]
+    assert before["groups"] == after["groups"]
+    assert sum(rows_read) == read_before
