@@ -1657,10 +1657,12 @@ describe('the properties panel while its lists load', () => {
     for (const empty of ['Status', 'Unknown', 'Add label']) {
       expect(within(panel).queryByText(empty)).not.toBeInTheDocument();
     }
-    expect(consoleError).toHaveBeenCalledWith(
-      '[standupless] required read failed',
-      { read: 'teams-config', message: 'Not Found', status: 404 }
-    );
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'teams-config', message: 'Not Found', status: 404 }
+      );
+    });
 
     listStatuses.mockResolvedValue(statuses);
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));
