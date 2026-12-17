@@ -386,8 +386,10 @@ def update_sla_settings(
 ) -> SlaSettingsRead:
     """Turn a team's SLAs on or off and change the hours each priority gets.
 
-    Issues already carrying a deadline keep it; the new rules apply as issues are
-    created, change priority, or enter an open status.
+    Open issues already carrying a deadline are fitted to the new rules at once:
+    a changed window moves the deadline from the same start, and a removed rule
+    or SLAs turned off drops the timer. Issues without a timer get one as they
+    are created, change priority, or enter an open status.
     """
     team = _load(repositories, context)
     saved = team_writes.update_sla_settings(repositories, context.workspace_id, team.team_id, payload)

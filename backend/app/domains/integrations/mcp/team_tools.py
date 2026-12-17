@@ -1338,7 +1338,9 @@ TEAM_TOOLS: tuple[Tool, ...] = (
             "before it breaches (null removes a priority's rule), and pick the open statuses that pause the "
             "timer, such as On Staging. start_mode picks whether timers start when an issue leaves triage "
             "or count from when it was created, triage included. calendar picks whether the hours run around "
-            "the clock or skip Saturdays and Sundays in the team's timezone. Needs team admin."
+            "the clock or skip Saturdays and Sundays in the team's timezone. Running timers on open issues "
+            "follow new hours at once from the same start, and a removed rule or SLAs turned off clears them. "
+            "Needs team admin."
         ),
         scopes=("teams:write",),
         schema=object_schema(
