@@ -382,8 +382,35 @@ def test_an_agents_own_issue_write_opens_nothing(repositories: Any, workspace: s
     assert sessions(repositories, workspace, issue.issue_id) == []
 
 
-def test_concurrent_opens_share_one_session(repositories: Any, workspace: str, agents: Any, issue: Issue) -> None:
+def _atomic_moto_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make moto apply each item write whole, condition and write together, as DynamoDB does.
+
+    moto checks a write's condition and then stores the item without a lock, so two
+    threads can both pass the same `attribute_not_exists` check. DynamoDB never
+    lets that happen, and the session guard relies on it not happening.
+
+    Args:
+        monkeypatch: The patcher that owns the wraps and undoes them.
+    """
+    from moto.dynamodb.models import DynamoDBBackend
+
+    writes = threading.Lock()
+    for name in ("put_item", "update_item", "delete_item"):
+        original = getattr(DynamoDBBackend, name)
+
+        def serialized(self: Any, *args: Any, _original: Any = original, **kwargs: Any) -> Any:
+            """Run one moto item write while no other write runs."""
+            with writes:
+                return _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(DynamoDBBackend, name, serialized)
+
+
+def test_concurrent_opens_share_one_session(
+    repositories: Any, workspace: str, agents: Any, issue: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Racing opens for one agent and issue, such as a mention and a delegation, open one session."""
+    _atomic_moto_writes(monkeypatch)
     barrier = threading.Barrier(4)
     results: list[str] = []
     created: list[bool] = []
