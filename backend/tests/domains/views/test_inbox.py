@@ -741,6 +741,30 @@ def test_the_count_walks_the_unread_index_once(
     assert client.get(f"/api/workspaces/{workspace}/inbox/count").json()["unread"] == 2
 
 
+def test_the_count_reads_a_long_unread_pile_in_one_query(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three hundred unread rows in one tab are counted in one query, not a page per hundred rows."""
+    for index in range(300):
+        put_notification(repositories, MEMBER, f"01N00000000000000000Q{index:05d}", kind="mentioned", minutes=index)
+    put_notification(repositories, MEMBER, "01N00000000000000000R00000", kind="commented", minutes=400)
+    store = repositories.inbox._repository
+    original = store.query
+    calls: list[str | None] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        """Record which index each inbox query reads, then run it."""
+        calls.append(kwargs.get("index_name"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(store, "query", counted)
+    sign_in(client, MEMBER)
+    counts = client.get(f"/api/workspaces/{workspace}/inbox/count").json()
+
+    assert (counts["priority_unread"], counts["other_unread"], counts["unread"]) == (COUNT_CAP, 1, COUNT_CAP)
+    assert calls == ["ws_user-unread-index"]
+
+
 def test_the_total_saturates_when_the_tabs_together_pass_the_cap(
     client: TestClient, workspace: str, repositories: Any
 ) -> None:
