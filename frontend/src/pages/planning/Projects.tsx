@@ -37,7 +37,13 @@
  * viewer may create one.
  */
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import {
   LuBookmarkPlus,
@@ -148,7 +154,10 @@ import { useTeam } from '../../hooks/useTeam';
 import { useTimelineShortcuts } from '../../hooks/useTimelineShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
-import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
+import {
+  usePagedWorkspaceProjects,
+  type useWorkspaceProjects,
+} from '../../hooks/useWorkspaceProjects';
 import { ROLL_UP_PARAM, useSubTeamRollUp } from '../../hooks/useSubTeamRollUp';
 import ProjectPropertyFilterBar from '../../components/planning/ProjectPropertyFilterBar';
 import {
@@ -293,6 +302,60 @@ const timestampLabel = (value: string | null | undefined): string =>
   value === null || value === undefined || value === ''
     ? '-'
     : shortDateLabel(value.slice(0, 10));
+
+/** What {@link ProjectsPager} needs from the paged projects read. */
+interface ProjectsPagerProps {
+  hasMore: boolean;
+  isPaging: boolean;
+  loadMore: () => void;
+}
+
+/**
+ * The foot of the projects: reads the next page once it scrolls into view,
+ * with a button for anyone who would rather ask.
+ */
+const ProjectsPager: React.FC<ProjectsPagerProps> = ({
+  hasMore,
+  isPaging,
+  loadMore,
+}) => {
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = sentinel.current;
+    if (
+      !hasMore ||
+      isPaging ||
+      node === null ||
+      typeof IntersectionObserver === 'undefined'
+    )
+      return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) loadMore();
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasMore, isPaging, loadMore]);
+
+  if (!hasMore) return null;
+  return (
+    <div
+      ref={sentinel}
+      className="flex justify-center px-4 py-3"
+      data-testid="projects-pager"
+    >
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={isPaging}
+        onClick={loadMore}
+      >
+        {isPaging ? 'Loading' : 'Load more projects'}
+      </Button>
+    </div>
+  );
+};
 
 /** The project's next open milestone beside its name, or how many are done when all are. */
 const NextMilestone: React.FC<{
@@ -1011,14 +1074,22 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
     }),
     [customerFilter, customerOrdering, ordering, showArchived]
   );
-  const { projects, error, isLoading, queryKey, refetch } =
-    useWorkspaceProjects(
-      workspaceId,
-      filteredTeam?.id ?? '',
-      !isResolvingTeams && (teamFilter === '' || filteredTeam !== undefined),
-      rollUp,
-      narrowing
-    );
+  const {
+    projects,
+    error,
+    isLoading,
+    queryKey,
+    refetch,
+    hasMore,
+    isPaging,
+    loadMore,
+  } = usePagedWorkspaceProjects(
+    workspaceId,
+    filteredTeam?.id ?? '',
+    !isResolvingTeams && (teamFilter === '' || filteredTeam !== undefined),
+    rollUp,
+    narrowing
+  );
   const { customers } = useCustomers(workspaceId, customersShown);
   const { labels: projectLabels } = useProjectLabels(workspaceId);
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
@@ -2353,6 +2424,14 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
           refreshKey={queryKey}
           listLabel="Projects on the timeline"
           testId="projects-timeline"
+        />
+      )}
+
+      {!showSkeleton && (
+        <ProjectsPager
+          hasMore={hasMore}
+          isPaging={isPaging}
+          loadMore={loadMore}
         />
       )}
 

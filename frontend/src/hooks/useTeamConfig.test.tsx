@@ -45,7 +45,8 @@ vi.mock('../api/planning', () => ({
 }));
 
 vi.mock('./useWorkspaceProjects', () => ({
-  listAllProjects: () => Promise.resolve([]),
+  PROJECTS_PAGE_LIMIT: 100,
+  listProjectsAfter: () => Promise.resolve([]),
 }));
 
 vi.mock('../api/issues', () => ({
