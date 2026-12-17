@@ -39,7 +39,9 @@ DEDICATED_DOMAINS: frozenset[str] = frozenset({"planning", "integrations", "team
 Route = tuple[str, str, str]
 
 
-def guarded_routes(only: Collection[str] | None = None, excluding: Collection[str] = ()) -> list[Route]:
+def guarded_routes(
+    only: Collection[str] | None = None, excluding: Collection[str] = (), part: tuple[int, int] | None = None
+) -> list[Route]:
     """Every route that requires a caller, as domain, method and path.
 
     Public and internal routes are left out: neither reads claims, so neither can
@@ -48,18 +50,25 @@ def guarded_routes(only: Collection[str] | None = None, excluding: Collection[st
     Args:
         only: When given, keep only the routes of these domains.
         excluding: Domains whose routes are left out.
+        part: When given as `(index, parts)`, keep only that contiguous slice of
+            the selected routes, so one domain can span several modules. The
+            slices of every index together hold each route exactly once.
 
     Returns:
         The guarded routes, in contract order.
     """
     rows = json.loads(CONTRACT.read_text())
-    return [
+    routes = [
         (str(row["domain"]), str(row["method"]), str(row["path"]))
         for row in rows
         if str(row["auth"]) not in (INTERNAL, PUBLIC)
         and (only is None or str(row["domain"]) in only)
         and str(row["domain"]) not in excluding
     ]
+    if part is None:
+        return routes
+    index, parts = part
+    return routes[index * len(routes) // parts : (index + 1) * len(routes) // parts]
 
 
 def fill(path: str) -> str:
