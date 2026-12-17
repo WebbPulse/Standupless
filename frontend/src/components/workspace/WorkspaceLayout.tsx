@@ -61,6 +61,7 @@ import { activeTeams } from '../../lib/teamRetirement';
 import { emptyFilters } from '../../lib/issueFilters';
 import { rememberWorkspace } from '../../lib/lastWorkspace';
 import { useQueryPersistence } from '../../lib/queryPersistence';
+import { useSecondaryReadsOpen } from '../../lib/secondaryReads';
 import { rememberAppRoute } from '../../lib/settingsReturn';
 import { showToast } from '../../lib/toast';
 import MentionDirectoryProvider from '../../contexts/MentionDirectoryContext';
@@ -290,7 +291,8 @@ const WorkspaceOverlays: React.FC = () => {
   }, [slug, location.pathname, location.search, location.hash]);
   useWorkspaceSwitchCacheClear(workspaceId);
   useQueryPersistence(user?.id, routeSlug, workspaceId);
-  usePublishCustomEmoji(workspaceId);
+  const secondaryOpen = useSecondaryReadsOpen();
+  usePublishCustomEmoji(workspaceId, secondaryOpen);
 
   const writable = useMemo(
     () => activeTeams(teams).filter((team) => canWriteIssues(role, team.role)),
@@ -314,12 +316,12 @@ const WorkspaceOverlays: React.FC = () => {
 
   const viewerId = user?.id;
   useEffect(() => {
-    if (workspaceId === '' || viewerId === undefined) return;
+    if (workspaceId === '' || viewerId === undefined || !secondaryOpen) return;
     migrateLegacyIssueDraft(workspaceId, viewerId);
     void flushIssueDrafts(workspaceId, viewerId).then(() =>
       refreshIssueDrafts(workspaceId, viewerId)
     );
-  }, [workspaceId, viewerId]);
+  }, [workspaceId, viewerId, secondaryOpen]);
   const hasDraft = useIssueDrafts(workspaceId, viewerId).length > 0;
 
   const closeCreateIssue = useCallback(() => {
