@@ -135,6 +135,7 @@ CALLS: list[tuple[str, Callable[[StanduplessClient], Any]]] = [
     ("list_cycles", lambda c: c.list_cycles("w", "t")),
     ("list_projects", lambda c: c.list_projects("w")),
     ("get_project", lambda c: c.get_project("w", "p")),
+    ("create_project", lambda c: c.create_project("w", {"name": "x", "team_ids": ["t"]})),
     ("update_project", lambda c: c.update_project("w", "p", {"update_interval_days": 14})),
     ("list_initiatives", lambda c: c.list_initiatives("w")),
     ("get_initiative", lambda c: c.get_initiative("w", "i")),
