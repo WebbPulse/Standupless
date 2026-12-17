@@ -931,11 +931,11 @@ export const workspaceCustomerRequestsKey = (workspaceId: string): QueryKey => [
   workspaceId,
 ];
 
-/** Every visible release of the workspace with the issues it carries. */
-export const releaseIndexKey = (workspaceId: string): QueryKey => [
-  'releaseIndex',
-  workspaceId,
-];
+/** The visible releases of some teams of the workspace with the issues each carries. */
+export const releaseIndexKey = (
+  workspaceId: string,
+  teamIds: readonly string[]
+): QueryKey => ['releaseIndex', workspaceId, [...teamIds].sort().join(',')];
 
 /** The customer requests naming one issue or project, newest first. */
 export const targetCustomerRequestsKey = (

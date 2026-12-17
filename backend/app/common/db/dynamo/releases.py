@@ -2,7 +2,7 @@
 
 A release is filed under its team in the workspace partition, beside the team's
 cycles, so "this team's releases" is one query and the team purge clears them with
-the rest of the team's planning rows. Six row shapes share the release prefix:
+the rest of the team's planning rows. Seven row shapes share the release prefix:
 
 - `team#<team>#release#<release>` is the release itself, newest first by its ULID.
 - `team#<team>#releasepipe` is the team's ordered pipeline of stages.
@@ -15,6 +15,8 @@ the rest of the team's planning rows. Six row shapes share the release prefix:
   holds it, so two releases of a team never share a name however they race.
 - `team#<team>#releasefold` marks the team's releases as swept once for staging
   releases a promotion carried, which predate `included_in` being recorded live.
+- `team#<team>#releasenames` marks every release of the team as holding a name
+  claim, so a name check reads the claims alone rather than every release.
 
 The issue side is `release_issue#<issue>#<release>`, filed under the workspace rather
 than the team so an issue's releases are one query even after it moves team.
@@ -47,6 +49,8 @@ RELEASE_NAME = "release_name"
 RELEASE_ISSUE = "release_issue"
 
 RELEASE_FOLD = "release_fold"
+
+RELEASE_NAMES_CLAIMED = "release_names_claimed"
 
 RELEASE_ISSUE_PREFIX = "release_issue#"
 
@@ -109,6 +113,11 @@ def name_key(team_id: str, name: str) -> str:
 def fold_key(team_id: str) -> str:
     """The sort key of the marker saying one team's releases were swept for promotions."""
     return f"{team_release_prefix(team_id)}fold"
+
+
+def names_claimed_key(team_id: str) -> str:
+    """The sort key of the marker saying every release of one team holds its name claim."""
+    return f"{team_release_prefix(team_id)}names"
 
 
 def issue_link_prefix(issue_id: str) -> str:
@@ -324,6 +333,22 @@ class ReleaseRepository:
         )
         return [Release.model_validate(dict(item)) for item in items if is_release(item)]
 
+    def list_newest_for_team(self, workspace_id: str, team_id: str, *, max_items: int) -> list[Release]:
+        """A team's newest releases, up to `max_items`, read in pages as large as DynamoDB answers.
+
+        Each page asks for every row still wanted, so a few hundred releases come
+        back in one request rather than one per hundred rows.
+        """
+        if not workspace_id or not team_id:
+            return []
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(release_prefix(team_id)),
+            max_items=max_items,
+            page_size=None,
+            ascending=False,
+        )
+        return [Release.model_validate(dict(item)) for item in items if is_release(item)]
+
     def _release_item_key(self, workspace_id: str, team_id: str, release_id: str) -> dict[str, str]:
         """The primary key of one release row."""
         return {"workspace_id": workspace_id, "planning_key": release_key(team_id, release_id)}
@@ -418,19 +443,54 @@ class ReleaseRepository:
         item = self._get(workspace_id, name_key(team_id, name), consistent=True)
         return str(item["release_id"]) if item and item.get("release_id") else None
 
-    def names_in_use(self, workspace_id: str, team_id: str, *, max_items: int = 5000) -> dict[str, str]:
-        """Every folded name the team's releases carry, mapped to the release carrying it.
-
-        Read from the release rows rather than the claims, so a release recorded
-        before names were claimed still counts.
-        """
-        if not workspace_id or not team_id:
+    def claimed_names(self, workspace_id: str, team_id: str, names: Sequence[str]) -> dict[str, str]:
+        """The folded names among `names` a release of the team claims, mapped to that release, in one batch read."""
+        folded = list(dict.fromkeys(fold_name(name) for name in names if name.strip()))
+        if not workspace_id or not team_id or not folded:
             return {}
-        items = self._repository.iter_query(
-            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(release_prefix(team_id)),
-            max_items=max_items,
+        items = self._repository.batch_get(
+            [{"workspace_id": workspace_id, "planning_key": name_key(team_id, name)} for name in folded]
         )
-        return {fold_name(str(item["name"])): str(item["release_id"]) for item in items if is_release(item)}
+        prefix = name_key(team_id, "")
+        return {
+            str(item["planning_key"])[len(prefix) :]: str(item["release_id"])
+            for item in items
+            if item.get("kind") == RELEASE_NAME and item.get("release_id")
+        }
+
+    def claim_name(self, release: Release) -> bool:
+        """Claim a stored release's name when no release holds it yet, answering whether it now holds it."""
+        try:
+            self._repository.put(
+                {
+                    "workspace_id": release.workspace_id,
+                    "planning_key": name_key(release.team_id, release.name),
+                    "kind": RELEASE_NAME,
+                    "team_id": release.team_id,
+                    "release_id": release.release_id,
+                },
+                condition=Attr("planning_key").not_exists() | Attr("release_id").eq(release.release_id),
+            )
+        except ConditionFailed:
+            return False
+        return True
+
+    def names_claimed(self, workspace_id: str, team_id: str) -> bool:
+        """Whether every release of the team is known to hold its name claim."""
+        item = self._get(workspace_id, names_claimed_key(team_id))
+        return item is not None and item.get("kind") == RELEASE_NAMES_CLAIMED
+
+    def mark_names_claimed(self, workspace_id: str, team_id: str) -> None:
+        """Record that every release of the team holds its name claim."""
+        self._repository.put(
+            {
+                "workspace_id": workspace_id,
+                "planning_key": names_claimed_key(team_id),
+                "kind": RELEASE_NAMES_CLAIMED,
+                "team_id": team_id,
+                "updated_at": utc_now().isoformat(),
+            }
+        )
 
     def create(self, release: Release) -> Release:
         """Store a new release with its name claim, commit pointer and issue links.

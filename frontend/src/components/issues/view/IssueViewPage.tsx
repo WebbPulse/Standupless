@@ -678,6 +678,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
   );
   const releaseIndex = useReleaseIndex(
     workspaceId,
+    teamIds,
     releasesOn && teamIds.length > 0 && secondaryOpen
   );
   const namedTeams = useMemo(() => namedTeamIds(state), [state]);
