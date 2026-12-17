@@ -518,6 +518,7 @@ jobs:
     uses: WebbPulse/.github/.github/workflows/e2e-local.yml@v3
     with:
       working-directory: backend
+      browser-channel: chromium
       install-command: >-
         uv lock --check &&
         uv sync --locked --group e2e &&

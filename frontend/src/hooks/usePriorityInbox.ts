@@ -8,11 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
 import { updatePreferences } from '../api/notifications';
-import {
-  CURRENT_USER_KEY,
-  inboxCountKey,
-  inboxCountsKey,
-} from '../lib/queryKeys';
+import { CURRENT_USER_KEY, inboxCountsKey } from '../lib/queryKeys';
 import { showErrorToast } from '../lib/toast';
 import type { InboxKind, UserPreferencesUpdate, UserRead } from '../types/Api';
 import { useAuth } from './useAuth';
@@ -64,11 +60,7 @@ export const usePriorityInbox = (workspaceId: string): PriorityInbox => {
         .then((answer) => {
           latest.current = answer;
           login(answer);
-          invalidateQueries([
-            CURRENT_USER_KEY,
-            inboxCountKey(workspaceId),
-            inboxCountsKey(workspaceId),
-          ]);
+          invalidateQueries([CURRENT_USER_KEY, inboxCountsKey(workspaceId)]);
         })
         .catch(() => {
           latest.current = held;

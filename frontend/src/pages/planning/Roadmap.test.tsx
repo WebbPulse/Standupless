@@ -32,11 +32,16 @@ import type {
   WorkspaceRead,
   WorkspaceRole,
 } from '../../types/Api';
+import { PROJECTS_PAGE_LIMIT } from '../../hooks/useWorkspaceProjects';
 import Roadmap from './Roadmap';
 
 const listProjects =
   vi.fn<
-    (query: { team_id?: string; cursor?: string }) => Promise<ProjectListRead>
+    (query: {
+      team_id?: string;
+      cursor?: string;
+      limit?: number;
+    }) => Promise<ProjectListRead>
   >();
 const updateProject =
   vi.fn<(id: string, patch: ProjectUpdate) => Promise<ProjectRead>>();
@@ -286,7 +291,10 @@ describe('Roadmap', () => {
     renderPage('/w/mine/roadmap?team=DES');
 
     await waitFor(() => {
-      expect(listProjects).toHaveBeenCalledWith({ team_id: 'team-2' });
+      expect(listProjects).toHaveBeenCalledWith({
+        limit: PROJECTS_PAGE_LIMIT,
+        team_id: 'team-2',
+      });
     });
   });
 

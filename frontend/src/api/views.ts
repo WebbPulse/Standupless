@@ -811,22 +811,6 @@ export const getInboxCounts = async (
 };
 
 /**
- * Counts the unread rows for the badge, which keeps to the Priority tab while
- * the split inbox is on. It reads the sparse index rather than filtering the
- * list, and the answer saturates at 100.
- */
-export const getInboxCount = async (
-  workspaceId: string,
-  signal?: AbortSignal
-): Promise<number> => {
-  const response = await apiClient.get<InboxCountRead>(
-    inboxCountPath(workspaceId),
-    { ...signalOptions(signal), parse: InboxCountReadSchema }
-  );
-  return response.data?.badge ?? response.data?.unread ?? 0;
-};
-
-/**
  * Marks rows read, either the named ones or every one. Marking read deletes
  * the row's `unread_at`, which drops it out of the sparse index in the same
  * write, so the badge and the list cannot disagree.

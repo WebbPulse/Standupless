@@ -19,13 +19,13 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { getPulseCount } from '../api/pulse';
 import { getReviews } from '../api/reviews';
 import { getTriageSummary } from '../api/triage';
-import { getInboxCount, listViews } from '../api/views';
+import { getInboxCounts, listViews } from '../api/views';
 import { useFavoritesState } from '../hooks/useFavorites';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useRealtimePollMs } from '../lib/polling';
 import { useRealtime } from '../lib/realtime';
 import {
-  inboxCountKey,
+  inboxCountsKey,
   pulseCountKey,
   reviewsKey,
   triageSummaryKey,
@@ -37,6 +37,7 @@ import {
 } from './SidebarDataContextDefinition';
 import TriageTeamsProvider from './TriageTeamsProvider';
 import {
+  InboxCountReadSchema,
   ReviewsReadSchema,
   TriageSummaryReadSchema,
 } from '../api/schemas.generated';
@@ -78,13 +79,13 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   );
 
-  const { data: inboxCount } = usePolledQuery(
-    ({ signal }) => getInboxCount(workspaceId, signal),
+  const { data: inboxCounts } = usePolledQuery(
+    ({ signal }) => getInboxCounts(workspaceId, signal),
     {
-      parse: NumberSchema,
+      parse: InboxCountReadSchema,
       intervalMs: noticedPollMs,
       enabled,
-      queryKey: inboxCountKey(workspaceId),
+      queryKey: inboxCountsKey(workspaceId),
       auth,
     }
   );
@@ -118,12 +119,12 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
       workspaceId,
       triage,
       views,
-      inboxCount,
+      inboxCounts,
       reviews,
       pulseCount,
       favorites,
     }),
-    [workspaceId, triage, views, inboxCount, reviews, pulseCount, favorites]
+    [workspaceId, triage, views, inboxCounts, reviews, pulseCount, favorites]
   );
 
   return (

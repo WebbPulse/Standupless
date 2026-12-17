@@ -11,9 +11,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
-from app.common.db.dynamo.inbox import Notification, expires_at, inbox_partition
+from app.common.db.dynamo.inbox import COUNT_CAP, Notification, expires_at, inbox_partition
 from app.common.db.dynamo.issues import Issue
 from tests.domains.helpers import GUEST, MEMBER, OWNER, sign_in
 from tests.domains.views.conftest import TEAM, WORKSPACE
@@ -723,6 +724,35 @@ def test_the_count_splits_unread_and_the_badge_follows_priority(
     split_off = client.get(url).json()
     assert split_off["priority_inbox"] is False
     assert split_off["badge"] == 2
+
+
+def test_the_count_walks_the_unread_index_once(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The total comes from the same walk as the tabs, not from a second read of the index."""
+    _split_inbox(repositories)
+
+    def refuse(*_args: object, **_kwargs: object) -> int:
+        raise AssertionError("the count read the unread index a second time")
+
+    monkeypatch.setattr(type(repositories.inbox), "unread_count", refuse)
+    sign_in(client, MEMBER)
+
+    assert client.get(f"/api/workspaces/{workspace}/inbox/count").json()["unread"] == 2
+
+
+def test_the_total_saturates_when_the_tabs_together_pass_the_cap(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Two tabs under the cap each can still put the total over it, which reads as the cap."""
+    for index in range(60):
+        put_notification(repositories, MEMBER, f"01N00000000000000000P{index:05d}", kind="mentioned", minutes=index)
+        put_notification(repositories, MEMBER, f"01N00000000000000000O{index:05d}", kind="commented", minutes=index)
+
+    sign_in(client, MEMBER)
+    counts = client.get(f"/api/workspaces/{workspace}/inbox/count").json()
+
+    assert (counts["unread"], counts["priority_unread"], counts["other_unread"]) == (COUNT_CAP, 60, 60)
 
 
 def test_a_custom_priority_set_moves_kinds_between_tabs(client: TestClient, workspace: str, repositories: Any) -> None:

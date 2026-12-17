@@ -370,13 +370,11 @@ export const entityReminderKey = (
   entityId: string
 ): QueryKey => ['entity-reminder', workspaceId, entityType, entityId];
 
-/** The unread badge count, polled by the shell on every page. */
-export const inboxCountKey = (workspaceId: string): QueryKey => [
-  'inbox-count',
-  workspaceId,
-];
-
-/** Every unread count, which the inbox page reads for its Priority and Other tabs. */
+/**
+ * Every unread count: the total, each tab of the split inbox and the badge.
+ * The sidebar polls it on every page and the inbox page reads the same entry
+ * for its tabs, so one read serves both.
+ */
 export const inboxCountsKey = (workspaceId: string): QueryKey => [
   'inbox-counts',
   workspaceId,

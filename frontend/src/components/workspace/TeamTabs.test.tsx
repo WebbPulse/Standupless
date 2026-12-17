@@ -143,7 +143,7 @@ describe('TeamTabs', () => {
             workspaceId: 'ws',
             triage: { teams: [{ team_id: 'team-1', count: 2 }] },
             views: null,
-            inboxCount: null,
+            inboxCounts: null,
             reviews: null,
             pulseCount: null,
             favorites: EMPTY_FAVORITES,
