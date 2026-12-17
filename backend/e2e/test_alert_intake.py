@@ -187,7 +187,8 @@ def test_a_working_key_with_a_malformed_body_gets_field_errors(anon: Any, intake
     """
     empty = _post(anon, intake_team["secret"], {})
     _expect(empty, 422, "an empty body")
-    assert empty.json().get("detail"), f"the 422 carried no field errors: {empty.text[:400]}"
+    fields = {str(error.get("field")) for error in empty.json().get("details", [])}
+    assert {"event_action", "dedup_key", "summary"} <= fields, f"the 422 named the wrong fields: {empty.text[:400]}"
 
     bad_action = _post(anon, intake_team["secret"], {**_event("trigger"), "event_action": "escalate"})
     _expect(bad_action, 422, "an unknown event action")
