@@ -137,7 +137,9 @@ export const useTeamConfig = (
   }, [all, idsJson]);
 
   const read = useReadState(TEAM_CONFIG_READ, {
-    hasData: result.data !== null,
+    hasData:
+      result.data !== null ||
+      (options.enabled !== false && workspaceId !== '' && idsJson === ''),
     error: enabled ? result.error : null,
     refetch: result.refetch,
   });

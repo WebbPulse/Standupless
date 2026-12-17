@@ -6,7 +6,13 @@
  */
 
 import type React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import {
   clearPolledQueryCache,
   invalidateQueries,
@@ -23,6 +29,7 @@ import { statusesKey } from '../lib/queryKeys';
 import { subscribeToReadFailures, type ReadFailure } from '../lib/readState';
 import { useIssueContext } from './useIssueContext';
 import { usePlanningTeamLists } from './usePlanningTeamLists';
+import { useTeamConfig } from './useTeamConfig';
 import { useTeamOptions } from './useTeamOptions';
 
 const listTeamConfigs =
@@ -176,6 +183,17 @@ describe('useTeamConfig', () => {
 
     stop();
     consoleError.mockRestore();
+  });
+
+  it('is ready at once when it names no team, since there is nothing to read', () => {
+    const { result } = renderHook(() => useTeamConfig('ws-1', []));
+    expect(result.current.read.status).toBe('ready');
+    expect(result.current.teams).toEqual([]);
+  });
+
+  it('stays pending while it has no workspace to read', () => {
+    const { result } = renderHook(() => useTeamConfig('', ['team-1']));
+    expect(result.current.read.status).toBe('pending');
   });
 
   it('turns ready once the config lands', async () => {
