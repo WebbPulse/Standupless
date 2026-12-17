@@ -421,7 +421,7 @@ describe('the Pulse page', () => {
     expect(markPulseRead).toHaveBeenCalledWith('ws-1');
   });
 
-  it('moves the read marker when the unread entries are past a first page of the reader\'s own', async () => {
+  it("moves the read marker when the unread entries are past a first page of the reader's own", async () => {
     getPulseCount.mockResolvedValue(3);
     listPulse.mockResolvedValue(pageOf([entry(), entry({ event_id: 'ev-0' })]));
     renderPage();
@@ -429,7 +429,9 @@ describe('the Pulse page', () => {
     await screen.findAllByRole('article', {
       name: 'Launch: Adam Admin posted an update',
     });
-    expect(screen.queryByRole('img', { name: 'Unread' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('img', { name: 'Unread' })
+    ).not.toBeInTheDocument();
     await waitFor(() => {
       expect(markPulseRead).toHaveBeenCalledTimes(1);
     });
