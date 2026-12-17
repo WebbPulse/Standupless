@@ -1,11 +1,17 @@
 locals {
-  backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "integrations", "admin"]
+  backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "admin"]
 
-  backend_standalone_functions = ["workspaces-agents-consumer"]
+  backend_standalone_functions = ["workspaces-agents-consumer", "integrations"]
 
   backend_role_functions = {
     api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domains), name)]
-    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_standalone_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
+    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_standalone_functions, name) && !contains(local.backend_deferred_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
+  }
+
+  backend_role_integrations_functions = {
+    for role, names in local.backend_role_functions : role => sort([
+      for name in names : name if lookup(local.lambda_domain_images, name, name) == "integrations"
+    ])
   }
 
   backend_role_write_tables = {
@@ -310,6 +316,13 @@ resource "aws_iam_policy" "backend_runtime" {
   name        = "${local.prefix}-backend-${each.key}-runtime"
   description = "Runtime grants of the ${each.key} role of the lambda-api backend, other than DynamoDB: secrets, mail, objects, queues and realtime posts, the union of the per-domain functions it replaces."
   policy      = each.value
+
+  lifecycle {
+    precondition {
+      condition     = length(local.backend_role_integrations_functions[each.key]) == 0 || !contains(local.backend_role_write_tables[each.key], "users")
+      error_message = "The ${each.key} role of the lambda-api backend runs integrations code (${join(", ", local.backend_role_integrations_functions[each.key])}) and would be granted write on the users table. Integrations code reads users only; route a users write through a dedicated function such as workspaces-agents-consumer instead (STUP-993)."
+    }
+  }
 }
 
 resource "aws_iam_policy" "backend_dynamodb" {
