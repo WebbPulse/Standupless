@@ -14,7 +14,7 @@ import time
 import webbrowser
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast, get_args, get_type_hints
@@ -55,6 +55,7 @@ from standupless_cli._generated.models import (
     PipelineStageRead,
     PipelineStageWrite,
     PlanStep,
+    ProjectCreate,
     ProjectUpdate,
     ReleaseBackfill,
     ReleaseCreate,
@@ -254,6 +255,24 @@ class ProjectStatus(StrEnum):
     paused = "paused"
     completed = "completed"
     canceled = "canceled"
+
+
+class DateResolution(StrEnum):
+    """How precise a project's planning date is, as the API spells it."""
+
+    day = "day"
+    month = "month"
+    quarter = "quarter"
+    half = "half"
+    year = "year"
+
+
+class OpenIssueAction(StrEnum):
+    """What completing or canceling a project does with the issues still open in it."""
+
+    keep = "keep"
+    move = "move"
+    cancel = "cancel"
 
 
 def _choices(field_name: str) -> list[str]:
@@ -2674,16 +2693,144 @@ def project_cadence(
     output.console.print(f"{updated['name']}: updates {_cadence(updated)}{suffix}", highlight=False)
 
 
+def _iso_date(value: str | None) -> str | None:
+    """Pass a `YYYY-MM-DD` calendar date or an absent value through, or fail the option.
+
+    Args:
+        value: The option's text, or `None` when it was not given.
+
+    Returns:
+        The value unchanged.
+
+    Raises:
+        typer.BadParameter: The text is not a real calendar date written as `YYYY-MM-DD`.
+    """
+    if value is None:
+        return None
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            raise ValueError(value)
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise typer.BadParameter(f"{value!r} is not a date; use YYYY-MM-DD, such as 2026-12-31.") from exc
+    return value
+
+
+StartOption = Annotated[str | None, typer.Option("--start", help="Start date, YYYY-MM-DD.", callback=_iso_date)]
+TargetOption = Annotated[str | None, typer.Option("--target", help="Target date, YYYY-MM-DD.", callback=_iso_date)]
+StartResolutionOption = Annotated[
+    DateResolution | None,
+    typer.Option("--start-resolution", help="How precise the start date is: day, month, quarter, half or year."),
+]
+TargetResolutionOption = Annotated[
+    DateResolution | None,
+    typer.Option("--target-resolution", help="How precise the target date is: day, month, quarter, half or year."),
+]
+DescriptionOption = Annotated[str | None, typer.Option("--description", "-d", help="Description in Markdown.")]
+DescriptionFileOption = Annotated[
+    Path | None,
+    typer.Option("--description-file", "-F", help="Read the description from a file, or - for stdin."),
+]
+
+
+def _description(description: str | None, description_file: Path | None) -> str | None:
+    """A description from `--description`, or from `--description-file`, where `-` means stdin.
+
+    Args:
+        description: The `--description` text.
+        description_file: The `--description-file` path.
+
+    Returns:
+        The description, or `None` when neither option was given.
+
+    Raises:
+        ConfigError: Both options were given.
+    """
+    if description is not None and description_file is not None:
+        raise ConfigError("Pass --description or --description-file, not both.")
+    return _read_body(description, description_file)
+
+
+def _clearable_date(value: str | None, clear: bool, flag: str) -> tuple[bool, str | None]:
+    """Whether a date changes, and to what, from its option and its `--clear-` flag.
+
+    Args:
+        value: The date option's value.
+        clear: Whether the matching `--clear-` flag was given.
+        flag: The date option's name, for the error message.
+
+    Returns:
+        `(False, None)` when the date is left alone, otherwise `(True, value)`,
+        where a cleared date is `None`.
+
+    Raises:
+        ConfigError: Both the date and its `--clear-` flag were given.
+    """
+    if value is not None and clear:
+        raise ConfigError(f"Pass --{flag} or --clear-{flag}, not both.")
+    if clear:
+        return True, None
+    return value is not None, value
+
+
+@project_app.command("create")
+def project_create(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Option("--name", help="Project name.")],
+    team: Annotated[
+        list[str], typer.Option("--team", "-t", help="Team key prefix, name or id; repeat for several teams.")
+    ],
+    description: DescriptionOption = None,
+    description_file: DescriptionFileOption = None,
+    status: Annotated[ProjectStatus | None, typer.Option("--status", help="Defaults to backlog.")] = None,
+    priority: Annotated[Priority | None, typer.Option("--priority", help="Project priority.")] = None,
+    lead: Annotated[str | None, typer.Option("--lead", help="`me`, an email, a name or a user id.")] = None,
+    initiative: Annotated[
+        str | None, typer.Option("--initiative", "-i", help="Initiative to put it in, by name or id.")
+    ] = None,
+    start: StartOption = None,
+    target: TargetOption = None,
+    start_resolution: StartResolutionOption = None,
+    target_resolution: TargetResolutionOption = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Create a project on one or more teams."""
+    text = _description(description, description_file)
+    context = _state(ctx).context()
+    body: ProjectCreate = {"name": name, "team_ids": [context.team(ref)["id"] for ref in team]}
+    if text is not None:
+        body["description"] = text
+    if status:
+        body["status"] = status.value
+    if priority:
+        body["priority"] = priority.value
+    if lead:
+        body["lead_id"] = context.user_id(lead)
+    if initiative:
+        body["initiative_id"] = context.initiative(initiative)["initiative_id"]
+    if start is not None:
+        body["start_date"] = start
+    if target is not None:
+        body["target_date"] = target
+    if start_resolution:
+        body["start_date_resolution"] = start_resolution.value
+    if target_resolution:
+        body["target_date_resolution"] = target_resolution.value
+    created = context.client.create_project(context.workspace_id, body)
+    if as_json:
+        output.print_json(created)
+        return
+    output.success(f"Created project {created['name']}")
+    output.console.print(context.project_url(created["project_id"]), highlight=False)
+
+
 @project_app.command("edit")
 def project_edit(
     ctx: typer.Context,
     project: Annotated[str, typer.Argument(help="Project name or id.")],
     name: Annotated[str | None, typer.Option("--name", help="New name.")] = None,
-    description: Annotated[str | None, typer.Option("--description", "-d", help="New description in Markdown.")] = None,
-    description_file: Annotated[
-        Path | None,
-        typer.Option("--description-file", "-F", help="Read the description from a file, or - for stdin."),
-    ] = None,
+    description: DescriptionOption = None,
+    description_file: DescriptionFileOption = None,
     base_body_version: Annotated[
         str | None,
         typer.Option(
@@ -2692,26 +2839,84 @@ def project_edit(
             "a description changed since is refused instead of overwritten.",
         ),
     ] = None,
+    status: Annotated[ProjectStatus | None, typer.Option("--status", help="New status.")] = None,
+    health: Annotated[Health | None, typer.Option("--health", help="on_track, at_risk or off_track.")] = None,
+    priority: Annotated[Priority | None, typer.Option("--priority", help="New priority.")] = None,
+    lead: Annotated[
+        str | None, typer.Option("--lead", help="`me`, an email, a name, a user id, or `none` to clear.")
+    ] = None,
+    team: Annotated[
+        list[str] | None,
+        typer.Option("--team", "-t", help="Team key prefix, name or id; repeat for several. Replaces the teams."),
+    ] = None,
+    initiative: Annotated[
+        str | None, typer.Option("--initiative", "-i", help="Initiative name or id, or `none` to clear.")
+    ] = None,
+    start: StartOption = None,
+    target: TargetOption = None,
+    clear_start: Annotated[bool, typer.Option("--clear-start", help="Remove the start date.")] = False,
+    clear_target: Annotated[bool, typer.Option("--clear-target", help="Remove the target date.")] = False,
+    start_resolution: StartResolutionOption = None,
+    target_resolution: TargetResolutionOption = None,
+    open_issues: Annotated[
+        OpenIssueAction | None,
+        typer.Option(
+            "--open-issues",
+            help="When completing or canceling: keep the issues still open, move them (with --move-open-to), "
+            "or cancel them. Left out, they are kept.",
+        ),
+    ] = None,
+    move_open_to: Annotated[
+        str | None, typer.Option("--move-open-to", help="Project the open issues move to, with --open-issues move.")
+    ] = None,
     as_json: JsonFlag = False,
 ) -> None:
-    """Change a project's name or description; only the options given are changed.
+    """Change a project's fields; only the options given are changed.
 
     A save against a stale `--base-body-version` is refused with the description
     that is there now and its version, so it can be merged and sent again.
     """
-    if description is not None and description_file is not None:
-        raise ConfigError("Pass --description or --description-file, not both.")
+    changes_start, start_value = _clearable_date(start, clear_start, "start")
+    changes_target, target_value = _clearable_date(target, clear_target, "target")
+    if (open_issues == OpenIssueAction.move) != (move_open_to is not None):
+        raise ConfigError("Pass --move-open-to exactly when --open-issues is move.")
+    text = _description(description, description_file)
+    context = _state(ctx).context()
     body: ProjectUpdate = {}
     if name is not None:
         body["name"] = name
-    text = _read_body(description, description_file)
     if text is not None:
         body["description"] = text
+    if status:
+        body["status"] = status.value
+    if health:
+        body["health"] = health.value
+    if priority:
+        body["priority"] = priority.value
+    if lead is not None:
+        body["lead_id"] = None if lead.strip().casefold() == "none" else context.user_id(lead)
+    if team:
+        body["team_ids"] = [context.team(ref)["id"] for ref in team]
+    if initiative is not None:
+        body["initiative_id"] = (
+            None if initiative.strip().casefold() == "none" else context.initiative(initiative)["initiative_id"]
+        )
+    if changes_start:
+        body["start_date"] = start_value
+    if changes_target:
+        body["target_date"] = target_value
+    if start_resolution:
+        body["start_date_resolution"] = start_resolution.value
+    if target_resolution:
+        body["target_date_resolution"] = target_resolution.value
+    if open_issues == OpenIssueAction.move and move_open_to is not None:
+        body["open_issues"] = {"action": open_issues.value, "project_id": context.project(move_open_to)["project_id"]}
+    elif open_issues:
+        body["open_issues"] = {"action": open_issues.value}
     if not body:
         raise ConfigError("Nothing to change; pass at least one option. See `standupless project edit --help`.")
     if base_body_version is not None:
         body["base_body_version"] = base_body_version
-    context = _state(ctx).context()
     project_id = context.project(project)["project_id"]
     try:
         updated = context.client.update_project(context.workspace_id, project_id, body)
