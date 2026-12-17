@@ -88,7 +88,7 @@ module "stripe_billing" {
     plan_switching = {
       enabled             = true
       products            = ["standard", "business"]
-      adjustable_quantity = { enabled = false }
+      adjustable_quantity = { enabled = false, minimum = 1 }
     }
   }
 }
