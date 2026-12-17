@@ -406,7 +406,7 @@ describe('Projects', () => {
     expect(screen.queryByRole('button', { name: 'Clear default' })).toBeNull();
   });
 
-  it('reads the whole workspace in one cursor walk', async () => {
+  it('paints the first page after one request and loads the next on demand', async () => {
     const later = { ...launch, project_id: 'prj-3', name: 'Follow-up' };
     listProjects.mockImplementation((query) =>
       Promise.resolve(
@@ -415,19 +415,30 @@ describe('Projects', () => {
           : { projects: [launch, rebrand], next_cursor: 'next' }
       )
     );
+    const user = userEvent.setup();
     renderPage();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole('link', { name: 'Follow-up' })
-      ).toBeInTheDocument();
-    });
-    expect(screen.getByRole('link', { name: 'Launch' })).toBeInTheDocument();
+    await screen.findByRole('link', { name: 'Launch' });
+    expect(screen.queryByRole('link', { name: 'Follow-up' })).toBeNull();
+    expect(listProjects).toHaveBeenCalledTimes(1);
     expect(listProjects).toHaveBeenCalledWith({ limit: PROJECTS_PAGE_LIMIT });
-    expect(listProjects).toHaveBeenCalledWith({
+
+    await user.click(
+      screen.getByRole('button', { name: 'Load more projects' })
+    );
+
+    expect(
+      await screen.findByRole('link', { name: 'Follow-up' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Launch' })).toBeInTheDocument();
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(listProjects).toHaveBeenLastCalledWith({
       limit: PROJECTS_PAGE_LIMIT,
       cursor: 'next',
     });
+    expect(
+      screen.queryByRole('button', { name: 'Load more projects' })
+    ).toBeNull();
   });
 
   it('groups the projects under their status', async () => {
