@@ -24,6 +24,7 @@ from app.common.date_resolution import DateEdge, DateResolution, read_resolution
 from app.common.db.dynamo.planning import (
     CarryOver,
     Cycle,
+    EditorKind,
     Initiative,
     InitiativeUpdateRow,
     InitiativeUpdateSnapshot,
@@ -38,6 +39,7 @@ from app.common.db.dynamo.planning import (
     RollupCounts,
     normalise_project_status,
 )
+from app.common.description_editors import description_editor
 from app.common.discussion_reads import ReactionGroupRead
 from app.common.project_cadence import (
     DEFAULT_INTERVAL_DAYS,
@@ -1054,6 +1056,20 @@ class ProjectRead(BaseModel):
     body_version: str = Field(
         default="", description="The description's version, sent back as base_body_version when editing it."
     )
+    description_updated_by: Optional[str] = Field(
+        default=None,
+        description="Who last wrote the description; null when no edit of the current text was recorded",
+    )
+    description_updated_at: Optional[datetime] = Field(
+        default=None, description="When the description was last written, null with description_updated_by"
+    )
+    description_updated_by_kind: Optional[EditorKind] = Field(
+        default=None,
+        description="Whether description_updated_by is a person (`user`) or an agent (`app`), null with it",
+    )
+    description_updated_source: Optional[ChangeSource] = Field(
+        default=None, description="The client the last description edit came through, when it was recorded"
+    )
     lead_id: Optional[str] = None
     start_date: Optional[str] = None
     target_date: Optional[str] = None
@@ -1160,6 +1176,7 @@ class ProjectRead(BaseModel):
         a project without its own follows, from which the due state is computed.
         """
         teams = visible_team_ids if visible_team_ids is not None else list(project.team_ids)
+        editor = description_editor(project)
         return cls(
             project_id=project.project_id,
             slug_id=project_slug_id(project.project_id),
@@ -1169,6 +1186,10 @@ class ProjectRead(BaseModel):
             name=project.name,
             description=project.description,
             body_version=body_version(project.description),
+            description_updated_by=editor.user_id if editor else None,
+            description_updated_at=editor.edited_at if editor else None,
+            description_updated_by_kind=editor.kind if editor else None,
+            description_updated_source=editor.source if editor else None,
             lead_id=project.lead_id,
             start_date=project.start_date,
             target_date=project.target_date,
@@ -1762,6 +1783,7 @@ class InitiativeUpdate(BaseModel):
 
     `sort_order` is the initiative's manual position, a base 62 fractional key
     shared by every viewer, so a drag rewrites only the initiative moved.
+    `base_body_version` guards a new description the way a project patch's does.
     """
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=NAME_MAX)
@@ -1786,6 +1808,12 @@ class InitiativeUpdate(BaseModel):
     )
     sort_order: Optional[str] = Field(
         default=None, description="The manual position, a base 62 fractional key shared by every viewer"
+    )
+    base_body_version: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="The body_version the description edit started from; a stale one is a 409.",
     )
 
     @field_validator("update_interval_days")
@@ -1840,6 +1868,23 @@ class InitiativeRead(BaseModel):
     workspace_id: str
     name: str
     description: Optional[str] = None
+    body_version: str = Field(
+        default="", description="The description's version, sent back as base_body_version when editing it."
+    )
+    description_updated_by: Optional[str] = Field(
+        default=None,
+        description="Who last wrote the description; null when no edit of the current text was recorded",
+    )
+    description_updated_at: Optional[datetime] = Field(
+        default=None, description="When the description was last written, null with description_updated_by"
+    )
+    description_updated_by_kind: Optional[EditorKind] = Field(
+        default=None,
+        description="Whether description_updated_by is a person (`user`) or an agent (`app`), null with it",
+    )
+    description_updated_source: Optional[ChangeSource] = Field(
+        default=None, description="The client the last description edit came through, when it was recorded"
+    )
     owner_id: Optional[str] = None
     team_id: Optional[str] = Field(default=None, description="The lead team, null for a workspace level initiative")
     status: InitiativeStatusField
@@ -1918,11 +1963,17 @@ class InitiativeRead(BaseModel):
                 statuses[status_id] = statuses.get(status_id, 0) + count
             bucket = project.health if project.health in tally else "none"
             tally[bucket or "none"] += 1
+        editor = description_editor(initiative)
         return cls(
             initiative_id=initiative.initiative_id,
             workspace_id=initiative.workspace_id,
             name=initiative.name,
             description=initiative.description,
+            body_version=body_version(initiative.description),
+            description_updated_by=editor.user_id if editor else None,
+            description_updated_at=editor.edited_at if editor else None,
+            description_updated_by_kind=editor.kind if editor else None,
+            description_updated_source=editor.source if editor else None,
             owner_id=initiative.owner_id,
             team_id=initiative.team_id,
             status=initiative.status,  # pyright: ignore[reportArgumentType]

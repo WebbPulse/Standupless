@@ -68,6 +68,7 @@ import Spinner from '../../ui/spinner';
 import InsightsBars from './InsightsBars';
 import InsightsScatter from './InsightsScatter';
 import InsightsTable from './InsightsTable';
+import { InsightsReadSchema } from '../../../api/schemas.generated';
 
 /** Props for InsightsChart. */
 export interface InsightsChartProps {
@@ -370,6 +371,7 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => getInsights(workspaceId, query, signal),
     {
+      parse: InsightsReadSchema,
       intervalMs: INSIGHTS_POLL_MS,
       enabled: workspaceId !== '',
       queryKey: ['insights', workspaceId, scopeKey, queryJson],

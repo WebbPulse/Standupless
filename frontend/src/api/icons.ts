@@ -17,6 +17,12 @@ import type {
   UserRead,
   WorkspaceRead,
 } from '../types/Api';
+import {
+  IconUploadReadSchema,
+  TeamReadSchema,
+  UserReadSchema,
+  WorkspaceReadSchema,
+} from './schemas.generated';
 
 /** The image types an icon may be. SVG is refused because it can carry script. */
 export const ICON_CONTENT_TYPES: string[] = [
@@ -64,10 +70,20 @@ export interface IconEndpoints<T> {
 /** The signed in person's avatar. */
 export const avatarIcon: IconEndpoints<UserRead> = {
   createUpload: async (body) =>
-    (await apiClient.post<IconUploadRead>(`${AVATAR_PATH}/uploads`, body)).data,
+    (
+      await apiClient.post<IconUploadRead>(`${AVATAR_PATH}/uploads`, body, {
+        parse: IconUploadReadSchema,
+      })
+    ).data,
   commit: async (body) =>
-    (await apiClient.put<UserRead>(AVATAR_PATH, body)).data,
-  clear: async () => (await apiClient.delete<UserRead>(AVATAR_PATH)).data,
+    (
+      await apiClient.put<UserRead>(AVATAR_PATH, body, {
+        parse: UserReadSchema,
+      })
+    ).data,
+  clear: async () =>
+    (await apiClient.delete<UserRead>(AVATAR_PATH, { parse: UserReadSchema }))
+      .data,
 };
 
 /** One workspace's logo. */
@@ -78,15 +94,22 @@ export const workspaceIcon = (
     (
       await apiClient.post<IconUploadRead>(
         `${workspaceIconPath(workspaceId)}/uploads`,
-        body
+        body,
+        { parse: IconUploadReadSchema }
       )
     ).data,
   commit: async (body) =>
-    (await apiClient.put<WorkspaceRead>(workspaceIconPath(workspaceId), body))
-      .data,
+    (
+      await apiClient.put<WorkspaceRead>(workspaceIconPath(workspaceId), body, {
+        parse: WorkspaceReadSchema,
+      })
+    ).data,
   clear: async () =>
-    (await apiClient.delete<WorkspaceRead>(workspaceIconPath(workspaceId)))
-      .data,
+    (
+      await apiClient.delete<WorkspaceRead>(workspaceIconPath(workspaceId), {
+        parse: WorkspaceReadSchema,
+      })
+    ).data,
 });
 
 /** One team's icon. */
@@ -98,14 +121,22 @@ export const teamIcon = (
     (
       await apiClient.post<IconUploadRead>(
         `${teamIconPath(workspaceId, teamId)}/uploads`,
-        body
+        body,
+        { parse: IconUploadReadSchema }
       )
     ).data,
   commit: async (body) =>
-    (await apiClient.put<TeamRead>(teamIconPath(workspaceId, teamId), body))
-      .data,
+    (
+      await apiClient.put<TeamRead>(teamIconPath(workspaceId, teamId), body, {
+        parse: TeamReadSchema,
+      })
+    ).data,
   clear: async () =>
-    (await apiClient.delete<TeamRead>(teamIconPath(workspaceId, teamId))).data,
+    (
+      await apiClient.delete<TeamRead>(teamIconPath(workspaceId, teamId), {
+        parse: TeamReadSchema,
+      })
+    ).data,
 });
 
 /**

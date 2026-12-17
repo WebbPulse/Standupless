@@ -27,6 +27,10 @@ import { TRIAGE_STATUS } from '../../lib/triageStatus';
 import type { IssueRead, StatusRead } from '../../types/Api';
 import { useIssueHoverCard } from './IssueHoverCard';
 import { StatusIcon } from './StatusIcon';
+import {
+  IssueReadNullableSchema,
+  StatusReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often a mentioned issue is re-read, so its status stays current. */
 const POLL_MS = 60000;
@@ -61,6 +65,7 @@ export const useIssueMention = (
   const { data: issue } = usePolledQuery(
     () => loadIssueMention(workspaceId, issueKeyText),
     {
+      parse: IssueReadNullableSchema,
       intervalMs: POLL_MS,
       queryKey: issueMentionKey(workspaceId, issueKeyText),
       auth,
@@ -70,6 +75,7 @@ export const useIssueMention = (
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
     {
+      parse: StatusReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: teamId !== '',
       queryKey: statusesKey(teamId),

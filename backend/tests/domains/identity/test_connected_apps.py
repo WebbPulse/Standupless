@@ -314,6 +314,23 @@ def test_only_a_first_grant_is_audited_as_an_authorization(
     assert len(elsewhere) == 1
 
 
+def test_a_failing_audit_never_fails_the_grant(
+    client: TestClient, server: Any, workspaces: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The consent is stored and the token issued even when the audit log cannot be written."""
+    from app.domains.identity import oauth_server_glue
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit table unavailable")
+
+    monkeypatch.setattr(oauth_server_glue, "audit_connected_app", broken)
+
+    body = authorize_for(server, OWNER, CLAUDE, WORKSPACE_ONE, "issues:read")
+
+    assert body["access_token"]
+    assert [consent.tenant_id for consent in consents_for(server, OWNER, CLAUDE)] == [WORKSPACE_ONE]
+
+
 BEFORE_RELEASES = "2026-10-01T00:00:00Z"
 
 

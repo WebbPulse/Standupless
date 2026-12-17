@@ -6,6 +6,10 @@
 
 import apiClient from './client';
 import type { MemberActivityListRead, MemberProfileRead } from '../types/Api';
+import {
+  MemberActivityListReadSchema,
+  MemberProfileReadSchema,
+} from './schemas.generated';
 
 /** The member's profile route. */
 export const memberProfilePath = (
@@ -33,7 +37,10 @@ export const getMemberProfile = async (
 ): Promise<MemberProfileRead> => {
   const response = await apiClient.get<MemberProfileRead>(
     memberProfilePath(workspaceId, userId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: MemberProfileReadSchema,
+    }
   );
   return { ...response.data, team_ids: response.data?.team_ids ?? [] };
 };
@@ -48,7 +55,10 @@ export const listMemberActivity = async (
   const bag: Record<string, string | number> = { ...query };
   const response = await apiClient.get<MemberActivityListRead>(
     memberActivityPath(workspaceId, userId),
-    signal === undefined ? { query: bag } : { query: bag, signal }
+    {
+      ...(signal === undefined ? { query: bag } : { query: bag, signal }),
+      parse: MemberActivityListReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -75,7 +85,10 @@ export const listMemberIssues = async (
   const bag: Record<string, string | number> = { ...query };
   const response = await apiClient.get<MemberActivityListRead>(
     memberIssuesPath(workspaceId, userId),
-    signal === undefined ? { query: bag } : { query: bag, signal }
+    {
+      ...(signal === undefined ? { query: bag } : { query: bag, signal }),
+      parse: MemberActivityListReadSchema,
+    }
   );
   const body = response.data;
   return {

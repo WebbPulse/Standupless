@@ -35,6 +35,8 @@ import {
   type IssueListFilters,
   type OrderedIssueRead,
 } from '../api/issues';
+import { z } from 'zod';
+import { IssueReadSchema } from '../api/schemas.generated';
 import { errorMessage } from '../lib/errors';
 import { mergeIssueDelta } from '../lib/issueDelta';
 import { useRealtimePollMs } from '../lib/polling';
@@ -70,6 +72,23 @@ interface CollectionRead {
   /** The ETag of the last delta answered for `syncedAt`, sent back next poll. */
   etag: string | undefined;
 }
+
+/** The shape of a {@link CollectionRead} as the polled cache hands it back. */
+const CollectionReadShape = z.object({
+  issues: z.array(IssueReadSchema),
+  truncated: z.boolean(),
+  syncedAt: z.string().nullable(),
+  fullAt: z.number(),
+  etag: z.union([z.string(), z.undefined()]),
+});
+
+/**
+ * Checks a {@link CollectionRead} without copying it, so a 304 that keeps the
+ * held read hands back the same rows and nothing downstream re-renders.
+ */
+const CollectionReadSchema = z.custom<CollectionRead>(
+  (value) => CollectionReadShape.safeParse(value).success
+);
 
 /** The rows a delta builds on, and the query they were read for. */
 interface HeldRead {
@@ -254,6 +273,7 @@ export const useIssueCollection = (
       return read;
     },
     {
+      parse: CollectionReadSchema,
       intervalMs,
       enabled: enabled && workspaceId !== '',
       queryKey,

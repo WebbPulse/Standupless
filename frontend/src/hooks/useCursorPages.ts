@@ -8,6 +8,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
+import { parseResponse, type ResponseParser } from '@webbpulse/api-client';
+import { z } from 'zod';
 import {
   serializeQueryKey,
   usePolledQuery,
@@ -22,7 +24,12 @@ export interface CursorPage<T> {
 }
 
 /** Options for {@link useCursorPages}. */
-export interface CursorPagesOptions {
+export interface CursorPagesOptions<T> {
+  /**
+   * Checks one row of the first page as the polled cache hands it back, since
+   * the cache holds untyped values another reader of the same key may have put.
+   */
+  row: ResponseParser<T>;
   /**
    * The key identifying the first page. Carrying the filters in it restarts the
    * read when they change, so the caller does not have to remount.
@@ -33,6 +40,27 @@ export interface CursorPagesOptions {
   /** Milliseconds between polls of the first page. */
   intervalMs: number;
 }
+
+const PAGE_SHAPE = z.object({
+  rows: z.array(z.unknown()),
+  nextCursor: z.string().nullable(),
+});
+
+/**
+ * Builds the parser for a whole page from the parser for one of its rows.
+ *
+ * @param row - Checks one row.
+ * @returns A parser that checks the page shape and then every row.
+ */
+export const cursorPageParser =
+  <T>(row: ResponseParser<T>) =>
+  (value: unknown): CursorPage<T> => {
+    const page = PAGE_SHAPE.parse(value);
+    return {
+      rows: page.rows.map((item) => parseResponse(row, item)),
+      nextCursor: page.nextCursor,
+    };
+  };
 
 /** What {@link useCursorPages} returns. */
 export interface CursorPagesResult<T> {
@@ -94,7 +122,7 @@ export const useCursorPages = <T>(
     signal?: AbortSignal
   ) => Promise<CursorPage<T>>,
   merge: (held: T[], incoming: T[]) => T[],
-  options: CursorPagesOptions
+  options: CursorPagesOptions<T>
 ): CursorPagesResult<T> => {
   const auth = useQueryAuth();
   const [later, setLater] = useState<LaterPages<T> | null>(null);
@@ -103,6 +131,7 @@ export const useCursorPages = <T>(
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => read(undefined, signal),
     {
+      parse: cursorPageParser(options.row),
       intervalMs: options.intervalMs,
       enabled: options.enabled,
       queryKey: options.queryKey,

@@ -22,6 +22,7 @@ import { TRIAGE_STATUS } from '../../lib/triageStatus';
 import type { IssueRead, StatusRead } from '../../types/Api';
 import { IssueHoverTrigger } from '../ui/IssueHoverCard';
 import { StatusIcon } from '../ui/StatusIcon';
+import { IssueReadSchema } from '../../api/schemas.generated';
 
 /** Props for IssueParentLine. */
 export interface IssueParentLineProps {
@@ -60,6 +61,7 @@ export const IssueParentLine: React.FC<IssueParentLineProps> = ({
   const { data: fetched } = usePolledQuery(
     (context) => getIssue(workspaceId, parentId, context),
     {
+      parse: IssueReadSchema,
       intervalMs: POLL_MS,
       enabled: held === undefined && workspaceId !== '',
       queryKey: issueKey(workspaceId, parentId),

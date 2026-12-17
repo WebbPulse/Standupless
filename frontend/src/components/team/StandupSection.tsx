@@ -24,6 +24,7 @@ import Button from '../ui/button';
 import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import { StandupSettingsReadSchema } from '../../api/schemas.generated';
 
 /** Props for StandupSection: which team, and whether the caller may edit. */
 export interface StandupSectionProps {
@@ -92,7 +93,7 @@ export const StandupSection: React.FC<StandupSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getStandupSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: StandupSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const [edits, setEdits] = useState<Partial<Draft>>({});

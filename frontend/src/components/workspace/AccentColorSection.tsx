@@ -17,7 +17,7 @@ import {
   normalizeAccent,
   paintAccent,
 } from '../../lib/accent';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import type { WorkspaceRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';

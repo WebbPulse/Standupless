@@ -29,7 +29,7 @@ from app.common.api.schemas.views import (
     NotificationRead,
 )
 from app.common.db.dynamo.base import utc_now
-from app.common.db.dynamo.inbox import SNOOZE_MAX, Notification, NotificationKind
+from app.common.db.dynamo.inbox import COUNT_CAP, SNOOZE_MAX, Notification, NotificationKind
 from app.common.db.dynamo.users import DEFAULT_PRIORITY_KINDS
 from app.common.issue_keys import display_key
 from app.common.issue_rules import COMPLETED_CATEGORIES, not_found, status_categories, unprocessable
@@ -82,12 +82,17 @@ def bucket_kinds(
 
 
 def inbox_counts(repositories: Repositories, context: AuthzContext) -> InboxCountRead:
-    """The caller's unread counts: everything, each tab of the split inbox, and the sidebar badge."""
+    """The caller's unread counts: everything, each tab of the split inbox, and the sidebar badge.
+
+    One walk of the sparse index answers all three. The total is the two tabs
+    together, capped: a tab that saturates already puts the sum past the cap,
+    and a walk that runs out of its bound has seen more rows than the cap.
+    """
     split, priority = priority_kinds(repositories, context)
-    total = repositories.inbox.unread_count(context.workspace_id, context.user_id)
     priority_unread, other_unread = repositories.inbox.split_unread_counts(
         context.workspace_id, context.user_id, lambda kind: kind in priority
     )
+    total = min(priority_unread + other_unread, COUNT_CAP)
     return InboxCountRead(
         unread=total,
         priority_unread=priority_unread,

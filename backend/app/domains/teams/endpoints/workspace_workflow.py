@@ -147,7 +147,9 @@ def delete_workspace_label(
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> Response:
     """Delete a workspace label, every team's override of it, and the label on every issue carrying it."""
-    team_workflow.delete_workspace_label(repositories, context.workspace_id, label_id)
+    team_workflow.delete_workspace_label(
+        repositories, context.workspace_id, label_id, actor_id=context.user_id, source=context.source
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

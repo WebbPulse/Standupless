@@ -24,7 +24,11 @@ import {
   type ProjectsDisplay,
 } from '../lib/projectList';
 import { showErrorToast, showToast } from '../lib/toast';
-import type { TeamRead, WorkspaceRole } from '../types/Api';
+import type { MemberRole, TeamRead } from '../types/Api';
+import {
+  TeamDisplayDefaultsReadSchema,
+  WorkspaceDisplayDefaultsReadSchema,
+} from '../api/schemas.generated';
 
 /** What the Display panel offers an admin for the default for everyone. */
 export interface ProjectsDefaultActions {
@@ -49,7 +53,7 @@ export interface ProjectsDisplayDefault {
 /** Options for useProjectsDisplayDefault. */
 export interface ProjectsDisplayDefaultOptions {
   workspaceId: string;
-  workspaceRole: WorkspaceRole | undefined;
+  workspaceRole: MemberRole | null | undefined;
   /** The team the page is filtered to, undefined on the workspace page. */
   team: TeamRead | undefined;
   /** True on the workspace page, false while a team filter waits on its team. */
@@ -75,6 +79,7 @@ export const useProjectsDisplayDefault = ({
   const teamDefaults = usePolledQuery(
     ({ signal }) => getDisplayDefaults(workspaceId, teamId, signal),
     {
+      parse: TeamDisplayDefaultsReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: enabled && workspaceId !== '' && teamId !== '',
       queryKey: ['team-display-defaults', workspaceId, teamId],
@@ -84,6 +89,7 @@ export const useProjectsDisplayDefault = ({
   const workspaceDefaults = usePolledQuery(
     ({ signal }) => getWorkspaceDisplayDefaults(workspaceId, signal),
     {
+      parse: WorkspaceDisplayDefaultsReadSchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: enabled && workspaceId !== '' && workspacePage,
       queryKey: ['workspace-display-defaults', workspaceId],

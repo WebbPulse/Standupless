@@ -11,7 +11,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { isClosedProject } from '../../lib/projectList';
 import type { ProjectRead } from '../../types/Api';
 import {

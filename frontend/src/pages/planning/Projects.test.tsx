@@ -60,7 +60,9 @@ import type {
   WorkspaceDisplayDefaultsRead,
 } from '../../api/teams';
 import { DEFAULT_PROJECTS_DISPLAY } from '../../lib/projectList';
+import { PROJECTS_PAGE_LIMIT } from '../../hooks/useWorkspaceProjects';
 import Projects from './Projects';
+import { ROW_STAMPS } from '../../test/apiRows';
 
 const listProjects =
   vi.fn<
@@ -68,6 +70,7 @@ const listProjects =
       team_id?: string;
       include_sub_teams?: boolean;
       cursor?: string;
+      limit?: number;
     }) => Promise<ProjectListRead>
   >();
 const updateProject =
@@ -182,7 +185,7 @@ const useWorkspaceMock = vi.fn<() => WorkspaceContextType>();
 
 /** The page of initiatives the mocked list route answers. */
 interface InitiativePage {
-  initiatives: { initiative_id: string; name: string }[];
+  initiatives: { initiative_id: string; name: string; status: string }[];
   next_cursor: string | null;
 }
 
@@ -420,8 +423,11 @@ describe('Projects', () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByRole('link', { name: 'Launch' })).toBeInTheDocument();
-    expect(listProjects).toHaveBeenCalledWith({});
-    expect(listProjects).toHaveBeenCalledWith({ cursor: 'next' });
+    expect(listProjects).toHaveBeenCalledWith({ limit: PROJECTS_PAGE_LIMIT });
+    expect(listProjects).toHaveBeenCalledWith({
+      limit: PROJECTS_PAGE_LIMIT,
+      cursor: 'next',
+    });
   });
 
   it('groups the projects under their status', async () => {
@@ -557,9 +563,24 @@ describe('Projects', () => {
 
   describe('the initiative property', () => {
     const three = [
-      { initiative_id: 'ini-1', name: 'North star' },
-      { initiative_id: 'ini-2', name: 'Growth' },
-      { initiative_id: 'ini-3', name: 'Retention' },
+      {
+        ...ROW_STAMPS,
+        initiative_id: 'ini-1',
+        name: 'North star',
+        status: 'active',
+      },
+      {
+        ...ROW_STAMPS,
+        initiative_id: 'ini-2',
+        name: 'Growth',
+        status: 'active',
+      },
+      {
+        ...ROW_STAMPS,
+        initiative_id: 'ini-3',
+        name: 'Retention',
+        status: 'active',
+      },
     ];
 
     beforeEach(() => {
@@ -982,7 +1003,10 @@ describe('Projects', () => {
     renderPage('/w/mine/projects?team=DES');
 
     await waitFor(() => {
-      expect(listProjects).toHaveBeenCalledWith({ team_id: 'team-2' });
+      expect(listProjects).toHaveBeenCalledWith({
+        limit: PROJECTS_PAGE_LIMIT,
+        team_id: 'team-2',
+      });
     });
   });
 
@@ -1871,6 +1895,7 @@ describe('Projects', () => {
       ).toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Launch' })).toBeInTheDocument();
       expect(listProjects).toHaveBeenCalledWith({
+        limit: PROJECTS_PAGE_LIMIT,
         team_id: 'team-1',
         include_sub_teams: true,
       });
@@ -1891,7 +1916,10 @@ describe('Projects', () => {
       await waitFor(() => {
         expect(screen.queryByRole('link', { name: 'Rebrand' })).toBeNull();
       });
-      expect(listProjects).toHaveBeenCalledWith({ team_id: 'team-1' });
+      expect(listProjects).toHaveBeenCalledWith({
+        limit: PROJECTS_PAGE_LIMIT,
+        team_id: 'team-1',
+      });
       expect(
         screen.getByRole('button', { name: 'This team only' })
       ).toHaveAttribute('aria-pressed', 'false');
@@ -1901,7 +1929,10 @@ describe('Projects', () => {
       renderPage('/w/mine/projects?team=DES');
 
       await waitFor(() => {
-        expect(listProjects).toHaveBeenCalledWith({ team_id: 'team-2' });
+        expect(listProjects).toHaveBeenCalledWith({
+          limit: PROJECTS_PAGE_LIMIT,
+          team_id: 'team-2',
+        });
       });
       expect(screen.queryByTestId('sub-team-roll-up')).toBeNull();
     });

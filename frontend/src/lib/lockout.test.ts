@@ -1,36 +1,9 @@
 /**
- * Reading a second-factor lockout off a step-up refusal, and its wording.
+ * The wording of a second-factor lockout.
  */
 
 import { describe, expect, it } from 'vitest';
-import {
-  LOCKOUT_FALLBACK_SECONDS,
-  lockedUntilFrom,
-  lockoutMessage,
-} from './lockout';
-
-describe('lockedUntilFrom', () => {
-  it('ends the lockout after the wait the refusal names', () => {
-    expect(
-      lockedUntilFrom(
-        { ok: false, reason: 'rate-limited', retryAfter: 300 },
-        1000
-      )
-    ).toBe(301000);
-  });
-
-  it('assumes a short wait when the refusal names none', () => {
-    expect(
-      lockedUntilFrom({ reason: 'rate-limited', retryAfter: undefined }, 0)
-    ).toBe(LOCKOUT_FALLBACK_SECONDS * 1000);
-  });
-
-  it('ignores every other refusal', () => {
-    expect(lockedUntilFrom({ reason: 'invalid-code' })).toBeNull();
-    expect(lockedUntilFrom(new Error('boom'))).toBeNull();
-    expect(lockedUntilFrom(null)).toBeNull();
-  });
-});
+import { lockoutMessage } from './lockout';
 
 describe('lockoutMessage', () => {
   it('rounds the wait up to whole minutes', () => {

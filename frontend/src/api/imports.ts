@@ -36,6 +36,20 @@ import type {
   ShortcutTeamListRead,
   ShortcutTeamRead,
 } from '../types/Api';
+import {
+  AsanaImportPreviewReadSchema,
+  AsanaProjectListReadSchema,
+  GitHubImportRepositoryListReadSchema,
+  IssueImportListReadSchema,
+  IssueImportPreviewReadSchema,
+  IssueImportReadSchema,
+  JiraImportPreviewReadSchema,
+  JiraProjectListReadSchema,
+  LinearImportPreviewReadSchema,
+  LinearTeamListReadSchema,
+  ShortcutImportPreviewReadSchema,
+  ShortcutTeamListReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's imports are started and listed on. */
 export const issueImportsPath = (workspaceId: string): string =>
@@ -60,7 +74,8 @@ export const previewIssueImport = async (
 ): Promise<IssueImportPreviewRead> => {
   const response = await apiClient.post<IssueImportPreviewRead>(
     `${issueImportsPath(workspaceId)}/preview`,
-    body
+    body,
+    { parse: IssueImportPreviewReadSchema }
   );
   return response.data;
 };
@@ -72,7 +87,8 @@ export const startIssueImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
     issueImportsPath(workspaceId),
-    body
+    body,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -84,7 +100,7 @@ export const listIssueImports = async (
 ): Promise<IssueImportRead[]> => {
   const response = await apiClient.get<Partial<IssueImportListRead>>(
     issueImportsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: IssueImportListReadSchema }
   );
   const items = response.data?.items;
   return Array.isArray(items) ? items : [];
@@ -98,7 +114,7 @@ export const getIssueImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.get<IssueImportRead>(
     issueImportPath(workspaceId, importId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -110,7 +126,8 @@ export const listLinearTeams = async (
 ): Promise<LinearTeamRead[]> => {
   const response = await apiClient.post<Partial<LinearTeamListRead>>(
     `${issueImportsPath(workspaceId)}/linear/teams`,
-    { api_key: apiKey }
+    { api_key: apiKey },
+    { parse: LinearTeamListReadSchema }
   );
   const items = response.data?.items;
   return Array.isArray(items) ? items : [];
@@ -123,7 +140,8 @@ export const startLinearImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
     `${issueImportsPath(workspaceId)}/linear`,
-    body
+    body,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -135,7 +153,8 @@ export const previewLinearImport = async (
 ): Promise<LinearImportPreviewRead> => {
   const response = await apiClient.post<LinearImportPreviewRead>(
     `${issueImportsPath(workspaceId)}/linear/preview`,
-    body
+    body,
+    { parse: LinearImportPreviewReadSchema }
   );
   return response.data;
 };
@@ -147,7 +166,8 @@ export const listShortcutTeams = async (
 ): Promise<ShortcutTeamRead[]> => {
   const response = await apiClient.post<Partial<ShortcutTeamListRead>>(
     `${issueImportsPath(workspaceId)}/shortcut/teams`,
-    { api_token: apiToken }
+    { api_token: apiToken },
+    { parse: ShortcutTeamListReadSchema }
   );
   const items = response.data?.items;
   return Array.isArray(items) ? items : [];
@@ -160,7 +180,8 @@ export const listAsanaProjects = async (
 ): Promise<AsanaProjectRead[]> => {
   const response = await apiClient.post<Partial<AsanaProjectListRead>>(
     `${issueImportsPath(workspaceId)}/asana/projects`,
-    { token }
+    { token },
+    { parse: AsanaProjectListReadSchema }
   );
   const items = response.data?.items;
   return Array.isArray(items) ? items : [];
@@ -173,7 +194,8 @@ export const previewShortcutImport = async (
 ): Promise<ShortcutImportPreviewRead> => {
   const response = await apiClient.post<ShortcutImportPreviewRead>(
     `${issueImportsPath(workspaceId)}/shortcut/preview`,
-    body
+    body,
+    { parse: ShortcutImportPreviewReadSchema }
   );
   return response.data;
 };
@@ -185,7 +207,8 @@ export const previewAsanaImport = async (
 ): Promise<AsanaImportPreviewRead> => {
   const response = await apiClient.post<AsanaImportPreviewRead>(
     `${issueImportsPath(workspaceId)}/asana/preview`,
-    body
+    body,
+    { parse: AsanaImportPreviewReadSchema }
   );
   return response.data;
 };
@@ -197,7 +220,8 @@ export const startShortcutImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
     `${issueImportsPath(workspaceId)}/shortcut`,
-    body
+    body,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -209,7 +233,8 @@ export const startAsanaImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
     `${issueImportsPath(workspaceId)}/asana`,
-    body
+    body,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -221,7 +246,8 @@ export const listJiraProjects = async (
 ): Promise<JiraProjectListRead> => {
   const response = await apiClient.post<Partial<JiraProjectListRead>>(
     `${issueImportsPath(workspaceId)}/jira/projects`,
-    credentials
+    credentials,
+    { parse: JiraProjectListReadSchema }
   );
   const items = response.data?.items;
   return {
@@ -237,7 +263,8 @@ export const previewJiraImport = async (
 ): Promise<JiraImportPreviewRead> => {
   const response = await apiClient.post<JiraImportPreviewRead>(
     `${issueImportsPath(workspaceId)}/jira/preview`,
-    body
+    body,
+    { parse: JiraImportPreviewReadSchema }
   );
   return response.data;
 };
@@ -249,7 +276,8 @@ export const startJiraImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
     `${issueImportsPath(workspaceId)}/jira`,
-    body
+    body,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -264,7 +292,7 @@ export const listGitHubImportRepositories = async (
 ): Promise<GitHubImportRepositoryRead[]> => {
   const response = await apiClient.get<RepositoryList>(
     `${issueImportsPath(workspaceId)}/github/repositories`,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: GitHubImportRepositoryListReadSchema }
   );
   const items = response.data?.items;
   return Array.isArray(items) ? items : [];
@@ -277,7 +305,8 @@ export const startGitHubImport = async (
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
     `${issueImportsPath(workspaceId)}/github`,
-    body
+    body,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };
@@ -288,7 +317,9 @@ export const cancelIssueImport = async (
   importId: string
 ): Promise<IssueImportRead> => {
   const response = await apiClient.post<IssueImportRead>(
-    `${issueImportPath(workspaceId, importId)}/cancel`
+    `${issueImportPath(workspaceId, importId)}/cancel`,
+    undefined,
+    { parse: IssueImportReadSchema }
   );
   return response.data;
 };

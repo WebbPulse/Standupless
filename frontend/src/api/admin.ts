@@ -11,6 +11,11 @@ import type {
   GithubAppManifestRead,
   GithubAppStatusRead,
 } from '../types/Api';
+import {
+  CreatedAppSchema,
+  GitHubAppStatusSchema,
+  ManifestStartSchema,
+} from './schemas.generated';
 
 /** The route the App's status is read from. */
 export const githubAppPath = '/admin/github-app';
@@ -25,10 +30,10 @@ export const githubAppConversionsPath = `${githubAppPath}/conversions`;
 export const getGithubAppStatus = async (
   signal?: AbortSignal
 ): Promise<GithubAppStatusRead> => {
-  const response = await apiClient.get<GithubAppStatusRead>(
-    githubAppPath,
-    signal === undefined ? undefined : { signal }
-  );
+  const response = await apiClient.get<GithubAppStatusRead>(githubAppPath, {
+    ...(signal === undefined ? undefined : { signal }),
+    parse: GitHubAppStatusSchema,
+  });
   return response.data;
 };
 
@@ -38,7 +43,9 @@ export const getGithubAppStatus = async (
  */
 export const startGithubApp = async (): Promise<GithubAppManifestRead> => {
   const response = await apiClient.post<GithubAppManifestRead>(
-    githubAppManifestPath
+    githubAppManifestPath,
+    undefined,
+    { parse: ManifestStartSchema }
   );
   return response.data;
 };
@@ -52,7 +59,8 @@ export const convertGithubApp = async (
 ): Promise<GithubAppCreatedRead> => {
   const response = await apiClient.post<GithubAppCreatedRead>(
     githubAppConversionsPath,
-    body
+    body,
+    { parse: CreatedAppSchema }
   );
   return response.data;
 };

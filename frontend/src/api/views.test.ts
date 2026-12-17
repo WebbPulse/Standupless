@@ -18,7 +18,6 @@ import {
   deleteView,
   emptyInboxPage,
   getBoard,
-  getInboxCount,
   getInboxCounts,
   getView,
   inboxCountPath,
@@ -46,6 +45,7 @@ import type {
   SavedViewRead,
   SearchResultRead,
 } from '../types/Api';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post =
@@ -60,12 +60,13 @@ const del = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown, options?: unknown) =>
-      post(path, body, options),
+      post(path, body, withoutParse(options)),
     patch: (path: string, body?: unknown, options?: unknown) =>
-      patch(path, body, options),
-    delete: (path: string, options?: unknown) => del(path, options),
+      patch(path, body, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      del(path, withoutParse(options)),
   },
 }));
 
@@ -103,7 +104,7 @@ const column: BoardColumnRead = {
   name: 'Todo',
   category: 'unstarted',
   position: 0,
-  issues: [issue],
+  issues: [{ ...issue, sort_order: null }],
   total: 1,
   next_cursor: null,
 };
@@ -150,7 +151,7 @@ const notification: NotificationRead = {
   actor_name: 'Grace',
   unread: true,
   created_at: '2026-09-18T00:00:00Z',
-  expires_at: '2026-12-17T00:00:00Z',
+  expires_at: 1797465600,
 };
 
 beforeEach(() => {
@@ -346,20 +347,17 @@ describe('the inbox', () => {
     });
   });
 
-  it('reads the badge count off its own route', async () => {
+  it('reads the counts off their own route, the badge falling back to the total', async () => {
     get.mockResolvedValue({ data: { unread: 7 } });
 
-    await expect(getInboxCount(WS)).resolves.toBe(7);
+    await expect(getInboxCounts(WS)).resolves.toMatchObject({
+      unread: 7,
+      badge: 7,
+    });
     expect(get).toHaveBeenCalledWith(
       '/workspaces/ws-mine/inbox/count',
       undefined
     );
-  });
-
-  it('reads the badge as the Priority count while the inbox is split', async () => {
-    get.mockResolvedValue({ data: { unread: 7, badge: 3 } });
-
-    await expect(getInboxCount(WS)).resolves.toBe(3);
   });
 
   it('reads every count for the split inbox tabs', async () => {
@@ -385,7 +383,13 @@ describe('the inbox', () => {
   it('reads a missing count as nothing unread rather than failing', async () => {
     get.mockResolvedValue({ data: {} });
 
-    await expect(getInboxCount(WS)).resolves.toBe(0);
+    await expect(getInboxCounts(WS)).resolves.toEqual({
+      unread: 0,
+      priority_unread: 0,
+      other_unread: 0,
+      priority_inbox: false,
+      badge: 0,
+    });
   });
 
   it('marks named rows read and reports how many changed', async () => {

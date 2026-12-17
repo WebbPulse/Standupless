@@ -11,6 +11,7 @@ import type {
   InsightMeasure,
   InsightsRead,
 } from '../types/Api';
+import { InsightsReadSchema } from './schemas.generated';
 
 /** The breakdown asked for, on top of the list filters. */
 export type InsightsQuery = Omit<IssueListFilters, 'sort'> & {
@@ -54,9 +55,12 @@ export const getInsights = async (
 ): Promise<InsightsRead> => {
   const response = await apiClient.get<InsightsRead>(
     insightsPath(workspaceId),
-    signal === undefined
-      ? { query: { ...query } }
-      : { query: { ...query }, signal }
+    {
+      ...(signal === undefined
+        ? { query: { ...query } }
+        : { query: { ...query }, signal }),
+      parse: InsightsReadSchema,
+    }
   );
   return normalizeInsights(response.data, query.group_by);
 };

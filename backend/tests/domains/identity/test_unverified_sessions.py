@@ -1,7 +1,7 @@
 """An account whose address is unconfirmed signs in but reaches only its own account.
 
-Registration signs the person in, the token carries `email_verified` false, and every
-route outside `/api/users/me` and `/api/auth` answers 403 `EMAIL_NOT_VERIFIED` until the
+Registration issues no session, but signing in does, the token carries `email_verified`
+false, and every route outside `/api/users/me` and `/api/auth` answers 403 `EMAIL_NOT_VERIFIED` until the
 link is opened and the session refreshed.
 """
 
@@ -146,8 +146,8 @@ def test_an_unverified_account_may_sign_in(repositories: Any, unverified: str) -
     assert refused.value.error_code == "ACCOUNT_DISABLED"
 
 
-def test_registration_signs_the_new_account_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The product turns on `unverified_sessions`, so register issues a session."""
+def test_registration_issues_no_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The product leaves `unverified_sessions` off, so register answers every address alike."""
     monkeypatch.setenv("IDENTITY_ISSUER", "http://identity.test/api/auth")
     monkeypatch.setenv("IDENTITY_AUDIENCE", "standupless")
     monkeypatch.setenv("IDENTITY_ENVIRONMENT", "test")
@@ -157,5 +157,5 @@ def test_registration_signs_the_new_account_in(monkeypatch: pytest.MonkeyPatch) 
     from app.domains.identity.package_glue import build_identity_settings
 
     built = build_identity_settings(settings)
-    assert built.unverified_sessions is True
+    assert built.unverified_sessions is False
     assert built.registration_attributes == ["display_name"]

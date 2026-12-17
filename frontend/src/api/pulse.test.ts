@@ -17,6 +17,7 @@ import {
   pulseRoute,
   setFollow,
 } from './pulse';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
@@ -25,10 +26,12 @@ const remove = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
-    post: (path: string, options?: unknown) => post(path, options),
-    put: (path: string, options?: unknown) => put(path, options),
-    delete: (path: string, options?: unknown) => remove(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
+    post: (path: string, options?: unknown) =>
+      post(path, withoutParse(options)),
+    put: (path: string, options?: unknown) => put(path, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      remove(path, withoutParse(options)),
   },
 }));
 

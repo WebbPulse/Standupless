@@ -10,6 +10,7 @@ import { listReleaseIndex } from '../api/releases';
 import { releaseIndexKey } from '../lib/queryKeys';
 import type { IssueContext, IssueRelease } from '../lib/issueView';
 import type { ReleaseIndexEntryRead } from '../types/Api';
+import { ReleaseIndexReadSchema } from '../api/schemas.generated';
 
 /** How often the releases re-read. */
 const POLL_MS = 60000;
@@ -75,6 +76,7 @@ export const useReleaseIndex = (
   );
 
   const { data, isLoading } = usePolledQuery(read, {
+    parse: ReleaseIndexReadSchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey: releaseIndexKey(workspaceId),

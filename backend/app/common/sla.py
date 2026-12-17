@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Literal
 from app.common.cycle_added import stamp_cycle_added
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
-from app.common.db.dynamo.team_config import SlaSettings, default_sla_settings
+from app.common.db.dynamo.team_config import SLA_PRIORITIES, SlaSettings, default_sla_settings
 from app.common.sla_clock import advance, elapsed, retreat
 from app.common.team_time import team_timezone
 
@@ -326,6 +326,107 @@ def recalendar_team(repositories: Repositories, workspace_id: str, team_id: str,
             if repositories.issues.replace_with(issue, change) is not None:
                 changed += 1
     return changed
+
+
+RESIZE_PER_STATUS = 500
+"""The most timers one rule change resizes in one status column; the resize script catches up the rest."""
+
+
+def resize(issue: Issue, settings: SlaSettings) -> bool:
+    """Fit a running timer to the team's current rule for its priority in place, answering whether it changed.
+
+    The timer keeps its start and its clock and takes the rule's window, so a
+    shorter window can turn it breached at once. A priority with no rule, or a
+    team with SLAs off, drops the timer. An issue without a running timer, or
+    one whose timer has no start to measure from, is left alone.
+
+    Args:
+        issue: The issue to fit, changed in place.
+        settings: The team's SLA rules as they stand now.
+
+    Returns:
+        Whether the timer moved or was dropped.
+    """
+    if issue.sla_breaches_at is None:
+        return False
+    hours = settings.hours_for(issue.priority)
+    if hours is None:
+        _clear(issue)
+        return True
+    if issue.sla_started_at is None:
+        return False
+    breaches = advance(issue.sla_started_at, timedelta(hours=hours), issue.sla_timezone)
+    if breaches == issue.sla_breaches_at:
+        return False
+    issue.sla_breaches_at = breaches
+    return True
+
+
+def resize_team(
+    repositories: Repositories,
+    workspace_id: str,
+    team_id: str,
+    settings: SlaSettings,
+    *,
+    priorities: frozenset[str] | None = None,
+    per_status: int = RESIZE_PER_STATUS,
+    dry_run: bool = False,
+) -> int:
+    """Fit every running timer of one team's open issues to its current rules, answering how many changed.
+
+    Run when a team turns SLAs on or off or changes a priority's hours, so the
+    open timers follow the new rules at once rather than on each issue's next
+    move. Reads each open status column through the same index as
+    `recalendar_team`; finished issues are never read, so their stamps stay.
+
+    Args:
+        repositories: The repository bundle to read and write through.
+        workspace_id: The team's workspace.
+        team_id: The team whose timers to fit.
+        settings: The team's SLA rules as they stand now.
+        priorities: Fit only issues of these priorities, every priority when left out.
+        per_status: The most issues read in one status column.
+        dry_run: Count the timers that would change and write nothing.
+
+    Returns:
+        How many timers moved or were dropped, or would be on a dry run.
+    """
+    changed = 0
+    for row in repositories.team_config.list_statuses(workspace_id, team_id):
+        if row.category in FINISHED_CATEGORIES:
+            continue
+        for issue in repositories.issues.iter_with_sla(workspace_id, team_id, row.status_id, max_items=per_status):
+            if priorities is not None and issue.priority not in priorities:
+                continue
+            if dry_run:
+                changed += int(resize(issue.model_copy(), settings))
+                continue
+
+            def change(current: Issue) -> Issue | None:
+                """The issue fitted to the rules, or `None` when it already fits or left the team."""
+                if current.team_id != team_id or current.archived_at is not None:
+                    return None
+                if priorities is not None and current.priority not in priorities:
+                    return None
+                moved = current.model_copy()
+                return moved if resize(moved, settings) else None
+
+            if repositories.issues.replace_with(issue, change) is not None:
+                changed += 1
+    return changed
+
+
+def changed_priorities(before: SlaSettings, after: SlaSettings) -> frozenset[str]:
+    """The priorities whose timers a settings save changed, by gaining, losing or resizing their rule.
+
+    Args:
+        before: The rules before the save.
+        after: The rules the save stored.
+
+    Returns:
+        Each priority whose effective hours differ, empty when open timers need no fitting.
+    """
+    return frozenset(priority for priority in SLA_PRIORITIES if before.hours_for(priority) != after.hours_for(priority))
 
 
 def stamp_completion(issue: Issue, category: str, now: datetime | None = None) -> None:

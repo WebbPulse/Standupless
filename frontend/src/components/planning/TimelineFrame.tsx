@@ -26,7 +26,7 @@ import {
 import { LuChevronLeft, LuChevronRight, LuMinus, LuPlus } from 'react-icons/lu';
 import Button, { IconButton } from '../ui/button';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   TIMELINE_ZOOMS,
   TIMELINE_ZOOM_LABELS,

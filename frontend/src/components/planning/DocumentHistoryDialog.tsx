@@ -29,6 +29,7 @@ import Markdown from '../ui/markdown';
 import RelativeTime from '../ui/relative-time';
 import { SkeletonRows } from '../ui/skeleton';
 import TextDiff from '../ui/text-diff';
+import { DocumentVersionReadArraySchema } from '../../api/derivedSchemas';
 
 /** The name the document menu gives this dialog. */
 export const DOCUMENT_HISTORY_LABEL = 'Version history';
@@ -110,6 +111,7 @@ export const DocumentHistoryDialog: React.FC<DocumentHistoryDialogProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listDocumentVersions(workspaceId, documentId, signal),
     {
+      parse: DocumentVersionReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: documentVersionsKey(workspaceId, documentId),
       auth,

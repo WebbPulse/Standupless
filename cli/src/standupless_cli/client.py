@@ -65,6 +65,7 @@ from standupless_cli._generated.models import (
     MemberListRead,
     MemberRead,
     OverrideUpdate,
+    ProjectCreate,
     ProjectRead,
     ProjectUpdate,
     RecurringCreate,
@@ -769,6 +770,10 @@ class StanduplessClient:
     def get_project(self, workspace_id: str, project_id: str) -> ProjectRead:
         """One project."""
         return cast(ProjectRead, self._request("GET", f"/api/workspaces/{workspace_id}/projects/{project_id}"))
+
+    def create_project(self, workspace_id: str, body: ProjectCreate) -> ProjectRead:
+        """Create a project on the teams the body names."""
+        return cast(ProjectRead, self._request("POST", f"/api/workspaces/{workspace_id}/projects", json=body))
 
     def update_project(self, workspace_id: str, project_id: str, body: ProjectUpdate) -> ProjectRead:
         """Patch a project; only the fields present are changed."""

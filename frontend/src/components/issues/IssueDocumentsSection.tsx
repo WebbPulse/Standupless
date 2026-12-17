@@ -14,6 +14,7 @@ import { documentPath } from '../../lib/paths';
 import DocumentIcon from '../planning/DocumentIcon';
 import { issueDocumentsKey } from '../../lib/queryKeys';
 import RailSection from './RailSection';
+import { DocumentSummaryReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the list re-reads. Mentions change rarely, so this is slow. */
 const POLL_MS = 120000;
@@ -35,6 +36,7 @@ export const IssueDocumentsSection: React.FC<IssueDocumentsSectionProps> = ({
   const { data, error } = usePolledQuery(
     ({ signal }) => listIssueDocuments(workspaceId, issueId, signal),
     {
+      parse: DocumentSummaryReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: issueDocumentsKey(workspaceId, issueId),
       auth,

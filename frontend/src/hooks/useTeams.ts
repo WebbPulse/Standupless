@@ -15,6 +15,7 @@ import {
 import { teamsKey } from '../lib/queryKeys';
 import { useWorkspace } from './useWorkspace';
 import { LOOKUP_POLL_MS } from '../lib/polling';
+import { TeamReadArraySchema } from '../api/derivedSchemas';
 
 /** The team list with the workspace it belongs to. */
 export type UseTeamsResult = TeamsContextType & { workspaceId: string };
@@ -32,6 +33,7 @@ export const useTeamsFor = (
   const auth = useQueryAuth();
 
   const own = usePolledQuery((context) => listTeams(workspaceId, context), {
+    parse: TeamReadArraySchema,
     intervalMs: LOOKUP_POLL_MS,
     enabled: enabled && shared === undefined && workspaceId !== '',
     queryKey: teamsKey(workspaceId),

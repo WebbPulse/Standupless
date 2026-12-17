@@ -25,7 +25,7 @@ import {
 import { useTeam } from '../../hooks/useTeam';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { canWriteIssues } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage, hasStatus } from '../../lib/errors';
 import { defaultViewState, type FilterField } from '../../lib/issueView';
 import { memberPath, teamPath } from '../../lib/paths';

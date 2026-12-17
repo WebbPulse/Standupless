@@ -950,7 +950,14 @@ def _delete_label(call: ToolCall) -> Any:
     """Delete a label from a team."""
     team = admin_team(call)
     found = label_ref(call, team.team_id, call.require("label"))
-    team_workflow.delete_label(call.repositories, call.context.workspace_id, team.team_id, found.label_id)
+    team_workflow.delete_label(
+        call.repositories,
+        call.context.workspace_id,
+        team.team_id,
+        found.label_id,
+        actor_id=call.context.user_id,
+        source=call.context.source,
+    )
     return {"deleted": True, "label_id": found.label_id, "name": found.name}
 
 
@@ -1331,7 +1338,9 @@ TEAM_TOOLS: tuple[Tool, ...] = (
             "before it breaches (null removes a priority's rule), and pick the open statuses that pause the "
             "timer, such as On Staging. start_mode picks whether timers start when an issue leaves triage "
             "or count from when it was created, triage included. calendar picks whether the hours run around "
-            "the clock or skip Saturdays and Sundays in the team's timezone. Needs team admin."
+            "the clock or skip Saturdays and Sundays in the team's timezone. Running timers on open issues "
+            "follow new hours at once from the same start, and a removed rule or SLAs turned off clears them. "
+            "Needs team admin."
         ),
         scopes=("teams:write",),
         schema=object_schema(

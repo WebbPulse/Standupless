@@ -15,7 +15,7 @@ import {
 import PublicShell from '../../components/layout/PublicShell';
 import { PUBLIC_CONTAINER } from '../../components/layout/publicStyles';
 import TextLink from '../../components/ui/link';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { LEGAL_CONTACT_EMAIL } from '../../lib/legal';
 import { PRIVACY_PATH, REFUNDS_PATH } from '../../lib/paths';
 

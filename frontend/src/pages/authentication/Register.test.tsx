@@ -1,8 +1,9 @@
 /**
  * The sign up form says what an account is made under, linking the terms and
  * the privacy policy above the submit button, and offers the OAuth providers.
- * A new account is signed straight in, and an address that is already taken
- * gets the same neutral "check your email" answer without a session.
+ * The register route refuses a session to every address until it is
+ * confirmed, so its 403 `EMAIL_VERIFICATION_REQUIRED` and a sessionless answer
+ * both land on the same neutral "check your email" page.
  */
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -107,6 +108,63 @@ describe('Register', () => {
     expect(screen.getByTestId('register-check-email')).toHaveTextContent(
       'If new@example.com can be used for a new account'
     );
+  });
+
+  it('answers the verification required refusal with the check your email page', async () => {
+    identity.client = {
+      signUp: () =>
+        Promise.reject(
+          new ApiError({
+            status: 403,
+            statusText: 'Forbidden',
+            body: {
+              success: false,
+              status: 403,
+              error_code: 'EMAIL_VERIFICATION_REQUIRED',
+              message:
+                'Check your email to confirm your address before signing in.',
+            },
+            url: '',
+            method: 'POST',
+          })
+        ),
+    };
+    renderRegister();
+
+    await submit();
+
+    expect(screen.getByTestId('register-check-email')).toHaveTextContent(
+      'If new@example.com can be used for a new account'
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows another 403 as an error rather than the check email page', async () => {
+    identity.client = {
+      signUp: () =>
+        Promise.reject(
+          new ApiError({
+            status: 403,
+            statusText: 'Forbidden',
+            body: {
+              success: false,
+              status: 403,
+              error_code: 'REGISTRATION_DISABLED',
+              message: 'Registration is not open.',
+            },
+            url: '',
+            method: 'POST',
+          })
+        ),
+    };
+    renderRegister();
+
+    await submit();
+
+    expect(screen.getByText('Registration is not open.')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('register-check-email')
+    ).not.toBeInTheDocument();
   });
 
   it('shows the reason the server refused the account', async () => {

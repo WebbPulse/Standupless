@@ -17,7 +17,7 @@ import {
   LuTrash2,
 } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { CustomerRequestRead } from '../../types/Api';
 import { IconButton } from '../ui/button';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';

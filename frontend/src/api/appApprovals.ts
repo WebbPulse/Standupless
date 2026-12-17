@@ -16,6 +16,11 @@ import type {
   AppApprovalRead,
   AppApprovalStatus,
 } from '../types/Api';
+import {
+  AppAccessRequestReadSchema,
+  AppApprovalListReadSchema,
+  AppApprovalReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's approval records are listed on. */
 export const appApprovalsPath = (workspaceId: string): string =>
@@ -44,6 +49,7 @@ export const listAppApprovals = async (
     {
       ...(status === undefined ? {} : { query: { status } }),
       ...signalOptions(signal),
+      parse: AppApprovalListReadSchema,
     }
   );
   const data = response.data;
@@ -61,7 +67,11 @@ export const getAppAccessRequest = async (
 ): Promise<AppAccessRequestRead> => {
   const response = await apiClient.get<AppAccessRequestRead>(
     `${appApprovalsPath(workspaceId)}/request`,
-    { query: { ticket }, ...signalOptions(signal) }
+    {
+      query: { ticket },
+      ...signalOptions(signal),
+      parse: AppAccessRequestReadSchema,
+    }
   );
   return response.data;
 };
@@ -74,7 +84,8 @@ export const requestAppAccess = async (
 ): Promise<AppApprovalRead> => {
   const response = await apiClient.post<AppApprovalRead>(
     `${appApprovalsPath(workspaceId)}/requests`,
-    { ticket, reason }
+    { ticket, reason },
+    { parse: AppApprovalReadSchema }
   );
   return response.data;
 };
@@ -92,11 +103,13 @@ export const decideAppApproval = async (
     decision === 'approve'
       ? await apiClient.post<AppApprovalRead>(
           `${appApprovalPath(workspaceId, clientId)}/approve`,
-          body
+          body,
+          { parse: AppApprovalReadSchema }
         )
       : await apiClient.post<AppApprovalRead>(
           `${appApprovalPath(workspaceId, clientId)}/deny`,
-          body
+          body,
+          { parse: AppApprovalReadSchema }
         );
   return response.data;
 };
@@ -110,7 +123,8 @@ export const revokeAppApproval = async (
 ): Promise<AppApprovalRead> => {
   const response = await apiClient.post<AppApprovalRead>(
     `${appApprovalPath(workspaceId, clientId)}/revoke`,
-    { reason, client_name: clientName }
+    { reason, client_name: clientName },
+    { parse: AppApprovalReadSchema }
   );
   await revokeWorkspaceApp(workspaceId, clientId);
   return response.data;

@@ -15,6 +15,7 @@ import {
   type CursorPage,
   type CursorPagesResult,
 } from './useCursorPages';
+import { IssueReadSchema } from '../api/schemas.generated';
 
 /** How many children one page reads. */
 const CHILDREN_PAGE = 50;
@@ -49,6 +50,7 @@ export const useIssueChildren = (
     []
   );
   const children = useCursorPages(read, merge, {
+    row: IssueReadSchema,
     queryKey: childrenKey(issueId),
     enabled: enabled && workspaceId !== '' && issueId !== '',
     intervalMs: POLL_MS,

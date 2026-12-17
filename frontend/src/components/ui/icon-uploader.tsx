@@ -8,7 +8,7 @@
 import type React from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { describeIconRefusal, ICON_CONTENT_TYPES } from '../../api/icons';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { ErrorAlert } from './alert';
 import Avatar from './avatar';

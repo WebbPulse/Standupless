@@ -9969,6 +9969,12 @@
             "title": "Ancestors",
             "type": "array"
           },
+          "body_version": {
+            "default": "",
+            "description": "The description's version, sent back as base_body_version when editing it.",
+            "title": "Body Version",
+            "type": "string"
+          },
           "counts": {
             "$ref": "#/components/schemas/CountsRead"
           },
@@ -9991,6 +9997,69 @@
               }
             ],
             "title": "Description"
+          },
+          "description_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the description was last written, null with description_updated_by",
+            "title": "Description Updated At"
+          },
+          "description_updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last wrote the description; null when no edit of the current text was recorded",
+            "title": "Description Updated By"
+          },
+          "description_updated_by_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "app"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether description_updated_by is a person (`user`) or an agent (`app`), null with it",
+            "title": "Description Updated By Kind"
+          },
+          "description_updated_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "web",
+                  "mcp",
+                  "cli",
+                  "api",
+                  "github",
+                  "system",
+                  "email",
+                  "slack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client the last description edit came through, when it was recorded",
+            "title": "Description Updated Source"
           },
           "health": {
             "anyOf": [
@@ -10281,8 +10350,22 @@
         "type": "object"
       },
       "InitiativeUpdate": {
-        "description": "The body an initiative patch takes; null clears the description, owner, team, health, date, cadence or parent.\n\n`sort_order` is the initiative's manual position, a base 62 fractional key\nshared by every viewer, so a drag rewrites only the initiative moved.",
+        "description": "The body an initiative patch takes; null clears the description, owner, team, health, date, cadence or parent.\n\n`sort_order` is the initiative's manual position, a base 62 fractional key\nshared by every viewer, so a drag rewrites only the initiative moved.\n`base_body_version` guards a new description the way a project patch's does.",
         "properties": {
+          "base_body_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The body_version the description edit started from; a stale one is a 409.",
+            "title": "Base Body Version"
+          },
           "description": {
             "anyOf": [
               {
@@ -18949,6 +19032,69 @@
               }
             ],
             "title": "Description"
+          },
+          "description_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the description was last written, null with description_updated_by",
+            "title": "Description Updated At"
+          },
+          "description_updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last wrote the description; null when no edit of the current text was recorded",
+            "title": "Description Updated By"
+          },
+          "description_updated_by_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "app"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether description_updated_by is a person (`user`) or an agent (`app`), null with it",
+            "title": "Description Updated By Kind"
+          },
+          "description_updated_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "web",
+                  "mcp",
+                  "cli",
+                  "api",
+                  "github",
+                  "system",
+                  "email",
+                  "slack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client the last description edit came through, when it was recorded",
+            "title": "Description Updated Source"
           },
           "health": {
             "anyOf": [
@@ -35506,7 +35652,7 @@
     },
     "/api/github/callback": {
       "get": {
-        "description": "Bind a finished GitHub install to the workspace whose admin started it.\n\nGitHub sends the browser here with `installation_id`, `setup_action` and the\n`state` the install url carried, either as the Setup URL or, with user\nauthorization during installation on, as the Callback URL with a `code` added.\nThe workspace comes from the signed state alone and never from a query\nparameter, the state is redeemed once, and the installation id is checked\nagainst GitHub with the App JWT before anything is written. Whenever user\nauthorization is configured, a `code` is required and exchanged to ask GitHub\nwhether the person who came back can reach the installation: yes binds it even\nwhen it predates the state, while no, no code or no answer refuses it. Only an\nenvironment without user authorization falls back to the freshness check, which\nreads the installation's `created_at` and never the caller's `setup_action`.\nAn `update` that GitHub sends with no state, because the change started on\nGitHub, only refreshes an installation that is already bound, and an install\nwith no state, as when an organization owner approves a member's request, binds\nnothing.",
+        "description": "Bind a finished GitHub install to the workspace whose admin started it.\n\nGitHub sends the browser here with `installation_id`, `setup_action` and the\n`state` the install url carried, either as the Setup URL or, with user\nauthorization during installation on, as the Callback URL with a `code` added.\nThe workspace comes from the signed state alone and never from a query\nparameter, the state is redeemed once, and the installation id is checked\nagainst GitHub with the App JWT before anything is written. Whenever user\nauthorization is configured, a `code` is required and exchanged to ask GitHub\nwhether the person who came back can reach the installation: yes binds it even\nwhen it predates the state, while no, no code or no answer refuses it. Only an\nenvironment without user authorization falls back to the freshness check, which\nreads the installation's `created_at` and never the caller's `setup_action`.\nAn `update` that GitHub sends with no state, because the change started on\nGitHub, only refreshes an installation that is already bound, and an install\nwith no state, as when an organization owner approves a member's request, binds\nnothing. The state is redeemed only from the browser that holds its binder\ncookie, which is cleared on the way out.",
         "operationId": "github_callback_api_github_callback_get",
         "parameters": [
           {
@@ -37078,7 +37224,7 @@
     },
     "/api/slack/oauth/callback": {
       "get": {
-        "description": "Bind a finished Slack install to the workspace whose admin started it.\n\nThe workspace comes from the signed state alone, redeemed once, and the code is\nexchanged with the client secret before anything is written, so a callback\nnobody started from Standupless binds nothing.",
+        "description": "Bind a finished Slack install to the workspace whose admin started it.\n\nThe workspace comes from the signed state alone, redeemed once and only from the\nbrowser holding its binder cookie, and the code is exchanged with the client\nsecret before anything is written, so a callback nobody started from\nStandupless, or one forwarded to another browser, binds nothing.",
         "operationId": "slack_oauth_callback_api_slack_oauth_callback_get",
         "parameters": [
           {
@@ -39135,6 +39281,197 @@
           }
         ],
         "summary": "Put Agent Webhook",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/deliveries": {
+      "get": {
+        "description": "The agent webhook's most recent deliveries, newest first, with each one's state and response.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    Up to `DELIVERY_LOG_LIMIT` deliveries.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "list_agent_webhook_deliveries_api_workspaces__workspace_id__agents__agent_id__webhook_deliveries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookDeliveryRead"
+                  },
+                  "title": "Response List Agent Webhook Deliveries Api Workspaces  Workspace Id  Agents  Agent Id  Webhook Deliveries Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "List Agent Webhook Deliveries",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/deliveries/{delivery_id}/redeliver": {
+      "post": {
+        "description": "Send one logged delivery of the agent's webhook again now, as a new entry pointing back at it.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n    delivery_id: The logged delivery to send again.\n\nReturns:\n    The new delivery.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent, a missing webhook or delivery.",
+        "operationId": "redeliver_agent_webhook_delivery_api_workspaces__workspace_id__agents__agent_id__webhook_deliveries__delivery_id__redeliver_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "delivery_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Delivery Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Redeliver Agent Webhook Delivery",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/agents/{agent_id}/webhook/ping": {
+      "post": {
+        "description": "Send a signed test ping to the agent's webhook now and log it, even while it is disabled.\n\nArgs:\n    context: The authorized workspace admin, signed in rather than holding a key.\n    repositories: The request's repositories.\n    agent_id: The agent's user id.\n\nReturns:\n    The logged test delivery.\n\nRaises:\n    HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.",
+        "operationId": "ping_agent_webhook_api_workspaces__workspace_id__agents__agent_id__webhook_ping_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Ping Agent Webhook",
         "tags": [
           "integrations"
         ]
@@ -43851,7 +44188,7 @@
     },
     "/api/workspaces/{workspace_id}/discord/install-url": {
       "get": {
-        "description": "Where to send this admin to add the Discord App, returning to the team they started from.",
+        "description": "Where to send this admin to add the Discord App, returning to the team they started from.\n\nThe state is bound to this browser by a cookie, so a url forwarded to someone\nelse binds nothing.",
         "operationId": "get_discord_install_url_api_workspaces__workspace_id__discord_install_url_get",
         "parameters": [
           {
@@ -44000,7 +44337,7 @@
     },
     "/api/workspaces/{workspace_id}/discord/me/link-url": {
       "get": {
-        "description": "Where to send the caller to link their Discord account through Discord's `identify` consent.",
+        "description": "Where to send the caller to link their Discord account through Discord's `identify` consent.\n\nThe link takes whichever Discord account consents, so its state is bound to\nthis browser by a cookie and a url forwarded to someone else links nothing.",
         "operationId": "get_my_discord_link_url_api_workspaces__workspace_id__discord_me_link_url_get",
         "parameters": [
           {
@@ -47641,7 +47978,7 @@
     },
     "/api/workspaces/{workspace_id}/github/install-url": {
       "get": {
-        "description": "Where to send this admin to install the App on their GitHub account.\n\nThe state is minted per request and expires in minutes, so a url copied out of\na browser history is not a standing grant to bind an installation later.",
+        "description": "Where to send this admin to install the App on their GitHub account.\n\nThe state is minted per request and expires in minutes, so a url copied out of\na browser history is not a standing grant to bind an installation later, and it\nis bound to this browser by a cookie, so a url forwarded to someone else binds\nnothing.",
         "operationId": "get_install_url_api_workspaces__workspace_id__github_install_url_get",
         "parameters": [
           {
@@ -63864,7 +64201,7 @@
     },
     "/api/workspaces/{workspace_id}/slack/install-url": {
       "get": {
-        "description": "Where to send this admin to add the Slack App, returning to the team they started from.",
+        "description": "Where to send this admin to add the Slack App, returning to the team they started from.\n\nThe state is bound to this browser by a cookie, so a url forwarded to someone\nelse binds nothing.",
         "operationId": "get_slack_install_url_api_workspaces__workspace_id__slack_install_url_get",
         "parameters": [
           {
@@ -70251,7 +70588,7 @@
         ]
       },
       "patch": {
-        "description": "Turn a team's SLAs on or off and change the hours each priority gets.\n\nIssues already carrying a deadline keep it; the new rules apply as issues are\ncreated, change priority, or enter an open status.",
+        "description": "Turn a team's SLAs on or off and change the hours each priority gets.\n\nOpen issues already carrying a deadline are fitted to the new rules at once:\na changed window moves the deadline from the same start, and a removed rule\nor SLAs turned off drops the timer. Issues without a timer get one as they\nare created, change priority, or enter an open status.",
         "operationId": "update_sla_settings_api_workspaces__workspace_id__teams__team_id__sla_settings_patch",
         "parameters": [
           {

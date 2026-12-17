@@ -10,6 +10,7 @@ import {
   deleteAccount,
   getAccountDeletionPlan,
 } from './account';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post =
@@ -19,9 +20,9 @@ const post =
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown, options?: unknown) =>
-      post(path, body, options),
+      post(path, body, withoutParse(options)),
   },
 }));
 

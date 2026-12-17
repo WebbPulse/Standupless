@@ -11,6 +11,7 @@ routes stay thin and every rule has one home.
 
 from __future__ import annotations
 
+import threading
 from datetime import date
 from difflib import get_close_matches
 from typing import Any, Collection, Iterable, Mapping, Sequence
@@ -596,6 +597,43 @@ def status_categories(repositories: Repositories, workspace_id: str, team_id: st
     """
     rows = repositories.team_config.list_statuses(workspace_id, team_id)
     return {row.status_id: row.category for row in rows}
+
+
+class TeamCategories:
+    """Each team's status categories, read at most once per request, safely from several threads.
+
+    A request that weighs rows of many teams, or that reads its sections in
+    parallel, shares one of these so no team's statuses are read twice.
+    """
+
+    def __init__(self, repositories: Repositories, workspace_id: str) -> None:
+        """Bind the lookup to one workspace's statuses.
+
+        Args:
+            repositories: The request's repositories.
+            workspace_id: The workspace whose teams are looked up.
+        """
+        self._repositories = repositories
+        self._workspace_id = workspace_id
+        self._loaded: dict[str, dict[str, str]] = {}
+        self._locks: dict[str, threading.Lock] = {}
+        self._guard = threading.Lock()
+
+    def __call__(self, team_id: str) -> dict[str, str]:
+        """One team's status id to category map, read on first use.
+
+        Args:
+            team_id: The team whose statuses are wanted.
+
+        Returns:
+            Each status id of the team mapped to its category.
+        """
+        with self._guard:
+            lock = self._locks.setdefault(team_id, threading.Lock())
+        with lock:
+            if team_id not in self._loaded:
+                self._loaded[team_id] = status_categories(self._repositories, self._workspace_id, team_id)
+            return self._loaded[team_id]
 
 
 def count_progress(children: list[Issue], categories: dict[str, str]) -> tuple[int, int]:

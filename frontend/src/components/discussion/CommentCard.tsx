@@ -89,7 +89,7 @@ import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useLinksIntoThread } from '../../hooks/useLinkedComment';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
 import { usePassageThreads } from '../../contexts/PassageThreadsContextDefinition';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import {
   actorLabel,

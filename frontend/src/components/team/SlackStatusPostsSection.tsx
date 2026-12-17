@@ -31,6 +31,7 @@ import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import { Checkbox } from '../ui/checkbox';
 import Spinner from '../ui/spinner';
+import { SlackStatusPostsReadSchema } from '../../api/schemas.generated';
 
 /** Props for SlackStatusPostsSection: which team, and whether the caller may edit. */
 export interface SlackStatusPostsSectionProps {
@@ -52,7 +53,7 @@ export const SlackStatusPostsSection: React.FC<
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getSlackStatusPosts(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: SlackStatusPostsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

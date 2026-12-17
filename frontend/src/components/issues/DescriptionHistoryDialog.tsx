@@ -27,6 +27,7 @@ import Markdown from '../ui/markdown';
 import RelativeTime from '../ui/relative-time';
 import { SkeletonRows } from '../ui/skeleton';
 import TextDiff from '../ui/text-diff';
+import { IssueDescriptionVersionReadArraySchema } from '../../api/derivedSchemas';
 
 /** The name the issue menu and the command palette give this dialog. */
 export const DESCRIPTION_HISTORY_LABEL = 'Description history';
@@ -94,6 +95,7 @@ export const DescriptionHistoryDialog: React.FC<
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listDescriptionVersions(workspaceId, issue.id, signal),
     {
+      parse: IssueDescriptionVersionReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: descriptionVersionsKey(issue.id),
       auth,

@@ -35,6 +35,7 @@ import { SelectField } from '../ui/select';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
 import InviteLinkSection from './InviteLinkSection';
+import { InviteReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for InvitesSection: the workspace whose invites are shown. */
 export interface InvitesSectionProps {
@@ -67,11 +68,7 @@ const PendingInvites: React.FC<InvitesSectionProps> = ({ workspace }) => {
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listInvites(workspace.id, signal),
-    {
-      intervalMs: POLL_MS,
-      queryKey,
-      auth,
-    }
+    { parse: InviteReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { mutate: revoke, error: revokeError } = useMutationWithRefetch(

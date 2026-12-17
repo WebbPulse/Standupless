@@ -12,7 +12,7 @@ import {
   useFavoriteToggle,
 } from '../../hooks/useFavoriteToggle';
 import { useShortcut, type ShortcutScope } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { FavoritePreview } from '../../lib/favorites';
 import type { FavoriteKind } from '../../types/Api';
 import { IconButton } from './button';

@@ -9,6 +9,7 @@ import { usePolledQuery, type QueryKey } from '@webbpulse/api-client/react';
 import { listCustomers } from '../api/customers';
 import { customersKey } from '../lib/queryKeys';
 import type { CustomerRead } from '../types/Api';
+import { CustomerReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the customers re-read. */
 const POLL_MS = 60000;
@@ -37,6 +38,7 @@ export const useCustomers = (
   );
 
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: CustomerReadArraySchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey,

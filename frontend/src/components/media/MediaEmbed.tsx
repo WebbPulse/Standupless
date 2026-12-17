@@ -10,7 +10,7 @@
 import type React from 'react';
 import { useState } from 'react';
 import { LuFile, LuImageOff } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { useMediaUrl } from '../../lib/mediaContext';
 import type { MediaKind } from '../../lib/media';
 

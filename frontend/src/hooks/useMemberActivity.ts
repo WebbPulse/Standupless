@@ -19,6 +19,10 @@ import {
 } from '../lib/queryKeys';
 import type { MemberActivityRead, MemberProfileRead } from '../types/Api';
 import { useCursorPages } from './useCursorPages';
+import {
+  MemberActivityReadSchema,
+  MemberProfileReadSchema,
+} from '../api/schemas.generated';
 
 /** How often the profile and the first activity page re-read. */
 const POLL_MS = 30000;
@@ -48,6 +52,7 @@ export const useMemberProfile = (
     [workspaceId, userId]
   );
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: MemberProfileReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && userId !== '',
     queryKey: memberProfileKey(workspaceId, userId),
@@ -100,6 +105,7 @@ export const useMemberActivity = (
   );
 
   const pages = useCursorPages(read, appendMemberActivity, {
+    row: MemberActivityReadSchema,
     queryKey: memberActivityKey(workspaceId, userId),
     enabled: enabled && workspaceId !== '' && userId !== '',
     intervalMs: POLL_MS,
@@ -160,6 +166,7 @@ export const useTouchedIssues = (
   );
 
   const pages = useCursorPages(read, appendTouchedIssues, {
+    row: MemberActivityReadSchema,
     queryKey: memberIssuesKey(workspaceId, userId),
     enabled: enabled && workspaceId !== '' && userId !== '',
     intervalMs: POLL_MS,

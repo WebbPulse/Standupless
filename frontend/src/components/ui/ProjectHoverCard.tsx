@@ -46,6 +46,7 @@ import ProjectStatusGlyph from '../planning/ProjectStatusGlyph';
 import Avatar from './avatar';
 import { HoverCard, type HoverCardTriggerProps } from './hover-card';
 import { Skeleton } from './skeleton';
+import { ProjectReadSchema } from '../../api/schemas.generated';
 
 /** How often an open card re-reads its project. */
 const POLL_MS = 60000;
@@ -205,6 +206,7 @@ export const ProjectCardBody: React.FC<{ projectId: string }> = ({
   const { data: project, isLoading } = usePolledQuery(
     ({ signal }) => getProject(workspaceId, projectId, undefined, signal),
     {
+      parse: ProjectReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && projectId !== '',
       queryKey: projectDetailKey(workspaceId, projectId),

@@ -1,0 +1,54 @@
+:root {
+  --wp-color-background: var(--bg);
+  --wp-color-foreground: var(--text);
+  --wp-color-surface: var(--overlay);
+  --wp-color-muted: var(--raised);
+  --wp-color-muted-foreground: var(--text-muted);
+  --wp-color-border: var(--line);
+  --wp-color-input: var(--line-strong);
+  --wp-color-ring: var(--focus);
+  --wp-color-primary: var(--accent);
+  --wp-color-primary-foreground: var(--on-accent);
+  --wp-color-primary-hover: var(--accent-strong);
+  --wp-color-primary-soft: var(--accent-soft);
+  --wp-color-secondary: var(--raised);
+  --wp-color-secondary-foreground: var(--text);
+  --wp-color-secondary-hover: var(--line);
+  --wp-color-accent: var(--raised);
+  --wp-color-accent-foreground: var(--text);
+  --wp-color-destructive: var(--danger);
+  --wp-color-destructive-foreground: var(--bg);
+  --wp-color-destructive-hover: color-mix(
+    in oklab,
+    var(--danger) 85%,
+    var(--text)
+  );
+  --wp-color-destructive-soft: var(--danger-soft);
+  --wp-color-destructive-border: color-mix(
+    in oklab,
+    var(--danger) 35%,
+    transparent
+  );
+  --wp-color-success: var(--success);
+  --wp-color-success-soft: var(--success-soft);
+  --wp-color-warning: var(--warning);
+  --wp-color-warning-soft: var(--warning-soft);
+  --wp-color-info: var(--accent);
+  --wp-color-info-soft: var(--accent-soft);
+  --wp-color-overlay: color-mix(in oklab, var(--app) 60%, transparent);
+  --wp-color-inverse-foreground: var(--bg);
+  --wp-color-inverse-muted-foreground: color-mix(
+    in oklab,
+    var(--bg) 70%,
+    transparent
+  );
+  --wp-color-inverse-hover: color-mix(in oklab, var(--bg) 10%, transparent);
+  --wp-shadow-overlay: var(--shadow-overlay);
+  --wp-radius-sm: var(--radius-xs);
+  --wp-radius-md: var(--radius-sm);
+  --wp-radius-lg: var(--radius-md);
+  --wp-font-sans: var(--font-sans);
+  --wp-control-height-sm: 1.75rem;
+  --wp-control-height-md: 2rem;
+  --wp-control-height-lg: 2.5rem;
+}

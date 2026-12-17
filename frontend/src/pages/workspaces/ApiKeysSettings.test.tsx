@@ -21,6 +21,7 @@ import type {
   WorkspaceRole,
 } from '../../types/Api';
 import ApiKeysSettings from './ApiKeysSettings';
+import { ROW_TIMES } from '../../test/apiRows';
 
 const listApiKeys = vi.fn<(query: unknown) => Promise<ApiKeyRead[]>>();
 const createApiKey = vi.fn<(body: unknown) => Promise<ApiKeyCreatedRead>>();
@@ -36,8 +37,14 @@ vi.mock('../../api/teams', async () => {
 });
 
 /** One team row, with only the fields the key form reads filled in. */
-const team = (id: string, name: string): TeamRead =>
-  ({ id, name, key_prefix: name.slice(0, 3).toUpperCase() }) as TeamRead;
+const team = (id: string, name: string): TeamRead => ({
+  ...ROW_TIMES,
+  id,
+  name,
+  description: null,
+  key_prefix: name.slice(0, 3).toUpperCase(),
+  estimate_scale: 'off',
+});
 
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({

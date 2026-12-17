@@ -249,21 +249,38 @@ def move_issues(
     repositories.activity.record_many(rows)
 
 
-def strip_label(repositories: Repositories, workspace_id: str, team_id: str, label_id: str) -> None:
+def strip_label(
+    repositories: Repositories,
+    workspace_id: str,
+    team_id: str,
+    label_id: str,
+    *,
+    actor_id: str,
+    source: str | None = None,
+) -> None:
     """Take a deleted label off every issue of one team carrying it, recording no history.
 
     Linear drops a deleted label from its issues silently, and a dangling id would
-    otherwise make every later label patch that resends the list a 422.
+    otherwise make every later label patch that resends the list a 422. The
+    person deleting the label is named as each issue's last writer.
     """
     for issue in repositories.issues.iter_with_label(workspace_id, team_id, label_id):
-        repositories.issues.replace_with(issue, lambda current: _without_label(current, label_id))
+        repositories.issues.replace_with(
+            issue, lambda current: _without_label(current, label_id, actor_id=actor_id, source=source)
+        )
 
 
-def _without_label(issue: Issue, label_id: str) -> Issue | None:
-    """The issue with one label taken off, or `None` when it no longer carries it."""
+def _without_label(issue: Issue, label_id: str, *, actor_id: str, source: str | None) -> Issue | None:
+    """The issue with one label taken off by `actor_id`, or `None` when it no longer carries it."""
     if label_id not in issue.label_ids:
         return None
-    return issue.model_copy(update={"label_ids": [other for other in issue.label_ids if other != label_id]})
+    return issue.model_copy(
+        update={
+            "label_ids": [other for other in issue.label_ids if other != label_id],
+            "updated_by": actor_id,
+            "updated_source": source,
+        }
+    )
 
 
 def ordered_statuses(
@@ -569,7 +586,15 @@ def _label_patch(payload: LabelUpdate, existing: Label) -> tuple[dict[str, Any],
     return attributes, clear
 
 
-def delete_label(repositories: Repositories, workspace_id: str, team_id: str, label_id: str) -> None:
+def delete_label(
+    repositories: Repositories,
+    workspace_id: str,
+    team_id: str,
+    label_id: str,
+    *,
+    actor_id: str,
+    source: str | None = None,
+) -> None:
     """Delete a team label and take it off the issues of the team and its sub-teams.
 
     An inherited label is a 409 and a missing one a no-op. Sub-teams' overrides of
@@ -586,7 +611,7 @@ def delete_label(repositories: Repositories, workspace_id: str, team_id: str, la
     repositories.team_config.delete_label(workspace_id, team_id, label_id)
     repositories.team_config.delete_overrides_of(workspace_id, team_ids[1:], "label", label_id)
     for member in team_ids:
-        strip_label(repositories, workspace_id, member, label_id)
+        strip_label(repositories, workspace_id, member, label_id, actor_id=actor_id, source=source)
 
 
 def ordered_workspace_labels(repositories: Repositories, workspace_id: str) -> list[Label]:
@@ -745,7 +770,9 @@ def update_workspace_label(repositories: Repositories, workspace_id: str, label_
     return updated
 
 
-def delete_workspace_label(repositories: Repositories, workspace_id: str, label_id: str) -> None:
+def delete_workspace_label(
+    repositories: Repositories, workspace_id: str, label_id: str, *, actor_id: str, source: str | None = None
+) -> None:
     """Delete a workspace label, every team's override of it, and the label on every team's issues."""
     existing = repositories.team_config.get_workspace_label(workspace_id, label_id)
     if existing is None:
@@ -756,7 +783,7 @@ def delete_workspace_label(repositories: Repositories, workspace_id: str, label_
     repositories.team_config.delete_workspace_label(workspace_id, label_id)
     repositories.team_config.delete_overrides_of(workspace_id, team_ids, "label", label_id)
     for team_id in team_ids:
-        strip_label(repositories, workspace_id, team_id, label_id)
+        strip_label(repositories, workspace_id, team_id, label_id, actor_id=actor_id, source=source)
 
 
 def set_status_override(

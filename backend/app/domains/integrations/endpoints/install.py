@@ -19,7 +19,7 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.core.config import settings
 from app.common.db.dynamo.github import LabelSetSetting
 from app.domains.integrations import github_api
-from app.domains.integrations.install_state import mint_state
+from app.domains.integrations.install_state import GITHUB_BINDING, bind_browser, mint_state, new_binder
 from app.domains.integrations.schemas.integrations import (
     InstallationRead,
     InstallUrlRead,
@@ -37,15 +37,20 @@ router = APIRouter()
 @router.get("/{workspace_id}/github/install-url", response_model=InstallUrlRead)
 def get_install_url(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_ADMIN))],
+    response: Response,
 ) -> InstallUrlRead:
     """Where to send this admin to install the App on their GitHub account.
 
     The state is minted per request and expires in minutes, so a url copied out of
-    a browser history is not a standing grant to bind an installation later.
+    a browser history is not a standing grant to bind an installation later, and it
+    is bound to this browser by a cookie, so a url forwarded to someone else binds
+    nothing.
     """
     if not settings.github_configured:
         raise not_configured()
-    state, expires_at = mint_state(context.workspace_id, context.user_id)
+    binder = new_binder()
+    state, expires_at = mint_state(context.workspace_id, context.user_id, binder=binder)
+    bind_browser(response, GITHUB_BINDING, binder)
     return InstallUrlRead(url=github_api.install_url(state), expires_at=expires_at)
 
 

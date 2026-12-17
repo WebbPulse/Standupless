@@ -10,6 +10,7 @@ import { usePolledQuery, type QueryKey } from '@webbpulse/api-client/react';
 import { listInitiatives } from '../api/initiatives';
 import { initiativesKey } from '../lib/queryKeys';
 import type { InitiativeRead } from '../types/Api';
+import { InitiativeReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the initiatives re-read. */
 const POLL_MS = 60000;
@@ -58,6 +59,7 @@ export const useInitiatives = (
   );
 
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: InitiativeReadArraySchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey,

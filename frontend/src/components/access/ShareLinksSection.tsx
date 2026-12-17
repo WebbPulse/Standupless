@@ -32,6 +32,7 @@ import Badge from '../ui/badge';
 import Button from '../ui/button';
 import Spinner from '../ui/spinner';
 import { SelectField } from '../ui/select';
+import { ShareLinkReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for ShareLinksSection: the workspace whose links are shown. */
 export interface ShareLinksSectionProps {
@@ -64,7 +65,7 @@ export const ShareLinksSection: React.FC<ShareLinksSectionProps> = ({
         targetType === '' ? {} : { target_type: targetType },
         signal
       ),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ShareLinkReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { mutate: revoke, error: revokeError } = useMutationWithRefetch(

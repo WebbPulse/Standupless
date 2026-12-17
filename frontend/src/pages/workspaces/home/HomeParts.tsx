@@ -25,7 +25,7 @@ import UpdateDueBadge from '../../../components/planning/UpdateDueBadge';
 import { Kbd } from '../../../components/ui/badge';
 import RelativeTime from '../../../components/ui/relative-time';
 import { useProjectStatuses } from '../../../hooks/useProjectStatuses';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   completionPercent,
   progressPercent,

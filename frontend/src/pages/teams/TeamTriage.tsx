@@ -2,7 +2,8 @@
  * One team's triage inbox: issues filed by guests, integrations and people
  * outside the team, waiting for a member to decide what happens to them. The
  * list sits beside the selected issue's peek, so triage runs down the list
- * without leaving it, and the selection lives in the URL.
+ * without leaving it, and the selection lives in the URL. A selection already
+ * in the URL starts its peek's reads beside the list rather than after it.
  *
  * Triage runs from the keyboard in Linear's order: J and K move, 1 accepts, 2
  * declines with an optional reason, 3 or M M marks as a duplicate of another
@@ -45,7 +46,7 @@ import {
   LuX,
 } from 'react-icons/lu';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { appendIssues, listIssues } from '../../api/issues';
+import { appendIssues, getIssue, listIssues } from '../../api/issues';
 import { listStatuses, listTeamMembers } from '../../api/teams';
 import {
   acceptTriage,
@@ -72,14 +73,16 @@ import TeamTitle from '../../components/workspace/TeamTitle';
 import { useCursorPages } from '../../hooks/useCursorPages';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useTeam } from '../../hooks/useTeam';
+import { useTeamOptions } from '../../hooks/useTeamOptions';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { canWriteIssues } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage, m3ErrorMessage } from '../../lib/errors';
 import { timestampLabel } from '../../lib/issueDisplay';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { teamSettingsPath } from '../../lib/paths';
 import {
+  issueKey,
   statusesKey,
   teamMembersKey,
   triageKey,
@@ -103,6 +106,15 @@ import {
 import type { IssueRead, TriageAccept } from '../../types/Api';
 import { SNOOZE_PRESETS, snoozeLabel } from '../inbox/snooze';
 import TriageAcceptForm, { type TriageAcceptChoice } from './TriageAcceptForm';
+import {
+  IssueListReadSchema,
+  IssueReadSchema,
+  TriageSettingsReadSchema,
+} from '../../api/schemas.generated';
+import {
+  StatusReadArraySchema,
+  TeamMemberReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often the list re-reads, matching the sidebar badge so the two agree. */
 const POLL_MS = 60000;
@@ -257,6 +269,7 @@ const DuplicatePicker: React.FC<DuplicatePickerProps> = ({
     ({ signal }) =>
       listIssues(workspaceId, { q: term, limit: SEARCH_LIMIT }, signal),
     {
+      parse: IssueListReadSchema,
       intervalMs: POLL_MS,
       enabled: term !== '',
       queryKey: ['triage-duplicate-search', issue.id, term],
@@ -364,6 +377,7 @@ export const TeamTriage: React.FC = () => {
   const { data: settings } = usePolledQuery(
     ({ signal }) => getTriageSettings(workspaceId, teamId, signal),
     {
+      parse: TriageSettingsReadSchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey: triageSettingsKey(workspaceId, teamId),
@@ -400,11 +414,17 @@ export const TeamTriage: React.FC = () => {
     isPaging,
     hasMore,
     loadMore,
-  } = useCursorPages(read, merge, { queryKey, enabled, intervalMs: POLL_MS });
+  } = useCursorPages(read, merge, {
+    row: IssueReadSchema,
+    queryKey,
+    enabled,
+    intervalMs: POLL_MS,
+  });
 
   const { data: members } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, teamId, context),
     {
+      parse: TeamMemberReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled,
       queryKey: teamMembersKey(teamId),
@@ -440,12 +460,26 @@ export const TeamTriage: React.FC = () => {
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
     {
+      parse: StatusReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled,
       queryKey: statusesKey(teamId),
       auth,
     }
   );
+
+  const peekId = selectedId ?? '';
+  usePolledQuery((context) => getIssue(workspaceId, peekId, context), {
+    parse: IssueReadSchema,
+    intervalMs: POLL_MS,
+    enabled: workspaceId !== '' && peekId !== '',
+    queryKey: issueKey(workspaceId, peekId),
+    auth,
+  });
+  useTeamOptions(workspaceId, peekId === '' ? '' : teamId, {
+    planning: true,
+    parents: true,
+  });
 
   const {
     mutate: accept,

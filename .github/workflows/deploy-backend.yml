@@ -299,15 +299,15 @@ jobs:
           exit "$FAILED"
 
   slack-manifest-changed:
-    name: Check whether the Slack manifest changed
+    name: Check whether a Slack manifest changed
     needs: deploy
-    if: needs.deploy.outputs.any != ''
+    if: needs.deploy.outputs.any != '' && needs.deploy.outputs.environment == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      changed: ${{ steps.slack.outputs.changed }}
+      environments: ${{ steps.slack.outputs.environments }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -315,36 +315,38 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Diff the manifest from the deploy base
+      - name: Diff both manifests from the deploy base
         id: slack
         env:
-          ENVIRONMENT: ${{ needs.deploy.outputs.environment }}
           BASE: ${{ needs.deploy.outputs.base }}
           BEFORE: ${{ github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          MANIFEST="slack/manifest.${ENVIRONMENT}.json"
-          CHANGED=false
+          CHANGED=()
           if [ "$EVENT_NAME" = "push" ]; then
             FROM="$BASE"
             if [ -z "$FROM" ] && [ -n "$BEFORE" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
               FROM="$BEFORE"
             fi
-            if [ -n "$FROM" ] && ! git diff --quiet "$FROM" "$GITHUB_SHA" -- "$MANIFEST"; then
-              CHANGED=true
+            if [ -n "$FROM" ]; then
+              for TARGET in staging production; do
+                if ! git diff --quiet "$FROM" "$GITHUB_SHA" -- "slack/manifest.${TARGET}.json"; then
+                  CHANGED+=("$TARGET")
+                fi
+              done
             fi
           fi
-          echo "${MANIFEST} changed: ${CHANGED}"
-          echo "changed=${CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "Changed Slack manifests: ${CHANGED[*]:-none}"
+          echo "environments=${CHANGED[*]:-}" >> "$GITHUB_OUTPUT"
 
   slack-manifest:
-    name: Apply the Slack manifest
+    name: Apply the changed Slack manifests
     needs: [deploy, slack-manifest-changed]
-    if: needs.slack-manifest-changed.outputs.changed == 'true'
+    if: needs.slack-manifest-changed.outputs.environments != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: ${{ needs.deploy.outputs.environment }}
+    timeout-minutes: 15
+    environment: production
     concurrency:
       group: slack-config-token
       cancel-in-progress: false
@@ -373,10 +375,18 @@ jobs:
       - name: Install boto3 from the backend lockfile
         run: uv sync --project backend --locked --no-dev --no-install-project --no-install-package webbpulse
 
-      - name: Apply the manifest
+      - name: Apply the manifests
         env:
-          ENVIRONMENT: ${{ needs.deploy.outputs.environment }}
-          SLACK_CONFIG_ROLE_ARN: ${{ vars.SLACK_CONFIG_ROLE_ARN || 'arn:aws:iam::147741822161:role/standupless-production-slack-config' }}
+          TARGETS: ${{ needs.slack-manifest-changed.outputs.environments }}
+          SLACK_CONFIG_ROLE_ARN: ${{ vars.SLACK_CONFIG_ROLE_ARN }}
         run: |
           set -euo pipefail
-          uv run --project backend --no-sync python scripts/apply_slack_manifest.py "$ENVIRONMENT" --role-arn "$SLACK_CONFIG_ROLE_ARN" --skip-unprovisioned
+          if [ -z "$SLACK_CONFIG_ROLE_ARN" ]; then
+            echo "::error::SLACK_CONFIG_ROLE_ARN is not set on the production Environment. WebbPulse-Platform declares it from the workspace output slack_config_role_arn."
+            exit 1
+          fi
+          read -r -a TARGET_LIST <<< "$TARGETS"
+          for TARGET in "${TARGET_LIST[@]}"; do
+            echo "Applying slack/manifest.${TARGET}.json"
+            uv run --project backend --no-sync python scripts/apply_slack_manifest.py "$TARGET" --role-arn "$SLACK_CONFIG_ROLE_ARN" --skip-unprovisioned
+          done

@@ -122,7 +122,7 @@ import { RENAME_ISSUE_KEYS } from '../../components/issues/view/propertyKeys';
 import { COPY_ISSUE_URL_KEYS, copyText } from '../../lib/copyIssue';
 import { canWriteIssues, isTeamAdmin } from '../../lib/capabilities';
 import { PRINT_KEYS, PRINT_LABEL, printPage } from '../../lib/print';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage, hasStatus, NOT_FOUND } from '../../lib/errors';
 import type { BreakdownField } from '../../lib/cycleBreakdown';
 import { personLabel } from '../../lib/issuePeople';
@@ -162,6 +162,7 @@ import type {
   ProjectRead,
   ProjectUpdate,
 } from '../../types/Api';
+import { ProjectReadSchema } from '../../api/schemas.generated';
 
 /** How often the project re-reads. */
 const POLL_MS = 30000;
@@ -264,16 +265,22 @@ export const ProjectDetail: React.FC = () => {
       getProject(workspaceId, projectId, undefined, signal),
     [workspaceId, projectId]
   );
+  const { projects: workspaceProjects } = useWorkspaceProjects(workspaceId, '');
+  const listed = workspaceProjects.find(
+    (candidate) => candidate.project_id === projectId
+  );
   const {
     data: server,
     error,
     isLoading,
     refetch,
   } = usePolledQuery(read, {
+    parse: ProjectReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && projectId !== '',
     queryKey: detailKey,
     auth,
+    ...(listed === undefined ? {} : { placeholderData: listed }),
   });
 
   useReadableAddress(projectId, server?.name);
@@ -295,7 +302,21 @@ export const ProjectDetail: React.FC = () => {
   const closePrompt = useCloseProjectPrompt({ workspaceId, project, update });
   const projectLabels = useProjectLabels(workspaceId);
 
-  const serverTeamIds = project?.team_ids;
+  const issuesKey = ['projectIssues', workspaceId, projectId] as const;
+  const issues = usePlanningIssues(
+    workspaceId,
+    { project_id: projectId },
+    issuesKey,
+    projectId !== ''
+  );
+
+  const milestones = useProjectMilestones(workspaceId, projectId);
+
+  const updates = useProjectUpdates(workspaceId, projectId);
+  const history = useProjectHistory(workspaceId, projectId);
+  const dependencies = useProjectDependencies(workspaceId, project);
+  const listedTeamIds = listed?.team_ids;
+  const serverTeamIds = project?.team_ids ?? listedTeamIds;
   const teamIds = useMemo(() => serverTeamIds ?? [], [serverTeamIds]);
   const { statuses, labels, people } = usePlanningTeamLists(
     workspaceId,
@@ -304,28 +325,6 @@ export const ProjectDetail: React.FC = () => {
   const breakdownContext = useMemo(
     () => ({ labels, people, projects: [] }),
     [labels, people]
-  );
-  const issuesKey = ['projectIssues', workspaceId, projectId] as const;
-  const issues = usePlanningIssues(
-    workspaceId,
-    { project_id: projectId },
-    issuesKey,
-    project !== null
-  );
-
-  const milestones = useProjectMilestones(
-    workspaceId,
-    projectId,
-    project !== null
-  );
-
-  const updates = useProjectUpdates(workspaceId, projectId, project !== null);
-  const history = useProjectHistory(workspaceId, projectId, project !== null);
-  const dependencies = useProjectDependencies(workspaceId, project);
-  const { projects: workspaceProjects } = useWorkspaceProjects(
-    workspaceId,
-    '',
-    project !== null
   );
   const dependencyCandidates = useMemo(
     () =>
@@ -337,12 +336,11 @@ export const ProjectDetail: React.FC = () => {
   const updateTemplates = useDocumentTemplates(
     workspaceId,
     'project',
-    projectId,
-    project !== null
+    projectId
   );
   const { initiatives } = useInitiatives(
     workspaceId,
-    project !== null && workspace?.role !== 'guest'
+    workspace?.role !== 'guest'
   );
 
   const projectTeams = useMemo(

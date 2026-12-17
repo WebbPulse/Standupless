@@ -6,7 +6,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { BreakdownField } from '../../lib/cycleBreakdown';
 import type { IssueContext } from '../../lib/issueView';
 import type { BurnUpPoint, PlanningMeasure } from '../../lib/planningModel';

@@ -7,6 +7,10 @@
  */
 
 import { useState } from 'react';
+import {
+  AgentActivityReadSchema,
+  AgentSessionReadSchema,
+} from '../api/schemas.generated';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import {
@@ -20,6 +24,7 @@ import {
   type AgentActivity,
   type AgentSession,
   type WorkspaceAgent,
+  WorkspaceAgentSchema,
 } from '../api/agentSessions';
 
 /** How often a working session is re-read. */
@@ -59,6 +64,7 @@ export const useIssueAgentSessions = (
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listIssueAgentSessions(workspaceId, issueId, signal),
     {
+      parse: AgentSessionReadSchema.array(),
       queryKey: issueAgentSessionsKey(issueId),
       auth,
       enabled,
@@ -85,6 +91,7 @@ export const useAgentActivities = (
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listAllAgentActivities(workspaceId, session.id, signal),
     {
+      parse: AgentActivityReadSchema.array(),
       queryKey: agentActivitiesKey(session.id),
       auth,
       intervalMs: isTerminal(session.state) ? FINISHED_POLL_MS : LIVE_POLL_MS,
@@ -108,6 +115,7 @@ export const useWorkspaceAgents = (
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceAgents(workspaceId, signal),
     {
+      parse: WorkspaceAgentSchema.array(),
       queryKey: workspaceAgentsKey(workspaceId),
       auth,
       enabled: enabled && workspaceId !== '',

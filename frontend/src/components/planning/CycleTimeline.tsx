@@ -21,7 +21,7 @@ import {
   useTimelineView,
   type TimelineHandle,
 } from './TimelineFrame';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { cycleTitle } from '../../lib/cycleBreakdown';
 import {
   cycleBandDates,

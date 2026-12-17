@@ -21,7 +21,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import useDocumentTemplates from '../../hooks/useDocumentTemplates';
 import useDocuments from '../../hooks/useDocuments';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { personLabel, type Assignable } from '../../lib/issuePeople';
 import { documentPath } from '../../lib/paths';
 import { showToast } from '../../lib/toast';

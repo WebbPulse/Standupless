@@ -61,6 +61,7 @@ import {
   statusCodeLabel,
   statusCodeTone,
 } from './webhookDisplay';
+import { WebhookEndpointReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for WebhooksPanel. */
 export interface WebhooksPanelProps {
@@ -134,7 +135,12 @@ export const WebhooksPanel: React.FC<WebhooksPanelProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWebhooks(scope, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    {
+      parse: WebhookEndpointReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey,
+      auth,
+    }
   );
 
   const {

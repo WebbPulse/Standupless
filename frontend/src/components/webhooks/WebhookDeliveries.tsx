@@ -41,6 +41,7 @@ import {
   statusCodeLabel,
   statusCodeTone,
 } from './webhookDisplay';
+import { WebhookDeliveryReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often a settled log is re-read. */
 const IDLE_POLL_MS = 30000;
@@ -199,6 +200,7 @@ export const WebhookDeliveries: React.FC<WebhookDeliveriesProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWebhookDeliveries(scope, webhookId, signal),
     {
+      parse: WebhookDeliveryReadArraySchema,
       intervalMs: active ? ACTIVE_POLL_MS : IDLE_POLL_MS,
       queryKey: logKey,
       auth,

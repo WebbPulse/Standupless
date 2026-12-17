@@ -9,6 +9,7 @@ import { usePolledQuery } from '@webbpulse/api-client/react';
 import { getProjectHistory } from '../api/planning';
 import { projectHistoryKey } from '../lib/queryKeys';
 import type { ProjectHistoryRead } from '../types/Api';
+import { ProjectHistoryReadSchema } from '../api/schemas.generated';
 
 /** How often the history re-reads. */
 const POLL_MS = 60000;
@@ -25,6 +26,7 @@ export const useProjectHistory = (
     [workspaceId, projectId]
   );
   const { data } = usePolledQuery(read, {
+    parse: ProjectHistoryReadSchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '' && projectId !== '',
     queryKey: projectHistoryKey(workspaceId, projectId),

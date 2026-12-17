@@ -96,7 +96,7 @@ const row = (id: string, at: string, key = 'ENG-1'): NotificationRead => ({
   unread: true,
   summary: 'Olive commented',
   created_at: at,
-  expires_at: '2027-01-01T00:00:00Z',
+  expires_at: 1798761600,
 });
 
 /** Mounts the hook for a workspace and shows the current path. */

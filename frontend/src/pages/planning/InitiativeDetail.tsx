@@ -77,7 +77,7 @@ import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
 import { canWriteIssues } from '../../lib/capabilities';
 import { isFeatureOn } from '../../lib/features';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { COPY_ISSUE_URL_KEYS, copyText } from '../../lib/copyIssue';
 import { errorMessage } from '../../lib/errors';
 import { descendantIds, parentCandidates } from '../../lib/initiativeTree';
@@ -117,6 +117,10 @@ import type {
   InitiativeUpdate,
   ProjectHealth,
 } from '../../types/Api';
+import {
+  InitiativeProgressReadSchema,
+  InitiativeReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the initiative re-reads. */
 const POLL_MS = 30000;
@@ -192,6 +196,7 @@ const ProgressGraph: React.FC<ProgressGraphProps> = ({
     [workspaceId, initiativeId]
   );
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: InitiativeProgressReadSchema,
     intervalMs: POLL_MS * 2,
     enabled: workspaceId !== '' && initiativeId !== '',
     queryKey: initiativeProgressKey(workspaceId, initiativeId),
@@ -333,6 +338,7 @@ export const InitiativeDetail: React.FC = () => {
     error,
     isLoading,
   } = usePolledQuery(read, {
+    parse: InitiativeReadSchema,
     intervalMs: POLL_MS,
     enabled: isMember && workspaceId !== '' && initiativeId !== '',
     queryKey: detailKey,

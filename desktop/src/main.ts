@@ -48,7 +48,7 @@ import {
   isAppUrl,
   isExternalUrl,
   isHandoffCallback,
-  nextSigningIn,
+  nextProviderFlow,
 } from './navigation';
 import { loadSavedTabs, TabManager } from './tabs';
 import { startUpdater } from './updater';
@@ -92,7 +92,7 @@ let pendingUrl: string | null =
   handoffCallbackFromArgv(process.argv, env) === null
     ? deepLinkFromArgv(process.argv, env)
     : handoffFailedUrl(env, 'expired');
-let signingIn = false;
+let inProviderFlow = false;
 const badges = new Map<number, BadgePayload>();
 const recentNotifications = new Set<string>();
 
@@ -292,9 +292,9 @@ const setupTab = (contents: WebContents): void => {
     isMainFrame: boolean
   ): void => {
     if (!isMainFrame) return;
-    const decision = decideNavigation(url, env, signingIn);
+    const decision = decideNavigation(url, env, inProviderFlow);
     if (decision === 'allow') {
-      signingIn = nextSigningIn(url, env, signingIn);
+      inProviderFlow = nextProviderFlow(url, env, inProviderFlow);
       return;
     }
     event.preventDefault();

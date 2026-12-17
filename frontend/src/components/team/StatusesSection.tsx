@@ -32,6 +32,7 @@ import type {
 import { ErrorAlert } from '../ui/alert';
 import Spinner from '../ui/spinner';
 import StatusWorkflowEditor from '../workflow/StatusWorkflowEditor';
+import { StatusReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for StatusesSection: which team, and whether the caller may edit. */
 export interface StatusesSectionProps {
@@ -62,6 +63,7 @@ export const StatusesSection: React.FC<StatusesSectionProps> = ({
     (context) =>
       listStatuses(workspaceId, teamId, context, { includeHidden: true }),
     {
+      parse: StatusReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: allStatusesKey(teamId),
       auth,

@@ -15,6 +15,11 @@ import type {
   DashboardWidgetCreate,
   InsightsRead,
 } from '../types/Api';
+import {
+  DashboardListSchema,
+  DashboardReadSchema,
+  InsightsReadSchema,
+} from './schemas.generated';
 
 /** Which dashboards a list asks for. */
 export type DashboardListScope = 'all' | DashboardScope;
@@ -78,9 +83,12 @@ export const listDashboards = async (
 ): Promise<DashboardRead[]> => {
   const response = await apiClient.get<{ dashboards: DashboardRead[] }>(
     dashboardsPath(workspaceId),
-    signal === undefined
-      ? { query: { ...query } }
-      : { query: { ...query }, signal }
+    {
+      ...(signal === undefined
+        ? { query: { ...query } }
+        : { query: { ...query }, signal }),
+      parse: DashboardListSchema,
+    }
   );
   return Array.isArray(response.data?.dashboards)
     ? response.data.dashboards
@@ -95,7 +103,7 @@ export const getDashboard = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.get<DashboardRead>(
     dashboardPath(workspaceId, dashboardId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -107,7 +115,8 @@ export const createDashboard = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.post<DashboardRead>(
     dashboardsPath(workspaceId),
-    body
+    body,
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -120,7 +129,8 @@ export const updateDashboard = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.patch<DashboardRead>(
     dashboardPath(workspaceId, dashboardId),
-    body
+    body,
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -130,7 +140,7 @@ export const deleteDashboard = async (
   workspaceId: string,
   dashboardId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(dashboardPath(workspaceId, dashboardId));
+  await apiClient.delete(dashboardPath(workspaceId, dashboardId));
 };
 
 /** Refiles a dashboard as personal, under a team, or for the workspace. */
@@ -141,7 +151,8 @@ export const moveDashboard = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.post<DashboardRead>(
     dashboardMovePath(workspaceId, dashboardId),
-    body
+    body,
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -154,7 +165,8 @@ export const addDashboardWidget = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.post<DashboardRead>(
     dashboardWidgetsPath(workspaceId, dashboardId),
-    body
+    body,
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -168,7 +180,8 @@ export const updateDashboardWidget = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.patch<DashboardRead>(
     dashboardWidgetPath(workspaceId, dashboardId, widgetId),
-    body
+    body,
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -180,7 +193,8 @@ export const deleteDashboardWidget = async (
   widgetId: string
 ): Promise<DashboardRead> => {
   const response = await apiClient.delete<DashboardRead>(
-    dashboardWidgetPath(workspaceId, dashboardId, widgetId)
+    dashboardWidgetPath(workspaceId, dashboardId, widgetId),
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -193,7 +207,8 @@ export const reorderDashboardWidgets = async (
 ): Promise<DashboardRead> => {
   const response = await apiClient.put<DashboardRead>(
     dashboardWidgetOrderPath(workspaceId, dashboardId),
-    { widget_ids: widgetIds }
+    { widget_ids: widgetIds },
+    { parse: DashboardReadSchema }
   );
   return response.data;
 };
@@ -207,7 +222,7 @@ export const getWidgetInsights = async (
 ): Promise<InsightsRead> => {
   const response = await apiClient.get<InsightsRead>(
     dashboardWidgetInsightsPath(workspaceId, dashboardId, widgetId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: InsightsReadSchema }
   );
   return normalizeInsights(response.data, 'status');
 };

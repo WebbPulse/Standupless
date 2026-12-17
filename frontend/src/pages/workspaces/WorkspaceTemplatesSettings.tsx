@@ -43,6 +43,11 @@ import type {
   TemplateRead,
   TemplateUpdate,
 } from '../../types/Api';
+import { TemplateListReadSchema } from '../../api/schemas.generated';
+import {
+  LabelReadArraySchema,
+  StatusReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often the lists are re-read while the page is open. */
 const POLL_MS = 30000;
@@ -68,6 +73,7 @@ const WorkspaceProjectTemplates: React.FC<WorkspaceProjectTemplatesProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceTemplates(workspaceId, signal, 'project'),
     {
+      parse: TemplateListReadSchema,
       intervalMs: POLL_MS,
       queryKey: workspaceProjectTemplatesKey(workspaceId),
       auth,
@@ -139,6 +145,7 @@ const WorkspaceDocumentTemplates: React.FC<WorkspaceDocumentTemplatesProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceTemplates(workspaceId, signal, 'document'),
     {
+      parse: TemplateListReadSchema,
       intervalMs: POLL_MS,
       queryKey: workspaceDocumentTemplatesKey(workspaceId),
       auth,
@@ -209,6 +216,7 @@ const WorkspaceTemplatesSettings: React.FC = () => {
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceTemplates(workspaceId, signal),
     {
+      parse: TemplateListReadSchema,
       intervalMs: POLL_MS,
       queryKey: workspaceTemplatesKey(workspaceId),
       auth,
@@ -218,6 +226,7 @@ const WorkspaceTemplatesSettings: React.FC = () => {
   const { data: statuses } = usePolledQuery(
     ({ signal }) => listWorkspaceStatuses(workspaceId, signal),
     {
+      parse: StatusReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: workspaceStatusesKey(workspaceId),
       auth,
@@ -227,6 +236,7 @@ const WorkspaceTemplatesSettings: React.FC = () => {
   const { data: labels } = usePolledQuery(
     ({ signal }) => listWorkspaceLabels(workspaceId, signal),
     {
+      parse: LabelReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: workspaceLabelsKey(workspaceId),
       auth,

@@ -11,6 +11,10 @@ import type {
   WorkspaceExportListRead,
   WorkspaceExportRead,
 } from '../types/Api';
+import {
+  WorkspaceExportListReadSchema,
+  WorkspaceExportReadSchema,
+} from './schemas.generated';
 
 /** The route a workspace's exports are started and listed on. */
 export const workspaceExportsPath = (workspaceId: string): string =>
@@ -36,7 +40,8 @@ export const startWorkspaceExport = async (
 ): Promise<WorkspaceExportRead> => {
   const response = await apiClient.post<WorkspaceExportRead>(
     workspaceExportsPath(workspaceId),
-    body
+    body,
+    { parse: WorkspaceExportReadSchema }
   );
   return response.data;
 };
@@ -48,7 +53,7 @@ export const listWorkspaceExports = async (
 ): Promise<WorkspaceExportRead[]> => {
   const response = await apiClient.get<Partial<WorkspaceExportListRead>>(
     workspaceExportsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WorkspaceExportListReadSchema }
   );
   const items = response.data?.items;
   return Array.isArray(items) ? items : [];
@@ -62,7 +67,7 @@ export const getWorkspaceExport = async (
 ): Promise<WorkspaceExportRead> => {
   const response = await apiClient.get<WorkspaceExportRead>(
     workspaceExportPath(workspaceId, exportId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WorkspaceExportReadSchema }
   );
   return response.data;
 };

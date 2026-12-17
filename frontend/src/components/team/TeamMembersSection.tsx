@@ -21,7 +21,7 @@ import {
 } from '../../api/teams';
 import { listMembers } from '../../api/workspaces';
 import { roleLabel } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { membersKey, teamMembersKey } from '../../lib/queryKeys';
 import { showToast } from '../../lib/toast';
@@ -42,6 +42,10 @@ import Label from '../ui/label';
 import Popover from '../ui/popover';
 import { Select, SelectField } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  MemberReadArraySchema,
+  TeamMemberReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /**
  * Props for TeamMembersSection: which team, whether the caller may edit,
@@ -80,16 +84,13 @@ export const TeamMembersSection: React.FC<TeamMembersSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, teamId, context),
-    {
-      intervalMs: POLL_MS,
-      queryKey,
-      auth,
-    }
+    { parse: TeamMemberReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { data: workspaceMembers } = usePolledQuery(
     (context) => listMembers(workspaceId, context),
     {
+      parse: MemberReadArraySchema,
       intervalMs: POLL_MS,
       enabled: canEdit && canReadWorkspaceMembers,
       queryKey: membersKey(workspaceId),

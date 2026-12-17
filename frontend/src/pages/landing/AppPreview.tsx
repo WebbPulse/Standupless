@@ -22,7 +22,7 @@ import Avatar from '../../components/ui/avatar';
 import { LabelChip } from '../../components/ui/badge';
 import { PriorityGlyph } from '../../components/ui/glyphs';
 import { StatusIcon } from '../../components/ui/StatusIcon';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { IssuePriority, StatusCategory } from '../../types/Api';
 
 /** One label in the preview. */

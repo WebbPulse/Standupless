@@ -104,3 +104,11 @@ export const actorLabel = (
   if (actorKind === 'app' && actor === undefined) return WORKSPACE_KEY_ACTOR;
   return personLabel(actor);
 };
+
+/** Whether an activity entry's actor is an agent the page knows, rather than a person, the product or a workspace key. */
+export const isAgentActor = (
+  actorKind: string,
+  actorId: string,
+  people: readonly Assignable[]
+): boolean =>
+  actorKind === 'app' && people.some((person) => person.user_id === actorId);

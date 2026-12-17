@@ -33,14 +33,19 @@ URL = "https://agent.example.test/events"
 
 
 class RecordingSender:
-    """A sender that records each request and answers 200."""
+    """A sender that records each request and answers with a fixed status."""
 
-    def __init__(self) -> None:
-        """Start with nothing sent."""
+    def __init__(self, status_code: int = 200) -> None:
+        """Start with nothing sent.
+
+        Args:
+            status_code: The status every request is answered with.
+        """
         self.sent: list[tuple[str, bytes, dict[str, str]]] = []
+        self.status_code = status_code
 
     def post(self, url: str, *, body: bytes, headers: Any, timeout: float) -> WebhookResponse:
-        """Record one request and answer 200.
+        """Record one request and answer with the configured status.
 
         Args:
             url: Where it was sent.
@@ -49,10 +54,10 @@ class RecordingSender:
             timeout: The timeout, unused.
 
         Returns:
-            A 200.
+            The configured response.
         """
         self.sent.append((url, body, dict(headers)))
-        return WebhookResponse(status_code=200, body="ok")
+        return WebhookResponse(status_code=self.status_code, body="ok")
 
 
 @pytest.fixture
@@ -69,6 +74,21 @@ def agent(repositories: Any, workspace: str) -> str:
     repositories.users.create(User(id=AGENT, email="agent@agents.invalid", display_name="builder", kind=APP_KIND))
     add_member(repositories, workspace, AGENT, "app")
     return AGENT
+
+
+@pytest.fixture
+def sender(monkeypatch: pytest.MonkeyPatch) -> RecordingSender:
+    """Replace the pinned HTTPS sender the ping and redeliver routes use.
+
+    Args:
+        monkeypatch: The patcher.
+
+    Returns:
+        The recording sender.
+    """
+    fake = RecordingSender()
+    monkeypatch.setattr("app.domains.integrations.outbound.delivery.PinnedHttpsSender", lambda *a, **k: fake)
+    return fake
 
 
 @pytest.fixture
@@ -231,7 +251,18 @@ def test_a_private_address_is_refused(client: TestClient, agent: str, monkeypatc
     assert "UNSAFE_URL" in response.text
 
 
-@pytest.mark.parametrize(("method", "suffix"), [("GET", ""), ("PUT", ""), ("DELETE", ""), ("POST", "/rotate")])
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [
+        ("GET", ""),
+        ("PUT", ""),
+        ("DELETE", ""),
+        ("POST", "/rotate"),
+        ("GET", "/deliveries"),
+        ("POST", "/ping"),
+        ("POST", "/deliveries/01JB0000000000000000DELIV1/redeliver"),
+    ],
+)
 def test_only_an_admin_manages_it(client: TestClient, agent: str, method: str, suffix: str) -> None:
     """A member is refused every route."""
     sign_in(client, MEMBER)
@@ -344,3 +375,88 @@ def test_re_enabling_clears_the_failure_run(client: TestClient, agent: str, repo
     assert response.json()["enabled"] is True
     assert response.json()["consecutive_failures"] == 0
     assert response.json()["disabled_reason"] is None
+
+
+def test_the_delivery_log_shows_a_failing_receiver(
+    client: TestClient, agent: str, repositories: Any, jobs: list[dict[str, Any]]
+) -> None:
+    """A delivery the receiver refused is listed with its state, status and body."""
+    sign_in(client, ADMIN)
+    set_up(client)
+    deliver_event(repositories, job())
+    delivery.run_attempt(repositories, jobs[0], sender=RecordingSender(status_code=500))
+
+    listed = client.get(f"{AGENT_PATH}/deliveries")
+
+    assert listed.status_code == 200, listed.text
+    entries = listed.json()
+    assert len(entries) == 1
+    assert entries[0]["delivery_id"] == jobs[0]["delivery_id"]
+    assert entries[0]["webhook_id"] == agent_webhook_id(AGENT)
+    assert entries[0]["event_type"] == "AgentSessionEvent"
+    assert entries[0]["action"] == "created"
+    assert entries[0]["state"] in ("retrying", "failed")
+    assert entries[0]["attempts"][0]["status_code"] == 500
+    assert json.loads(entries[0]["request_body"])["agentSession"]["agentId"] == AGENT
+
+
+def test_a_ping_is_signed_with_the_shown_secret(client: TestClient, agent: str, sender: RecordingSender) -> None:
+    """A test ping goes out now, signed with the secret, and lands in the log as a test."""
+    sign_in(client, ADMIN)
+    secret = set_up(client)["secret"]
+
+    pinged = client.post(f"{AGENT_PATH}/ping")
+
+    assert pinged.status_code == 200, pinged.text
+    assert pinged.json()["is_test"] is True
+    assert pinged.json()["state"] == "delivered"
+    url, body, headers = sender.sent[0]
+    message = f"{headers['X-Webhook-Timestamp']}.".encode() + body
+    assert url == URL
+    assert headers["X-Webhook-Signature"] == f"sha256={hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()}"
+    assert json.loads(body)["action"] == "ping"
+    assert [entry["delivery_id"] for entry in client.get(f"{AGENT_PATH}/deliveries").json()] == [
+        pinged.json()["delivery_id"]
+    ]
+
+
+def test_a_logged_delivery_can_be_sent_again(
+    client: TestClient, agent: str, repositories: Any, jobs: list[dict[str, Any]], sender: RecordingSender
+) -> None:
+    """Redeliver sends the original body again as a new entry pointing back at it."""
+    sign_in(client, ADMIN)
+    set_up(client)
+    deliver_event(repositories, job("prompted", "01JB0000000000000000SESS01#act"))
+    delivery.run_attempt(repositories, jobs[0], sender=RecordingSender(status_code=500))
+
+    again = client.post(f"{AGENT_PATH}/deliveries/{jobs[0]['delivery_id']}/redeliver")
+
+    assert again.status_code == 200, again.text
+    assert again.json()["redelivery_of"] == jobs[0]["delivery_id"]
+    assert again.json()["delivery_id"] != jobs[0]["delivery_id"]
+    assert again.json()["state"] == "delivered"
+    assert json.loads(sender.sent[0][1])["action"] == "prompted"
+
+
+def test_redelivering_an_unknown_delivery_is_404(client: TestClient, agent: str, sender: RecordingSender) -> None:
+    """A delivery id that names nothing is a 404 and sends nothing."""
+    sign_in(client, ADMIN)
+    set_up(client)
+
+    response = client.post(f"{AGENT_PATH}/deliveries/01JB0000000000000000NOPE01/redeliver")
+
+    assert response.status_code == 404
+    assert sender.sent == []
+
+
+@pytest.mark.parametrize(("method", "suffix"), [("GET", "/deliveries"), ("POST", "/ping")])
+def test_the_log_and_ping_need_a_webhook(
+    client: TestClient, agent: str, sender: RecordingSender, method: str, suffix: str
+) -> None:
+    """With no webhook set up, the log and ping are 404s."""
+    sign_in(client, ADMIN)
+
+    response = client.request(method, f"{AGENT_PATH}{suffix}")
+
+    assert response.status_code == 404
+    assert sender.sent == []

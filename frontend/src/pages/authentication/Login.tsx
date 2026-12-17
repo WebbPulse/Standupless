@@ -18,10 +18,7 @@ import {
   TOTP_FACTOR,
   type PasskeySignInOutcome,
 } from '@webbpulse/auth';
-import {
-  useAuth as usePackageAuth,
-  useOAuthCallback,
-} from '@webbpulse/auth/react';
+import { useOAuthCallback } from '@webbpulse/auth/react';
 import { LuKeyRound, LuLock } from 'react-icons/lu';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import AuthLayout from './AuthLayout';
@@ -35,10 +32,14 @@ import { ErrorAlert } from '../../components/ui/alert';
 import Button from '../../components/ui/button';
 import Field from '../../components/ui/field';
 import TextLink, { LINK_CLASS } from '../../components/ui/link';
+import { userAuth } from '../../contexts/userAuth';
 import { useAuth } from '../../hooks/useAuth';
 import { authorizeReturn, loginReturnFor } from '../../lib/authorizeReturn';
 import { errorMessage } from '../../lib/errors';
-import { describePasskeyMfaFailure } from '../../lib/passkeyMfa';
+import {
+  describeSignInFailure,
+  type SignInAttempt,
+} from '../../lib/passkeyMfa';
 import {
   beginSso,
   describeSsoError,
@@ -64,9 +65,8 @@ const Login: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  const [ticket, setTicket] = useState<string | null>(null);
-  const [factors, setFactors] = useState<string[] | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [attempt, setAttempt] = useState<SignInAttempt>('password');
+  const [isStartingSso, setIsStartingSso] = useState(false);
   const [ssoMode, setSsoMode] = useState(false);
 
   const navigate = useNavigate();
@@ -81,21 +81,6 @@ const Login: React.FC = () => {
   );
   const returnTo = safeReturnPath(searchParams.get('returnTo'), '/workspaces');
   const { login: seedUser, checkAuthStatus } = useAuth();
-  const { login, completeTotp, completeMfaWithPasskey } =
-    usePackageAuth<UserRead>();
-
-  /**
-   * Moves to the second leg. `null` factors mean the challenge did not list
-   * them, as on a provider callback, so both answers are offered.
-   */
-  const startSecondFactor = (next: string, listed: string[] | null) => {
-    setTicket(next);
-    setFactors(listed);
-    setCode('');
-  };
-
-  const offersCode = factors === null || factors.includes(TOTP_FACTOR);
-  const offersPasskey = factors === null || factors.includes(PASSKEY_FACTOR);
 
   /**
    * Finishes a sign in that already succeeded on the server, fetching the user
@@ -123,6 +108,34 @@ const Login: React.FC = () => {
     }
   };
 
+  const flow = userAuth.useSignInFlow({ onDone: finishLogin });
+  const secondLeg = flow.stage.kind === 'second-factor' ? flow.stage : null;
+  const offersCode = secondLeg?.factors.includes(TOTP_FACTOR) ?? false;
+  const offersPasskey = secondLeg?.factors.includes(PASSKEY_FACTOR) ?? false;
+  const isSubmitting = isStartingSso || flow.busy;
+  const shownError =
+    error ??
+    describeSignInFailure({
+      attempt,
+      error: flow.error,
+      message: flow.message,
+      canUseCode: offersCode,
+    });
+
+  /**
+   * Moves to the second leg of a challenge issued outside the form. `null`
+   * factors mean the challenge did not list them, as on a provider callback,
+   * so every answer is offered.
+   */
+  const startSecondFactor = (
+    ticket: string,
+    factors: readonly string[] | null
+  ) => {
+    setCode('');
+    setError(null);
+    flow.beginSecondFactor({ ticket, factors });
+  };
+
   /**
    * Starts a single sign-on for the email's domain, staying on the password
    * form with a note when no connection matches it.
@@ -132,14 +145,14 @@ const Login: React.FC = () => {
       setError('Enter your work email address.');
       return;
     }
-    setIsSubmitting(true);
+    setIsStartingSso(true);
     try {
       await beginSso({
         email: email.trim(),
         returnTo: authorizeTarget ?? returnTo,
       });
     } catch (failure) {
-      setIsSubmitting(false);
+      setIsStartingSso(false);
       if (isSsoConnectionNotFound(failure)) {
         setSsoMode(false);
         setError(SSO_NOT_FOUND_MESSAGE);
@@ -173,58 +186,34 @@ const Login: React.FC = () => {
     }
     if (result.kind === 'mfa-required') {
       startSecondFactor(result.ticket, result.factors);
-      setError(null);
       return;
     }
-    await finishLogin((result.user as UserRead | null) ?? null);
+    await finishLogin(null);
   };
 
-  /** Answers the second leg with a passkey, or shows why it did not. */
-  const handlePasskeyFactor = async () => {
-    if (ticket === null) return;
+  /** Answers the second leg with a passkey. */
+  const handlePasskeyFactor = () => {
     setError(null);
-    setIsSubmitting(true);
-    try {
-      const outcome = await completeMfaWithPasskey({ ticket });
-      if (outcome.ok) {
-        await finishLogin((outcome.user as UserRead | null) ?? null);
-        return;
-      }
-      setError(describePasskeyMfaFailure(outcome, offersCode));
-      if (outcome.reason === 'ticket-invalid') {
-        setTicket(null);
-        setFactors(null);
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
+    setAttempt('passkey');
+    void flow.submitPasskey();
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
 
-    if (ssoMode && ticket === null) {
+    if (ssoMode && secondLeg === null) {
       await handleSsoSubmit();
       return;
     }
 
-    if (ticket !== null) {
+    if (secondLeg !== null) {
       if (code.trim() === '') {
         setError('Enter the code from your authenticator app.');
         return;
       }
-      setIsSubmitting(true);
-      try {
-        const outcome = await completeTotp({ ticket, code: code.trim() });
-        if (!outcome.mfaRequired) {
-          await finishLogin(outcome.user);
-        }
-      } catch {
-        setError('That code was not accepted. Try again.');
-      } finally {
-        setIsSubmitting(false);
-      }
+      setAttempt('code');
+      await flow.submitCode(code);
       return;
     }
 
@@ -233,39 +222,29 @@ const Login: React.FC = () => {
       return;
     }
 
-    setIsSubmitting(true);
-    try {
-      const outcome = await login({ email: email.trim(), password });
-      if (outcome.mfaRequired) {
-        startSecondFactor(outcome.ticket, outcome.factors);
-      } else {
-        await finishLogin(outcome.user);
-      }
-    } catch {
-      setError('That email address and password did not match an account.');
-    } finally {
-      setIsSubmitting(false);
-    }
+    setAttempt('password');
+    setCode('');
+    await flow.submitPassword(email, password);
   };
 
   return (
     <AuthLayout
-      title={ticket === null ? 'Sign in' : 'Two-factor authentication'}
+      title={secondLeg === null ? 'Sign in' : 'Two-factor authentication'}
       subtitle={
-        ticket === null
+        secondLeg === null
           ? ssoMode
             ? 'Enter your work email to sign in with your identity provider.'
             : 'Sign in to reach your workspaces.'
           : secondLegSubtitle(offersCode, offersPasskey)
       }
     >
-      {ticket !== null && !offersCode ? (
+      {secondLeg !== null && !offersCode ? (
         <div className="space-y-4">
-          <ErrorAlert message={error} />
+          <ErrorAlert message={shownError} />
           <AuthSubmitButton
             type="button"
             autoFocus
-            onClick={() => void handlePasskeyFactor()}
+            onClick={handlePasskeyFactor}
             disabled={isSubmitting}
             data-testid="login-mfa-passkey"
           >
@@ -274,7 +253,7 @@ const Login: React.FC = () => {
         </div>
       ) : (
         <AuthForm onSubmit={(event) => void handleSubmit(event)}>
-          {ticket === null ? (
+          {secondLeg === null ? (
             <>
               <Field
                 id="email"
@@ -320,7 +299,7 @@ const Login: React.FC = () => {
             />
           )}
 
-          <ErrorAlert message={error} />
+          <ErrorAlert message={shownError} />
 
           <AuthSubmitButton
             type="submit"
@@ -336,7 +315,7 @@ const Login: React.FC = () => {
                 : 'Sign in'}
           </AuthSubmitButton>
 
-          {ticket !== null && offersPasskey && (
+          {secondLeg !== null && offersPasskey && (
             <>
               <div className="flex items-center gap-3 text-2xs text-text-faint">
                 <span className="h-px flex-1 bg-line" />
@@ -346,7 +325,7 @@ const Login: React.FC = () => {
               <Button
                 variant="secondary"
                 className="w-full"
-                onClick={() => void handlePasskeyFactor()}
+                onClick={handlePasskeyFactor}
                 disabled={isSubmitting}
                 data-testid="login-mfa-passkey"
               >
@@ -358,7 +337,7 @@ const Login: React.FC = () => {
         </AuthForm>
       )}
 
-      {ticket === null && ssoMode && (
+      {secondLeg === null && ssoMode && (
         <p className="text-sm text-text-muted">
           <button
             type="button"
@@ -374,7 +353,7 @@ const Login: React.FC = () => {
         </p>
       )}
 
-      {ticket === null && !ssoMode && (
+      {secondLeg === null && !ssoMode && (
         <>
           <div className="hidden space-y-4 has-[a]:block has-[button]:block">
             <div className="flex items-center gap-3 text-2xs text-text-faint">

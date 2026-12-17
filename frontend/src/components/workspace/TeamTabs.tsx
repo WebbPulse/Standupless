@@ -13,7 +13,7 @@ import { useContext, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { SidebarDataContext } from '../../contexts/SidebarDataContextDefinition';
 import { useFeatureOn } from '../../hooks/useFeatureOn';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   teamBoardPath,
   teamCyclesPath,

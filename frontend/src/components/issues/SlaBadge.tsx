@@ -13,7 +13,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { LuClock, LuFlame, LuPause } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { fullTimestamp } from '../../lib/relativeTime';
 import {
   liveSlaStatus,

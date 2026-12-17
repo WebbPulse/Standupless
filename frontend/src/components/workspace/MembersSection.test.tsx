@@ -151,7 +151,7 @@ const crew: MemberRead[] = [
   {
     user_id: 'inv-1',
     email: 'new@example.com',
-    display_name: null,
+    display_name: '',
     role: 'member',
     joined_at: '2026-09-05T00:00:00Z',
     status: 'invited',

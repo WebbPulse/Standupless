@@ -15,7 +15,7 @@ import {
   LuUserRound,
   LuUsers,
 } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import {
   DEFAULT_PROJECT_STATUSES,

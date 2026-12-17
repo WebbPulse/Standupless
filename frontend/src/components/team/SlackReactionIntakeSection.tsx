@@ -40,6 +40,8 @@ import { Checkbox } from '../ui/checkbox';
 import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import { SlackIntakeReadSchema } from '../../api/schemas.generated';
+import { SlackChannelReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for SlackReactionIntakeSection: which team, and whether the caller may edit. */
 export interface SlackReactionIntakeSectionProps {
@@ -133,6 +135,7 @@ const Editor: React.FC<EditorProps> = ({
   } = usePolledQuery(
     ({ signal }) => listSlackChannels(workspaceId, teamId, signal),
     {
+      parse: SlackChannelReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: slackChannelsKey(workspaceId, teamId),
       auth,
@@ -300,7 +303,7 @@ export const SlackReactionIntakeSection: React.FC<
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getSlackIntake(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: SlackIntakeReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

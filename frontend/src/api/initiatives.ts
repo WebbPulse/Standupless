@@ -19,6 +19,14 @@ import type {
   ProjectUpdateEdit,
   ProjectUpdateListQuery,
 } from '../types/Api';
+import {
+  InitiativeListReadSchema,
+  InitiativeProgressReadSchema,
+  InitiativeReadSchema,
+  InitiativeUpdateListReadSchema,
+  InitiativeUpdateReadSchema,
+  ProjectReadSchema,
+} from './schemas.generated';
 
 /** The route initiatives are listed and created on. */
 export const initiativesPath = (workspaceId: string): string =>
@@ -73,7 +81,7 @@ export const listInitiatives = async (
 ): Promise<InitiativeListRead> => {
   const response = await apiClient.get<InitiativeListRead>(
     initiativesPath(workspaceId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: InitiativeListReadSchema }
   );
   const body = response.data;
   return {
@@ -89,7 +97,8 @@ export const createInitiative = async (
 ): Promise<InitiativeRead> => {
   const response = await apiClient.post<InitiativeRead>(
     initiativesPath(workspaceId),
-    body
+    body,
+    { parse: InitiativeReadSchema }
   );
   return response.data;
 };
@@ -102,7 +111,7 @@ export const getInitiative = async (
 ): Promise<InitiativeRead> => {
   const response = await apiClient.get<InitiativeRead>(
     initiativePath(workspaceId, initiativeId),
-    listOptions({}, signal)
+    { ...listOptions({}, signal), parse: InitiativeReadSchema }
   );
   return response.data;
 };
@@ -115,7 +124,7 @@ export const getInitiativeProgress = async (
 ): Promise<InitiativeProgressRead> => {
   const response = await apiClient.get<InitiativeProgressRead>(
     initiativeProgressPath(workspaceId, initiativeId),
-    listOptions({}, signal)
+    { ...listOptions({}, signal), parse: InitiativeProgressReadSchema }
   );
   const body = response.data;
   return { ...body, days: Array.isArray(body?.days) ? body.days : [] };
@@ -129,7 +138,8 @@ export const updateInitiative = async (
 ): Promise<InitiativeRead> => {
   const response = await apiClient.patch<InitiativeRead>(
     initiativePath(workspaceId, initiativeId),
-    body
+    body,
+    { parse: InitiativeReadSchema }
   );
   return response.data;
 };
@@ -139,7 +149,7 @@ export const deleteInitiative = async (
   workspaceId: string,
   initiativeId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(initiativePath(workspaceId, initiativeId));
+  await apiClient.delete(initiativePath(workspaceId, initiativeId));
 };
 
 /** Puts a project in an initiative, moving it out of any other. */
@@ -149,7 +159,9 @@ export const addInitiativeProject = async (
   projectId: string
 ): Promise<ProjectRead> => {
   const response = await apiClient.put<ProjectRead>(
-    initiativeProjectPath(workspaceId, initiativeId, projectId)
+    initiativeProjectPath(workspaceId, initiativeId, projectId),
+    undefined,
+    { parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -161,7 +173,8 @@ export const removeInitiativeProject = async (
   projectId: string
 ): Promise<ProjectRead> => {
   const response = await apiClient.delete<ProjectRead>(
-    initiativeProjectPath(workspaceId, initiativeId, projectId)
+    initiativeProjectPath(workspaceId, initiativeId, projectId),
+    { parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -175,7 +188,10 @@ export const listInitiativeUpdates = async (
 ): Promise<InitiativeUpdateListRead> => {
   const response = await apiClient.get<InitiativeUpdateListRead>(
     initiativeUpdatesPath(workspaceId, initiativeId),
-    listOptions({ ...query }, signal)
+    {
+      ...listOptions({ ...query }, signal),
+      parse: InitiativeUpdateListReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -192,7 +208,8 @@ export const createInitiativeUpdate = async (
 ): Promise<InitiativeUpdateRead> => {
   const response = await apiClient.post<InitiativeUpdateRead>(
     initiativeUpdatesPath(workspaceId, initiativeId),
-    body
+    body,
+    { parse: InitiativeUpdateReadSchema }
   );
   return response.data;
 };
@@ -206,7 +223,8 @@ export const updateInitiativeUpdate = async (
 ): Promise<InitiativeUpdateRead> => {
   const response = await apiClient.patch<InitiativeUpdateRead>(
     initiativeUpdatePath(workspaceId, initiativeId, updateId),
-    body
+    body,
+    { parse: InitiativeUpdateReadSchema }
   );
   return response.data;
 };
@@ -217,7 +235,7 @@ export const deleteInitiativeUpdate = async (
   initiativeId: string,
   updateId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     initiativeUpdatePath(workspaceId, initiativeId, updateId)
   );
 };

@@ -74,6 +74,7 @@ import { viaLabel } from '../../lib/changeSource';
 import {
   actorLabel,
   avatarOf,
+  isAgentActor,
   withAgents,
   type Assignable,
 } from '../../lib/issuePeople';
@@ -98,6 +99,7 @@ import type {
   ActivityRead,
   CommentRead,
 } from '../../types/Api';
+import AgentBadge from '../agents/AgentBadge';
 import AgentSessionCard from '../agents/AgentSessionCard';
 import CommentCard from '../discussion/CommentCard';
 import CommentComposer from '../discussion/CommentComposer';
@@ -108,6 +110,10 @@ import Menu, { MenuItem } from '../ui/menu';
 import { StatusIcon } from '../ui/StatusIcon';
 import RelativeTime from '../ui/relative-time';
 import Skeleton from '../ui/skeleton';
+import {
+  ActivityReadSchema,
+  CommentReadSchema,
+} from '../../api/schemas.generated';
 
 /** Gives each part of a sentence a key built from its place and content. */
 const keyedParts = (
@@ -354,6 +360,7 @@ const EventRow: React.FC<{
 }> = ({ event, people, linker, nested = false }) => {
   const { entry, description } = event;
   const actor = actorLabel(entry.actor_kind, entry.actor_id, people);
+  const agent = isAgentActor(entry.actor_kind, entry.actor_id, people);
   return (
     <li
       className={
@@ -372,6 +379,11 @@ const EventRow: React.FC<{
       </span>
       <p className="min-w-0 flex-1 truncate text-xs text-text-muted">
         <span className="font-medium text-text">{actor}</span>{' '}
+        {agent && (
+          <>
+            <AgentBadge className="align-middle" />{' '}
+          </>
+        )}
         {keyedParts(description.parts).map(({ id, part }) => (
           <Part key={id} part={part} linker={linker} />
         ))}
@@ -404,6 +416,11 @@ const GroupRow: React.FC<{
   const tail = group.events[group.events.length - 1];
   if (head === undefined || tail === undefined) return null;
   const actor = actorLabel(head.entry.actor_kind, head.entry.actor_id, people);
+  const agent = isAgentActor(
+    head.entry.actor_kind,
+    head.entry.actor_id,
+    people
+  );
   const Chevron = open ? LuChevronDown : LuChevronRight;
   return (
     <li className="relative">
@@ -418,6 +435,11 @@ const GroupRow: React.FC<{
         </span>
         <p className="min-w-0 flex-1 truncate text-xs text-text-muted">
           <span className="font-medium text-text">{actor}</span>{' '}
+          {agent && (
+            <>
+              <AgentBadge className="align-middle" />{' '}
+            </>
+          )}
           {groupSentence(group.group, group.events.length)}{' '}
           <button
             type="button"
@@ -550,12 +572,14 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
   );
 
   const activity = useCursorPages(readActivity, mergeActivity, {
+    row: ActivityReadSchema,
     queryKey: activityKey(issueId),
     enabled,
     intervalMs: ACTIVITY_POLL_MS,
   });
 
   const comments = useCursorPages(readComments, mergeComments, {
+    row: CommentReadSchema,
     queryKey: commentsKey(issueId),
     enabled,
     intervalMs: COMMENTS_POLL_MS,

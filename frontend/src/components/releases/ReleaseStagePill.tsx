@@ -7,7 +7,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Where a stage sits: no stage yet, on the way, or the pipeline's last. */
 export type ReleaseStageTone = 'draft' | 'stage' | 'final';

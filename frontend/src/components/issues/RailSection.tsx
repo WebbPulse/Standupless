@@ -7,7 +7,7 @@
 import type React from 'react';
 import { useId, useState } from 'react';
 import { LuChevronDown, LuChevronRight, LuPlus } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { IconButton } from '../ui/button';
 
 /** Props for RailSection. */

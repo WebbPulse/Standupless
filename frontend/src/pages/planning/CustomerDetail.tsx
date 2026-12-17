@@ -66,6 +66,8 @@ import type {
   CustomerPatch,
   CustomerRequestRead,
 } from '../../types/Api';
+import { CustomerReadSchema } from '../../api/schemas.generated';
+import { CustomerRequestReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the customer and its requests re-read. */
 const POLL_MS = 60000;
@@ -101,11 +103,23 @@ export const CustomerDetail: React.FC = () => {
   const requestsKey = customerRequestsKey(workspaceId, customerId);
   const detail = usePolledQuery(
     ({ signal }) => getCustomer(workspaceId, customerId, signal),
-    { intervalMs: POLL_MS, enabled, queryKey: detailKey, auth }
+    {
+      parse: CustomerReadSchema,
+      intervalMs: POLL_MS,
+      enabled,
+      queryKey: detailKey,
+      auth,
+    }
   );
   const requests = usePolledQuery(
     ({ signal }) => listCustomerRequests(workspaceId, customerId, signal),
-    { intervalMs: POLL_MS, enabled, queryKey: requestsKey, auth }
+    {
+      parse: CustomerRequestReadArraySchema,
+      intervalMs: POLL_MS,
+      enabled,
+      queryKey: requestsKey,
+      auth,
+    }
   );
   const { customers } = useCustomers(workspaceId, isMember);
   const { statuses, tiers } = useCustomerFields(workspaceId, isMember);

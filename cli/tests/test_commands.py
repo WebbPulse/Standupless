@@ -1015,6 +1015,214 @@ def test_project_edit_sends_the_base_body_version_and_reports_a_stale_save(
     assert patched.call_count == 2
 
 
+def test_project_create_sends_teams_lead_initiative_and_dates(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`project create` resolves names to ids and sends only the fields given."""
+    initiative = {"initiative_id": "in-1", "name": "Grow", "status": "active"}
+    api.get(f"/api/workspaces/{WS}/initiatives").respond(json={"initiatives": [initiative]})
+    created = api.post(f"/api/workspaces/{WS}/projects").respond(
+        json={"project_id": "pr-9", "name": "Launch", "status": "planned", "team_ids": ["team-1"], "counts": {}}
+    )
+
+    made = invoke(
+        runner,
+        "project",
+        "create",
+        "--name",
+        "Launch",
+        "--team",
+        "ENG",
+        "--status",
+        "planned",
+        "--lead",
+        "ada@example.com",
+        "--initiative",
+        "grow",
+        "--start",
+        "2026-10-01",
+        "--target",
+        "2026-12-31",
+        "--target-resolution",
+        "quarter",
+        "--description-file",
+        "-",
+        input="Ship it.",
+    )
+
+    assert made.exit_code == 0, made.output
+    assert _json(created) == {
+        "name": "Launch",
+        "team_ids": ["team-1"],
+        "description": "Ship it.",
+        "status": "planned",
+        "lead_id": "u-ada",
+        "initiative_id": "in-1",
+        "start_date": "2026-10-01",
+        "target_date": "2026-12-31",
+        "target_date_resolution": "quarter",
+    }
+    assert "Created project Launch" in made.stderr
+    assert "https://web.test/w/acme/projects/pr-9" in made.stdout
+
+
+def test_project_create_needs_a_name_and_a_team(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Without --name or --team nothing is sent."""
+    created = api.post(f"/api/workspaces/{WS}/projects").respond(json={})
+
+    assert invoke(runner, "project", "create", "--team", "ENG").exit_code != 0
+    assert invoke(runner, "project", "create", "--name", "Launch").exit_code != 0
+    assert not created.called
+
+
+def test_project_edit_dates_round_trip_into_view_json(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Dates and resolutions an edit sends come back unchanged from `project view --json`."""
+    project: dict[str, Any] = {
+        "project_id": "pr-1",
+        "name": "Launch",
+        "status": "in_progress",
+        "team_ids": ["team-1"],
+        "counts": {},
+    }
+
+    def patch(request: httpx.Request) -> httpx.Response:
+        """Apply the patch to the stored project, as the API does."""
+        project.update(json.loads(request.content))
+        return httpx.Response(200, json=project)
+
+    api.get(f"/api/workspaces/{WS}/projects").respond(json={"projects": [project]})
+    api.get(f"/api/workspaces/{WS}/projects/pr-1").mock(side_effect=lambda _: httpx.Response(200, json=project))
+    patched = api.patch(f"/api/workspaces/{WS}/projects/pr-1").mock(side_effect=patch)
+
+    edited = invoke(
+        runner,
+        "project",
+        "edit",
+        "launch",
+        "--start",
+        "2026-07-01",
+        "--start-resolution",
+        "month",
+        "--target",
+        "2026-12-31",
+        "--target-resolution",
+        "half",
+        "--health",
+        "at_risk",
+        "--json",
+    )
+    viewed = invoke(runner, "project", "view", "launch", "--json")
+
+    assert edited.exit_code == 0, edited.output
+    assert _json(patched) == {
+        "health": "at_risk",
+        "start_date": "2026-07-01",
+        "target_date": "2026-12-31",
+        "start_date_resolution": "month",
+        "target_date_resolution": "half",
+    }
+    assert viewed.exit_code == 0, viewed.output
+    shown = json.loads(viewed.stdout)
+    assert json.loads(edited.stdout) == shown
+    assert (shown["start_date"], shown["start_date_resolution"]) == ("2026-07-01", "month")
+    assert (shown["target_date"], shown["target_date_resolution"]) == ("2026-12-31", "half")
+
+
+def test_project_edit_clears_dates_lead_and_initiative(runner: CliRunner, api: respx.MockRouter) -> None:
+    """The --clear- flags and `none` send nulls, and --team replaces the teams."""
+    project = {"project_id": "pr-1", "name": "Launch", "status": "in_progress", "team_ids": ["team-1"], "counts": {}}
+    api.get(f"/api/workspaces/{WS}/projects").respond(json={"projects": [project]})
+    patched = api.patch(f"/api/workspaces/{WS}/projects/pr-1").respond(json=project)
+
+    edited = invoke(
+        runner,
+        "project",
+        "edit",
+        "pr-1",
+        "--clear-start",
+        "--clear-target",
+        "--lead",
+        "none",
+        "--initiative",
+        "none",
+        "--team",
+        "eng",
+        "--priority",
+        "high",
+    )
+
+    assert edited.exit_code == 0, edited.output
+    assert _json(patched) == {
+        "priority": "high",
+        "lead_id": None,
+        "team_ids": ["team-1"],
+        "initiative_id": None,
+        "start_date": None,
+        "target_date": None,
+    }
+    assert "Updated Launch." in edited.stderr
+
+
+def test_project_edit_moves_open_issues_when_completing(runner: CliRunner, api: respx.MockRouter) -> None:
+    """Completing with --open-issues move names the target project."""
+    launch = {"project_id": "pr-1", "name": "Launch", "status": "in_progress", "team_ids": [], "counts": {}}
+    later = {"project_id": "pr-2", "name": "Later", "status": "planned", "team_ids": [], "counts": {}}
+    api.get(f"/api/workspaces/{WS}/projects").respond(json={"projects": [launch, later]})
+    patched = api.patch(f"/api/workspaces/{WS}/projects/pr-1").respond(json=launch)
+
+    moved = invoke(
+        runner, "project", "edit", "launch", "--status", "completed", "--open-issues", "move", "--move-open-to", "later"
+    )
+    cancelled = invoke(runner, "project", "edit", "launch", "--status", "canceled", "--open-issues", "cancel")
+
+    assert moved.exit_code == 0, moved.output
+    assert json.loads(patched.calls[0].request.content) == {
+        "status": "completed",
+        "open_issues": {"action": "move", "project_id": "pr-2"},
+    }
+    assert cancelled.exit_code == 0, cancelled.output
+    assert json.loads(patched.calls[1].request.content) == {"status": "canceled", "open_issues": {"action": "cancel"}}
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (("--start", "2026-13-01"), "is not a date; use YYYY-MM-DD"),
+        (("--target", "next week"), "is not a date; use YYYY-MM-DD"),
+        (("--target", "20261231"), "is not a date; use YYYY-MM-DD"),
+        (("--status", "shipped"), "is not one of"),
+        (("--target-resolution", "week"), "is not one of"),
+        (("--health", "fine"), "is not one of"),
+        (("--start", "2026-10-01", "--clear-start"), "Pass --start or --clear-start, not both."),
+        (("--open-issues", "move"), "Pass --move-open-to exactly when --open-issues is move."),
+        (("--move-open-to", "later"), "Pass --move-open-to exactly when --open-issues is move."),
+        (("--description", "a", "--description-file", "-"), "Pass --description or --description-file, not both."),
+    ],
+)
+def test_project_edit_rejects_bad_input_with_a_message(
+    runner: CliRunner, api: respx.MockRouter, args: tuple[str, ...], message: str
+) -> None:
+    """Bad dates, unknown values and clashing flags fail with a message and send nothing."""
+    patched = api.patch(f"/api/workspaces/{WS}/projects/pr-1").respond(json={})
+
+    result = invoke(runner, "project", "edit", "pr-1", *args)
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit)
+    assert message in " ".join(result.output.split())
+    assert not patched.called
+
+
+def test_project_create_rejects_a_bad_date(runner: CliRunner, api: respx.MockRouter) -> None:
+    """A bad date on create is refused before anything is sent."""
+    created = api.post(f"/api/workspaces/{WS}/projects").respond(json={})
+
+    result = invoke(runner, "project", "create", "--name", "Launch", "--team", "ENG", "--start", "2026-02-30")
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit)
+    assert "is not a date" in result.output
+    assert not created.called
+
+
 def test_extra_headers_are_sent(runner: CliRunner, api: respx.MockRouter, monkeypatch: pytest.MonkeyPatch) -> None:
     """Gate headers from `STANDUPLESS_EXTRA_HEADERS` go on every request."""
     monkeypatch.setenv("STANDUPLESS_EXTRA_HEADERS", '{"x-origin-verify": "gate"}')

@@ -37,6 +37,16 @@ import type {
   StatusRead,
 } from '../types/Api';
 import { LOOKUP_POLL_MS } from '../lib/polling';
+import {
+  CycleListReadSchema,
+  IssueListReadSchema,
+  ProjectListReadSchema,
+} from '../api/schemas.generated';
+import {
+  LabelReadArraySchema,
+  StatusReadArraySchema,
+  TeamMemberReadArraySchema,
+} from '../api/derivedSchemas';
 
 /** How often the lists are re-read. */
 const POLL_MS = 60000;
@@ -79,17 +89,30 @@ export const useTeamOptions = (
 
   const { data: statuses } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
-    { intervalMs: LOOKUP_POLL_MS, enabled, queryKey: statusesKey(teamId), auth }
+    {
+      parse: StatusReadArraySchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled,
+      queryKey: statusesKey(teamId),
+      auth,
+    }
   );
 
   const { data: labels } = usePolledQuery(
     (context) => listLabels(workspaceId, teamId, context),
-    { intervalMs: LOOKUP_POLL_MS, enabled, queryKey: labelsKey(teamId), auth }
+    {
+      parse: LabelReadArraySchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled,
+      queryKey: labelsKey(teamId),
+      auth,
+    }
   );
 
   const { data: people } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, teamId, context),
     {
+      parse: TeamMemberReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled,
       queryKey: teamMembersKey(teamId),
@@ -100,6 +123,7 @@ export const useTeamOptions = (
   const { data: cycles } = usePolledQuery(
     ({ signal }) => listCycles(workspaceId, { team_id: teamId }, signal),
     {
+      parse: CycleListReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && needs.planning === true,
       queryKey: cyclesKey(workspaceId, teamId, ''),
@@ -110,6 +134,7 @@ export const useTeamOptions = (
   const { data: projects } = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
     {
+      parse: ProjectListReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && needs.planning === true,
       queryKey: projectsKey(workspaceId, teamId, ''),
@@ -125,6 +150,7 @@ export const useTeamOptions = (
         signal
       ),
     {
+      parse: IssueListReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && needs.parents === true,
       queryKey: parentsKey(teamId),

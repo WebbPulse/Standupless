@@ -41,6 +41,8 @@ import Dialog from '../ui/dialog';
 import { Textarea } from '../ui/input';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
+import { AppApprovalListReadSchema } from '../../api/schemas.generated';
+import { WorkspaceConnectedAppReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the list is re-read while the page is open. */
 const POLL_MS = 60000;
@@ -131,11 +133,16 @@ export const AppApprovalsSection: React.FC<AppApprovalsSectionProps> = ({
 
   const approvals = usePolledQuery(
     ({ signal }) => listAppApprovals(workspace.id, undefined, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: AppApprovalListReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
   const grants = usePolledQuery(
     ({ signal }) => listWorkspaceConnectedApps(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey: grantsKey, auth }
+    {
+      parse: WorkspaceConnectedAppReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: grantsKey,
+      auth,
+    }
   );
 
   const { mutate, isMutating } = useMutationWithRefetch(

@@ -13,6 +13,8 @@ import { pullRequestToOpen } from '../lib/pullRequestStacks';
 import { githubLinksKey, issueSyncKey } from '../lib/queryKeys';
 import { showToast } from '../lib/toast';
 import { useShortcut } from './useShortcuts';
+import { CursorPage_IssueLinkRead_Schema } from '../api/schemas.generated';
+import { IssueSyncReadNullableSchema } from '../api/derivedSchemas';
 
 /** The keys that open the linked pull request or synced GitHub issue. */
 export const OPEN_PULL_REQUEST_KEYS = 'o g';
@@ -31,6 +33,7 @@ export const useOpenPullRequestShortcut = (
   const { data: links } = usePolledQuery(
     ({ signal }) => listIssueLinks(workspaceId, issueId, {}, signal),
     {
+      parse: CursorPage_IssueLinkRead_Schema,
       intervalMs: POLL_MS,
       queryKey: githubLinksKey(workspaceId, issueId),
       auth,
@@ -40,6 +43,7 @@ export const useOpenPullRequestShortcut = (
   const { data: sync } = usePolledQuery(
     ({ signal }) => getIssueSync(workspaceId, issueId, signal),
     {
+      parse: IssueSyncReadNullableSchema,
       intervalMs: POLL_MS,
       queryKey: issueSyncKey(workspaceId, issueId),
       auth,

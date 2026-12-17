@@ -7,7 +7,7 @@
 
 import type React from 'react';
 import { useId, useState } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type {
   ProjectOpenIssues,
   ProjectOpenIssuesAction,

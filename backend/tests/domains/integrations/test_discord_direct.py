@@ -20,6 +20,7 @@ from app.common.db.dynamo.discord import DiscordInstallation
 from app.domains.integrations.consumers import dispatch
 from app.domains.integrations.discord import api, direct, install, people
 from app.domains.integrations.discord.api import DiscordError
+from app.domains.integrations.install_state import DISCORD_LINK_BINDING
 from tests.domains.helpers import MEMBER, OWNER, sign_in
 from tests.domains.integrations.conftest import WORKSPACE, sqs_record
 from tests.domains.integrations.test_discord import (
@@ -115,14 +116,34 @@ def _digest(**fields: Any) -> ChatDigest:
     return ChatDigest(**values)
 
 
-def _settings_callback(client: TestClient, **params: str) -> tuple[str, dict[str, list[str]]]:
-    """Ask for the member's consent link and follow Discord's redirect back, answering where it lands."""
+def _settings_callback(
+    client: TestClient, *, browser: str | None = None, **params: str
+) -> tuple[str, dict[str, list[str]]]:
+    """Ask for the member's consent link and follow Discord's redirect back, answering where it lands.
+
+    Args:
+        client: The member's test client.
+        browser: The binder cookie the returning browser presents; `None` for the
+            one the link url set, `""` for none.
+        **params: The query Discord sends.
+
+    Returns:
+        The path and query the callback redirects to.
+    """
     started = client.get(f"{LINK_PATH}/link-url")
     assert started.status_code == 200, started.text
     consent = parse_qs(urlparse(started.json()["url"]).query)
     assert consent["scope"] == ["identify"]
+    cookie = started.headers["set-cookie"]
+    for attribute in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/discord/oauth/callback"):
+        assert attribute in cookie
+    binder = cookie.split(";", 1)[0].removeprefix(f"{DISCORD_LINK_BINDING.cookie}=") if browser is None else browser
+    headers = {"cookie": f"{DISCORD_LINK_BINDING.cookie}={binder}"} if binder else {}
     response = client.get(
-        "/api/discord/oauth/callback", params={"state": consent["state"][0], **params}, follow_redirects=False
+        "/api/discord/oauth/callback",
+        params={"state": consent["state"][0], **params},
+        headers=headers,
+        follow_redirects=False,
     )
     assert response.status_code == 302, response.text
     location = urlparse(response.headers["location"])
@@ -156,6 +177,21 @@ def test_a_member_links_from_settings_with_identify_alone(
     assert repositories.inbox.chat_routes.get(WORKSPACE, MEMBER, "discord") is None
     assert repositories.github.discord.get_link(WORKSPACE, "D_STRANGER") is None
     assert member_client.delete(LINK_PATH).status_code == 404
+
+
+@pytest.mark.parametrize("browser", ["", "another-browser"])
+def test_a_settings_link_forwarded_to_another_browser_links_nothing(
+    member_client: TestClient, repositories: Any, discord: DirectDiscord, browser: str
+) -> None:
+    """A settings link takes whichever Discord account consents, so only the browser that asked may finish it."""
+    discord.person = "D_STRANGER"
+
+    path, query = _settings_callback(member_client, browser=browser, code="a-code")
+
+    assert path.endswith("/settings/notifications")
+    assert query["discord_dm"] == ["invalid_state"]
+    assert repositories.github.discord.get_link(WORKSPACE, "D_STRANGER") is None
+    assert repositories.inbox.chat_routes.list(WORKSPACE, MEMBER) == []
 
 
 def test_a_settings_link_returns_its_refusal_to_settings(
@@ -197,7 +233,7 @@ def test_a_command_link_also_routes_direct_messages(
     assert route is not None and route.external_user_id == "D_OWNER" and route.external_team_id == GUILD
 
     discord.person = "D_OWNER"
-    url, _ = people.settings_link_url(installed, MEMBER)
+    url, _ = people.settings_link_url(installed, MEMBER, "a-browser")
     people.complete_link(repositories, people_claims(parse_qs(urlparse(url).query)["state"][0]), "a-token")
     assert repositories.inbox.chat_routes.get(WORKSPACE, OWNER, "discord") is None
     moved = repositories.inbox.chat_routes.get(WORKSPACE, MEMBER, "discord")

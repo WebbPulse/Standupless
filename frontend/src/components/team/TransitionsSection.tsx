@@ -43,6 +43,10 @@ import Button from '../ui/button';
 import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  StatusReadArraySchema,
+  TransitionReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** Props for TransitionsSection: which team, and whether the caller may edit. */
 export interface TransitionsSectionProps {
@@ -112,12 +116,17 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listTransitions(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: TransitionReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { data: statuses, error: statusesError } = usePolledQuery(
     (context) => listStatuses(workspaceId, teamId, context),
-    { intervalMs: POLL_MS, queryKey: statusesKey(teamId), auth }
+    {
+      parse: StatusReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: statusesKey(teamId),
+      auth,
+    }
   );
 
   const { mutate: add, error: addError } = useMutationWithRefetch(

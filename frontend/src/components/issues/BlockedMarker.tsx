@@ -16,7 +16,7 @@
 import type React from 'react';
 import { useCallback, useRef, useState } from 'react';
 import { listLinks } from '../../api/issues';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { LinkRead, LinkTypeRead } from '../../types/Api';
 import { Tooltip } from '../ui/tooltip';
 import {

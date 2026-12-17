@@ -78,7 +78,7 @@ import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { canWriteIssues } from '../../lib/capabilities';
 import { useWritable } from '../../hooks/useOffline';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { personAvatar, personLabel } from '../../lib/issuePeople';
 import { releasePath, teamSettingsPath } from '../../lib/paths';
@@ -95,6 +95,10 @@ import type {
   ReleaseCreate,
   ReleaseRead,
 } from '../../types/Api';
+import {
+  ReleasePipelineReadSchema,
+  ReleaseReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the first page re-reads. */
 const POLL_MS = 60000;
@@ -595,6 +599,7 @@ export const Releases: React.FC = () => {
   );
 
   const releases = useCursorPages(read, mergeReleases, {
+    row: ReleaseReadSchema,
     queryKey: showIncluded
       ? [...releasesKey(workspaceId, teamId), 'included']
       : releasesKey(workspaceId, teamId),
@@ -608,6 +613,7 @@ export const Releases: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: pipeline } = usePolledQuery(readPipeline, {
+    parse: ReleasePipelineReadSchema,
     intervalMs: POLL_MS,
     enabled,
     queryKey: releasePipelineKey(workspaceId, teamId),

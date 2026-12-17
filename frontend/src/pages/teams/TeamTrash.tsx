@@ -32,6 +32,7 @@ import { issuePath } from '../../lib/paths';
 import { issueKey, trashKey } from '../../lib/queryKeys';
 import { showToast } from '../../lib/toast';
 import type { IssueRead, MemberRead } from '../../types/Api';
+import { DeletedIssueListReadSchema } from '../../api/schemas.generated';
 
 /** How often the trash is re-read, in ms. */
 const POLL_MS = 60000;
@@ -70,6 +71,7 @@ const TeamTrash: React.FC = () => {
     error: listError,
     isLoading: listLoading,
   } = usePolledQuery(() => listDeletedIssues(workspaceId, teamId), {
+    parse: DeletedIssueListReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && teamId !== '',
     queryKey,
@@ -129,7 +131,7 @@ const TeamTrash: React.FC = () => {
     );
   }
 
-  const canAct = team.role !== undefined;
+  const canAct = team.role !== undefined && team.role !== null;
 
   return (
     <WorkspaceShell

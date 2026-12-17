@@ -37,6 +37,8 @@ import type {
   AuditLogFilters,
   WorkspaceRead,
 } from '../../types/Api';
+import { MemberReadArraySchema } from '../../api/derivedSchemas';
+import { AuditEventReadSchema } from '../../api/schemas.generated';
 
 /** How often the first page is re-read while the tab is open. */
 const POLL_MS = 60000;
@@ -191,6 +193,7 @@ const AuditLogSection: React.FC<{ workspace: WorkspaceRead }> = ({
   const { data: members } = usePolledQuery(
     (context) => listMembers(workspace.id, context),
     {
+      parse: MemberReadArraySchema,
       intervalMs: MEMBERS_POLL_MS,
       queryKey: membersKey(workspace.id),
       auth,
@@ -212,6 +215,7 @@ const AuditLogSection: React.FC<{ workspace: WorkspaceRead }> = ({
 
   const { rows, error, isLoading, isPaging, hasMore, loadMore } =
     useCursorPages(read, mergeRows, {
+      row: AuditEventReadSchema,
       queryKey: workspaceAuditLogKey(workspace.id, filters),
       enabled: true,
       intervalMs: POLL_MS,

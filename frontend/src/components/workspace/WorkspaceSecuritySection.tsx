@@ -17,7 +17,7 @@ import {
 } from '@webbpulse/api-client/react';
 import { getAuthPolicy, updateAuthPolicy } from '../../api/workspaces';
 import { useAuth } from '../../hooks/useAuth';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { workspaceAuthPolicyKey } from '../../lib/queryKeys';
 import { SIGN_IN_METHOD_NAMES, SIGN_IN_METHODS } from '../../lib/signInMethods';
@@ -32,6 +32,7 @@ import Checkbox from '../ui/checkbox';
 import TextLink from '../ui/link';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
+import { AuthPolicyReadSchema } from '../../api/schemas.generated';
 
 /** Props for WorkspaceSecuritySection: the workspace whose policy is shown. */
 export interface WorkspaceSecuritySectionProps {
@@ -54,7 +55,7 @@ export const WorkspaceSecuritySection: React.FC<
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getAuthPolicy(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: AuthPolicyReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

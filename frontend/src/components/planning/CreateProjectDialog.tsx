@@ -58,6 +58,7 @@ import {
   ProjectStatusPicker,
   TeamsPicker,
 } from './ProjectPickers';
+import { TemplateListReadSchema } from '../../api/schemas.generated';
 
 /** Props for CreateProjectDialog: where it files the project and what to preset. */
 export interface CreateProjectDialogProps {
@@ -188,6 +189,7 @@ export const CreateProjectDialog: React.FC<CreateProjectDialogProps> = ({
   const { data: templateList } = usePolledQuery(
     ({ signal }) => listProjectTemplates(workspaceId, teamIds, signal),
     {
+      parse: TemplateListReadSchema,
       intervalMs: TEMPLATES_POLL_MS,
       queryKey: ['project-templates', 'picker', ...teamIds],
       auth,

@@ -9,7 +9,7 @@
 
 import type React from 'react';
 import { LuFileText, LuPlus } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { pullRequestStateStyle } from '../../lib/pullRequestState';
 import { referenceLabel, type ReferenceItem } from '../../lib/references';
 import type { StatusLike } from '../../lib/statusAppearance';

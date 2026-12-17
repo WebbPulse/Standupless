@@ -22,6 +22,7 @@ import RailSection from '../issues/RailSection';
 import { IconButton } from '../ui/button';
 import AddCustomerRequestDialog from './AddCustomerRequestDialog';
 import CustomerRequestRow from './CustomerRequestRow';
+import { CustomerRequestReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the list re-reads. Requests arrive rarely, so this is slow. */
 const POLL_MS = 120000;
@@ -57,7 +58,12 @@ export const CustomerRequestsSection: React.FC<
   const { data, error } = usePolledQuery(
     ({ signal }) =>
       listTargetRequests(workspaceId, targetKind, targetId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    {
+      parse: CustomerRequestReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey,
+      auth,
+    }
   );
   const [isAdding, setIsAdding] = useState(false);
   const actions = useCustomerRequestActions(workspaceId);

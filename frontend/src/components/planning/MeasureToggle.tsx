@@ -6,7 +6,7 @@
  */
 
 import React, { useId } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { PlanningMeasure } from '../../lib/planningModel';
 import { Tooltip } from '../ui/tooltip';
 

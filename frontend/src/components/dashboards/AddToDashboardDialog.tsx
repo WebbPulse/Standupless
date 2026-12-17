@@ -24,6 +24,7 @@ import Button from '../ui/button';
 import Dialog from '../ui/dialog';
 import Field from '../ui/field';
 import { Select } from '../ui/select';
+import { DashboardReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for AddToDashboardDialog. */
 export interface AddToDashboardDialogProps {
@@ -46,6 +47,7 @@ export const AddToDashboardDialog: React.FC<AddToDashboardDialogProps> = ({
   const { data } = usePolledQuery(
     ({ signal }) => listDashboards(workspaceId, {}, signal),
     {
+      parse: DashboardReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '',
       queryKey: dashboardsKey(workspaceId, 'all', ''),

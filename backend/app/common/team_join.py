@@ -113,20 +113,33 @@ def _foldable(row: Label, other: Label) -> bool:
     )
 
 
-def merge_labels(repositories: Repositories, workspace_id: str, team_id: str, merges: Sequence[LabelMerge]) -> None:
+def merge_labels(
+    repositories: Repositories,
+    workspace_id: str,
+    team_id: str,
+    merges: Sequence[LabelMerge],
+    *,
+    actor_id: str,
+    source: str | None,
+) -> None:
     """Put the parent's label on every issue of the team carrying its folded twin, then delete the twin."""
     for merge in merges:
         for issue in repositories.issues.iter_with_label(workspace_id, team_id, merge.label_id):
-            repositories.issues.replace_with(issue, lambda current, merge=merge: _relabelled(current, merge))
+            repositories.issues.replace_with(
+                issue,
+                lambda current, merge=merge: _relabelled(current, merge, actor_id=actor_id, source=source),
+            )
         repositories.team_config.delete_label(workspace_id, team_id, merge.label_id)
 
 
-def _relabelled(issue: Issue, merge: LabelMerge) -> Issue | None:
+def _relabelled(issue: Issue, merge: LabelMerge, *, actor_id: str, source: str | None) -> Issue | None:
     """The issue carrying the parent's label in place of the team's, or `None` once it carries neither."""
     if merge.label_id not in issue.label_ids:
         return None
     swapped = [merge.into_id if label_id == merge.label_id else label_id for label_id in issue.label_ids]
-    return issue.model_copy(update={"label_ids": list(dict.fromkeys(swapped))})
+    return issue.model_copy(
+        update={"label_ids": list(dict.fromkeys(swapped)), "updated_by": actor_id, "updated_source": source}
+    )
 
 
 def merge_statuses(

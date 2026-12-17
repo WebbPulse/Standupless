@@ -86,7 +86,14 @@ def delete_label(
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> Response:
     """Delete a label and take it off every issue of the team carrying it."""
-    team_workflow.delete_label(repositories, context.workspace_id, str(context.team_id), label_id)
+    team_workflow.delete_label(
+        repositories,
+        context.workspace_id,
+        str(context.team_id),
+        label_id,
+        actor_id=context.user_id,
+        source=context.source,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

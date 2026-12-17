@@ -8,7 +8,7 @@ import type React from 'react';
 import { LuLogOut } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { ALL_WORKSPACES_PATH } from '../../lib/paths';
 import Avatar from '../ui/avatar';
 import Button from '../ui/button';

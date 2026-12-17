@@ -24,7 +24,7 @@ import {
   useSidebarFavoriteDrag,
   type SidebarFavoriteDrag,
 } from '../../hooks/useSidebarFavoriteDrag';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { favoriteHref, sameFavorite } from '../../lib/favorites';
 import { showErrorToast, showToast } from '../../lib/toast';
 import { PROJECT_ICON_GLYPHS, projectGlyph } from '../../lib/projectLook';

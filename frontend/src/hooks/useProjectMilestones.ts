@@ -24,6 +24,7 @@ import type {
   MilestoneRead,
   MilestoneUpdate,
 } from '../types/Api';
+import { MilestoneReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the milestones re-read, which is how their progress refreshes. */
 const POLL_MS = 30000;
@@ -53,6 +54,7 @@ export const useProjectMilestones = (
   const { data, isLoading, error, refetch } = usePolledQuery(
     ({ signal }) => listMilestones(workspaceId, projectId, signal),
     {
+      parse: MilestoneReadArraySchema,
       intervalMs: POLL_MS,
       enabled: enabled && workspaceId !== '' && projectId !== '',
       queryKey,

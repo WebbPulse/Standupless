@@ -13,7 +13,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { usePaletteControls } from '../../hooks/useCommandPalette';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { UNPLACED, useAnchoredPlacement } from './anchoredPlacement';
 
 /** What a trigger renderer receives to wire itself to the panel. */

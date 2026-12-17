@@ -52,7 +52,6 @@ import { errorMessage } from '../../lib/errors';
 import {
   CURRENT_USER_KEY,
   discordLinkKey,
-  inboxCountKey,
   inboxCountsKey,
   slackLinkKey,
 } from '../../lib/queryKeys';
@@ -68,6 +67,11 @@ import type {
   UserPreferencesUpdate,
   UserRead,
 } from '../../types/Api';
+import {
+  DiscordLinkReadSchema,
+  SlackLinkReadSchema,
+  UserReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the preferences are re-read while the page is open. */
 const POLL_MS = 300000;
@@ -353,12 +357,18 @@ const NotificationsSettings: React.FC = () => {
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => getCurrentUser(signal),
-    { intervalMs: POLL_MS, queryKey: CURRENT_USER_KEY, auth }
+    {
+      parse: UserReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: CURRENT_USER_KEY,
+      auth,
+    }
   );
 
   const { data: linkData } = usePolledQuery(
     ({ signal }) => getSlackLink(workspaceId, signal),
     {
+      parse: SlackLinkReadSchema,
       intervalMs: POLL_MS,
       queryKey: slackLinkKey(workspaceId),
       auth,
@@ -369,6 +379,7 @@ const NotificationsSettings: React.FC = () => {
   const { data: discordData } = usePolledQuery(
     ({ signal }) => getDiscordLink(workspaceId, signal),
     {
+      parse: DiscordLinkReadSchema,
       intervalMs: POLL_MS,
       queryKey: discordLinkKey(workspaceId),
       auth,
@@ -402,11 +413,7 @@ const NotificationsSettings: React.FC = () => {
       .then((stored) => {
         setSaved(stored);
         login(stored);
-        invalidateQueries([
-          CURRENT_USER_KEY,
-          inboxCountKey(workspaceId),
-          inboxCountsKey(workspaceId),
-        ]);
+        invalidateQueries([CURRENT_USER_KEY, inboxCountsKey(workspaceId)]);
       })
       .catch((failure: unknown) => {
         setSaveError(failure);

@@ -14,6 +14,11 @@ import type {
   StandupSettingsRead,
   StandupSettingsUpdate,
 } from '../types/Api';
+import {
+  StandupDigestSchema,
+  StandupNoteReadSchema,
+  StandupSettingsReadSchema,
+} from './schemas.generated';
 
 /** The route a team's digest is read from. */
 export const standupPath = (workspaceId: string, teamId: string): string =>
@@ -57,7 +62,7 @@ export const getStandup = async (
 ): Promise<StandupDigest> => {
   const response = await apiClient.get<StandupDigest>(
     standupPath(workspaceId, teamId),
-    options(compact(query), signal)
+    { ...options(compact(query), signal), parse: StandupDigestSchema }
   );
   return response.data;
 };
@@ -70,7 +75,10 @@ export const getStandupSettings = async (
 ): Promise<StandupSettingsRead> => {
   const response = await apiClient.get<StandupSettingsRead>(
     standupSettingsPath(workspaceId, teamId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: StandupSettingsReadSchema,
+    }
   );
   return response.data;
 };
@@ -83,7 +91,8 @@ export const updateStandupSettings = async (
 ): Promise<StandupSettingsRead> => {
   const response = await apiClient.patch<StandupSettingsRead>(
     standupSettingsPath(workspaceId, teamId),
-    body
+    body,
+    { parse: StandupSettingsReadSchema }
   );
   return response.data;
 };
@@ -97,7 +106,7 @@ export const getStandupNote = async (
 ): Promise<StandupNoteRead> => {
   const response = await apiClient.get<StandupNoteRead>(
     standupNotePath(workspaceId, teamId),
-    options(compact({ date }), signal)
+    { ...options(compact({ date }), signal), parse: StandupNoteReadSchema }
   );
   return response.data;
 };
@@ -110,7 +119,8 @@ export const putStandupNote = async (
 ): Promise<StandupNoteRead> => {
   const response = await apiClient.put<StandupNoteRead>(
     standupNotePath(workspaceId, teamId),
-    body
+    body,
+    { parse: StandupNoteReadSchema }
   );
   return response.data;
 };

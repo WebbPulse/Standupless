@@ -129,6 +129,7 @@ import {
 import { rememberTrail } from '../../../lib/issueTrail';
 import { showToast } from '../../../lib/toast';
 import { foldedParentKey, parentRefOf, treeRows } from '../../../lib/issueTree';
+import { rememberOpenedIssue } from '../../../lib/openedIssues';
 import { issuePath } from '../../../lib/paths';
 import {
   customersKey,
@@ -600,6 +601,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
   });
   const openIssue = (issue: OrderedIssueRead): void => {
     rememberOrder();
+    rememberOpenedIssue(workspaceId, issue);
     void navigate(issuePath(slug, issue.key));
   };
 
@@ -650,9 +652,10 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
   const peek = useCallback(
     (issue: OrderedIssueRead) => {
       rememberOrder();
+      rememberOpenedIssue(workspaceId, issue);
       peekIssue({ id: issue.id, key: issue.key });
     },
-    [peekIssue, rememberOrder]
+    [peekIssue, rememberOrder, workspaceId]
   );
 
   const endRange = useCallback((): void => {

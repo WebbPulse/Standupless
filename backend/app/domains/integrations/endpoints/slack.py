@@ -25,10 +25,20 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.core.config import settings
 from app.common.db.dynamo.slack import SlackInstallation
 from app.domains.integrations.chat.returns import return_url
-from app.domains.integrations.install_state import StateError, mint_state, redeem_state, state_hint
+from app.domains.integrations.install_state import (
+    SLACK_BINDING,
+    StateError,
+    bind_browser,
+    browser_binder,
+    mint_state,
+    new_binder,
+    redeem_state,
+    release_browser,
+    state_hint,
+)
 from app.domains.integrations.schemas.slack import SlackConnectionRead, SlackInstallUrlRead, SlackLinkRead
 from app.domains.integrations.service import not_configured, not_found
-from app.domains.integrations.slack import api, commands, direct, install, reactions, signature, threads, unfurls
+from app.domains.integrations.slack import api, commands, direct, events, install, reactions, signature, threads
 
 router = APIRouter()
 
@@ -41,6 +51,8 @@ PLATFORM_SCOPE = "_platform"
 EVENT_SCOPE = "slack-event"
 
 EVENT_TTL_SECONDS = 86400.0
+
+RETRY_HEADER = "x-slack-retry-num"
 
 WorkspaceReader = Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))]
 
@@ -76,9 +88,14 @@ def get_slack_connection(context: WorkspaceReader, repositories: Bundle) -> Slac
 def get_slack_install_url(
     context: WorkspaceAdmin,
     repositories: Bundle,
+    response: Response,
     team_id: Annotated[str, Query(max_length=64)] = "",
 ) -> SlackInstallUrlRead:
-    """Where to send this admin to add the Slack App, returning to the team they started from."""
+    """Where to send this admin to add the Slack App, returning to the team they started from.
+
+    The state is bound to this browser by a cookie, so a url forwarded to someone
+    else binds nothing.
+    """
     if not settings.slack_configured:
         raise not_configured("Slack App")
     extra: dict[str, str] = {}
@@ -86,7 +103,11 @@ def get_slack_install_url(
         if repositories.teams.get(context.workspace_id, team_id) is None or not context.can_find_team(team_id):
             raise not_found()
         extra["team_id"] = team_id
-    state, expires_at = mint_state(context.workspace_id, context.user_id, audience=install.STATE_AUDIENCE, extra=extra)
+    binder = new_binder()
+    state, expires_at = mint_state(
+        context.workspace_id, context.user_id, audience=install.STATE_AUDIENCE, extra=extra, binder=binder
+    )
+    bind_browser(response, SLACK_BINDING, binder)
     return SlackInstallUrlRead(url=api.authorize_url(state), expires_at=expires_at)
 
 
@@ -210,6 +231,7 @@ def _back(repositories: Repositories, claims: Mapping[str, Any], outcome: str) -
     responses=NOT_CONFIGURED_RESPONSE,
 )
 def slack_oauth_callback(
+    request: Request,
     repositories: Bundle,
     state: str = "",
     code: str = "",
@@ -217,14 +239,37 @@ def slack_oauth_callback(
 ) -> Response:
     """Bind a finished Slack install to the workspace whose admin started it.
 
-    The workspace comes from the signed state alone, redeemed once, and the code is
-    exchanged with the client secret before anything is written, so a callback
-    nobody started from Standupless binds nothing.
+    The workspace comes from the signed state alone, redeemed once and only from the
+    browser holding its binder cookie, and the code is exchanged with the client
+    secret before anything is written, so a callback nobody started from
+    Standupless, or one forwarded to another browser, binds nothing.
     """
     _require_configured()
+    response = _finish_install(repositories, state, code, error, browser_binder(request, SLACK_BINDING))
+    release_browser(response, SLACK_BINDING)
+    return response
+
+
+def _finish_install(repositories: Repositories, state: str, code: str, error: str, binder: str) -> Response:
+    """The redirect one Slack install callback answers with, after binding whatever it proves.
+
+    Args:
+        repositories: The repository bundle.
+        state: The signed state Slack handed back.
+        code: The OAuth code to exchange.
+        error: The error Slack reported, if any.
+        binder: The binder cookie the browser presented.
+
+    Returns:
+        A redirect to the settings page carrying the outcome.
+    """
     try:
         claims = redeem_state(
-            state, repositories.idempotency, audience=install.STATE_AUDIENCE, nonce_scope=install.NONCE_SCOPE
+            state,
+            repositories.idempotency,
+            binder=binder,
+            audience=install.STATE_AUDIENCE,
+            nonce_scope=install.NONCE_SCOPE,
         )
     except StateError:
         _log.warning(
@@ -303,38 +348,6 @@ def _installation(repositories: Repositories, slack_team_id: str) -> SlackInstal
     return repositories.github.slack.installation_for_team(slack_team_id) if slack_team_id else None
 
 
-def _handle_event(repositories: Repositories, envelope: Mapping[str, Any]) -> None:
-    """Act on one `event_callback`: an unfurl, a thread reply, an intake reaction or message, or the App leaving."""
-    event = envelope.get("event") or {}
-    if not isinstance(event, Mapping):
-        return
-    slack_team_id = str(envelope.get("team_id", ""))
-    kind = event.get("type")
-    if kind == "app_uninstalled":
-        install.forget_team(repositories, slack_team_id)
-        return
-    if kind == "tokens_revoked":
-        tokens = event.get("tokens") or {}
-        if isinstance(tokens, Mapping) and tokens.get("bot"):
-            install.forget_team(repositories, slack_team_id)
-        return
-    if kind == "link_shared":
-        installation = _installation(repositories, slack_team_id)
-        if installation is not None:
-            unfurls.unfurl(repositories, installation, event)
-        return
-    if kind == "message":
-        installation = _installation(repositories, slack_team_id)
-        if installation is not None:
-            threads.receive(repositories, installation, event)
-            reactions.receive_message(repositories, installation, event)
-        return
-    if kind == "reaction_added":
-        installation = _installation(repositories, slack_team_id)
-        if installation is not None:
-            reactions.receive(repositories, installation, event)
-
-
 @public_router.post("/slack/events", responses=SIGNED_RESPONSES)
 async def receive_slack_event(request: Request, repositories: Bundle) -> Response:
     """Verify one Events API request, then answer its challenge or act on its event once."""
@@ -363,11 +376,20 @@ async def receive_slack_event(request: Request, repositories: Bundle) -> Respons
     if isinstance(event, Mapping) and event.get("type") == "reaction_added" and not reactions.wanted(event):
         return JSONResponse({"ok": True})
     event_id = str(envelope.get("event_id", ""))
+    if not event_id and request.headers.get(RETRY_HEADER):
+        return JSONResponse({"ok": True, "duplicate": True})
     if event_id and not repositories.idempotency.claim(
         PLATFORM_SCOPE, EVENT_SCOPE, event_id, ttl_seconds=EVENT_TTL_SECONDS
     ):
         return JSONResponse({"ok": True, "duplicate": True})
-    _handle_event(repositories, envelope)
+    try:
+        queued = events.queue_event(envelope)
+    except Exception:
+        if event_id:
+            repositories.idempotency.release(PLATFORM_SCOPE, EVENT_SCOPE, event_id)
+        raise
+    if not queued:
+        events.handle_event(repositories, envelope)
     return JSONResponse({"ok": True})
 
 

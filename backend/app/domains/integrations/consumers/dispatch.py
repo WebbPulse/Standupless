@@ -199,6 +199,10 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
         from app.domains.integrations.slack.threads import push_reply
 
         push_reply(repositories, job)
+    elif kind == "slack.event":
+        from app.domains.integrations.slack.events import run_job as run_slack_event
+
+        run_slack_event(repositories, job)
     elif kind == "slack.status_post":
         from app.domains.integrations.slack.status_posts import push_status
 

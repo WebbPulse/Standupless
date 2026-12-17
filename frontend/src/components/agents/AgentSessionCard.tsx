@@ -41,7 +41,7 @@ import {
   STATE_CHIPS,
   visibleActivities,
 } from '../../lib/agentSessionDisplay';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import {
   personAvatar,

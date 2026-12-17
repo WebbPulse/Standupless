@@ -14,7 +14,10 @@
  * Notices arrive in bursts, one per row a write touched, so they are gathered
  * for a moment and flushed as one invalidation of the distinct keys they name.
  * Inbox counts are flushed later still, because the notification rows a change
- * produces are written after the change itself.
+ * produces are written after the change itself. That later flush, which also
+ * carries the triage summary, waits for a burst to go quiet before it fires,
+ * so the counts every page polls are read once per burst rather than once per
+ * window, though never later than a cap after the burst began.
  *
  * Most notices name exact keys. Where a notice cannot, because a comment names
  * no issue, a project names no team or a list key carries filters, it names a
@@ -53,7 +56,6 @@ import {
   activityKey,
   cycleKey,
   cyclesKey,
-  inboxCountKey,
   inboxCountsKey,
   initiativeDetailKey,
   initiativeProgressKey,
@@ -139,7 +141,7 @@ export const parseNotice = (data: unknown): ChangeNotice | null => {
 const inboxTargets = (
   workspaceId: string
 ): Pick<NoticeTargets, 'delayedKeys' | 'delayedPrefixes'> => ({
-  delayedKeys: [inboxCountKey(workspaceId), inboxCountsKey(workspaceId)],
+  delayedKeys: [inboxCountsKey(workspaceId)],
   delayedPrefixes: [['inbox', workspaceId]],
 });
 
@@ -154,7 +156,6 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
           ...issueRefs(ws, id).map((ref) => issueKey(ws, ref)),
           activityKey(id),
           linksKey(id),
-          triageSummaryKey(ws),
         ],
         prefixes: [
           ['issue-collection', ws],
@@ -165,7 +166,8 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
           ['cycleIssues', ws],
           ['projectIssues', ws],
         ],
-        ...inboxTargets(ws),
+        delayedKeys: [inboxCountsKey(ws), triageSummaryKey(ws)],
+        delayedPrefixes: [['inbox', ws]],
       };
     case 'comment':
       return {
@@ -343,6 +345,8 @@ export interface RealtimeOptions {
   invalidate?: (keys: QueryKey[]) => void;
   flushMs?: number;
   delayedFlushMs?: number;
+  /** The longest a delayed flush waits after the first notice of a burst. */
+  delayedMaxMs?: number;
   heartbeatMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -353,6 +357,9 @@ export const NOTICE_FLUSH_MS = 500;
 
 /** How long inbox reads wait, for the notification rows to land. */
 export const INBOX_FLUSH_MS = 2500;
+
+/** The longest a burst of notices can hold back the inbox and triage counts. */
+export const INBOX_MAX_FLUSH_MS = 10000;
 
 /** How often a heartbeat goes out, inside the gateway's ten minute idle limit. */
 export const HEARTBEAT_MS = 5 * 60 * 1000;
@@ -397,6 +404,7 @@ export class RealtimeConnection {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private delayedTimer: ReturnType<typeof setTimeout> | null = null;
+  private delayedSince: number | null = null;
   private readonly pending = new Map<string, QueryKey>();
   private readonly pendingPrefixes = new Map<string, QueryKey>();
   private readonly delayed = new Map<string, QueryKey>();
@@ -417,6 +425,7 @@ export class RealtimeConnection {
       },
       flushMs: NOTICE_FLUSH_MS,
       delayedFlushMs: INBOX_FLUSH_MS,
+      delayedMaxMs: INBOX_MAX_FLUSH_MS,
       heartbeatMs: HEARTBEAT_MS,
       baseBackoffMs: BASE_BACKOFF_MS,
       maxBackoffMs: MAX_BACKOFF_MS,
@@ -447,6 +456,7 @@ export class RealtimeConnection {
     }
     this.flushTimer = null;
     this.delayedTimer = null;
+    this.delayedSince = null;
     this.pending.clear();
     this.pendingPrefixes.clear();
     this.delayed.clear();
@@ -630,15 +640,32 @@ export class RealtimeConnection {
         this.flush(this.pending, this.pendingPrefixes);
       }, this.options.flushMs);
     }
-    if (
-      this.delayedTimer === null &&
-      (this.delayed.size > 0 || this.delayedPrefixes.size > 0)
-    ) {
-      this.delayedTimer = setTimeout(() => {
-        this.delayedTimer = null;
-        this.flush(this.delayed, this.delayedPrefixes);
-      }, this.options.delayedFlushMs);
+    if (targets.delayedKeys.length > 0 || targets.delayedPrefixes.length > 0) {
+      this.scheduleDelayed();
     }
+  }
+
+  /**
+   * Starts the delayed flush, or pushes it back while notices keep arriving,
+   * so a burst ends in one read of the counts. It never fires later than
+   * `delayedMaxMs` after the burst's first notice.
+   */
+  private scheduleDelayed(): void {
+    const now = Date.now();
+    this.delayedSince ??= now;
+    if (this.delayedTimer !== null) clearTimeout(this.delayedTimer);
+    const due = Math.min(
+      now + this.options.delayedFlushMs,
+      this.delayedSince + this.options.delayedMaxMs
+    );
+    this.delayedTimer = setTimeout(
+      () => {
+        this.delayedTimer = null;
+        this.delayedSince = null;
+        this.flush(this.delayed, this.delayedPrefixes);
+      },
+      Math.max(0, due - now)
+    );
   }
 
   /** Invalidates the gathered keys and the live keys under the gathered prefixes. */
@@ -661,9 +688,9 @@ export class RealtimeConnection {
   private resync(): void {
     const ws = this.options.workspaceId;
     this.enqueue({
-      keys: [...allLiveKeys(), triageSummaryKey(ws)],
+      keys: allLiveKeys(),
       prefixes: [],
-      delayedKeys: [inboxCountKey(ws), inboxCountsKey(ws)],
+      delayedKeys: [inboxCountsKey(ws), triageSummaryKey(ws)],
       delayedPrefixes: [],
     });
   }

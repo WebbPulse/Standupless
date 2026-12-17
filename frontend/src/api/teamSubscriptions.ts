@@ -8,6 +8,7 @@ import type {
   TeamNotificationSubscriptionRead,
   TeamNotificationSubscriptionUpdate,
 } from '../types/Api';
+import { TeamNotificationSubscriptionReadSchema } from './schemas.generated';
 
 /** The route the caller's subscription to one team is read and changed at. */
 export const teamSubscriptionPath = (
@@ -23,7 +24,10 @@ export const getTeamSubscription = async (
 ): Promise<TeamNotificationSubscriptionRead> => {
   const response = await apiClient.get<TeamNotificationSubscriptionRead>(
     teamSubscriptionPath(workspaceId, teamId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: TeamNotificationSubscriptionReadSchema,
+    }
   );
   return response.data;
 };
@@ -36,7 +40,8 @@ export const updateTeamSubscription = async (
 ): Promise<TeamNotificationSubscriptionRead> => {
   const response = await apiClient.put<TeamNotificationSubscriptionRead>(
     teamSubscriptionPath(workspaceId, teamId),
-    body
+    body,
+    { parse: TeamNotificationSubscriptionReadSchema }
   );
   return response.data;
 };

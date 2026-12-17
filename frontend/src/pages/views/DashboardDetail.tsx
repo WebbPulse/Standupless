@@ -76,6 +76,8 @@ import type {
   DashboardWidgetCreate,
   DashboardWidgetRead,
 } from '../../types/Api';
+import { DashboardReadSchema } from '../../api/schemas.generated';
+import { ViewReadArraySchema } from '../../api/derivedSchemas';
 
 const FILTERS_HIDDEN_KEY = 'standupless.dashboard.filters-hidden';
 
@@ -144,6 +146,7 @@ export const DashboardDetail: React.FC = () => {
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getDashboard(workspaceId, dashboardId, signal),
     {
+      parse: DashboardReadSchema,
       intervalMs: DASHBOARD_POLL_MS,
       enabled: workspaceId !== '' && dashboardId !== '',
       queryKey: dashboardKey(workspaceId, dashboardId),
@@ -159,6 +162,7 @@ export const DashboardDetail: React.FC = () => {
   const { data: viewRows } = usePolledQuery(
     (context) => listViews(workspaceId, { scope: 'all' }, context),
     {
+      parse: ViewReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '',
       queryKey: viewsKey(workspaceId, 'all', ''),

@@ -24,12 +24,16 @@ import {
 } from '../../api/integrations';
 import { listTeamTemplates } from '../../api/templates';
 import type { EmailIntakeRead, TemplateRead } from '../../types/Api';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { showToast } from '../../lib/toast';
 import { ErrorAlert } from '../ui/alert';
 import { Button } from '../ui/button';
 import Spinner from '../ui/spinner';
+import {
+  EmailIntakeListSchema,
+  TemplateListReadSchema,
+} from '../../api/schemas.generated';
 
 /** Props for EmailIntakeSection: which team, and whether the caller may edit. */
 export interface EmailIntakeSectionProps {
@@ -198,11 +202,16 @@ export const EmailIntakeSection: React.FC<EmailIntakeSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getEmailIntake(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: EmailIntakeListSchema, intervalMs: POLL_MS, queryKey, auth }
   );
   const { data: templateList } = usePolledQuery(
     ({ signal }) => listTeamTemplates(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey: templatesKey, auth }
+    {
+      parse: TemplateListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: templatesKey,
+      auth,
+    }
   );
 
   const {

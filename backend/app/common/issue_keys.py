@@ -14,7 +14,7 @@ import time
 from typing import Any, Iterable, Mapping, TypeVar
 
 from app.common.db.dynamo.issues import Issue
-from app.common.db.dynamo.teams import TeamRepository
+from app.common.db.dynamo.teams import Team, TeamRepository
 
 CACHE_SECONDS = 60.0
 
@@ -29,6 +29,13 @@ REFERENCE = re.compile(r"\b([A-Z][A-Z0-9]{1,5})-(\d+)\b")
 def clear() -> None:
     """Drop every cached prefix."""
     _cache.clear()
+
+
+def remember(teams: Iterable[Team]) -> None:
+    """Cache the current prefix of every team row already read, so no issue costs a team read."""
+    now = time.monotonic()
+    for team in teams:
+        _cache[(team.workspace_id, team.team_id)] = (now, team.key_prefix or None)
 
 
 def forget(workspace_id: str, team_id: str) -> None:

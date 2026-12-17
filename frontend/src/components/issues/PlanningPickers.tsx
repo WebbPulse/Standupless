@@ -30,6 +30,11 @@ import {
   ProjectPicker,
   type PickerVariant,
 } from './PropertyPickers';
+import {
+  CycleListReadSchema,
+  ProjectListReadSchema,
+} from '../../api/schemas.generated';
+import { MilestoneReadArraySchema } from '../../api/derivedSchemas';
 
 /** Props for PlanningPickers: the issue and where its planning rows live. */
 export interface PlanningPickersProps {
@@ -75,6 +80,7 @@ export const IssueMilestonePicker: React.FC<IssueMilestonePickerProps> = ({
   const { data } = usePolledQuery(
     ({ signal }) => listMilestones(workspaceId, projectId, signal),
     {
+      parse: MilestoneReadArraySchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && projectId !== '',
       queryKey: milestonesKey(workspaceId, projectId),
@@ -112,6 +118,7 @@ export const PlanningPickers: React.FC<PlanningPickersProps> = ({
   const { data: cycles } = usePolledQuery(
     ({ signal }) => listCycles(workspaceId, { team_id: teamId }, signal),
     {
+      parse: CycleListReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && givenCycles === undefined,
       queryKey: cyclesKey(workspaceId, teamId, ''),
@@ -122,6 +129,7 @@ export const PlanningPickers: React.FC<PlanningPickersProps> = ({
   const { data: projects } = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
     {
+      parse: ProjectListReadSchema,
       intervalMs: POLL_MS,
       enabled: enabled && givenProjects === undefined,
       queryKey: projectsKey(workspaceId, teamId, ''),

@@ -31,7 +31,7 @@ import {
 } from '../../api/workspaces';
 import { useAuth } from '../../hooks/useAuth';
 import { useCopy } from '../../hooks/useCopy';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorCode, errorMessage } from '../../lib/errors';
 import { workspaceSsoKey } from '../../lib/queryKeys';
 import {
@@ -63,6 +63,7 @@ import RelativeTime from '../ui/relative-time';
 import ScimBlock from './ScimBlock';
 import { SelectField } from '../ui/select';
 import Spinner from '../ui/spinner';
+import { SsoSettingsReadSchema } from '../../api/schemas.generated';
 
 /** Props for SsoSection: the workspace whose single sign-on is shown. */
 export interface SsoSectionProps {
@@ -945,7 +946,7 @@ export const SsoSection: React.FC<SsoSectionProps> = ({ workspace }) => {
   const queryKey = workspaceSsoKey(workspace.id);
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getSsoSettings(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: SsoSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
   const testReturn = useTestReturn(workspace.id, refetch);
 

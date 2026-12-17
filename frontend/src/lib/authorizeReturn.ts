@@ -22,13 +22,6 @@ export const authorizeReturn = (
   identityReturnUrl(value, { identityOrigin, path: AUTHORIZE_PATH });
 
 /**
- * Whether the API asked for a fresh sign in, which a signed in visitor must not
- * skip by being bounced straight back to the authorize URL.
- */
-export const wantsFreshLogin = (params: URLSearchParams): boolean =>
-  params.get('prompt') === 'login';
-
-/**
  * The `returnTo` a provider sign in should land on so the login page, and so
  * this hand-off, runs again after the provider callback.
  */

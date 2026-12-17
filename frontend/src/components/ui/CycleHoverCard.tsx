@@ -35,6 +35,7 @@ import ProgressRing from '../planning/ProgressRing';
 import { Badge } from './badge';
 import { HoverCard, type HoverCardTriggerProps } from './hover-card';
 import { Skeleton } from './skeleton';
+import { CycleReadSchema } from '../../api/schemas.generated';
 
 /** How often an open card re-reads its cycle. */
 const POLL_MS = 60000;
@@ -187,6 +188,7 @@ export const CycleCardBody: React.FC<{ cycleId: string; teamId: string }> = ({
   const { data: cycle, isLoading } = usePolledQuery(
     ({ signal }) => getCycle(workspaceId, cycleId, teamId, signal),
     {
+      parse: CycleReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && teamId !== '' && cycleId !== '',
       queryKey: cycleKey(workspaceId, teamId, cycleId),

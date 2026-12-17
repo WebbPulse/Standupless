@@ -75,6 +75,7 @@ import SubIssues from './SubIssues';
 import { CyclePicker, ProjectPicker } from './PropertyPickers';
 import { useTeams } from '../../hooks/useTeams';
 import { estimateOptionsOf } from '../../lib/validation';
+import { IssueReadSchema } from '../../api/schemas.generated';
 
 /** Props for IssuePeek: which issue to show and how to dismiss the pane. */
 export interface IssuePeekProps {
@@ -103,6 +104,7 @@ export const IssuePeek: React.FC<IssuePeekProps> = ({
   const { data, error, isLoading } = usePolledQuery(
     (context) => getIssue(workspaceId, issueId, context),
     {
+      parse: IssueReadSchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey: issueKey(workspaceId, issueId),

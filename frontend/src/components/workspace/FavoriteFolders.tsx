@@ -14,7 +14,7 @@ import {
   LuFolder,
   LuFolderOpen,
 } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { FavoriteFolderRead } from '../../types/Api';
 import { IconButton } from '../ui/button';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';

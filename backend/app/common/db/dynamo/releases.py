@@ -265,6 +265,19 @@ class ReleaseRepository:
             return None
         return ReleasePipeline.model_validate(dict(item))
 
+    def get_pipelines(self, workspace_id: str, team_ids: Sequence[str]) -> dict[str, ReleasePipeline]:
+        """The stored pipelines of these teams in one batch read, keyed by team; a team with none is absent."""
+        unique = list(dict.fromkeys(team_id for team_id in team_ids if team_id))
+        if not workspace_id or not unique:
+            return {}
+        items = self._repository.batch_get(
+            [{"workspace_id": workspace_id, "planning_key": pipeline_key(team_id)} for team_id in unique]
+        )
+        pipelines = [
+            ReleasePipeline.model_validate(dict(item)) for item in items if item.get("kind") == RELEASE_PIPELINE
+        ]
+        return {pipeline.team_id: pipeline for pipeline in pipelines}
+
     def put_pipeline(self, pipeline: ReleasePipeline) -> ReleasePipeline:
         """Store the team's pipeline over whatever it had."""
         item = pipeline.model_dump(mode="json")

@@ -31,7 +31,7 @@ import { uploadAttachment } from '../../api/discussion';
 import { usePassageThreads } from '../../contexts/PassageThreadsContextDefinition';
 import { updateIssue } from '../../api/issues';
 import { dragHasFiles, filesFrom } from '../../lib/attachments';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { parentOfIssue } from '../../lib/subIssueCreation';
 import type { Assignable } from '../../lib/issuePeople';

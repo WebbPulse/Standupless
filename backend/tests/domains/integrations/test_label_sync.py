@@ -311,8 +311,8 @@ def test_a_delete_removes_only_labels_standupless_created(
     add_label(repositories, "feature-label", "feature", "#00ff00")
     reconcile(repositories)
 
-    team_workflow.delete_label(repositories, WORKSPACE, TEAM, "bug-label")
-    team_workflow.delete_label(repositories, WORKSPACE, TEAM, "feature-label")
+    team_workflow.delete_label(repositories, WORKSPACE, TEAM, "bug-label", actor_id="system")
+    team_workflow.delete_label(repositories, WORKSPACE, TEAM, "feature-label", actor_id="system")
     github.calls.clear()
     reconcile(repositories)
 

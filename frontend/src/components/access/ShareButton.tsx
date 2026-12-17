@@ -45,6 +45,7 @@ import type {
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import { Popover } from '../ui/popover';
+import { ShareLinkReadArraySchema } from '../../api/derivedSchemas';
 
 /** What a filter share snapshots onto its link. */
 export interface ShareSnapshot {
@@ -138,6 +139,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
         signal
       ),
     {
+      parse: ShareLinkReadArraySchema,
       intervalMs: POLL_MS,
       queryKey,
       auth,

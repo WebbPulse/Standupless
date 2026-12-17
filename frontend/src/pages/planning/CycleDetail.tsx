@@ -113,6 +113,12 @@ import { showErrorToast } from '../../lib/toast';
 import { estimateOptionsOf, validateCycleDates } from '../../lib/validation';
 import FavoriteButton from '../../components/ui/FavoriteButton';
 import type { CycleHistoryRead, CycleRead, CycleUpdate } from '../../types/Api';
+import {
+  CycleHistoryReadSchema,
+  CycleReadSchema,
+  VelocityReadSchema,
+} from '../../api/schemas.generated';
+import { CycleReadArraySchema } from '../../api/derivedSchemas';
 
 /** The fields the cycle page edits in place. */
 type CyclePatch = Pick<
@@ -345,6 +351,7 @@ export const CycleDetail: React.FC = () => {
     [workspaceId, id, teamId]
   );
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: CycleReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && teamId !== '' && id !== '',
     queryKey: ['cycle', workspaceId, teamId, id],
@@ -377,6 +384,7 @@ export const CycleDetail: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: matchData } = usePolledQuery(readMatches, {
+    parse: CycleReadArraySchema,
     intervalMs: POLL_MS,
     enabled: rollUp && own !== undefined,
     queryKey: ['cycleRollUp', workspaceId, teamId],
@@ -418,6 +426,7 @@ export const CycleDetail: React.FC = () => {
   const { data: history, isLoading: isLoadingHistory } = usePolledQuery(
     readHistory,
     {
+      parse: CycleHistoryReadSchema,
       intervalMs: POLL_MS,
       enabled:
         workspaceId !== '' &&
@@ -436,6 +445,7 @@ export const CycleDetail: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: velocity } = usePolledQuery(readVelocity, {
+    parse: VelocityReadSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '' && cycle?.status === 'upcoming',
     queryKey: ['cycleVelocity', workspaceId, teamId],

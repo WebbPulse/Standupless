@@ -38,7 +38,7 @@ import {
   type TeamRemap,
 } from '../lib/sidebarIssueDrop';
 import { showErrorToast, showToast } from '../lib/toast';
-import type { TeamRead, WorkspaceRole } from '../types/Api';
+import type { MemberRole, TeamRead } from '../types/Api';
 
 /** The drag handlers one sidebar item composes with its own. */
 export interface IssueDropHandlers {
@@ -83,7 +83,7 @@ const runTeamMove = async (
 /** The sidebar's drop handling for dragged issues. */
 export const useSidebarIssueDrop = (
   workspaceId: string,
-  workspaceRole: WorkspaceRole | undefined
+  workspaceRole: MemberRole | null | undefined
 ): SidebarIssueDrop => {
   const [overKey, setOverKey] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingMove | null>(null);

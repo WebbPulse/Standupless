@@ -9,6 +9,7 @@
     "vitest.config.ts",
     "prerender.ts",
     "devProxy.ts",
-    "cspHashes.ts"
+    "cspHashes.ts",
+    "generateApiSchemas.ts"
   ]
 }

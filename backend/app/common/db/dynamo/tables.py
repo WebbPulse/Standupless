@@ -435,6 +435,11 @@ PLANNING = TableSpec(
             hash_key=KeyAttribute("ws_team"),
             range_key=KeyAttribute("target_date"),
         ),
+        IndexSpec(
+            name="workspace_id-project_order-index",
+            hash_key=KeyAttribute("workspace_id"),
+            range_key=KeyAttribute("project_order"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
@@ -447,8 +452,12 @@ an attribute rather than part of the key.
 
 `target_date` on a cycle is a denormalised copy of its `end_date`, and only cycles
 write `ws_team`, so `ws_team-target_date-index` holds cycles alone and orders each
-team's cycles on the date a roadmap draws them at. Projects stay out of it and the
-roadmap reads them from the workspace's project prefix.
+team's cycles on the date a roadmap draws them at. Projects stay out of it.
+
+`project_order` is written on current project rows alone, so
+`workspace_id-project_order-index` holds each workspace's projects in the project
+list's order, target date then undated, and a page of the list reads only the rows
+it answers, never a stranded `project#<id>#cycle#` row.
 
 `milestone#<pid>#<mid>` files a project's milestones under their own prefix, so
 the project listing never reads one. The stream feeds the issues consumer, which

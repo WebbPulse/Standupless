@@ -25,7 +25,7 @@ import {
 import { listTeamMembers } from '../../api/teams';
 import { getTriageSettings, updateTriageSettings } from '../../api/triage';
 import { listMembers } from '../../api/workspaces';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { personLabel } from '../../lib/issuePeople';
 import {
@@ -46,6 +46,11 @@ import { SelectField } from '../ui/select';
 import Spinner from '../ui/spinner';
 import PlanRequiredNote from './PlanRequiredNote';
 import TriageRulesSection from './TriageRulesSection';
+import { TriageSettingsReadSchema } from '../../api/schemas.generated';
+import {
+  MemberReadArraySchema,
+  TeamMemberReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** Props for TriageSection: which team, and whether the caller may edit. */
 export interface TriageSectionProps {
@@ -116,17 +121,23 @@ export const TriageSection: React.FC<TriageSectionProps> = ({
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => getTriageSettings(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: TriageSettingsReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const { data: teamMembers } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, teamId, context),
-    { intervalMs: POLL_MS, queryKey: teamMembersKey(teamId), auth }
+    {
+      parse: TeamMemberReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: teamMembersKey(teamId),
+      auth,
+    }
   );
 
   const { data: workspaceMembers } = usePolledQuery(
     (context) => listMembers(workspaceId, context),
     {
+      parse: MemberReadArraySchema,
       intervalMs: POLL_MS,
       enabled: canEdit,
       queryKey: membersKey(workspaceId),

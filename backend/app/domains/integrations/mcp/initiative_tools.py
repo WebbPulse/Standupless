@@ -26,6 +26,7 @@ from app.common.api.schemas.planning import (
     ProjectRead,
 )
 from app.common.date_resolution import DATE_RESOLUTIONS, date_label
+from app.common.description_editors import description_editor_json
 from app.common.initiative_progress import initiative_progress
 from app.common.initiative_writes import (
     NO_TEAM,
@@ -86,11 +87,17 @@ CLEARABLE_FIELDS: tuple[str, ...] = ("description", "health", "start_date", "tar
 
 
 def _initiative_json(initiative: InitiativeRead) -> dict[str, Any]:
-    """One initiative as the tools answer it, rolled up from the projects this credential sees."""
+    """One initiative as the tools answer it, rolled up from the projects this credential sees.
+
+    `body_version` is the description's version, sent back as `base_body_version`
+    when editing it, and the `description_updated_*` fields name who last wrote it.
+    """
     return {
         "initiative_id": initiative.initiative_id,
         "name": initiative.name,
         "description": initiative.description,
+        "body_version": initiative.body_version,
+        **description_editor_json(initiative),
         "owner_id": initiative.owner_id,
         "team_id": initiative.team_id,
         "status": initiative.status,
@@ -220,9 +227,17 @@ def _create_initiative(call: ToolCall) -> Any:
 
 
 def _update_initiative(call: ToolCall) -> Any:
-    """Patch an initiative's fields, through the route's own path."""
+    """Patch an initiative's fields, through the route's own path.
+
+    `base_body_version` guards a new description against overwriting one someone
+    else changed since it was read; a stale one is refused with the current
+    description and its version.
+    """
     initiative_id = initiative_id_ref(call, call.require("initiative_id"))
-    payload = InitiativeUpdate.model_validate(_payload(call, nullable_fields=True))
+    fields = _payload(call, nullable_fields=True)
+    if call.optional("base_body_version") is not None:
+        fields["base_body_version"] = call.arguments["base_body_version"]
+    payload = InitiativeUpdate.model_validate(fields)
     return _initiative_json(update_initiative(call.repositories, call.context, initiative_id, payload))
 
 
@@ -421,7 +436,15 @@ INITIATIVE_TOOLS: tuple[Tool, ...] = (
         ),
         scopes=("projects:write",),
         schema=object_schema(
-            {"initiative_id": string(INITIATIVE_HELP), **INITIATIVE_PROPERTIES}, required=("initiative_id",)
+            {
+                "initiative_id": string(INITIATIVE_HELP),
+                **INITIATIVE_PROPERTIES,
+                "base_body_version": string(
+                    "The body_version the new description was written against; when the description changed "
+                    "since, the update is refused with the current description and version instead of overwriting it"
+                ),
+            },
+            required=("initiative_id",),
         ),
         handler=_update_initiative,
     ),

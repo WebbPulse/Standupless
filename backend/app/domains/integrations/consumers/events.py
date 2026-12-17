@@ -503,19 +503,21 @@ def _handle_pull_request(
     if trigger == "pr_merged" and commit_messages:
         direct = linking.extract(prefixes, branch=branch, title=title, body=pr_body)
         bare = {row.key for row in direct if _bare(row)}
+        held = {row.key for row in direct if _held(row)}
         promoted_words, promoted_quiet = _promoted_holds(
             repositories,
             workspace_id,
             prefixes,
             issues,
             found,
-            direct_keys={row.key for row in direct} - bare,
+            direct_keys={row.key for row in direct} - bare - held,
+            held_keys=held,
             commit_messages=commit_messages,
             repository_id=repository_id,
             repository_full_name=str(repository.get("full_name", "")),
             node_id=node_id,
         )
-        promoted_quiet -= bare
+        promoted_quiet -= bare | held
     stale = False
     for key, issue in issues.items():
         match = next(row for row in found if row.key == key)
@@ -665,6 +667,11 @@ def _bare(row: linking.FoundKey) -> bool:
     return row.moves_status and row.magic_word is None and not row.holds_on_merge
 
 
+def _held(row: linking.FoundKey) -> bool:
+    """Whether a pull request holds this key with `Refs` and no closing word, so its merge alone never closes it."""
+    return row.holds_on_merge and row.magic_word is None
+
+
 def _closing_word(match: linking.FoundKey, commit_words: Mapping[tuple[str, int], str]) -> str | None:
     """The word that lets this merge finish the key's issue, or `None` when nothing it says closes it.
 
@@ -687,6 +694,7 @@ def _promoted_holds(
     found: Sequence[linking.FoundKey],
     *,
     direct_keys: set[str],
+    held_keys: set[str],
     commit_messages: Sequence[str],
     repository_id: str,
     repository_full_name: str,
@@ -703,8 +711,11 @@ def _promoted_holds(
     the promotion itself names after a closing, `Refs` or related word in its
     branch, title or body is left to the text, as before; one it names bare is
     judged by its commits, so a release titled after the work finishes it only
-    when a pull request it ships did. Answers only for the keys it judged, `None`
-    for a key nothing closed.
+    when a pull request it ships did. A key it holds with `Refs` is judged only by
+    the shipped links its commits cite, so a release whose footer lists every key
+    it carries still finishes the issues a shipped pull request fixed, while an
+    uncited commit's own closing word never outvotes that `Refs`. Answers only for
+    the keys it judged, `None` for a key nothing closed.
 
     Also answers the keys to keep still: those whose every commit cites a shipped
     link that never moved its issue, as one that only said `Relates to`.
@@ -732,7 +743,8 @@ def _promoted_holds(
             link = merged.get(number) if number is not None else None
             verdict = linking.link_closes(link) if link is not None else None
             if verdict is None:
-                word = word or linking.find_closing(message, prefixes).get(ident)
+                if key not in held_keys:
+                    word = word or linking.find_closing(message, prefixes).get(ident)
             else:
                 judged = True
                 if verdict and link is not None:

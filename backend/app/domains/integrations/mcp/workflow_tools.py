@@ -194,7 +194,13 @@ def _delete_workspace_label(call: ToolCall) -> Any:
     """Delete a workspace label from every team."""
     check_capability(call.repositories, call.context, Capability.WORKSPACE_ADMIN)
     found = _workspace_label_ref(call, call.require("label"))
-    team_workflow.delete_workspace_label(call.repositories, call.context.workspace_id, found.label_id)
+    team_workflow.delete_workspace_label(
+        call.repositories,
+        call.context.workspace_id,
+        found.label_id,
+        actor_id=call.context.user_id,
+        source=call.context.source,
+    )
     return {"deleted": True, "label_id": found.label_id, "name": found.name}
 
 

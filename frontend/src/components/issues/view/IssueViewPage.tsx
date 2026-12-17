@@ -63,7 +63,7 @@ import {
   releaseContext,
   useReleaseIndex,
 } from '../../../hooks/useReleaseIndex';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../../lib/errors';
 import { FOCUS_SAVE_REFUSED } from '../../../lib/focusGrouping';
 import {
@@ -118,6 +118,7 @@ import { FilterButton, FilterChips } from './FilterBar';
 import InsightsPanel, { type InsightsDefaultControl } from './InsightsPanel';
 import IssueListView from './IssueListView';
 import { LOOKUP_POLL_MS } from '../../../lib/polling';
+import { ViewReadArraySchema } from '../../../api/derivedSchemas';
 
 /** Clears every cached views list, so each surface listing views re-reads. */
 export const refreshViewLists = (
@@ -768,6 +769,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
     (context) =>
       listViews(workspaceId, { scope: 'all', team_id: menuTeamId }, context),
     {
+      parse: ViewReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
       enabled: workspaceId !== '' && menuTeamId !== '' && view === undefined,
       queryKey: viewsKey(workspaceId, 'all', menuTeamId),

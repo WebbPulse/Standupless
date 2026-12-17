@@ -12,6 +12,7 @@ import { listCustomerFields } from '../api/customers';
 import { DEFAULT_CUSTOMER_STATUSES } from '../lib/customerDisplay';
 import { customerFieldsKey } from '../lib/queryKeys';
 import type { CustomerFieldRead } from '../types/Api';
+import { CustomerFieldReadArraySchema } from '../api/derivedSchemas';
 
 /** The tiers until they arrive, one list so a memo keyed on it holds. */
 const NO_TIERS: CustomerFieldRead[] = [];
@@ -52,12 +53,14 @@ export const useCustomerFields = (
   );
 
   const statuses = usePolledQuery(readStatuses, {
+    parse: CustomerFieldReadArraySchema,
     intervalMs: POLL_MS,
     enabled: live,
     queryKey: statusesKey,
     auth,
   });
   const tiers = usePolledQuery(readTiers, {
+    parse: CustomerFieldReadArraySchema,
     intervalMs: POLL_MS,
     enabled: live,
     queryKey: tiersKey,

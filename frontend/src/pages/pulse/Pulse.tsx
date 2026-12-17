@@ -26,7 +26,7 @@ import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { pulseCountKey, pulseFollowKey, pulseKey } from '../../lib/queryKeys';
 import { dayHeading, localDay } from '../../lib/relativeTime';
@@ -39,6 +39,7 @@ import PulseEntryMenu, {
 } from './PulseEntryMenu';
 import { entryHref, subjectName } from './pulseDisplay';
 import PulseSidePanel from './PulseSidePanel';
+import { PulseListReadSchema } from '../../api/schemas.generated';
 
 /** How often the first page is read again while the page is open. */
 const POLL_MS = 60000;
@@ -123,6 +124,7 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
   const query = usePolledQuery(
     ({ signal }) => listPulse(workspaceId, { scope }, signal),
     {
+      parse: PulseListReadSchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '',
       queryKey: pulseKey(workspaceId, scope),

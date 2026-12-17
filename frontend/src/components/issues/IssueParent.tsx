@@ -18,6 +18,7 @@ import type { IssueRead, StatusRead } from '../../types/Api';
 import { StatusIcon } from '../ui/StatusIcon';
 import { ParentPicker } from './PropertyPickers';
 import RailSection from './RailSection';
+import { IssueReadSchema } from '../../api/schemas.generated';
 
 /** Props for IssueParent. */
 export interface IssueParentProps {
@@ -57,6 +58,7 @@ export const IssueParent: React.FC<IssueParentProps> = ({
   const { data: fetched } = usePolledQuery(
     (context) => getIssue(workspaceId, parentId ?? '', context),
     {
+      parse: IssueReadSchema,
       intervalMs: POLL_MS,
       enabled: parentId !== null && known === undefined && workspaceId !== '',
       queryKey: issueKey(workspaceId, parentId ?? ''),

@@ -13,7 +13,7 @@ import { useMemo } from 'react';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
 import { memberName } from '../../lib/memberDirectory';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { usePresence, type PresenceKind } from '../../lib/presence';
 import type { MemberRead } from '../../types/Api';
 import { Avatar } from './avatar';

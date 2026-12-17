@@ -9,7 +9,7 @@
 import type React from 'react';
 import { LuChevronRight, LuCornerLeftUp } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { progressPercent } from '../../../lib/issueDisplay';
 import type { ParentRef, TreeGuide } from '../../../lib/issueTree';
 import { issuePath } from '../../../lib/paths';

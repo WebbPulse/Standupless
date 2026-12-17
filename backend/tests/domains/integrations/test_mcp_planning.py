@@ -1062,3 +1062,16 @@ def test_convert_milestone_to_project_refuses_a_guest_outside_the_project(
     )
 
     assert text == NOT_VISIBLE
+
+
+def test_a_project_names_who_last_wrote_its_description(client: TestClient, repositories: Any, workspace: str) -> None:
+    """A project the tools answer carries its description's editor, a person here."""
+    secret = mint_for(repositories, MEMBER, ("projects:read", "projects:write"))
+
+    created = answer(
+        tool(client, secret, "create_project", {"team_ids": [TEAM], "name": "Edited", "description": "Plan"})
+    )
+
+    assert created["description_updated_by"] == MEMBER
+    assert created["description_updated_by_kind"] == "user"
+    assert created["description_updated_source"] == "mcp"

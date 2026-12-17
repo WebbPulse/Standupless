@@ -45,6 +45,7 @@ import type { OrderedIssueRead } from '../../api/issues';
 import type {
   CycleSettingsRead,
   FavoriteRead,
+  InboxCountRead,
   MemberRead,
   ReviewsRead,
   SavedViewRead,
@@ -58,7 +59,7 @@ import Sidebar from './Sidebar';
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const setTeamOrder =
   vi.fn<(workspaceId: string, teamIds: string[]) => Promise<TeamRead[]>>();
-const getInboxCount = vi.fn<() => Promise<{ count: number }>>();
+const getInboxCounts = vi.fn<() => Promise<InboxCountRead>>();
 const listViews = vi.fn<() => Promise<SavedViewRead[]>>();
 const listFavorites = vi.fn<() => Promise<FavoriteRead[]>>();
 const getTriageSummary = vi.fn<() => Promise<TriageSummaryRead>>();
@@ -125,7 +126,7 @@ vi.mock('../../api/workspaces', async (importOriginal) => ({
 }));
 
 vi.mock('../../api/views', () => ({
-  getInboxCount: () => getInboxCount(),
+  getInboxCounts: () => getInboxCounts(),
   listViews: () => listViews(),
 }));
 
@@ -213,6 +214,7 @@ const cycleSettings = (enabled: boolean): CycleSettingsRead => ({
   start_weekday: 0,
   upcoming_count: 2,
   auto_add_started: true,
+  auto_add_completed: false,
   move_unfinished: true,
   updated_at: null,
 });
@@ -335,9 +337,9 @@ beforeEach(() => {
   getCycleSettings.mockReset();
   getCycleSettings.mockResolvedValue(cycleSettings(false));
   setTeamOrder.mockReset();
-  getInboxCount.mockReset();
+  getInboxCounts.mockReset();
   listTeams.mockResolvedValue([engine, design]);
-  getInboxCount.mockResolvedValue({ count: 0 });
+  getInboxCounts.mockResolvedValue({ unread: 0 });
   listViews.mockReset();
   listViews.mockResolvedValue([]);
   listFavorites.mockReset();
@@ -1506,9 +1508,14 @@ describe('dropping issues on the sidebar', () => {
 
     expect(toggle).not.toHaveAttribute('data-issue-drop');
     await waitFor(() => {
-      expect(moveIssues).toHaveBeenCalledWith('ws-1', [dragged], design, {
-        invalidate: [['issues', 'proj-1']],
-      });
+      expect(moveIssues).toHaveBeenCalledWith(
+        'ws-1',
+        [dragged],
+        expect.objectContaining(design),
+        {
+          invalidate: [['issues', 'proj-1']],
+        }
+      );
     });
     expect(setTeamOrder).not.toHaveBeenCalled();
     expect(shownOrder()).toEqual(['proj-1', 'proj-2']);

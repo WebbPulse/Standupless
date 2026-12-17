@@ -8,7 +8,7 @@
 
 import type React from 'react';
 import { LuCheck, LuSettings } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { customerFieldLabel, customerFieldOf } from '../../lib/customerDisplay';
 import type { CustomerFieldRead } from '../../types/Api';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';

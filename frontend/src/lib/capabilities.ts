@@ -14,22 +14,25 @@ import type {
 } from '../types/Api';
 
 /** Whether the role may schedule or cancel the workspace's deletion. */
-export const canDeleteWorkspace = (role: WorkspaceRole | undefined): boolean =>
-  role === 'owner' || role === 'admin';
+export const canDeleteWorkspace = (
+  role: MemberRole | null | undefined
+): boolean => role === 'owner' || role === 'admin';
 
 /** Whether the role may rename the workspace. */
-export const canEditWorkspace = (role: WorkspaceRole | undefined): boolean =>
-  role === 'owner' || role === 'admin';
+export const canEditWorkspace = (
+  role: MemberRole | null | undefined
+): boolean => role === 'owner' || role === 'admin';
 
 /** Whether the role may read and change the member list and invites. */
-export const canManageMembers = (role: WorkspaceRole | undefined): boolean =>
-  role === 'owner' || role === 'admin';
+export const canManageMembers = (
+  role: MemberRole | null | undefined
+): boolean => role === 'owner' || role === 'admin';
 
 /**
  * Whether the role may grant or remove `owner`. The contract reserves this to
  * an owner even though an admin may otherwise change roles.
  */
-export const canGrantOwner = (role: WorkspaceRole | undefined): boolean =>
+export const canGrantOwner = (role: MemberRole | null | undefined): boolean =>
   role === 'owner';
 
 /**
@@ -37,7 +40,7 @@ export const canGrantOwner = (role: WorkspaceRole | undefined): boolean =>
  * while the workspace lets every member create teams, which is the default.
  */
 export const canCreateTeam = (
-  role: WorkspaceRole | undefined,
+  role: MemberRole | null | undefined,
   permission: PermissionLevel | undefined = 'members'
 ): boolean =>
   role === 'owner' ||
@@ -55,7 +58,7 @@ export const canInviteMembers = (
   (workspace.role === 'member' && workspace.invite_permission === 'members');
 
 /** Whether the role may delete a team, which the contract reserves. */
-export const canDeleteTeam = (role: WorkspaceRole | undefined): boolean =>
+export const canDeleteTeam = (role: MemberRole | null | undefined): boolean =>
   role === 'owner' || role === 'admin';
 
 /**
@@ -64,8 +67,8 @@ export const canDeleteTeam = (role: WorkspaceRole | undefined): boolean =>
  * folds the workspace role in, so it is sufficient on its own when present.
  */
 export const isTeamAdmin = (
-  workspaceRole: WorkspaceRole | undefined,
-  teamRole: TeamRole | undefined
+  workspaceRole: MemberRole | null | undefined,
+  teamRole: TeamRole | null | undefined
 ): boolean =>
   workspaceRole === 'owner' ||
   workspaceRole === 'admin' ||
@@ -79,8 +82,8 @@ export const isTeamAdmin = (
 export const canEditSharedView = (
   view: { scope: ViewScope; owner_id: string },
   userId: string | undefined,
-  workspaceRole: WorkspaceRole | undefined,
-  teamRole: TeamRole | undefined
+  workspaceRole: MemberRole | null | undefined,
+  teamRole: TeamRole | null | undefined
 ): boolean => {
   if (view.scope === 'personal') return false;
   if (view.owner_id === userId) return true;
@@ -91,7 +94,7 @@ export const canEditSharedView = (
 
 /** The roles a member's role may be changed to, given the caller's own role. */
 export const assignableRoles = (
-  callerRole: WorkspaceRole | undefined
+  callerRole: MemberRole | null | undefined
 ): WorkspaceRole[] =>
   canGrantOwner(callerRole)
     ? ['owner', 'admin', 'member', 'guest']
@@ -107,8 +110,8 @@ export const roleLabel = (role: MemberRole | TeamRole): string =>
  * never sees the team at all, so the presence of a role is the gate.
  */
 export const canWriteIssues = (
-  workspaceRole: WorkspaceRole | undefined,
-  teamRole: TeamRole | undefined
+  workspaceRole: MemberRole | null | undefined,
+  teamRole: TeamRole | null | undefined
 ): boolean =>
   workspaceRole === 'owner' ||
   workspaceRole === 'admin' ||
@@ -122,6 +125,6 @@ export const canWriteIssues = (
  * so the page offers delete to a team admin and leaves the rest to a refusal.
  */
 export const canDeleteAnyIssue = (
-  workspaceRole: WorkspaceRole | undefined,
-  teamRole: TeamRole | undefined
+  workspaceRole: MemberRole | null | undefined,
+  teamRole: TeamRole | null | undefined
 ): boolean => isTeamAdmin(workspaceRole, teamRole);

@@ -3336,7 +3336,7 @@ export const manualEdgeKeys = (
 export const viewVisibility = (
   view: Pick<SavedViewDisplayRead, 'team_id' | 'scope' | 'owner_id'>,
   userId: string | undefined,
-  role: string | undefined
+  role: string | null | undefined
 ): { rescopable: boolean; initialShared: boolean } => {
   const initialShared = view.scope === 'workspace';
   const rescopable =

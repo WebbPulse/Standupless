@@ -15,7 +15,7 @@ import Avatar from '../../components/ui/avatar';
 import Markdown from '../../components/ui/markdown';
 import RelativeTime from '../../components/ui/relative-time';
 import ViaSource from '../../components/ui/via-source';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { PulseItemRead } from '../../types/Api';
 import { describeEvent, entryHref, subjectName, summary } from './pulseDisplay';
 

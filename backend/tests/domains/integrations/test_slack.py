@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.channels import ChannelDestination, channel_key, new_channel_id
 from app.common.db.dynamo.slack import SlackInstallation
-from app.domains.integrations.install_state import mint_state
+from app.domains.integrations.install_state import SLACK_BINDING, mint_state
 from app.domains.integrations.outbound.payloads import Links
 from app.domains.integrations.slack import api, commands, install, people, signature, transport
 from app.domains.integrations.slack.api import SlackError
@@ -252,9 +252,22 @@ def test_an_admin_gets_an_install_link_and_a_member_does_not(slack_client: TestC
     assert slack_client.get(f"/api/workspaces/{WORKSPACE}/slack/install-url").status_code == 403
 
 
-def _callback(client: TestClient, **params: str) -> tuple[str, dict[str, list[str]]]:
-    """Follow Slack's redirect into the callback, answering where it sends the browser on to."""
-    response = client.get("/api/slack/oauth/callback", params=params, follow_redirects=False)
+BINDER = "the-starting-browser"
+
+
+def _callback(client: TestClient, *, browser: str = BINDER, **params: str) -> tuple[str, dict[str, list[str]]]:
+    """Follow Slack's redirect into the callback from a browser holding `browser` as its binder cookie.
+
+    Args:
+        client: The test client.
+        browser: The binder cookie the browser presents, `""` for none.
+        **params: The query Slack sends.
+
+    Returns:
+        The path and query the callback redirects to.
+    """
+    headers = {"cookie": f"{SLACK_BINDING.cookie}={browser}"} if browser else {}
+    response = client.get("/api/slack/oauth/callback", params=params, headers=headers, follow_redirects=False)
     assert response.status_code == 302
     location = urlparse(response.headers["location"])
     return location.path, parse_qs(location.query)
@@ -265,7 +278,7 @@ def test_an_install_binds_the_slack_team_and_seals_the_token(
 ) -> None:
     """The happy path ends on the team's settings page with the token stored only sealed."""
     monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
-    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, extra={"team_id": TEAM})
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, extra={"team_id": TEAM}, binder=BINDER)
 
     path, query = _callback(slack_client, code="a-code", state=state)
 
@@ -290,12 +303,48 @@ def test_an_install_binds_the_slack_team_and_seals_the_token(
     assert "token" not in json.dumps(connection)
 
 
+def test_the_install_url_binds_its_state_to_the_browser_that_asked(
+    slack_client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The install url sets a binder cookie scoped to the callback, and that browser completes the install."""
+    monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
+    sign_in(slack_client, ADMIN)
+    started = slack_client.get(f"/api/workspaces/{WORKSPACE}/slack/install-url")
+    assert started.status_code == 200
+    state = parse_qs(urlparse(started.json()["url"]).query)["state"][0]
+    cookie = started.headers["set-cookie"]
+    for attribute in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/slack/oauth/callback"):
+        assert attribute in cookie
+    binder = cookie.split(";", 1)[0].removeprefix(f"{SLACK_BINDING.cookie}=")
+
+    _, query = _callback(slack_client, browser=binder, code="a-code", state=state)
+
+    assert query["slack"] == ["installed"]
+    assert repositories.github.slack.get(WORKSPACE) is not None
+
+
+@pytest.mark.parametrize("browser", ["", "another-browser"])
+def test_a_state_forwarded_to_another_browser_binds_nothing(
+    slack_client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch, browser: str
+) -> None:
+    """A valid state from a browser without its binder is refused and stays unspent for its own browser."""
+    monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, binder=BINDER)
+
+    path, query = _callback(slack_client, browser=browser, code="a-code", state=state)
+
+    assert (path, query["slack"]) == ("/w/acme/settings/integrations", ["invalid_state"])
+    assert repositories.github.slack.get(WORKSPACE) is None
+    _, query = _callback(slack_client, code="a-code", state=state)
+    assert query["slack"] == ["installed"]
+
+
 def test_a_denied_or_forged_install_binds_nothing(
     slack_client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A refusal on Slack's consent screen or a state this product never signed changes nothing."""
     monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
-    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE)
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, binder=BINDER)
     path, query = _callback(slack_client, error="access_denied", state=state)
     assert (path, query["slack"]) == ("/w/acme/settings/integrations", ["denied"])
 
@@ -311,7 +360,7 @@ def test_a_slack_team_bound_elsewhere_is_refused(
     """One Slack team serves one workspace, so a second workspace cannot take it over."""
     make_workspace(repositories, OTHER_WORKSPACE, "other", OWNER)
     monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
-    state, _ = mint_state(OTHER_WORKSPACE, OWNER, audience=install.STATE_AUDIENCE)
+    state, _ = mint_state(OTHER_WORKSPACE, OWNER, audience=install.STATE_AUDIENCE, binder=BINDER)
     _, query = _callback(slack_client, code="a-code", state=state)
     assert query["slack"] == ["slack_team_taken"]
     assert repositories.github.slack.get(OTHER_WORKSPACE) is None
@@ -710,7 +759,7 @@ def test_a_reinstall_over_a_live_connection_keeps_channels_and_refreshes_scopes(
     link = slack_client.get(f"/api/workspaces/{WORKSPACE}/slack/install-url")
     assert link.status_code == 200
     monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
-    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE)
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, binder=BINDER)
 
     _, query = _callback(slack_client, code="a-code", state=state)
 
@@ -764,7 +813,7 @@ def test_an_install_from_the_integrations_page_returns_there_and_is_audited(
 ) -> None:
     """A state minted without a team lands on the integrations page, and connect and disconnect are logged."""
     monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
-    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE)
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, binder=BINDER)
 
     path, query = _callback(slack_client, code="a-code", state=state)
 

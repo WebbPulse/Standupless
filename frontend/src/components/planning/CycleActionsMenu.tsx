@@ -45,6 +45,7 @@ import { ErrorAlert } from '../ui/alert';
 import Button, { IconButton } from '../ui/button';
 import Dialog from '../ui/dialog';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';
+import { CycleListReadSchema } from '../../api/schemas.generated';
 
 /** How often the team's cycles are re-read to place this one among them. */
 const POLL_MS = 60000;
@@ -100,6 +101,7 @@ export const CycleActionsMenu: React.FC<CycleActionsMenuProps> = ({
     [workspaceId, teamId]
   );
   const { data } = usePolledQuery(read, {
+    parse: CycleListReadSchema,
     intervalMs: POLL_MS,
     enabled: canEdit && teamId !== '' && cycle.status === 'upcoming',
     queryKey: cyclesKey(workspaceId, teamId, ''),

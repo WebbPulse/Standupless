@@ -4,7 +4,9 @@ These pin who may read and change a team's SLA rules, that each priority's
 hours are bounded and may be cleared on their own, that the paused statuses
 are open statuses of the team and retime the issues already in them, that
 switching between calendar time and business days moves open timers onto the
-new clock keeping their start, and that deleting the team removes the row with
+new clock keeping their start, that changing a rule's hours or turning SLAs
+off fits the open timers already running while finished issues keep theirs,
+that the resize script catches up timers earlier saves left stale, and that deleting the team removes the row with
 the rest of its config.
 """
 
@@ -19,7 +21,14 @@ from fastapi.testclient import TestClient
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from app.common.db.dynamo.issues import Issue
-from app.common.db.dynamo.team_config import MAX_SLA_HOURS, MAX_SLA_PAUSED_STATUSES, sla_settings_key
+from app.common.db.dynamo.team_config import (
+    MAX_SLA_HOURS,
+    MAX_SLA_PAUSED_STATUSES,
+    default_sla_settings,
+    sla_settings_key,
+)
+from app.common.sla import sla_status
+from scripts.resize_sla_timers import run
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, add_member, make_team, make_workspace, sign_in
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -336,3 +345,114 @@ def test_a_timezone_change_moves_business_day_timers_onto_the_new_weekend(
     assert in_new_york.sla_started_at == started
     assert in_new_york.sla_breaches_at == datetime(2026, 10, 24, 2, 0, tzinfo=timezone.utc)
     assert in_new_york.sla_timezone == "America/New_York"
+
+
+def _running(
+    repositories: Any, team: str, status_id: str, priority: str, started: datetime, hours: int, number: int
+) -> Issue:
+    """An issue of `team` and `priority` carrying a calendar timer of `hours` from `started`."""
+    return repositories.issues.create(
+        Issue(
+            workspace_id=WORKSPACE,
+            team_id=team,
+            key=f"APO-{number}",
+            number=number,
+            title="Timed",
+            status_id=status_id,
+            priority=priority,
+            created_by=OWNER,
+            sla_started_at=started,
+            sla_breaches_at=started + timedelta(hours=hours),
+        )
+    )
+
+
+def _issue(repositories: Any, issue: Issue) -> Issue:
+    """The stored row of `issue`, read fresh."""
+    stored = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert stored is not None
+    return stored
+
+
+def test_shortening_a_window_moves_open_deadlines_and_can_breach_them(
+    client: TestClient, team: str, repositories: Any
+) -> None:
+    """An urgent timer ten hours into a day long window breaches at once when urgent drops to four hours."""
+    began = datetime.now(timezone.utc) - timedelta(hours=10)
+    issue = _running(repositories, team, _status(repositories, "started"), "urgent", began, 24, 1)
+    sign_in(client, ADMIN)
+
+    assert client.patch(URL, json={"enabled": True}).status_code == 200
+    kept = _issue(repositories, issue)
+    assert client.patch(URL, json={"urgent_hours": 4}).status_code == 200
+    moved = _issue(repositories, issue)
+
+    assert kept.sla_breaches_at == began + timedelta(hours=24)
+    assert moved.sla_started_at == began
+    assert moved.sla_breaches_at == began + timedelta(hours=4)
+    assert sla_status(moved) == "breached"
+
+
+def test_removing_a_rule_clears_that_priority_and_leaves_the_others(
+    client: TestClient, team: str, repositories: Any
+) -> None:
+    """High loses its rule, so open high timers drop while urgent and medium timers stay as they were."""
+    began = datetime.now(timezone.utc) - timedelta(hours=1)
+    started = _status(repositories, "started")
+    high = _running(repositories, team, started, "high", began, 72, 1)
+    urgent = _running(repositories, team, started, "urgent", began, 24, 2)
+    medium = _running(repositories, team, started, "medium", began, 5, 3)
+    sign_in(client, ADMIN)
+
+    assert client.patch(URL, json={"enabled": True}).status_code == 200
+    assert client.patch(URL, json={"high_hours": None}).status_code == 200
+    cleared, kept, other = _issue(repositories, high), _issue(repositories, urgent), _issue(repositories, medium)
+
+    assert (cleared.sla_started_at, cleared.sla_breaches_at, sla_status(cleared)) == (None, None, "none")
+    assert kept.sla_breaches_at == began + timedelta(hours=24)
+    assert other.sla_breaches_at == began + timedelta(hours=5)
+
+
+def test_turning_slas_off_clears_every_open_timer_and_leaves_closed_issues(
+    client: TestClient, team: str, repositories: Any
+) -> None:
+    """Every open timer drops when the team turns SLAs off, and a completed issue keeps what it stored."""
+    began = datetime.now(timezone.utc) - timedelta(hours=1)
+    urgent = _running(repositories, team, _status(repositories, "started"), "urgent", began, 24, 1)
+    high = _running(repositories, team, _status(repositories, "backlog"), "high", began, 72, 2)
+    done = _running(repositories, team, _status(repositories, "completed"), "urgent", began, 24, 3)
+    sign_in(client, ADMIN)
+
+    assert client.patch(URL, json={"enabled": True}).status_code == 200
+    assert client.patch(URL, json={"enabled": False}).status_code == 200
+
+    assert _issue(repositories, urgent).sla_breaches_at is None
+    assert _issue(repositories, high).sla_breaches_at is None
+    closed = _issue(repositories, done)
+    assert (closed.sla_started_at, closed.sla_breaches_at) == (began, began + timedelta(hours=24))
+
+
+def test_the_resize_script_fits_timers_left_stale_by_earlier_saves(team: str, repositories: Any) -> None:
+    """Rules stored without the fit leave stale timers; a dry run counts them, a run fits them, a rerun writes none."""
+    began = datetime.now(timezone.utc) - timedelta(hours=1)
+    started = _status(repositories, "started")
+    high = _running(repositories, team, started, "high", began, 72, 1)
+    urgent = _running(repositories, team, started, "urgent", began, 24, 2)
+    done = _running(repositories, team, _status(repositories, "completed"), "high", began, 72, 3)
+    rules = default_sla_settings(WORKSPACE, team).model_copy(
+        update={"enabled": True, "urgent_hours": 8, "high_hours": None}
+    )
+    repositories.team_config.put_sla_settings(rules)
+
+    counted = run(repositories, [WORKSPACE], dry_run=True)
+    untouched = _issue(repositories, high)
+    fitted = run(repositories, [WORKSPACE], dry_run=False)
+    again = run(repositories, [WORKSPACE], dry_run=False)
+
+    assert counted == (1, 1, 2)
+    assert untouched.sla_breaches_at == began + timedelta(hours=72)
+    assert fitted == (1, 1, 2)
+    assert again == (1, 1, 0)
+    assert _issue(repositories, high).sla_breaches_at is None
+    assert _issue(repositories, urgent).sla_breaches_at == began + timedelta(hours=8)
+    assert _issue(repositories, done).sla_breaches_at == began + timedelta(hours=72)

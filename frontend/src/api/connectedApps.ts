@@ -8,6 +8,10 @@
 
 import apiClient from './client';
 import type { ConnectedAppRead, WorkspaceConnectedAppRead } from '../types/Api';
+import {
+  ConnectedAppListReadSchema,
+  WorkspaceConnectedAppListReadSchema,
+} from './schemas.generated';
 
 /** The route the caller's own connected apps are listed on. */
 export const MY_CONNECTED_APPS_ROUTE = '/users/me/connected-apps';
@@ -40,7 +44,7 @@ export const listMyConnectedApps = async (
 ): Promise<ConnectedAppRead[]> => {
   const response = await apiClient.get<{ apps?: ConnectedAppRead[] }>(
     MY_CONNECTED_APPS_ROUTE,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ConnectedAppListReadSchema }
   );
   const apps = response.data?.apps;
   return Array.isArray(apps) ? apps : [];
@@ -58,7 +62,7 @@ export const listWorkspaceConnectedApps = async (
 ): Promise<WorkspaceConnectedAppRead[]> => {
   const response = await apiClient.get<{ apps?: WorkspaceConnectedAppRead[] }>(
     workspaceConnectedAppsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WorkspaceConnectedAppListReadSchema }
   );
   const apps = response.data?.apps;
   return Array.isArray(apps) ? apps : [];

@@ -8,7 +8,7 @@
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import { LuChevronLeft, LuChevronRight } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { monthGrid, weekdayNames } from '../../lib/dateChips';
 import { parseTypedDate } from '../../lib/parseDate';
 import { weekStartDay } from '../../lib/preferences';

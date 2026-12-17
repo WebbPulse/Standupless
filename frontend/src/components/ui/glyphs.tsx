@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { IssuePriority } from '../../types/Api';
 
 /** Props for PriorityGlyph: the priority and an optional spoken name. */

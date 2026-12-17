@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteDraft, listIssueDrafts, saveDraft } from './drafts';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const put =
@@ -16,10 +17,11 @@ const del = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     put: (path: string, body?: unknown, options?: unknown) =>
-      put(path, body, options),
-    delete: (path: string, options?: unknown) => del(path, options),
+      put(path, body, withoutParse(options)),
+    delete: (path: string, options?: unknown) =>
+      del(path, withoutParse(options)),
   },
 }));
 

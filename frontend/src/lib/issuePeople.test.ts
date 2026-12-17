@@ -4,6 +4,7 @@ import {
   actorLabel,
   agentsOf,
   isAgent,
+  isAgentActor,
   withAgents,
   WORKSPACE_KEY_ACTOR,
   type Assignable,
@@ -78,5 +79,20 @@ describe('actorLabel for an agent', () => {
     expect(
       actorLabel('app', 'agent-omni', withAgents(people, agentsOf([omni])))
     ).toBe('omnissiah');
+  });
+});
+
+describe('isAgentActor', () => {
+  const known = withAgents(people, agentsOf([omni]));
+
+  it('marks an app actor the page knows as an agent', () => {
+    expect(isAgentActor('app', 'agent-omni', known)).toBe(true);
+  });
+
+  it('leaves a workspace key, a person, an integration and the product unmarked', () => {
+    expect(isAgentActor('app', 'svc#ws-1', known)).toBe(false);
+    expect(isAgentActor('user', 'user-ada', known)).toBe(false);
+    expect(isAgentActor('github', 'github:octocat', known)).toBe(false);
+    expect(isAgentActor('system', 'system', known)).toBe(false);
   });
 });

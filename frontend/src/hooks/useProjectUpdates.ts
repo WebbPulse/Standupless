@@ -28,6 +28,7 @@ import type {
   StatusUpdateRead,
 } from '../types/Api';
 import { useCursorPages } from './useCursorPages';
+import { ProjectUpdateReadSchema } from '../api/schemas.generated';
 
 /** How often the first page re-reads. */
 const POLL_MS = 30000;
@@ -91,6 +92,7 @@ export const useProjectUpdates = (
   );
 
   const pages = useCursorPages(read, appendUpdates, {
+    row: ProjectUpdateReadSchema,
     queryKey: projectUpdatesKey(workspaceId, projectId),
     enabled: enabled && workspaceId !== '' && projectId !== '',
     intervalMs: POLL_MS,

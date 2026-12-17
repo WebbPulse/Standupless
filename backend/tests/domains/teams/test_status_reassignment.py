@@ -73,7 +73,7 @@ def _issue(
         )
     )
     if archived:
-        return repositories.issues.archive(created, utc_now())
+        return repositories.issues.archive(created, utc_now(), actor_id=OWNER)
     return created
 
 

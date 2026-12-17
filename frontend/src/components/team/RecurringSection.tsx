@@ -43,6 +43,10 @@ import Button, { IconButton } from '../ui/button';
 import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  RecurringListReadSchema,
+  TemplateListReadSchema,
+} from '../../api/schemas.generated';
 
 /** Props for RecurringSection: which team, and whether the caller may edit. */
 export interface RecurringSectionProps {
@@ -415,11 +419,21 @@ export const RecurringSection: React.FC<RecurringSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listRecurringIssues(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey: recurringKey(teamId), auth }
+    {
+      parse: RecurringListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: recurringKey(teamId),
+      auth,
+    }
   );
   const { data: templateData } = usePolledQuery(
     ({ signal }) => listTeamTemplates(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey: templatesKey(teamId), auth }
+    {
+      parse: TemplateListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: templatesKey(teamId),
+      auth,
+    }
   );
 
   const { mutate: create } = useMutationWithRefetch(

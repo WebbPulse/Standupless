@@ -15,6 +15,13 @@ import type {
   AgentWebhookRead,
   AgentWebhookWrite,
 } from '../types/Api';
+import {
+  AgentListReadSchema,
+  AgentReadSchema,
+  ApiKeyCreatedSchema,
+  ApiKeyListReadSchema,
+  AgentWebhookReadSchema,
+} from './schemas.generated';
 
 /**
  * The route a workspace's agents are listed and created on.
@@ -84,7 +91,7 @@ export const listAgents = async (
 ): Promise<AgentRead[]> => {
   const response = await apiClient.get<{ agents?: AgentRead[] }>(
     agentsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: AgentListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.agents) ? body.agents : [];
@@ -104,7 +111,8 @@ export const createAgent = async (
 ): Promise<AgentRead> => {
   const response = await apiClient.post<AgentRead>(
     agentsPath(workspaceId),
-    body
+    body,
+    { parse: AgentReadSchema }
   );
   return response.data;
 };
@@ -124,7 +132,8 @@ export const updateAgent = async (
 ): Promise<AgentRead> => {
   const response = await apiClient.patch<AgentRead>(
     agentPath(workspaceId, agentId),
-    body
+    body,
+    { parse: AgentReadSchema }
   );
   return response.data;
 };
@@ -140,7 +149,7 @@ export const deactivateAgent = async (
   workspaceId: string,
   agentId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(agentPath(workspaceId, agentId));
+  await apiClient.delete(agentPath(workspaceId, agentId));
 };
 
 /**
@@ -158,7 +167,7 @@ export const listAgentApiKeys = async (
 ): Promise<ApiKeyRead[]> => {
   const response = await apiClient.get<{ api_keys?: ApiKeyRead[] }>(
     agentApiKeysPath(workspaceId, agentId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ApiKeyListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.api_keys) ? body.api_keys : [];
@@ -180,7 +189,8 @@ export const createAgentApiKey = async (
 ): Promise<ApiKeyCreatedRead> => {
   const response = await apiClient.post<ApiKeyCreatedRead>(
     agentApiKeysPath(workspaceId, agentId),
-    body
+    body,
+    { parse: ApiKeyCreatedSchema }
   );
   return response.data;
 };
@@ -197,7 +207,7 @@ export const revokeAgentApiKey = async (
   agentId: string,
   keyId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${agentApiKeysPath(workspaceId, agentId)}/${encodeURIComponent(keyId)}`
   );
 };
@@ -220,7 +230,7 @@ export const getAgentWebhook = async (
   try {
     const response = await apiClient.get<AgentWebhookRead>(
       agentWebhookPath(workspaceId, agentId),
-      signalOptions(signal)
+      { ...signalOptions(signal), parse: AgentWebhookReadSchema }
     );
     return response.data ?? null;
   } catch (error) {
@@ -245,7 +255,8 @@ export const saveAgentWebhook = async (
 ): Promise<AgentWebhookRead> => {
   const response = await apiClient.put<AgentWebhookRead>(
     agentWebhookPath(workspaceId, agentId),
-    body
+    body,
+    { parse: AgentWebhookReadSchema }
   );
   return response.data;
 };
@@ -262,7 +273,9 @@ export const rotateAgentWebhookSecret = async (
   agentId: string
 ): Promise<AgentWebhookRead> => {
   const response = await apiClient.post<AgentWebhookRead>(
-    `${agentWebhookPath(workspaceId, agentId)}/rotate`
+    `${agentWebhookPath(workspaceId, agentId)}/rotate`,
+    undefined,
+    { parse: AgentWebhookReadSchema }
   );
   return response.data;
 };
@@ -277,5 +290,5 @@ export const deleteAgentWebhook = async (
   workspaceId: string,
   agentId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(agentWebhookPath(workspaceId, agentId));
+  await apiClient.delete(agentWebhookPath(workspaceId, agentId));
 };

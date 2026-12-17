@@ -4,7 +4,7 @@
 
 import type React from 'react';
 import { Link, type LinkProps } from 'react-router-dom';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** The classes an inline link carries. */
 export const LINK_CLASS = 'rounded-xs text-accent interactive-link';

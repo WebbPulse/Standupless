@@ -18,7 +18,7 @@ import {
 } from 'react-icons/lu';
 import type { IssueListSort } from '../../../api/issues';
 import type { ViewGroupHeader } from '../../../api/views';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { FOCUS_FIELD } from '../../../lib/focusGrouping';
 import {
   COMPLETED_WINDOWS,

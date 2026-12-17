@@ -26,6 +26,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import Markdown from './markdown';
+import { ROW_STAMPS } from '../../test/apiRows';
 
 vi.mock('../../api/teams', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -68,15 +69,23 @@ const teamsValue: TeamsContextType = {
 /** The issues the lookup knows, by key. */
 const known: Record<string, IssueRead> = {
   'ENG-12': {
+    ...ROW_STAMPS,
     id: 'iss-12',
     key: 'ENG-12',
+    number: 12,
+    priority: 'none',
+    progress: { completed: 0, total: 0 },
     title: 'Ship the importer',
     team_id: 'team-1',
     status_id: 'st-1',
   } as IssueRead,
   'ENG-13': {
+    ...ROW_STAMPS,
     id: 'iss-13',
     key: 'ENG-13',
+    number: 13,
+    priority: 'none',
+    progress: { completed: 0, total: 0 },
     title: 'Write the runbook',
     team_id: 'team-1',
     status_id: 'st-1',

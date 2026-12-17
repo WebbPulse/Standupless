@@ -1,6 +1,8 @@
 @import 'tailwindcss';
+@import '@webbpulse/ui/styles.css' layer(components);
 @import './brand/tokens.css';
 @import './brand/accent.css';
+@import './brand/ui.css';
 
 @custom-variant dark {
   &:where([data-theme='dark'], [data-theme='dark'] *) {

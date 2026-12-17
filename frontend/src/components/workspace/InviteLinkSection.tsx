@@ -27,6 +27,7 @@ import Badge from '../ui/badge';
 import Button from '../ui/button';
 import OneTimeSecretNotice from '../ui/one-time-secret';
 import Spinner from '../ui/spinner';
+import { InviteLinkReadSchema } from '../../api/schemas.generated';
 
 /** Props for InviteLinkSection: the workspace whose link is managed. */
 export interface InviteLinkSectionProps {
@@ -54,7 +55,7 @@ export const InviteLinkSection: React.FC<InviteLinkSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => getInviteLink(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: InviteLinkReadSchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const {

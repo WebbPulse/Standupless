@@ -71,6 +71,10 @@ import { SelectField } from '../ui/select';
 import { Skeleton } from '../ui/skeleton';
 import GithubReturnToast from './GithubReturnToast';
 import { useTeamsFor } from '../../hooks/useTeams';
+import {
+  InstallationStateSchema,
+  RepositoryReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** Props for GithubSection: the workspace whose installation is shown. */
 export interface GithubSectionProps {
@@ -131,6 +135,7 @@ export const GithubSection: React.FC<GithubSectionProps> = ({ workspace }) => {
     isLoading,
     refetch,
   } = usePolledQuery(readAndSettle, {
+    parse: InstallationStateSchema,
     intervalMs: POLL_MS,
     maxBackoffMs: MAX_BACKOFF_MS,
     enabled: polling,
@@ -145,6 +150,7 @@ export const GithubSection: React.FC<GithubSectionProps> = ({ workspace }) => {
   const { data: repositories, error: reposError } = usePolledQuery(
     ({ signal }) => listRepositories(workspace.id, signal),
     {
+      parse: RepositoryReadArraySchema,
       intervalMs: POLL_MS,
       maxBackoffMs: MAX_BACKOFF_MS,
       enabled: installation !== null,

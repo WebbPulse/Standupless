@@ -79,4 +79,43 @@ describe('StepUpDialog', () => {
     await user.type(screen.getByLabelText('Password'), 'hunter2');
     expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled();
   });
+
+  it('sends a trimmed code once the form is switched to codes', async () => {
+    const user = userEvent.setup();
+    const gate = gateWith(null);
+    render(<StepUpDialog gate={gate} action="unlink" reauth={[]} />);
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Use an authenticator or recovery code instead',
+      })
+    );
+    await user.type(
+      screen.getByLabelText('Authenticator or recovery code'),
+      ' 123456 '
+    );
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+
+    expect(gate.submit).toHaveBeenCalledWith({ code: '123456' });
+  });
+
+  it('confirms with a passkey when asked', async () => {
+    const user = userEvent.setup();
+    const gate = gateWith(null);
+    render(<StepUpDialog gate={gate} action="unlink" reauth={[]} />);
+
+    await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
+
+    expect(gate.submit).toHaveBeenCalledWith({ passkey: true });
+  });
+
+  it('cancels the parked call', async () => {
+    const user = userEvent.setup();
+    const gate = gateWith(null);
+    render(<StepUpDialog gate={gate} action="unlink" reauth={[]} />);
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(gate.cancel).toHaveBeenCalledTimes(1);
+  });
 });

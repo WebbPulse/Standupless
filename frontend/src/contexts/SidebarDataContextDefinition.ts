@@ -7,7 +7,11 @@
 import { createContext } from 'react';
 import type { SavedViewDisplayRead } from '../api/views';
 import type { FavoritesState } from '../lib/favorites';
-import type { ReviewsRead, TriageSummaryRead } from '../types/Api';
+import type {
+  InboxCountRead,
+  ReviewsRead,
+  TriageSummaryRead,
+} from '../types/Api';
 
 /**
  * The sidebar's reads, held above the pages so a navigation that mounts a new
@@ -20,8 +24,8 @@ export interface SidebarDataContextType {
   triage: TriageSummaryRead | null;
   /** Every saved view the caller can open, or null before the first read. */
   views: SavedViewDisplayRead[] | null;
-  /** The caller's unread inbox count, or null before the first read. */
-  inboxCount: number | null;
+  /** The caller's unread inbox counts, badge and tabs alike, or null before the first read. */
+  inboxCounts: InboxCountRead | null;
   /** The caller's Reviews list, or null before the first read. */
   reviews: ReviewsRead | null;
   /** The caller's unread Pulse count, or null before the first read. */

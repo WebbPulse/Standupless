@@ -39,7 +39,8 @@ import Spinner from '../../components/ui/spinner';
 import LeaveWorkspaceDialog from '../../components/workspace/LeaveWorkspaceDialog';
 import { useAuth } from '../../hooks/useAuth';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
+import { roleLabel as memberRoleLabel } from '../../lib/capabilities';
 import { errorMessage } from '../../lib/errors';
 import { readLastWorkspace, wantsResume } from '../../lib/lastWorkspace';
 import { NEW_WORKSPACE_PATH, workspacePath } from '../../lib/paths';
@@ -47,15 +48,17 @@ import { homeViewPath, preferencesOf } from '../../lib/preferences';
 import { JOINABLE_WORKSPACES_KEY, WORKSPACES_KEY } from '../../lib/queryKeys';
 import { answersToSlug } from '../../lib/workspaceSlug';
 import type { JoinableWorkspaceRead, WorkspaceRead } from '../../types/Api';
+import {
+  JoinableWorkspaceReadArraySchema,
+  WorkspaceReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often the workspace list is re-read while this page is open. */
 const POLL_MS = 60000;
 
-/** How a workspace role reads beside its name. */
-const roleLabel = (role: WorkspaceRead['role']): string | null => {
-  if (role === undefined) return null;
-  return role.charAt(0).toUpperCase() + role.slice(1);
-};
+/** How a workspace role reads beside its name; an agent's `app` role reads as Agent. */
+const roleLabel = (role: WorkspaceRead['role']): string | null =>
+  role === undefined || role === null ? null : memberRoleLabel(role);
 
 /** Chooses a workspace, forwarding past the choice when there is none. */
 const Workspaces: React.FC = () => {
@@ -73,6 +76,7 @@ const Workspaces: React.FC = () => {
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaces(signal),
     {
+      parse: WorkspaceReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: WORKSPACES_KEY,
       auth,
@@ -84,6 +88,7 @@ const Workspaces: React.FC = () => {
     error: joinableError,
     isLoading: joinableLoading,
   } = usePolledQuery(({ signal }) => listJoinableWorkspaces(signal), {
+    parse: JoinableWorkspaceReadArraySchema,
     intervalMs: POLL_MS,
     queryKey: JOINABLE_WORKSPACES_KEY,
     auth,

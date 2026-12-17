@@ -47,6 +47,29 @@ import type {
   WorkspaceRead,
   WorkspaceUpdate,
 } from '../types/Api';
+import {
+  ApprovedDomainListReadSchema,
+  ApprovedDomainReadSchema,
+  AuditLogReadSchema,
+  AuthPolicyReadSchema,
+  InviteCreatedSchema,
+  InviteLinkCreatedSchema,
+  InviteLinkPreviewSchema,
+  InviteLinkReadSchema,
+  InviteListReadSchema,
+  JoinableWorkspaceListReadSchema,
+  MemberBulkReadSchema,
+  MemberListReadSchema,
+  MemberReadSchema,
+  ScimSettingsReadSchema,
+  ScimTokenCreatedSchema,
+  SlugAvailabilityReadSchema,
+  SsoDomainReadSchema,
+  SsoJoinReadSchema,
+  SsoSettingsReadSchema,
+  WorkspaceListReadSchema,
+  WorkspaceReadSchema,
+} from './schemas.generated';
 
 /** The route the workspace list is read from. */
 export const WORKSPACES_PATH = '/workspaces';
@@ -141,7 +164,10 @@ export const listAuditLog = async (
   if (cursor !== undefined) query['cursor'] = cursor;
   const response = await apiClient.get<AuditLogRead>(
     auditLogPath(workspaceId),
-    signal === undefined ? { query } : { query, signal }
+    {
+      ...(signal === undefined ? { query } : { query, signal }),
+      parse: AuditLogReadSchema,
+    }
   );
   return {
     ...response.data,
@@ -157,10 +183,9 @@ export const exportAuditLogCsv = async (
   workspaceId: string,
   filters: AuditLogFilters
 ): Promise<string> => {
-  const response = await apiClient.get<string>(
-    `${auditLogPath(workspaceId)}/export`,
-    { query: auditQuery(filters) }
-  );
+  const response = await apiClient.get(`${auditLogPath(workspaceId)}/export`, {
+    query: auditQuery(filters),
+  });
   return typeof response.data === 'string' ? response.data : '';
 };
 
@@ -171,7 +196,7 @@ export const getAuthPolicy = async (
 ): Promise<AuthPolicyRead> => {
   const response = await apiClient.get<AuthPolicyRead>(
     authPolicyPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: AuthPolicyReadSchema }
   );
   return response.data;
 };
@@ -187,7 +212,8 @@ export const updateAuthPolicy = async (
 ): Promise<AuthPolicyRead> => {
   const response = await apiClient.put<AuthPolicyRead>(
     authPolicyPath(workspaceId),
-    body
+    body,
+    { parse: AuthPolicyReadSchema }
   );
   return response.data;
 };
@@ -199,7 +225,7 @@ export const listApprovedDomains = async (
 ): Promise<ApprovedDomainRead[]> => {
   const response = await apiClient.get<ApprovedDomainListRead>(
     approvedDomainsPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ApprovedDomainListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.domains) ? body.domains : [];
@@ -215,7 +241,8 @@ export const addApprovedDomain = async (
 ): Promise<ApprovedDomainRead> => {
   const response = await apiClient.post<ApprovedDomainRead>(
     approvedDomainsPath(workspaceId),
-    { domain }
+    { domain },
+    { parse: ApprovedDomainReadSchema }
   );
   return response.data;
 };
@@ -225,7 +252,7 @@ export const removeApprovedDomain = async (
   workspaceId: string,
   domain: string
 ): Promise<void> => {
-  await apiClient.delete<void>(approvedDomainPath(workspaceId, domain));
+  await apiClient.delete(approvedDomainPath(workspaceId, domain));
 };
 
 /** Reads a workspace's single sign-on domains, connection and requirement. */
@@ -233,10 +260,10 @@ export const getSsoSettings = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<SsoSettingsRead> => {
-  const response = await apiClient.get<SsoSettingsRead>(
-    ssoPath(workspaceId),
-    signalOptions(signal)
-  );
+  const response = await apiClient.get<SsoSettingsRead>(ssoPath(workspaceId), {
+    ...signalOptions(signal),
+    parse: SsoSettingsReadSchema,
+  });
   return response.data;
 };
 
@@ -247,7 +274,8 @@ export const addSsoDomain = async (
 ): Promise<SsoDomainRead> => {
   const response = await apiClient.post<SsoDomainRead>(
     `${ssoPath(workspaceId)}/domains`,
-    { domain }
+    { domain },
+    { parse: SsoDomainReadSchema }
   );
   return response.data;
 };
@@ -258,7 +286,9 @@ export const verifySsoDomain = async (
   domain: string
 ): Promise<SsoDomainRead> => {
   const response = await apiClient.post<SsoDomainRead>(
-    `${ssoDomainPath(workspaceId, domain)}/verify`
+    `${ssoDomainPath(workspaceId, domain)}/verify`,
+    undefined,
+    { parse: SsoDomainReadSchema }
   );
   return response.data;
 };
@@ -268,7 +298,7 @@ export const removeSsoDomain = async (
   workspaceId: string,
   domain: string
 ): Promise<void> => {
-  await apiClient.delete<void>(ssoDomainPath(workspaceId, domain));
+  await apiClient.delete(ssoDomainPath(workspaceId, domain));
 };
 
 /** Saves the workspace's single sign-on connection, answering the new settings. */
@@ -278,7 +308,8 @@ export const saveSsoConnection = async (
 ): Promise<SsoSettingsRead> => {
   const response = await apiClient.put<SsoSettingsRead>(
     `${ssoPath(workspaceId)}/connection`,
-    body
+    body,
+    { parse: SsoSettingsReadSchema }
   );
   return response.data;
 };
@@ -287,7 +318,7 @@ export const saveSsoConnection = async (
 export const removeSsoConnection = async (
   workspaceId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(`${ssoPath(workspaceId)}/connection`);
+  await apiClient.delete(`${ssoPath(workspaceId)}/connection`);
 };
 
 /**
@@ -298,7 +329,9 @@ export const recordSsoTestResult = async (
   workspaceId: string
 ): Promise<SsoSettingsRead> => {
   const response = await apiClient.post<SsoSettingsRead>(
-    `${ssoPath(workspaceId)}/connection/test-result`
+    `${ssoPath(workspaceId)}/connection/test-result`,
+    undefined,
+    { parse: SsoSettingsReadSchema }
   );
   return response.data;
 };
@@ -310,7 +343,7 @@ export const getScimSettings = async (
 ): Promise<ScimSettingsRead> => {
   const response = await apiClient.get<ScimSettingsRead>(
     `${ssoPath(workspaceId)}/scim`,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ScimSettingsReadSchema }
   );
   return response.data;
 };
@@ -322,7 +355,8 @@ export const createScimToken = async (
 ): Promise<ScimTokenCreated> => {
   const response = await apiClient.post<ScimTokenCreated>(
     `${ssoPath(workspaceId)}/scim/tokens`,
-    { name }
+    { name },
+    { parse: ScimTokenCreatedSchema }
   );
   return response.data;
 };
@@ -332,7 +366,7 @@ export const revokeScimToken = async (
   workspaceId: string,
   keyId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${ssoPath(workspaceId)}/scim/tokens/${encodeURIComponent(keyId)}`
   );
 };
@@ -344,7 +378,8 @@ export const updateSsoPolicy = async (
 ): Promise<SsoSettingsRead> => {
   const response = await apiClient.put<SsoSettingsRead>(
     `${ssoPath(workspaceId)}/policy`,
-    { require_sso: requireSso }
+    { require_sso: requireSso },
+    { parse: SsoSettingsReadSchema }
   );
   return response.data;
 };
@@ -354,7 +389,9 @@ export const updateSsoPolicy = async (
  * session came through.
  */
 export const joinSsoWorkspace = async (): Promise<SsoJoinRead> => {
-  const response = await apiClient.post<SsoJoinRead>(SSO_JOIN_PATH);
+  const response = await apiClient.post<SsoJoinRead>(SSO_JOIN_PATH, undefined, {
+    parse: SsoJoinReadSchema,
+  });
   return response.data;
 };
 
@@ -364,7 +401,7 @@ export const listJoinableWorkspaces = async (
 ): Promise<JoinableWorkspaceRead[]> => {
   const response = await apiClient.get<JoinableWorkspaceListRead>(
     JOINABLE_WORKSPACES_PATH,
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: JoinableWorkspaceListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.workspaces) ? body.workspaces : [];
@@ -375,7 +412,9 @@ export const joinWorkspace = async (
   workspaceId: string
 ): Promise<MemberRead> => {
   const response = await apiClient.post<MemberRead>(
-    joinWorkspacePath(workspaceId)
+    joinWorkspacePath(workspaceId),
+    undefined,
+    { parse: MemberReadSchema }
   );
   return response.data;
 };
@@ -384,10 +423,10 @@ export const joinWorkspace = async (
 export const listWorkspaces = async (
   signal?: AbortSignal
 ): Promise<WorkspaceRead[]> => {
-  const response = await apiClient.get<WorkspaceListRead>(
-    WORKSPACES_PATH,
-    signalOptions(signal)
-  );
+  const response = await apiClient.get<WorkspaceListRead>(WORKSPACES_PATH, {
+    ...signalOptions(signal),
+    parse: WorkspaceListReadSchema,
+  });
   const body = response.data;
   return Array.isArray(body?.workspaces) ? body.workspaces : [];
 };
@@ -396,7 +435,9 @@ export const listWorkspaces = async (
 export const createWorkspace = async (
   body: WorkspaceCreate
 ): Promise<WorkspaceRead> => {
-  const response = await apiClient.post<WorkspaceRead>(WORKSPACES_PATH, body);
+  const response = await apiClient.post<WorkspaceRead>(WORKSPACES_PATH, body, {
+    parse: WorkspaceReadSchema,
+  });
   return response.data;
 };
 
@@ -407,7 +448,7 @@ export const getWorkspace = async (
 ): Promise<WorkspaceRead> => {
   const response = await apiClient.get<WorkspaceRead>(
     workspacePath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: WorkspaceReadSchema }
   );
   return response.data;
 };
@@ -419,7 +460,8 @@ export const updateWorkspace = async (
 ): Promise<WorkspaceRead> => {
   const response = await apiClient.patch<WorkspaceRead>(
     workspacePath(workspaceId),
-    body
+    body,
+    { parse: WorkspaceReadSchema }
   );
   return response.data;
 };
@@ -439,7 +481,12 @@ export const checkSlugAvailability = async (
 ): Promise<SlugAvailabilityRead> => {
   const response = await apiClient.get<SlugAvailabilityRead>(
     slugAvailabilityPath(workspaceId),
-    signal === undefined ? { query: { slug } } : { query: { slug }, signal }
+    {
+      ...(signal === undefined
+        ? { query: { slug } }
+        : { query: { slug }, signal }),
+      parse: SlugAvailabilityReadSchema,
+    }
   );
   return response.data;
 };
@@ -455,7 +502,8 @@ export const scheduleWorkspaceDeletion = async (
 ): Promise<WorkspaceRead> => {
   const response = await apiClient.post<WorkspaceRead>(
     workspaceDeletionPath(workspaceId),
-    body
+    body,
+    { parse: WorkspaceReadSchema }
   );
   return response.data;
 };
@@ -465,7 +513,8 @@ export const cancelWorkspaceDeletion = async (
   workspaceId: string
 ): Promise<WorkspaceRead> => {
   const response = await apiClient.delete<WorkspaceRead>(
-    workspaceDeletionPath(workspaceId)
+    workspaceDeletionPath(workspaceId),
+    { parse: WorkspaceReadSchema }
   );
   return response.data;
 };
@@ -481,13 +530,14 @@ export function listMembers(
 export function listMembers(
   workspaceId: string,
   context: PolledQueryContext
-): Promise<PolledResponse<MemberRead[]>>;
+): Promise<PolledResponse<MemberRead[] | undefined>>;
 export function listMembers(
   workspaceId: string,
   context?: ReadContext
-): Promise<MemberRead[] | PolledResponse<MemberRead[]>> {
+): Promise<MemberRead[] | PolledResponse<MemberRead[] | undefined>> {
   return conditionalGet<MemberListRead, MemberRead[]>(
     membersPath(workspaceId),
+    MemberListReadSchema,
     signalOptions,
     context,
     (body) => (Array.isArray(body?.members) ? body.members : [])
@@ -503,9 +553,10 @@ export const listMemberDirectory = (
   workspaceId: string,
   statuses: readonly MemberStatus[],
   context: PolledQueryContext
-): Promise<MemberRead[] | PolledResponse<MemberRead[]>> =>
+): Promise<MemberRead[] | PolledResponse<MemberRead[] | undefined>> =>
   conditionalGet<MemberListRead, MemberRead[]>(
     membersPath(workspaceId),
+    MemberListReadSchema,
     (signal) => ({
       query: { status: [...statuses] },
       ...(signal === undefined ? {} : { signal }),
@@ -520,7 +571,9 @@ export const suspendMember = async (
   userId: string
 ): Promise<MemberRead> => {
   const response = await apiClient.post<MemberRead>(
-    `${membersPath(workspaceId)}/${userId}/suspend`
+    `${membersPath(workspaceId)}/${userId}/suspend`,
+    undefined,
+    { parse: MemberReadSchema }
   );
   return response.data;
 };
@@ -532,7 +585,8 @@ export const bulkUpdateMembers = async (
 ): Promise<MemberBulkRead> => {
   const response = await apiClient.post<MemberBulkRead>(
     `${membersPath(workspaceId)}/bulk`,
-    payload
+    payload,
+    { parse: MemberBulkReadSchema }
   );
   return response.data;
 };
@@ -543,7 +597,9 @@ export const reactivateMember = async (
   userId: string
 ): Promise<MemberRead> => {
   const response = await apiClient.post<MemberRead>(
-    `${membersPath(workspaceId)}/${userId}/reactivate`
+    `${membersPath(workspaceId)}/${userId}/reactivate`,
+    undefined,
+    { parse: MemberReadSchema }
   );
   return response.data;
 };
@@ -556,7 +612,8 @@ export const updateMember = async (
 ): Promise<MemberRead> => {
   const response = await apiClient.patch<MemberRead>(
     `${membersPath(workspaceId)}/${userId}`,
-    body
+    body,
+    { parse: MemberReadSchema }
   );
   return response.data;
 };
@@ -573,7 +630,8 @@ export const setMyStatus = async (
 ): Promise<MemberRead> => {
   const response = await apiClient.put<MemberRead>(
     myStatusPath(workspaceId),
-    body
+    body,
+    { parse: MemberReadSchema }
   );
   return response.data;
 };
@@ -583,7 +641,8 @@ export const clearMyStatus = async (
   workspaceId: string
 ): Promise<MemberRead> => {
   const response = await apiClient.delete<MemberRead>(
-    myStatusPath(workspaceId)
+    myStatusPath(workspaceId),
+    { parse: MemberReadSchema }
   );
   return response.data;
 };
@@ -592,7 +651,7 @@ export const removeMember = async (
   workspaceId: string,
   userId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(`${membersPath(workspaceId)}/${userId}`);
+  await apiClient.delete(`${membersPath(workspaceId)}/${userId}`);
 };
 
 /** Lists a workspace's outstanding invites. */
@@ -602,7 +661,7 @@ export const listInvites = async (
 ): Promise<InviteRead[]> => {
   const response = await apiClient.get<InviteListRead>(
     invitesPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: InviteListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.invites) ? body.invites : [];
@@ -618,7 +677,8 @@ export const createInvite = async (
 ): Promise<InviteCreatedRead> => {
   const response = await apiClient.post<InviteCreatedRead>(
     invitesPath(workspaceId),
-    body
+    body,
+    { parse: InviteCreatedSchema }
   );
   return response.data;
 };
@@ -628,14 +688,18 @@ export const revokeInvite = async (
   workspaceId: string,
   inviteId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(`${invitesPath(workspaceId)}/${inviteId}`);
+  await apiClient.delete(`${invitesPath(workspaceId)}/${inviteId}`);
 };
 
 /** Redeems an invite token. Idempotent for a user who is already a member. */
 export const acceptInvite = async (token: string): Promise<MemberRead> => {
-  const response = await apiClient.post<MemberRead>(INVITE_ACCEPT_PATH, {
-    token,
-  });
+  const response = await apiClient.post<MemberRead>(
+    INVITE_ACCEPT_PATH,
+    {
+      token,
+    },
+    { parse: MemberReadSchema }
+  );
   return response.data;
 };
 
@@ -650,7 +714,7 @@ export const getInviteLink = async (
 ): Promise<InviteLinkRead> => {
   const response = await apiClient.get<InviteLinkRead>(
     inviteLinkPath(workspaceId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: InviteLinkReadSchema }
   );
   return response.data;
 };
@@ -663,14 +727,16 @@ export const resetInviteLink = async (
   workspaceId: string
 ): Promise<InviteLinkCreated> => {
   const response = await apiClient.post<InviteLinkCreated>(
-    inviteLinkPath(workspaceId)
+    inviteLinkPath(workspaceId),
+    undefined,
+    { parse: InviteLinkCreatedSchema }
   );
   return response.data;
 };
 
 /** Disables the invite link. People who joined through it stay members. */
 export const disableInviteLink = async (workspaceId: string): Promise<void> => {
-  await apiClient.delete<void>(inviteLinkPath(workspaceId));
+  await apiClient.delete(inviteLinkPath(workspaceId));
 };
 
 /** Names the workspace an invite link joins, for the join page. */
@@ -679,15 +745,20 @@ export const previewInviteLink = async (
 ): Promise<InviteLinkPreview> => {
   const response = await apiClient.post<InviteLinkPreview>(
     INVITE_LINK_PREVIEW_PATH,
-    { token }
+    { token },
+    { parse: InviteLinkPreviewSchema }
   );
   return response.data;
 };
 
 /** Joins a workspace as a member through its invite link. Idempotent for a member. */
 export const joinInviteLink = async (token: string): Promise<MemberRead> => {
-  const response = await apiClient.post<MemberRead>(INVITE_LINK_JOIN_PATH, {
-    token,
-  });
+  const response = await apiClient.post<MemberRead>(
+    INVITE_LINK_JOIN_PATH,
+    {
+      token,
+    },
+    { parse: MemberReadSchema }
+  );
   return response.data;
 };

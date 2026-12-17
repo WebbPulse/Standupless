@@ -12,8 +12,8 @@
 
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import type { StepUpGate, StepUpMethod } from '@webbpulse/auth/react';
-import { useLockout } from '../../hooks/useLockout';
+import { useStepUpDialog, type StepUpGate } from '@webbpulse/auth/react';
+import { lockoutMessage } from '../../lib/lockout';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';
@@ -38,8 +38,30 @@ export interface StepUpDialogProps {
   onContinueInBrowser?: (() => void) | undefined;
 }
 
-/** Which secret the form is asking for. */
-type Secret = 'password' | 'code';
+/**
+ * The milliseconds left until `until`, in whole seconds, kept current once a
+ * second while it is in the future.
+ *
+ * @param until - When the wait ends, or null when nothing is waited on.
+ * @returns The time left, or 0 when nothing is waited on.
+ */
+const useRemainingMs = (until: Date | null): number => {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (until === null) return undefined;
+    const tick = (): void => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [until]);
+
+  if (until === null) return 0;
+  return Math.max(0, Math.floor((until.getTime() - now) / 1000) * 1000);
+};
 
 /** The verify prompt, open while the gate holds a parked call. */
 export const StepUpDialog: React.FC<StepUpDialogProps> = ({
@@ -48,35 +70,31 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
   reauth,
   onContinueInBrowser,
 }) => {
-  const [secret, setSecret] = useState<Secret>('password');
+  const dialog = useStepUpDialog(gate);
   const [value, setValue] = useState('');
-  const { locked, message: lockoutMessage, lock } = useLockout();
-
-  useEffect(() => {
-    lock(gate.error);
-  }, [gate.error, lock]);
-
-  const submit = async (method: StepUpMethod): Promise<void> => {
-    if (gate.pending) return;
-    if (await gate.submit(method)) {
-      setValue('');
-      setSecret('password');
-    }
-  };
+  const remainingMs = useRemainingMs(dialog.lockedUntil);
+  const locked = dialog.lockedUntil !== null;
+  const secret = dialog.factor;
 
   const onSubmit = (event: React.FormEvent): void => {
     event.preventDefault();
-    if (value.trim() === '' || locked) return;
-    void submit(
-      secret === 'password' ? { password: value } : { code: value.trim() }
-    );
+    if (dialog.busy) return;
+    void dialog.submit(value).then((ok) => {
+      if (ok) setValue('');
+    });
+  };
+
+  const confirmWithPasskey = (): void => {
+    if (dialog.busy) return;
+    void dialog.submitPasskey().then((ok) => {
+      if (ok) setValue('');
+    });
   };
 
   const cancel = (): void => {
-    if (gate.pending) return;
+    if (dialog.busy) return;
     setValue('');
-    setSecret('password');
-    gate.cancel();
+    dialog.cancel();
   };
 
   return (
@@ -95,8 +113,8 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
           type="button"
           variant="secondary"
           className="w-full"
-          onClick={() => void submit({ passkey: true })}
-          disabled={gate.pending}
+          onClick={confirmWithPasskey}
+          disabled={dialog.busy}
         >
           Use a passkey
         </Button>
@@ -114,16 +132,16 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
               secret === 'password' ? 'current-password' : 'one-time-code'
             }
             onChange={(event) => setValue(event.target.value)}
-            disabled={gate.pending}
+            disabled={dialog.busy}
           />
           <button
             type="button"
             className="text-xs text-text-muted underline underline-offset-2 hover:text-text disabled:opacity-50"
             onClick={() => {
               setValue('');
-              setSecret(secret === 'password' ? 'code' : 'password');
+              dialog.setFactor(secret === 'password' ? 'code' : 'password');
             }}
-            disabled={gate.pending}
+            disabled={dialog.busy}
           >
             {secret === 'password'
               ? 'Use an authenticator or recovery code instead'
@@ -141,7 +159,7 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
               variant="secondary"
               className="w-full"
               onClick={onContinueInBrowser}
-              disabled={gate.pending}
+              disabled={dialog.busy}
             >
               Continue in browser
             </Button>
@@ -166,20 +184,22 @@ export const StepUpDialog: React.FC<StepUpDialogProps> = ({
             </ul>
           </div>
         )}
-        <ErrorAlert message={lockoutMessage ?? gate.error?.message} />
+        <ErrorAlert
+          message={locked ? lockoutMessage(remainingMs) : dialog.message}
+        />
         <div className="flex justify-end gap-2">
           <Button
             type="button"
             variant="ghost"
             onClick={cancel}
-            disabled={gate.pending}
+            disabled={dialog.busy}
           >
             Cancel
           </Button>
           <Button
             type="submit"
             variant="primary"
-            disabled={gate.pending || locked || value.trim() === ''}
+            disabled={dialog.busy || locked || value.trim() === ''}
           >
             Verify
           </Button>

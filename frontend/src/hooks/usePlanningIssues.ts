@@ -14,6 +14,7 @@ import {
   type CursorPage,
   type CursorPagesResult,
 } from './useCursorPages';
+import { IssueReadSchema } from '../api/schemas.generated';
 
 /** How many issues one page asks for, the most the list route allows. */
 const PAGE_SIZE = 100;
@@ -60,6 +61,7 @@ export const usePlanningIssues = (
   );
 
   return useCursorPages(read, merge, {
+    row: IssueReadSchema,
     queryKey,
     enabled: enabled && workspaceId !== '',
     intervalMs,

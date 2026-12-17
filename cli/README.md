@@ -93,6 +93,9 @@ standupless project list [-t ENG] [--status in_progress] [--initiative Grow]
 standupless project view Launch [--web]
 standupless project cadence Launch biweekly   # off, weekly, biweekly, monthly, inherit
 standupless project edit Launch -F brief.md [--base-body-version V]   # V from `project view --json`; stale is refused
+standupless project create --name Launch --team ENG [--status planned] [--lead me] [--initiative Grow] [--start 2026-10-01] [--target 2026-12-31 --target-resolution quarter]
+standupless project edit Launch --target 2027-03-31 --health at_risk   # also --clear-start, --clear-target, --lead none, --team KEY (repeat)
+standupless project edit Launch --status completed --open-issues move --move-open-to Later   # or keep, cancel
 standupless initiative list [--status active]
 standupless initiative view Grow [--web]
 standupless initiative create Grow [--owner me] [--target 2026-12-01] [-d "Why it matters"]

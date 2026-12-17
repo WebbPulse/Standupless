@@ -22,6 +22,7 @@ import type {
   CycleSettingsUpdate,
 } from '../../types/Api';
 import CyclesSection from './CyclesSection';
+import { EMPTY_COUNTS, ROW_STAMPS } from '../../test/apiRows';
 
 const getCycleSettings = vi.fn<() => Promise<CycleSettingsRead>>();
 const updateCycleSettings =
@@ -84,26 +85,30 @@ vi.mock('@webbpulse/auth/react', async () => {
 });
 
 /** An upcoming automatic cycle numbered `number`, holding `issues` to do. */
-const upcomingCycle = (number: number, start: string, issues = 0): CycleRead =>
-  ({
-    cycle_id: `auto-${start.split('-').join('')}`,
-    team_id: 'team-1',
-    name: `Cycle ${String(number)}`,
-    number,
-    start_date: start,
-    end_date: start,
-    goal: null,
-    cancelled: false,
-    status: 'upcoming',
-    counts: {
-      todo: issues,
-      in_progress: 0,
-      done: 0,
-      cancelled: 0,
-      total: issues,
-    },
-    created_by: 'system',
-  }) as CycleRead;
+const upcomingCycle = (
+  number: number,
+  start: string,
+  issues = 0
+): CycleRead => ({
+  ...ROW_STAMPS,
+  cycle_id: `auto-${start.split('-').join('')}`,
+  team_id: 'team-1',
+  name: `Cycle ${String(number)}`,
+  number,
+  start_date: start,
+  end_date: start,
+  goal: null,
+  cancelled: false,
+  status: 'upcoming',
+  counts: {
+    todo: issues,
+    in_progress: 0,
+    done: 0,
+    cancelled: 0,
+    total: issues,
+  },
+  created_by: 'system',
+});
 
 /** A schedule in the shape the contract answers with, defaults first. */
 const settings = (
@@ -250,8 +255,12 @@ describe('the cycles section', () => {
     listCycles.mockResolvedValue({
       cycles: [
         {
+          ...ROW_STAMPS,
           cycle_id: 'auto-20260921',
           team_id: 'team-1',
+          name: 'Cycle 1',
+          cancelled: false,
+          counts: EMPTY_COUNTS,
           start_date: '2026-09-21',
           end_date: '2026-10-04',
           status: 'active',

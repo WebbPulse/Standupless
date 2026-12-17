@@ -13,7 +13,7 @@
 import type React from 'react';
 import { useState } from 'react';
 import { LuCalendar, LuChevronLeft, LuChevronRight } from 'react-icons/lu';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   DATE_RESOLUTIONS,
   RESOLUTION_LABELS,

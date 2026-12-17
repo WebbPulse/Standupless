@@ -7,7 +7,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { ProjectStatus } from '../../types/Api';
 
 /** Props for ProjectStatusGlyph: the status, its progress and a spoken name. */

@@ -45,6 +45,8 @@ import Checkbox from '../ui/checkbox';
 import Dialog from '../ui/dialog';
 import Field from '../ui/field';
 import { SelectField } from '../ui/select';
+import { ProjectListReadSchema } from '../../api/schemas.generated';
+import { LabelReadArraySchema } from '../../api/derivedSchemas';
 
 /** One person a rule can filter on or assign to. */
 export type RulePerson = Assignable & { user_id: string };
@@ -528,11 +530,17 @@ export const TriageRulesSection: React.FC<TriageRulesSectionProps> = ({
 
   const { data: labelRows } = usePolledQuery(
     (context) => listLabels(workspaceId, teamId, context),
-    { intervalMs: POLL_MS, queryKey: labelsKey(teamId), auth }
+    {
+      parse: LabelReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: labelsKey(teamId),
+      auth,
+    }
   );
   const { data: projectPage } = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
     {
+      parse: ProjectListReadSchema,
       intervalMs: POLL_MS,
       enabled: canEdit,
       queryKey: projectsKey(workspaceId, teamId, 'all'),

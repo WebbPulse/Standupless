@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { ProjectHealth } from '../../types/Api';
 
 /** Props for ProjectHealthGlyph: the health and an optional spoken name. */

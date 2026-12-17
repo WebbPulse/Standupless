@@ -16,18 +16,29 @@ racing the consumer cannot restore a count the consumer already moved.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid
 
 from app.common.bulk_import import IMPORT_BATCH_ATTRIBUTE
+from app.common.change_source import ChangeSource
 from app.common.db.dynamo.base import build_repository, delete_partition, utc_now
 from app.common.db.dynamo.tables import PLANNING
 from app.common.db.dynamo.update_threads import INITIATIVE_THREADS, UpdateThreadStore
 
 TARGET_DATE_INDEX = "ws_team-target_date-index"
+
+PROJECT_ORDER_INDEX = "workspace_id-project_order-index"
+
+PROJECT_ORDER_ATTRIBUTE = "project_order"
+
+MIGRATION_PARTITION = "_migrations"
+"""A partition no workspace id can take, holding one marker row per finished data migration."""
+
+PROJECT_ORDER_READY_KEY = "project_order_index"
+"""The marker the project order backfill writes once every project row carries `project_order`."""
 
 _DATETIME: TypeAdapter[datetime] = TypeAdapter(datetime)
 
@@ -240,6 +251,18 @@ CYCLE_HISTORY = "cycle_history"
 PROJECT_HISTORY = "project_history"
 """The kind of one daily scope snapshot of a project."""
 
+EditorKind = Literal["user", "app"]
+"""Whether a description's editor is a person's account or an agent's: an app account or a workspace key."""
+
+DESCRIPTION_EDITOR_FIELDS: tuple[str, ...] = (
+    "description_updated_by",
+    "description_updated_at",
+    "description_editor_kind",
+    "description_updated_source",
+    "description_digest",
+)
+"""The attributes naming who last wrote a description, absent on a row whose description no one was recorded writing."""
+
 PROJECT_HISTORY_KEY_PREFIX = "projecthist#"
 """Where a project's daily snapshots are filed, one row per day it moved.
 
@@ -261,6 +284,34 @@ def cycle_key(team_id: str, cycle_id: str) -> str:
 def project_key(project_id: str) -> str:
     """The sort key of one project, filed under the workspace rather than a team."""
     return f"{PROJECT_KEY_PREFIX}{project_id}"
+
+
+def project_order(project: Project) -> str:
+    """The range value a project sorts by in `workspace_id-project_order-index`.
+
+    Dated projects come first by target date, undated ones after them, each tie
+    broken by project id, which is the project list's own order. Only current
+    project rows carry it, so the index holds projects alone and never a stranded
+    `project#<id>#cycle#` row.
+
+    Args:
+        project: The project to order.
+
+    Returns:
+        `0#<target_date>#<project_id>` for a dated project, `1#<project_id>` otherwise.
+    """
+    if project.target_date:
+        return f"0#{project.target_date}#{project.project_id}"
+    return f"1#{project.project_id}"
+
+
+PROJECT_INDEX_KEY_ATTRIBUTES: tuple[str, ...] = ("workspace_id", "planning_key", PROJECT_ORDER_ATTRIBUTE)
+"""The attributes of a `workspace_id-project_order-index` key: the index's own and the table's."""
+
+
+def project_index_key(item: Mapping[str, Any]) -> dict[str, Any]:
+    """The `workspace_id-project_order-index` key of one stored project row, a page's resume point."""
+    return {name: item[name] for name in PROJECT_INDEX_KEY_ATTRIBUTES}
 
 
 def milestone_prefix(project_id: str) -> str:
@@ -621,6 +672,9 @@ class Project(BaseModel):
     `initiative_ids` are the initiatives the project belongs to, in the order
     they were joined, and `initiative_id` is always the first of them or None,
     the single value a row held before a project could sit in several.
+    The `description_*` attributes name who last wrote the description, their
+    kind, the client and a digest of the text they left, so a later write that
+    changed the text without naming its writer reads as an unknown author.
     """
 
     workspace_id: str
@@ -654,6 +708,11 @@ class Project(BaseModel):
     completed_at: datetime | None = None
     sort_order: str | None = None
     archived_at: datetime | None = None
+    description_updated_by: str | None = None
+    description_updated_at: datetime | None = None
+    description_editor_kind: EditorKind | None = None
+    description_updated_source: ChangeSource | None = None
+    description_digest: str | None = None
     created_by: str
     updated_by: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
@@ -717,6 +776,8 @@ class Initiative(BaseModel):
     ordering puts last. `updated_by` is the person whose edit last changed the
     initiative, None on a row only its creator or a background write touched, so
     the notify consumer can tell a new owner who handed it to them.
+    The `description_*` attributes name who last wrote the description, as a
+    project's do.
     """
 
     workspace_id: str
@@ -737,6 +798,11 @@ class Initiative(BaseModel):
     last_update_at: datetime | None = None
     update_interval_days: int | None = None
     sort_order: str | None = None
+    description_updated_by: str | None = None
+    description_updated_at: datetime | None = None
+    description_editor_kind: EditorKind | None = None
+    description_updated_source: ChangeSource | None = None
+    description_digest: str | None = None
     created_by: str
     updated_by: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
@@ -1100,6 +1166,7 @@ PROJECT_OPTIONAL_FIELDS: tuple[str, ...] = (
     "archived_at",
     "import_batch_id",
     "updated_by",
+    *DESCRIPTION_EDITOR_FIELDS,
 )
 """The project attributes a null or empty value removes from the row rather than storing."""
 
@@ -1118,6 +1185,7 @@ INITIATIVE_OPTIONAL_FIELDS: tuple[str, ...] = (
     "sort_order",
     "import_batch_id",
     "updated_by",
+    *DESCRIPTION_EDITOR_FIELDS,
 )
 """The initiative attributes a null value removes from the row rather than storing."""
 
@@ -1144,11 +1212,13 @@ def as_project_item(project: Project) -> dict[str, Any]:
     """One project as the stored item, outside the roadmap index.
 
     No `ws_team` is written, so a project never enters `ws_team-target_date-index`:
-    it belongs to several teams and no single team partition could hold it. Null
-    optional fields are dropped rather than stored, so a cleared date leaves no
-    attribute behind.
+    it belongs to several teams and no single team partition could hold it. Its
+    `project_order` is written on every save, so the project list index follows a
+    changed target date. Null optional fields are dropped rather than stored, so a
+    cleared date leaves no attribute behind.
     """
     item = _with_points_in_counts(project.model_dump(mode="json"))
+    item[PROJECT_ORDER_ATTRIBUTE] = project_order(project)
     ids = list(dict.fromkeys(item.get("initiative_ids") or []))
     item["initiative_ids"] = ids or None
     item["initiative_id"] = ids[0] if ids else None
@@ -1274,7 +1344,7 @@ def is_project_update(item: Mapping[str, Any]) -> bool:
     return str(item.get("kind", "")) == PROJECT_UPDATE
 
 
-INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = ("ws_team",)
+INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = ("ws_team", PROJECT_ORDER_ATTRIBUTE)
 """The denormalised composites a read strips back off a stored row.
 
 `target_date` is not stripped: it is a project's own field, and for a cycle it is
@@ -1474,6 +1544,7 @@ class PlanningRepository:
     def __init__(self, repository: Repository | None = None) -> None:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(PLANNING, repository)
+        self._project_order_ready = False
         self.update_threads = UpdateThreadStore(self._repository)
         self.initiative_update_threads = UpdateThreadStore(self._repository, INITIATIVE_THREADS)
 
@@ -1922,14 +1993,18 @@ class PlanningRepository:
         self._repository.put(as_initiative_item(initiative), condition=Attr("planning_key").not_exists())
         return initiative
 
-    def replace_initiative(self, initiative: Initiative, *, keep_import_batch: bool = False) -> Initiative:
+    def replace_initiative(
+        self, initiative: Initiative, *, keep_import_batch: bool = False, condition: Any = None
+    ) -> Initiative:
         """Write one initiative's fields over an existing row, raising `ConditionFailed` when it is gone.
 
-        The bulk import marker is cleared unless `keep_import_batch` says this is
-        the importer's own re-run.
+        `condition` is ANDed onto the write, so a description save guarded on the
+        text it read leaves the row alone once the text moved on. The bulk import
+        marker is cleared unless `keep_import_batch` says this is the importer's
+        own re-run.
         """
         item = _marked(as_initiative_item(initiative), keep_import_batch)
-        stored = self._replace_fields(item, INITIATIVE_OPTIONAL_FIELDS)
+        stored = self._replace_fields(item, INITIATIVE_OPTIONAL_FIELDS, condition=condition)
         return as_initiative(stored)
 
     def set_project_initiatives(self, workspace_id: str, project_id: str, initiative_ids: list[str]) -> Project | None:
@@ -2692,12 +2767,11 @@ class PlanningRepository:
     def list_projects(self, workspace_id: str) -> list[Project]:
         """Every project of the workspace, by target date ascending, undated last.
 
-        One query under the workspace's project prefix, followed across every page.
-        Projects are a bounded set a workspace plans by hand, so the route reads them
-        whole, filters by what the caller may see and pages over the merged order,
-        rather than paging a key range that visibility would then leave short. No
-        row cap applies: ids sort oldest first, so a cap would drop the newest
-        projects once archived and stranded rows filled it.
+        Once the project order backfill has run, one query of
+        `workspace_id-project_order-index`, which holds current project rows alone;
+        before it, one query under the workspace's project prefix, stranded rows
+        filtered out. Either is followed across every page with no row cap: ids sort
+        oldest first, so a cap would drop the newest projects.
 
         Args:
             workspace_id: The workspace whose projects are read.
@@ -2707,11 +2781,113 @@ class PlanningRepository:
         """
         if not workspace_id:
             return []
-        items = self._repository.iter_query(
-            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(PROJECT_KEY_PREFIX),
-        )
+        if self.project_order_ready():
+            items = self._repository.iter_query(Key("workspace_id").eq(workspace_id), index_name=PROJECT_ORDER_INDEX)
+        else:
+            items = self._repository.iter_query(
+                Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(PROJECT_KEY_PREFIX),
+            )
         rows = [as_project(item) for item in items if is_current_project(item)]
         return sorted(rows, key=lambda row: (row.target_date is None, row.target_date or "", row.project_id))
+
+    def page_projects(
+        self,
+        workspace_id: str,
+        *,
+        limit: int,
+        start_key: Mapping[str, Any] | None,
+        keep: Callable[[Project], bool],
+    ) -> tuple[list[Project], dict[str, Any] | None]:
+        """One page of the workspace's projects that `keep` accepts, in the project list's order.
+
+        Reads `workspace_id-project_order-index` from `start_key` in pages of
+        `limit + 1` rows until `limit` accepted projects are found and one more
+        accepted project shows the list goes on, so the rows read grow with the page
+        and the rows `keep` turns away, never with the workspace. Only valid once
+        `project_order_ready` answers true.
+
+        Args:
+            workspace_id: The workspace whose projects are read.
+            limit: The most projects to answer.
+            start_key: The index key the previous page ended on, or `None` for the first page.
+            keep: Whether one project belongs on the page.
+
+        Returns:
+            The page's projects and the index key of its last one, or `None` for the key
+            when no accepted project follows it.
+        """
+        if not workspace_id or limit <= 0:
+            return [], None
+        rows: list[Project] = []
+        last_key: dict[str, Any] | None = None
+        resume = dict(start_key) if start_key else None
+        while True:
+            page = self._repository.query(
+                Key("workspace_id").eq(workspace_id),
+                index_name=PROJECT_ORDER_INDEX,
+                limit=limit + 1,
+                start_key=resume,
+            )
+            for item in page.items:
+                if not is_current_project(item):
+                    continue
+                row = as_project(item)
+                if not keep(row):
+                    continue
+                if len(rows) == limit:
+                    return rows, last_key
+                rows.append(row)
+                last_key = project_index_key(item)
+            if not page.has_more:
+                return rows, None
+            resume = page.last_evaluated_key
+
+    def project_order_ready(self) -> bool:
+        """Whether every project row carries `project_order`, so the project list index is whole.
+
+        Read from the marker the backfill writes once it has stamped every row and
+        the index is active. Until then the index may be missing rows or still
+        building, and readers fall back to the project prefix. A true answer is
+        kept for the life of this repository, since the marker is never removed.
+        """
+        if self._project_order_ready:
+            return True
+        self._project_order_ready = self._get(MIGRATION_PARTITION, PROJECT_ORDER_READY_KEY) is not None
+        return self._project_order_ready
+
+    def mark_project_order_ready(self) -> None:
+        """Record that every project row carries `project_order`, switching readers onto the index."""
+        self._repository.put(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": PROJECT_ORDER_READY_KEY, "kind": "migration"}
+        )
+        self._project_order_ready = True
+
+    def stamp_project_order(self, item: Mapping[str, Any]) -> bool:
+        """Write `project_order` onto one stored current project row, for the backfill.
+
+        Args:
+            item: The stored row, as a scan read it.
+
+        Returns:
+            Whether the row was written, false when it is not a current project, already
+            carries the right value, or was deleted since it was read.
+        """
+        if not is_current_project(item):
+            return False
+        wanted = project_order(as_project(item))
+        if item.get(PROJECT_ORDER_ATTRIBUTE) == wanted:
+            return False
+        try:
+            self._repository.update(
+                {"workspace_id": item["workspace_id"], "planning_key": item["planning_key"]},
+                update_expression="SET #order = :order",
+                expression_names={"#order": PROJECT_ORDER_ATTRIBUTE},
+                expression_values={":order": wanted},
+                condition=Attr("planning_key").exists() & Attr("kind").eq(PROJECT),
+            )
+        except ConditionFailed:
+            return False
+        return True
 
     def delete_cycles_page(self, workspace_id: str, team_id: str, *, limit: int = 100) -> int:
         """Remove one page of a team's cycle rows, returning how many went.

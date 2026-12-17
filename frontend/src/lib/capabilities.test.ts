@@ -1,11 +1,17 @@
 /**
  * The permission settings decide what a member is offered: inviting only when
  * the workspace opens invites to members, creating teams unless it closes them
- * to admins, and a guest neither.
+ * to admins, and a guest neither. An agent's role reads as Agent and no role
+ * picker offers it.
  */
 
 import { describe, expect, it } from 'vitest';
-import { canCreateTeam, canInviteMembers } from './capabilities';
+import {
+  assignableRoles,
+  canCreateTeam,
+  canInviteMembers,
+  roleLabel,
+} from './capabilities';
 
 describe('canCreateTeam', () => {
   it('lets every member create teams by default and never a guest', () => {
@@ -38,5 +44,22 @@ describe('canInviteMembers', () => {
     expect(
       canInviteMembers({ role: 'guest', invite_permission: 'members' })
     ).toBe(false);
+  });
+});
+
+describe('roleLabel', () => {
+  it('reads an agent role as Agent and every other role capitalised', () => {
+    expect(roleLabel('app')).toBe('Agent');
+    expect(roleLabel('owner')).toBe('Owner');
+    expect(roleLabel('guest')).toBe('Guest');
+  });
+});
+
+describe('assignableRoles', () => {
+  it('never offers the agent role, to an owner or an admin', () => {
+    expect(assignableRoles('owner')).not.toContain('app');
+    expect(assignableRoles('admin')).not.toContain('app');
+    expect(assignableRoles('owner')).toContain('owner');
+    expect(assignableRoles('admin')).not.toContain('owner');
   });
 });

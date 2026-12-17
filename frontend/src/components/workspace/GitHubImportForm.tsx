@@ -29,6 +29,10 @@ import Button from '../ui/button';
 import { LINK_CLASS, TextLink } from '../ui/link';
 import { SelectField } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  GitHubImportRepositoryReadArraySchema,
+  InstallationStateSchema,
+} from '../../api/derivedSchemas';
 
 /** Props for GitHubImportForm: the workspace, its teams and the hook that starts a job. */
 export interface GitHubImportFormProps {
@@ -77,7 +81,12 @@ export const GitHubImportForm: React.FC<GitHubImportFormProps> = ({
 
   const installation = usePolledQuery(
     ({ signal }) => readInstallation(workspaceId, signal),
-    { intervalMs: POLL_MS, queryKey: installationKey(workspaceId), auth }
+    {
+      parse: InstallationStateSchema,
+      intervalMs: POLL_MS,
+      queryKey: installationKey(workspaceId),
+      auth,
+    }
   );
   const state = installation.data ?? null;
   const live = state?.status === 'installed' && !state.installation.suspended;
@@ -85,6 +94,7 @@ export const GitHubImportForm: React.FC<GitHubImportFormProps> = ({
   const repositories = usePolledQuery(
     ({ signal }) => listGitHubImportRepositories(workspaceId, signal),
     {
+      parse: GitHubImportRepositoryReadArraySchema,
       intervalMs: POLL_MS,
       enabled: live,
       queryKey: githubImportRepositoriesKey(workspaceId),

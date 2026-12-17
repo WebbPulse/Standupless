@@ -38,7 +38,7 @@ import { createIssue, type OrderedIssueRead } from '../../api/issues';
 import { isTypingTarget } from '../../hooks/useCommandPalette';
 import { useOptimisticIssues } from '../../hooks/useOptimisticIssues';
 import { useTriageOn } from '../../hooks/useTriageTeams';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { slotIndex } from '../../lib/dropSlot';
 import { errorMessage } from '../../lib/errors';
 import { manualEdgeKeys, manualMoveKeys } from '../../lib/issueView';

@@ -4,7 +4,7 @@
  */
 
 import type React from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for Label: the native label props plus whether to hide it visually. */
 export interface LabelProps extends React.LabelHTMLAttributes<HTMLLabelElement> {

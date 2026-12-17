@@ -3,11 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import {
-  authorizeReturn,
-  loginReturnFor,
-  wantsFreshLogin,
-} from './authorizeReturn';
+import { authorizeReturn, loginReturnFor } from './authorizeReturn';
 
 const ORIGIN = 'https://api.standupless.dev';
 const AUTHORIZE =
@@ -50,14 +46,6 @@ describe('authorizeReturn', () => {
 
   it('refuses null', () => {
     expect(authorizeReturn(null, ORIGIN)).toBeNull();
-  });
-});
-
-describe('wantsFreshLogin', () => {
-  it('is true only for prompt=login', () => {
-    expect(wantsFreshLogin(new URLSearchParams('prompt=login'))).toBe(true);
-    expect(wantsFreshLogin(new URLSearchParams('prompt=none'))).toBe(false);
-    expect(wantsFreshLogin(new URLSearchParams(''))).toBe(false);
   });
 });
 

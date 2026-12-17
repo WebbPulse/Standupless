@@ -21,7 +21,7 @@ import {
 } from 'react-icons/lu';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { TeamsContext } from '../../contexts/TeamsContextDefinition';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { teamSettingsPath, teamSettingsSectionPath } from '../../lib/paths';
 import {
   settingsNavGroups,

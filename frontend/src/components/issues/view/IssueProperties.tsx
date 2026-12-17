@@ -25,7 +25,7 @@ import {
 } from 'react-icons/lu';
 import { NONE, type OrderedIssueRead } from '../../../api/issues';
 import { useTriageOn } from '../../../hooks/useTriageTeams';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { customerRevenueLabel } from '../../../lib/customerDisplay';
 import { PRIORITY_LABELS } from '../../../lib/issueDisplay';
 import { personAvatar, personLabel } from '../../../lib/issuePeople';

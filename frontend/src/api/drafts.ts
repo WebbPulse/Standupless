@@ -18,6 +18,11 @@ import type {
   UpdateDraftTargetKind,
   UpdateDraftWrite,
 } from '../types/Api';
+import {
+  DraftListReadSchema,
+  DraftReadSchema,
+  UpdateDraftReadSchema,
+} from './schemas.generated';
 
 /** The route the caller's drafts are listed on. */
 export const draftsPath = (workspaceId: string): string =>
@@ -68,10 +73,10 @@ export const listIssueDrafts = async (
   signal?: AbortSignal
 ): Promise<DraftRead[]> => {
   const query = parentQuery(parent);
-  const response = await apiClient.get<DraftListRead>(
-    draftsPath(workspaceId),
-    signal === undefined ? { query } : { query, signal }
-  );
+  const response = await apiClient.get<DraftListRead>(draftsPath(workspaceId), {
+    ...(signal === undefined ? { query } : { query, signal }),
+    parse: DraftListReadSchema,
+  });
   return Array.isArray(response.data?.drafts) ? response.data.drafts : [];
 };
 
@@ -86,7 +91,7 @@ export const saveDraft = async (
   const response = await apiClient.put<DraftRead>(
     commentDraftPath(workspaceId, parent),
     write,
-    { query: threadQuery(parentCommentId) }
+    { query: threadQuery(parentCommentId), parse: DraftReadSchema }
   );
   return response.data;
 };
@@ -97,7 +102,7 @@ export const deleteDraft = async (
   parent: CommentDraftParent,
   parentCommentId: string | null | undefined
 ): Promise<void> => {
-  await apiClient.delete<void>(commentDraftPath(workspaceId, parent), {
+  await apiClient.delete(commentDraftPath(workspaceId, parent), {
     query: threadQuery(parentCommentId),
   });
 };
@@ -123,7 +128,10 @@ export const getUpdateDraft = async (
   try {
     const response = await apiClient.get<UpdateDraftRead>(
       updateDraftPath(target),
-      signal === undefined ? {} : { signal }
+      {
+        ...(signal === undefined ? {} : { signal }),
+        parse: UpdateDraftReadSchema,
+      }
     );
     return response.data ?? null;
   } catch (error) {
@@ -139,7 +147,8 @@ export const saveUpdateDraft = async (
 ): Promise<UpdateDraftRead> => {
   const response = await apiClient.put<UpdateDraftRead>(
     updateDraftPath(target),
-    write
+    write,
+    { parse: UpdateDraftReadSchema }
   );
   return response.data;
 };
@@ -148,5 +157,5 @@ export const saveUpdateDraft = async (
 export const deleteUpdateDraft = async (
   target: UpdateDraftTarget
 ): Promise<void> => {
-  await apiClient.delete<void>(updateDraftPath(target));
+  await apiClient.delete(updateDraftPath(target));
 };

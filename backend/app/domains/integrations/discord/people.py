@@ -104,13 +104,23 @@ def link_url(installation: DiscordInstallation, discord_user_id: str) -> str:
     return api.link_url(state)
 
 
-def settings_link_url(installation: DiscordInstallation, user_id: str) -> tuple[str, datetime]:
-    """The consent link a signed in member follows from settings, asking only for `identify`, and its expiry."""
+def settings_link_url(installation: DiscordInstallation, user_id: str, binder: str) -> tuple[str, datetime]:
+    """The consent link a signed in member follows from settings, asking only for `identify`, and its expiry.
+
+    Args:
+        installation: The workspace's Discord install.
+        user_id: The member linking their account.
+        binder: The browser binder the state carries the hash of.
+
+    Returns:
+        The consent URL and when its state expires.
+    """
     state, expires_at = mint_state(
         installation.workspace_id,
         user_id,
         audience=LINK_AUDIENCE,
         extra={"guild_id": installation.guild_id, "origin": SETTINGS_ORIGIN},
+        binder=binder,
     )
     return api.link_url(state, api.SETTINGS_LINK_SCOPES), expires_at
 

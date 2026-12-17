@@ -21,6 +21,7 @@ def test_a_repository_outside_the_bundle_raises() -> None:
         bundle.users
     assert "users" in str(raised.value)
     assert "workspaces" in str(raised.value)
+    assert "app/common/composition/domains.py" in str(raised.value)
 
 
 def test_an_unknown_repository_is_rejected_at_build_time() -> None:

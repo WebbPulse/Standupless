@@ -82,8 +82,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   archiveIssue,
   deleteIssue,
-  getIssue,
-  getIssueByKey,
   listLinks,
   restoreIssue,
   unarchiveIssue,
@@ -92,6 +90,7 @@ import {
 import { listCycles, listProjects } from '../../api/planning';
 import { useAttachFiles } from '../../hooks/useAttachFiles';
 import { useAuth } from '../../hooks/useAuth';
+import { useIssueRead } from '../../hooks/useIssueRead';
 import { useBranchNaming } from '../../hooks/useBranchNaming';
 import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useQuoteRequest } from '../../hooks/useQuoteRequest';
@@ -116,7 +115,7 @@ import { useTeams } from '../../hooks/useTeams';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import type { ActivityContext } from '../../lib/activityDisplay';
 import { canWriteIssues, isTeamAdmin } from '../../lib/capabilities';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { useWritable } from '../../hooks/useOffline';
 import {
   COPY_BRANCH_KEYS,
@@ -169,7 +168,12 @@ import {
 } from '../../lib/queryKeys';
 import { showErrorToast, showToast } from '../../lib/toast';
 import { estimateOptionsOf } from '../../lib/validation';
-import type { IssueRead, IssueUpdate, LinkType } from '../../types/Api';
+import type {
+  IssueRead,
+  IssueUpdate,
+  LinkType,
+  TeamRead,
+} from '../../types/Api';
 import ShareButton from '../access/ShareButton';
 import ReactionBar from '../discussion/ReactionBar';
 import IssueMediaProvider from '../media/IssueMediaProvider';
@@ -218,6 +222,11 @@ import {
   DELETE_ISSUE_KEYS,
   DeleteIssueKeyContext,
 } from './view/propertyKeys';
+import {
+  CycleListReadSchema,
+  ProjectListReadSchema,
+} from '../../api/schemas.generated';
+import { LinkReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the issue and its supporting lists are re-read. */
 const POLL_MS = 60000;
@@ -281,6 +290,27 @@ export interface IssueViewProps {
   frame: (parts: IssueViewParts) => ReactNode;
 }
 
+/**
+ * The id of the team whose key prefix, current or retired, starts an issue
+ * key, so the team's reads can start beside the issue's own read.
+ *
+ * @param key - The issue key, such as `ENG-12`.
+ * @param teams - The workspace's teams.
+ * @returns The team's id, or an empty string when no team holds the prefix.
+ */
+const teamIdForKey = (
+  key: string,
+  teams: readonly Pick<TeamRead, 'id' | 'key_prefix' | 'retired_key_prefixes'>[]
+): string => {
+  const prefix = key.slice(0, key.lastIndexOf('-'));
+  const team =
+    teams.find((candidate) => candidate.key_prefix === prefix) ??
+    teams.find((candidate) =>
+      (candidate.retired_key_prefixes ?? []).includes(prefix)
+    );
+  return team?.id ?? '';
+};
+
 /** The full view of one issue, inside whatever frame the caller gives it. */
 export const IssueView: React.FC<IssueViewProps> = ({
   issueRef,
@@ -302,22 +332,15 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const [editingBody, setEditingBody] = useState(false);
   const wide = useMediaQuery(WIDER_THAN_PHONE);
   const [sharing, setSharing] = useState(false);
-  const enabled = workspaceId !== '' && issueRef !== '';
 
-  const { data, error, isLoading } = usePolledQuery(
-    (context) =>
-      lookup === 'id'
-        ? getIssue(workspaceId, issueRef, context)
-        : getIssueByKey(workspaceId, issueRef, context),
-    {
-      intervalMs: POLL_MS,
-      enabled,
-      queryKey: issueKey(workspaceId, issueRef),
-      auth,
-    }
+  const { data, error, isLoading } = useIssueRead(
+    workspaceId,
+    issueRef,
+    lookup,
+    { intervalMs: POLL_MS, auth }
   );
 
-  const issueId = data?.id ?? '';
+  const issueId = data?.id ?? (lookup === 'id' ? issueRef : '');
   const {
     value: issue,
     update,
@@ -328,7 +351,10 @@ export const IssueView: React.FC<IssueViewProps> = ({
   });
   useRecordRecentIssue(workspaceId, user?.id, issueRef, issue, error);
 
-  const teamId = issue?.team_id ?? '';
+  const { data: teams } = useTeams();
+  const keyedTeamId =
+    lookup === 'key' ? teamIdForKey(issueRef, teams ?? []) : '';
+  const teamId = issue?.team_id ?? keyedTeamId;
   const planningEnabled = workspaceId !== '' && teamId !== '';
 
   const { milestones } = useProjectMilestones(
@@ -336,12 +362,12 @@ export const IssueView: React.FC<IssueViewProps> = ({
     issue?.project_id ?? ''
   );
 
-  const { data: teams } = useTeams();
   const options = useTeamOptions(workspaceId, teamId, { parents: true });
 
   const { data: cycles } = usePolledQuery(
     ({ signal }) => listCycles(workspaceId, { team_id: teamId }, signal),
     {
+      parse: CycleListReadSchema,
       intervalMs: POLL_MS,
       enabled: planningEnabled,
       queryKey: cyclesKey(workspaceId, teamId, ''),
@@ -352,6 +378,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const { data: projects } = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
     {
+      parse: ProjectListReadSchema,
       intervalMs: POLL_MS,
       enabled: planningEnabled,
       queryKey: projectsKey(workspaceId, teamId, ''),
@@ -362,6 +389,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const { data: linkRows } = usePolledQuery(
     ({ signal }) => listLinks(workspaceId, issueId, signal),
     {
+      parse: LinkReadArraySchema,
       intervalMs: POLL_MS,
       enabled: workspaceId !== '' && issueId !== '',
       queryKey: linksKey(issueId),

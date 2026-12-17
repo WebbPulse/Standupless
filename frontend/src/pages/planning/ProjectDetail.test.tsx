@@ -9,12 +9,16 @@
  * edits and deletes them, and a quiet live project nudges for one. The
  * overview's activity interleaves property changes with the updates. R
  * focuses the name and Cmd or Ctrl+Shift+Comma copies the project's address.
+ * The issues, milestones, updates and team lists are read beside
+ * the project read rather than after it.
  * On a phone the header keeps its actions to icons and the property chips
  * scroll in one line.
  */
 
 import type { Editor } from '@tiptap/core';
 import { ApiError } from '@webbpulse/api-client';
+import { setPolledQueryData } from '@webbpulse/api-client/react';
+import { projectsKey } from '../../lib/queryKeys';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -427,6 +431,42 @@ describe('ProjectDetail', () => {
     expect(
       await screen.findByRole('button', { name: 'Follow' })
     ).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('reads the project lists while the project read is still in flight', async () => {
+    getProject.mockReturnValue(new Promise(() => undefined));
+    listProjects.mockResolvedValue({ projects: [launch], next_cursor: null });
+    renderPage();
+
+    await waitFor(() => {
+      expect(listTeamMembers).toHaveBeenCalled();
+    });
+    expect(listIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ project_id: 'prj-1' })
+    );
+    expect(listMilestones).toHaveBeenCalled();
+    expect(listProjectUpdates).toHaveBeenCalled();
+  });
+
+  it('paints the project from its list row while its own read is in flight', async () => {
+    getProject.mockReturnValue(new Promise(() => undefined));
+    listProjects.mockResolvedValue({ projects: [launch], next_cursor: null });
+    setPolledQueryData(projectsKey('ws-1', '', ''), [launch]);
+    renderPage();
+
+    expect(await screen.findByText('Getting it out')).toBeInTheDocument();
+    expect(getProject).toHaveBeenCalled();
+  });
+
+  it('waits on its own read for a project the list does not hold', async () => {
+    getProject.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    await waitFor(() => {
+      expect(listProjects).toHaveBeenCalled();
+    });
+    await act(() => Promise.resolve());
+    expect(screen.queryByText('Getting it out')).not.toBeInTheDocument();
   });
 
   it('shows the overview from the id alone', async () => {
@@ -1100,8 +1140,11 @@ describe('ProjectDetail', () => {
     const section = (
       await screen.findByRole('heading', { name: 'Activity' })
     ).closest('section') as HTMLElement;
-    const rows = await within(section).findAllByRole('listitem');
-    expect(rows).toHaveLength(3);
+    const rows = await waitFor(() => {
+      const items = within(section).getAllByRole('listitem');
+      expect(items).toHaveLength(3);
+      return items;
+    });
     expect(rows[0]).toHaveTextContent(/changed the status from/);
     expect(rows[1]).toHaveTextContent(/posted an update/);
     expect(rows[2]).toHaveTextContent(/created the project/);

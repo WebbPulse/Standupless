@@ -55,6 +55,7 @@ import { Skeleton } from '../ui/skeleton';
 import { statusCodeLabel, statusCodeTone } from '../webhooks/webhookDisplay';
 import ChannelFormDialog, { type ChannelFormBody } from './ChannelFormDialog';
 import { channelEventsLabel } from './channelDisplay';
+import { ChannelReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the list is re-read while the settings page is open. */
 const POLL_MS = 30000;
@@ -194,7 +195,7 @@ export const ChannelsPanel: React.FC<ChannelsPanelProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listChannels(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    { parse: ChannelReadArraySchema, intervalMs: POLL_MS, queryKey, auth }
   );
 
   const rows = isLoading ? null : data;

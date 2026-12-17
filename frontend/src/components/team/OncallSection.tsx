@@ -56,6 +56,12 @@ import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
 import OncallTimeline from './OncallTimeline';
+import { TeamMemberReadArraySchema } from '../../api/derivedSchemas';
+import {
+  OverrideListReadSchema,
+  ScheduleListReadSchema,
+  TimelineReadSchema,
+} from '../../api/schemas.generated';
 
 /** Props for OncallSection: which team, and whether the caller may edit. */
 export interface OncallSectionProps {
@@ -798,12 +804,22 @@ const ScheduleDetail: React.FC<ScheduleDetailProps> = ({
         window.to.toISOString(),
         signal
       ),
-    { intervalMs: POLL_MS, queryKey: timelineKey, auth }
+    {
+      parse: TimelineReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: timelineKey,
+      auth,
+    }
   );
   const { data: overrideData } = usePolledQuery(
     ({ signal }) =>
       listOncallOverrides(workspaceId, teamId, schedule.id, signal),
-    { intervalMs: POLL_MS, queryKey: overridesKey, auth }
+    {
+      parse: OverrideListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: overridesKey,
+      auth,
+    }
   );
 
   const { mutate: update } = useMutationWithRefetch(
@@ -1080,11 +1096,21 @@ export const OncallSection: React.FC<OncallSectionProps> = ({
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listOncallSchedules(workspaceId, teamId, signal),
-    { intervalMs: POLL_MS, queryKey: oncallSchedulesKey(teamId), auth }
+    {
+      parse: ScheduleListReadSchema,
+      intervalMs: POLL_MS,
+      queryKey: oncallSchedulesKey(teamId),
+      auth,
+    }
   );
   const { data: memberData } = usePolledQuery(
     (context) => listTeamMembers(workspaceId, teamId, context),
-    { intervalMs: POLL_MS, queryKey: teamMembersKey(teamId), auth }
+    {
+      parse: TeamMemberReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: teamMembersKey(teamId),
+      auth,
+    }
   );
 
   const { mutate: create } = useMutationWithRefetch(

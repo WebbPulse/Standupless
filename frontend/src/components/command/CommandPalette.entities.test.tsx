@@ -24,6 +24,7 @@ import type {
 } from '../../types/Api';
 import ShortcutProvider from '../shortcuts/ShortcutProvider';
 import CommandPalette from './CommandPalette';
+import { EMPTY_COUNTS, ROW_STAMPS, ROW_TIMES } from '../../test/apiRows';
 
 const navigate = vi.fn();
 const listInitiatives =
@@ -98,8 +99,8 @@ const engine: TeamRead = {
 /** An initiative with the given id and name. */
 const initiative = (id: string, name: string): InitiativeRead =>
   ({
+    ...ROW_STAMPS,
     initiative_id: id,
-    workspace_id: 'ws-1',
     name,
     status: 'active',
   }) as InitiativeRead;
@@ -111,8 +112,8 @@ const customer = (
   domains: string[] = []
 ): CustomerRead =>
   ({
+    ...ROW_STAMPS,
     customer_id: id,
-    workspace_id: 'ws-1',
     name,
     domains,
     tier: null,
@@ -121,7 +122,12 @@ const customer = (
 /** A project with the given id and name. */
 const project = (id: string, name: string): ProjectRead =>
   ({
+    ...ROW_STAMPS,
     project_id: id,
+    team_id: 'team-1',
+    team_ids: ['team-1'],
+    status: 'planned',
+    counts: EMPTY_COUNTS,
     name,
     icon: null,
     color: null,
@@ -134,8 +140,11 @@ const cycle = (
   status: CycleRead['status'] = 'active'
 ): CycleRead =>
   ({
+    ...ROW_STAMPS,
     cycle_id: id,
     team_id: 'team-1',
+    cancelled: false,
+    counts: EMPTY_COUNTS,
     name,
     start_date: '2026-10-01',
     end_date: '2026-10-14',
@@ -145,9 +154,14 @@ const cycle = (
 /** A saved view with the given id and name. */
 const view = (id: string, name: string): SavedViewDisplayRead =>
   ({
+    ...ROW_TIMES,
     view_id: id,
     name,
+    kind: 'list',
     layout: 'list',
+    owner_id: 'user-1',
+    scope: 'workspace',
+    sort: 'updated_desc',
   }) as SavedViewDisplayRead;
 
 /** Renders the open palette for a viewer with the given workspace role. */

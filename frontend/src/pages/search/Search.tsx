@@ -65,7 +65,7 @@ import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { m3ErrorMessage } from '../../lib/errors';
 import { personLabel } from '../../lib/issuePeople';
 import {
@@ -105,6 +105,7 @@ import type {
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { useTeams } from '../../hooks/useTeams';
+import { SearchReadSchema } from '../../api/schemas.generated';
 
 /** How many hits of each kind the route is asked for, which is also what it caps at. */
 const RESULT_LIMIT = 50;
@@ -329,6 +330,7 @@ export const Search: React.FC = () => {
         signal
       ),
     {
+      parse: SearchReadSchema,
       intervalMs: POLL_MS,
       enabled,
       queryKey: searchKey(workspaceId, deferred, teamId, '', statusCategory),

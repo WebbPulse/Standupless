@@ -36,7 +36,7 @@ import { LuChevronDown, LuFileText } from 'react-icons/lu';
 import type { CommentDraftParent, UpdateDraftTarget } from '../../api/drafts';
 import { useCommentDraft } from '../../hooks/useCommentDraft';
 import { useUpdateDraft } from '../../hooks/useUpdateDraft';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { Assignable } from '../../lib/issuePeople';
 import { submitKeysLabel } from '../../lib/platform';
 import { PROJECT_HEALTHS, PROJECT_HEALTH_LABELS } from '../../lib/projectLook';

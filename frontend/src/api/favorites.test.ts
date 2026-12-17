@@ -14,6 +14,7 @@ import {
   renameFavoriteFolder,
   reorderFavorites,
 } from './favorites';
+import { withoutParse } from '../test/clientOptions';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
 const post = vi.fn<(path: string, body?: unknown) => Promise<unknown>>();
@@ -23,7 +24,7 @@ const del = vi.fn<(path: string) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
-    get: (path: string, options?: unknown) => get(path, options),
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
     post: (path: string, body?: unknown) => post(path, body),
     put: (path: string, body?: unknown) => put(path, body),
     patch: (path: string, body?: unknown) => patch(path, body),

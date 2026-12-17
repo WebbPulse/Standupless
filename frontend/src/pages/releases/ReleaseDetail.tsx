@@ -83,6 +83,10 @@ import type {
   ReleaseUpdate,
 } from '../../types/Api';
 import type { ReleaseCreatedState } from './Releases';
+import {
+  ReleaseDetailReadSchema,
+  ReleasePipelineReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the release re-reads. */
 const POLL_MS = 30000;
@@ -446,6 +450,7 @@ export const ReleaseDetail: React.FC = () => {
     [workspaceId, teamId, id]
   );
   const { data, error, isLoading } = usePolledQuery(read, {
+    parse: ReleaseDetailReadSchema,
     intervalMs: POLL_MS,
     enabled,
     queryKey,
@@ -459,6 +464,7 @@ export const ReleaseDetail: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: pipeline } = usePolledQuery(readPipeline, {
+    parse: ReleasePipelineReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && teamId !== '',
     queryKey: releasePipelineKey(workspaceId, teamId),

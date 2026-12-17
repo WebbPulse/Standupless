@@ -31,6 +31,7 @@ import {
   workspaceStatusesKey,
 } from '../../lib/queryKeys';
 import type { StatusCreate, StatusRead, StatusUpdate } from '../../types/Api';
+import { StatusReadArraySchema } from '../../api/derivedSchemas';
 
 /** How often the list is re-read while the page is open. */
 const POLL_MS = 30000;
@@ -50,6 +51,7 @@ const WorkspaceWorkflowSettings: React.FC = () => {
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceStatuses(workspaceId, signal),
     {
+      parse: StatusReadArraySchema,
       intervalMs: POLL_MS,
       queryKey: workspaceStatusesKey(workspaceId),
       auth,

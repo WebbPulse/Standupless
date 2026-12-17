@@ -6,7 +6,7 @@
 
 import type React from 'react';
 import { displayKeys } from '../../hooks/useShortcuts';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { Kbd } from './badge';
 import Button, { type ButtonVariant } from './button';
 

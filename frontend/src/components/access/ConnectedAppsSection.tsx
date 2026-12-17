@@ -57,6 +57,10 @@ import Dialog from '../ui/dialog';
 import EmptyState from '../ui/empty-state';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
+import {
+  ConnectedAppReadArraySchema,
+  WorkspaceConnectedAppReadArraySchema,
+} from '../../api/derivedSchemas';
 
 /** How often the lists are re-read while the page is open. */
 const POLL_MS = 60000;
@@ -209,7 +213,12 @@ export const MyConnectedAppsSection: React.FC = () => {
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listMyConnectedApps(signal),
-    { intervalMs: POLL_MS, queryKey: MY_CONNECTED_APPS_KEY, auth }
+    {
+      parse: ConnectedAppReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey: MY_CONNECTED_APPS_KEY,
+      auth,
+    }
   );
 
   const [revokeError, setRevokeError] = useState<unknown>(null);
@@ -347,7 +356,12 @@ export const WorkspaceConnectedAppsSection: React.FC<
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listWorkspaceConnectedApps(workspace.id, signal),
-    { intervalMs: POLL_MS, queryKey, auth }
+    {
+      parse: WorkspaceConnectedAppReadArraySchema,
+      intervalMs: POLL_MS,
+      queryKey,
+      auth,
+    }
   );
 
   const [revokeError, setRevokeError] = useState<unknown>(null);

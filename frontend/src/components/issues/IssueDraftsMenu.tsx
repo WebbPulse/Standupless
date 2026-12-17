@@ -13,7 +13,7 @@ import type { TeamRead } from '../../types/Api';
 import { IconButton } from '../ui/button';
 import { Popover } from '../ui/popover';
 import { RelativeTime } from '../ui/relative-time';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for IssueDraftsMenu: the drafts, the teams naming them and what a row does. */
 export interface IssueDraftsMenuProps {

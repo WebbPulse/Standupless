@@ -29,7 +29,12 @@ export default [
     },
   }),
   {
-    files: ['prerender.ts', 'devProxy.ts', 'cspHashes.ts'],
+    files: [
+      'prerender.ts',
+      'devProxy.ts',
+      'cspHashes.ts',
+      'generateApiSchemas.ts',
+    ],
     languageOptions: {
       parserOptions: {
         project: ['./tsconfig.node.json'],

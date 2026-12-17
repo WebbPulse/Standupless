@@ -6,7 +6,7 @@
 import type React from 'react';
 import { useRef, useState } from 'react';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 
 /** Props for EditableText: the saved text and how to save a change. */
 export interface EditableTextProps {

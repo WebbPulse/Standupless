@@ -6,6 +6,13 @@
  */
 
 import apiClient, { type RequestOptions } from './client';
+import {
+  OverrideListReadSchema,
+  OverrideReadSchema,
+  ScheduleListReadSchema,
+  ScheduleReadSchema,
+  TimelineReadSchema,
+} from './schemas.generated';
 import type {
   OncallOverrideCreate,
   OncallOverrideListRead,
@@ -95,7 +102,7 @@ export const listOncallSchedules = async (
 ): Promise<OncallScheduleListRead> => {
   const response = await apiClient.get<OncallScheduleListRead>(
     oncallSchedulesPath(workspaceId, teamId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: ScheduleListReadSchema }
   );
   return response.data;
 };
@@ -115,7 +122,8 @@ export const createOncallSchedule = async (
 ): Promise<OncallScheduleRead> => {
   const response = await apiClient.post<OncallScheduleRead>(
     oncallSchedulesPath(workspaceId, teamId),
-    body
+    body,
+    { parse: ScheduleReadSchema }
   );
   return response.data;
 };
@@ -137,7 +145,8 @@ export const updateOncallSchedule = async (
 ): Promise<OncallScheduleRead> => {
   const response = await apiClient.patch<OncallScheduleRead>(
     oncallSchedulePath(workspaceId, teamId, scheduleId),
-    body
+    body,
+    { parse: ScheduleReadSchema }
   );
   return response.data;
 };
@@ -154,9 +163,7 @@ export const deleteOncallSchedule = async (
   teamId: string,
   scheduleId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    oncallSchedulePath(workspaceId, teamId, scheduleId)
-  );
+  await apiClient.delete(oncallSchedulePath(workspaceId, teamId, scheduleId));
 };
 
 /**
@@ -176,7 +183,7 @@ export const listOncallOverrides = async (
 ): Promise<OncallOverrideListRead> => {
   const response = await apiClient.get<OncallOverrideListRead>(
     oncallOverridesPath(workspaceId, teamId, scheduleId),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: OverrideListReadSchema }
   );
   return response.data;
 };
@@ -198,7 +205,8 @@ export const createOncallOverride = async (
 ): Promise<OncallOverrideRead> => {
   const response = await apiClient.post<OncallOverrideRead>(
     oncallOverridesPath(workspaceId, teamId, scheduleId),
-    body
+    body,
+    { parse: OverrideReadSchema }
   );
   return response.data;
 };
@@ -217,7 +225,7 @@ export const deleteOncallOverride = async (
   scheduleId: string,
   overrideId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${oncallOverridesPath(workspaceId, teamId, scheduleId)}/${overrideId}`
   );
 };
@@ -243,7 +251,7 @@ export const getOncallTimeline = async (
 ): Promise<OncallTimelineRead> => {
   const response = await apiClient.get<OncallTimelineRead>(
     oncallTimelinePath(workspaceId, teamId, scheduleId),
-    { ...signalOptions(signal), query: { from, to } }
+    { ...signalOptions(signal), query: { from, to }, parse: TimelineReadSchema }
   );
   return response.data;
 };

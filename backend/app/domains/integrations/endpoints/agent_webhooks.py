@@ -4,6 +4,10 @@ Each agent has at most one. It receives an `AgentSessionEvent` when a session is
 opened for the agent and when a person prompts it, the way Linear's agent webhook
 does, signed and retried by the same machinery as every outbound webhook.
 
+Its delivery log lists the most recent deliveries with their status and
+response, so a failing receiver is visible; any logged delivery can be sent again,
+and a signed test ping proves a receiver before the webhook is turned back on.
+
 The secret is shown when the webhook is set up and when it is rotated, and never
 again, so these routes are for signed-in workspace admins only and refuse API
 keys. The URL must be https and is run through the SSRF guard when it is saved.
@@ -27,10 +31,13 @@ from app.common.api.dependencies.authz import AuthzContext, Capability, refuse_a
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import WebhookEndpoint, webhook_key
+from app.domains.integrations.outbound import delivery as outbound
 from app.domains.integrations.outbound.agent_sessions import agent_webhook_id
+from app.domains.integrations.outbound.payloads import ping as ping_event
 from app.domains.integrations.outbound.ssrf import UnsafeDestination, check_destination
-from app.domains.integrations.schemas.integrations import AgentWebhookRead, AgentWebhookWrite
+from app.domains.integrations.schemas.integrations import AgentWebhookRead, AgentWebhookWrite, WebhookDeliveryRead
 from app.domains.integrations.service import (
+    delivery_read,
     hash_secret,
     mint_secret,
     new_salt,
@@ -50,6 +57,11 @@ WorkspaceAdmin = Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_AD
 Bundle = Annotated[Repositories, Depends(get_repositories)]
 
 AgentId = Annotated[str, Path(min_length=1)]
+
+DeliveryId = Annotated[str, Path(min_length=1)]
+
+DELIVERY_LOG_LIMIT = 50
+"""The most deliveries the log answers, newest first, matching the workspace webhooks' log."""
 
 
 def _read(endpoint: WebhookEndpoint, agent_id: str, *, secret: str | None = None) -> AgentWebhookRead:
@@ -162,6 +174,26 @@ def _agent_endpoint(repositories: Repositories, context: AuthzContext, agent_id:
     endpoint = repositories.github.get_endpoint(context.workspace_id, agent_webhook_id(agent_id))
     if endpoint is None or endpoint.agent_id != agent_id:
         return None
+    return endpoint
+
+
+def _existing_endpoint(repositories: Repositories, context: AuthzContext, agent_id: str) -> WebhookEndpoint:
+    """The agent's webhook, or a 404 when it has none.
+
+    Args:
+        repositories: The request's repositories.
+        context: The admin.
+        agent_id: The agent.
+
+    Returns:
+        The agent's endpoint.
+
+    Raises:
+        HTTPException: 403 for an API key caller, 404 for an unknown agent or one with no webhook.
+    """
+    endpoint = _agent_endpoint(repositories, context, agent_id)
+    if endpoint is None:
+        raise not_found()
     return endpoint
 
 
@@ -373,3 +405,74 @@ def delete_agent_webhook(context: WorkspaceAdmin, repositories: Bundle, agent_id
         raise not_found()
     _record(repositories, context, "webhook.deleted", agent_id, before=_audit_fields(endpoint))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{workspace_id}/agents/{agent_id}/webhook/deliveries", response_model=list[WebhookDeliveryRead])
+def list_agent_webhook_deliveries(
+    context: WorkspaceAdmin, repositories: Bundle, agent_id: AgentId
+) -> list[WebhookDeliveryRead]:
+    """The agent webhook's most recent deliveries, newest first, with each one's state and response.
+
+    Args:
+        context: The authorized workspace admin, signed in rather than holding a key.
+        repositories: The request's repositories.
+        agent_id: The agent's user id.
+
+    Returns:
+        Up to `DELIVERY_LOG_LIMIT` deliveries.
+
+    Raises:
+        HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.
+    """
+    endpoint = _existing_endpoint(repositories, context, agent_id)
+    rows = repositories.github.list_deliveries(context.workspace_id, endpoint.webhook_id, limit=DELIVERY_LOG_LIMIT)
+    return [delivery_read(row) for row in rows]
+
+
+@router.post("/{workspace_id}/agents/{agent_id}/webhook/ping", response_model=WebhookDeliveryRead)
+def ping_agent_webhook(context: WorkspaceAdmin, repositories: Bundle, agent_id: AgentId) -> WebhookDeliveryRead:
+    """Send a signed test ping to the agent's webhook now and log it, even while it is disabled.
+
+    Args:
+        context: The authorized workspace admin, signed in rather than holding a key.
+        repositories: The request's repositories.
+        agent_id: The agent's user id.
+
+    Returns:
+        The logged test delivery.
+
+    Raises:
+        HTTPException: 403 for an API key caller; 404 for an unknown agent or one with no webhook.
+    """
+    endpoint = _existing_endpoint(repositories, context, agent_id)
+    event = ping_event(context.workspace_id, endpoint.webhook_id, endpoint.label, None)
+    delivery = outbound.open_delivery(endpoint, event, delivery_id=outbound.new_delivery_id(), is_test=True)
+    return delivery_read(outbound.send_now(repositories, endpoint, delivery))
+
+
+@router.post(
+    "/{workspace_id}/agents/{agent_id}/webhook/deliveries/{delivery_id}/redeliver",
+    response_model=WebhookDeliveryRead,
+)
+def redeliver_agent_webhook_delivery(
+    context: WorkspaceAdmin, repositories: Bundle, agent_id: AgentId, delivery_id: DeliveryId
+) -> WebhookDeliveryRead:
+    """Send one logged delivery of the agent's webhook again now, as a new entry pointing back at it.
+
+    Args:
+        context: The authorized workspace admin, signed in rather than holding a key.
+        repositories: The request's repositories.
+        agent_id: The agent's user id.
+        delivery_id: The logged delivery to send again.
+
+    Returns:
+        The new delivery.
+
+    Raises:
+        HTTPException: 403 for an API key caller; 404 for an unknown agent, a missing webhook or delivery.
+    """
+    endpoint = _existing_endpoint(repositories, context, agent_id)
+    original = repositories.github.get_delivery(context.workspace_id, endpoint.webhook_id, delivery_id)
+    if original is None:
+        raise not_found()
+    return delivery_read(outbound.send_now(repositories, endpoint, outbound.redelivery(endpoint, original)))

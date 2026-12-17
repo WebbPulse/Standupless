@@ -6,7 +6,9 @@
  * timeline, following issue links within and across teams, and the
  * capability gate that hides every control, the phone layout that folds
  * the properties behind a toggle, and the phone bar that keeps the key on one
- * line by moving the rarer actions into the issue menu.
+ * line by moving the rarer actions into the issue menu. The team's lists
+ * start beside the by-key read, from the key's prefix, and an issue opened by
+ * id reads its links and sub-issues beside its own read.
  */
 
 import type { Editor } from '@tiptap/core';
@@ -382,6 +384,9 @@ describe('resolving the issue', () => {
     ).toBeInTheDocument();
     getIssueByKey.mockClear();
     getIssueByKey.mockRejectedValue(new Error('Load failed'));
+    const stale = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.now() + 60 * 60 * 1000);
 
     await waitFor(
       () => {
@@ -394,12 +399,48 @@ describe('resolving the issue', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    stale.mockRestore();
     expect(
       screen.queryByText('Could not load this issue.')
     ).not.toBeInTheDocument();
     expect(
       screen.getByRole('textbox', { name: 'Issue title' })
     ).toBeInTheDocument();
+  });
+
+  it('reads the team lists while the by-key read is still in flight', async () => {
+    getIssueByKey.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    await waitFor(() => {
+      expect(listStatuses).toHaveBeenCalled();
+    });
+    expect(listLabels).toHaveBeenCalled();
+    expect(listTeamMembers).toHaveBeenCalled();
+    expect(listIssues).toHaveBeenCalledWith(
+      expect.objectContaining({ team_id: 'proj-1' })
+    );
+    expect(screen.queryByText('Cache the token')).not.toBeInTheDocument();
+  });
+
+  it('reads the links and sub-issues of an issue opened by id while its read is in flight', async () => {
+    getIssueByKey.mockReturnValue(new Promise(() => undefined));
+    render(
+      <MemoryRouter initialEntries={['/w/mine/inbox']}>
+        <Routes>
+          <Route
+            path="/w/:slug/inbox"
+            element={<IssuePane issueId="iss-1" onClose={vi.fn()} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(listLinks).toHaveBeenCalled();
+    });
+    expect(listChildren).toHaveBeenCalled();
+    expect(screen.queryByText('Cache the token')).not.toBeInTheDocument();
   });
 
   it('surfaces a failed read', async () => {

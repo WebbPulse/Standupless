@@ -9,6 +9,7 @@ import { listProjectActivity } from '../api/planning';
 import { projectActivityKey } from '../lib/queryKeys';
 import type { ProjectActivityRead } from '../types/Api';
 import { useCursorPages } from './useCursorPages';
+import { ProjectActivityReadSchema } from '../api/schemas.generated';
 
 /** How often the first page re-reads. */
 const POLL_MS = 30000;
@@ -57,6 +58,7 @@ export const useProjectActivity = (
   );
 
   const pages = useCursorPages(read, appendActivity, {
+    row: ProjectActivityReadSchema,
     queryKey: projectActivityKey(workspaceId, projectId),
     enabled: enabled && workspaceId !== '' && projectId !== '',
     intervalMs: POLL_MS,

@@ -52,6 +52,7 @@ from app.common.issue_mentions import record_issue_mentions
 from app.common.issue_privacy import issue_reader
 from app.common.issue_rules import (
     TRIAGE_STATUS_ID,
+    TeamCategories,
     changed_fields,
     check_assignee,
     check_delegate,
@@ -68,7 +69,6 @@ from app.common.issue_rules import (
     require_team_member,
     require_triage_on,
     resolve_cycle,
-    status_categories,
     subscribe_touched,
     unprocessable,
 )
@@ -130,6 +130,13 @@ class FillBudget:
 
 SEARCH_FILL_BUDGET = FillBudget(rows=5 * TEAM_SCAN_BUDGET, seconds=8.0)
 """The fill bound `search_issues` walks under, so an agent's first page holds its matches."""
+
+LIST_FILL_BUDGET = FillBudget(rows=5 * TEAM_SCAN_BUDGET, seconds=8.0)
+"""The fill bound the issue list walks under, so a sparse filter's page holds its matches.
+
+Without it a workspace-wide list stopped at the first stretch, so a project filter
+whose issues sat past it answered an empty page with a cursor.
+"""
 
 
 StatusRanks = dict[tuple[str, str], tuple[int, int]]
@@ -311,6 +318,7 @@ def list_issues(
     include_sub_teams: bool = False,
     reverse: bool = False,
     completed_by_recency: bool = False,
+    team_categories: Optional[Callable[[str], Mapping[str, str]]] = None,
 ) -> tuple[list[Issue], Optional[str]]:
     """One page of the issues the caller may see, filtered and sorted, and the next cursor.
 
@@ -328,7 +336,13 @@ def list_issues(
     lists the closed issues after the open ones, newest closed first. With no team
     named, retired teams are left out unless the team filter asks for one. A team
     filter value may be a team id, a team key or `my_teams`, and one naming no
-    team is refused with a 400.
+    team is refused with a 400. A page that starts a stretch of the walk keeps
+    reading stretches under `LIST_FILL_BUDGET` until it holds `limit` matches, so
+    it comes back short with a cursor only when that bound stopped the walk.
+
+    A status category filter reads the statuses of each team only once a row of
+    that team is weighed, so a keyed read never pays for teams it finds nothing
+    in. `team_categories` lets a caller share its own per-request lookup.
     """
     wanted = resolve_team_filters(repositories, context, wanted)
     teams = listed_teams(
@@ -340,10 +354,8 @@ def list_issues(
 
     require_customer_list_reader(context, wanted.needs_customers, sort)
     wanted = resolve_issue_filter(repositories, context.workspace_id, teams, wanted, sort=sort)
-    categories: dict[str, str] = {}
-    if wanted.needs_categories:
-        for candidate in teams:
-            categories.update(status_categories(repositories, context.workspace_id, candidate))
+    categories = team_categories or TeamCategories(repositories, context.workspace_id)
+    needs_categories = wanted.needs_categories
 
     mode = "subscribed" if subscribed else "all"
     direction = "reverse" if reverse else "forward"
@@ -364,12 +376,15 @@ def list_issues(
         cursor=cursor,
         scope=scope,
         limit=limit,
-        keep=lambda issue: readable(issue) and wanted.matches(issue, categories),
+        keep=lambda issue: (
+            readable(issue) and wanted.matches(issue, categories(issue.team_id) if needs_categories else None)
+        ),
         key=sort_key(sort, ranks, wanted.customer_index),
         descending=descending(sort) != reverse,
         rows=keyed,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
         completed_by_recency=completed_by_recency,
+        fill=LIST_FILL_BUDGET,
     )
 
 

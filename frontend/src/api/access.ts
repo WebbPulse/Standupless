@@ -27,6 +27,15 @@ import type {
   ShareLinkListQuery,
   ShareLinkRead,
 } from '../types/Api';
+import {
+  ApiKeyCreatedSchema,
+  ApiKeyListReadSchema,
+  ShareLinkCreatedSchema,
+  ShareLinkListReadSchema,
+  SharedIssueSchema,
+  SharedTargetSchema,
+  SharedViewPageSchema,
+} from './schemas.generated';
 
 /**
  * The client the `/shared` reads go through. Built without `auth` so no bearer
@@ -97,7 +106,7 @@ export const listApiKeys = async (
 ): Promise<ApiKeyRead[]> => {
   const response = await apiClient.get<{ api_keys?: ApiKeyRead[] }>(
     apiKeysPath(workspaceId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: ApiKeyListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.api_keys) ? body.api_keys : [];
@@ -114,7 +123,8 @@ export const createApiKey = async (
 ): Promise<ApiKeyCreatedRead> => {
   const response = await apiClient.post<ApiKeyCreatedRead>(
     apiKeysPath(workspaceId),
-    body
+    body,
+    { parse: ApiKeyCreatedSchema }
   );
   return response.data;
 };
@@ -124,7 +134,7 @@ export const revokeApiKey = async (
   workspaceId: string,
   keyId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(apiKeyPath(workspaceId, keyId));
+  await apiClient.delete(apiKeyPath(workspaceId, keyId));
 };
 
 /**
@@ -138,7 +148,7 @@ export const listShareLinks = async (
 ): Promise<ShareLinkRead[]> => {
   const response = await apiClient.get<{ share_links?: ShareLinkRead[] }>(
     shareLinksPath(workspaceId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: ShareLinkListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.share_links) ? body.share_links : [];
@@ -154,7 +164,8 @@ export const createShareLink = async (
 ): Promise<ShareLinkCreatedRead> => {
   const response = await apiClient.post<ShareLinkCreatedRead>(
     shareLinksPath(workspaceId),
-    body
+    body,
+    { parse: ShareLinkCreatedSchema }
   );
   return response.data;
 };
@@ -164,7 +175,7 @@ export const revokeShareLink = async (
   workspaceId: string,
   tokenHash: string
 ): Promise<void> => {
-  await apiClient.delete<void>(shareLinkPath(workspaceId, tokenHash));
+  await apiClient.delete(shareLinkPath(workspaceId, tokenHash));
 };
 
 /**
@@ -178,7 +189,7 @@ export const getSharedTarget = async (
 ): Promise<SharedTargetRead> => {
   const response = await anonymousClient.get<SharedTargetRead>(
     sharedTargetPath(token),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SharedTargetSchema }
   );
   return response.data;
 };
@@ -190,7 +201,7 @@ export const getSharedIssue = async (
 ): Promise<SharedIssueRead> => {
   const response = await anonymousClient.get<SharedIssueRead>(
     sharedIssuePath(token),
-    signalOptions(signal)
+    { ...signalOptions(signal), parse: SharedIssueSchema }
   );
   return response.data;
 };
@@ -206,7 +217,7 @@ export const listSharedViewIssues = async (
 ): Promise<SharedViewPageRead> => {
   const response = await anonymousClient.get<SharedViewPageRead>(
     sharedViewPath(token),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: SharedViewPageSchema }
   );
   const body = response.data;
   return {

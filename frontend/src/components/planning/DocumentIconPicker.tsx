@@ -5,7 +5,7 @@
  */
 
 import React, { useState } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { PROJECT_ICON_GLYPHS, PROJECT_ICON_NAMES } from '../../lib/projectLook';
 import EmojiPicker from '../discussion/EmojiPicker';
 import Popover, { type PopoverTriggerProps } from '../ui/popover';

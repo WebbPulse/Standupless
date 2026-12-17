@@ -46,6 +46,27 @@ import type {
   RoadmapQuery,
   VelocityRead,
 } from '../types/Api';
+import {
+  CycleCalendarFeedReadSchema,
+  CycleHistoryReadSchema,
+  CycleListReadSchema,
+  CycleReadSchema,
+  CycleStartTodayReadSchema,
+  MilestoneConversionReadSchema,
+  MilestoneListReadSchema,
+  MilestoneReadSchema,
+  ProjectActivityListReadSchema,
+  ProjectHistoryReadSchema,
+  ProjectLinkReadSchema,
+  ProjectListReadSchema,
+  ProjectReadSchema,
+  ProjectRelationListReadSchema,
+  ProjectRelationReadSchema,
+  ProjectUpdateListReadSchema,
+  ProjectUpdateReadSchema,
+  RoadmapListReadSchema,
+  VelocityReadSchema,
+} from './schemas.generated';
 
 /** The route cycles are listed and created on. */
 export const cyclesPath = (workspaceId: string): string =>
@@ -137,10 +158,10 @@ export const listCycles = async (
   query: CycleListQuery,
   signal?: AbortSignal
 ): Promise<CycleListRead> => {
-  const response = await apiClient.get<CycleListRead>(
-    cyclesPath(workspaceId),
-    listOptions({ ...query }, signal)
-  );
+  const response = await apiClient.get<CycleListRead>(cyclesPath(workspaceId), {
+    ...listOptions({ ...query }, signal),
+    parse: CycleListReadSchema,
+  });
   const body = response.data;
   return {
     cycles: Array.isArray(body?.cycles) ? body.cycles : [],
@@ -158,7 +179,8 @@ export const createCycle = async (
 ): Promise<CycleRead> => {
   const response = await apiClient.post<CycleRead>(
     cyclesPath(workspaceId),
-    body
+    body,
+    { parse: CycleReadSchema }
   );
   return response.data;
 };
@@ -172,7 +194,7 @@ export const getCycle = async (
 ): Promise<CycleRead> => {
   const response = await apiClient.get<CycleRead>(
     cyclePath(workspaceId, cycleId),
-    listOptions({ team_id: teamId }, signal)
+    { ...listOptions({ team_id: teamId }, signal), parse: CycleReadSchema }
   );
   return response.data;
 };
@@ -189,7 +211,10 @@ export const getCycleHistory = async (
 ): Promise<CycleHistoryRead> => {
   const response = await apiClient.get<CycleHistoryRead>(
     `${cyclePath(workspaceId, cycleId)}/history`,
-    listOptions({ team_id: teamId }, signal)
+    {
+      ...listOptions({ team_id: teamId }, signal),
+      parse: CycleHistoryReadSchema,
+    }
   );
   const body = response.data;
   return { ...body, days: Array.isArray(body?.days) ? body.days : [] };
@@ -209,7 +234,7 @@ export const getVelocity = async (
     limit === undefined ? { team_id: teamId } : { team_id: teamId, limit };
   const response = await apiClient.get<VelocityRead>(
     `${cyclesPath(workspaceId)}/velocity`,
-    listOptions(query, signal)
+    { ...listOptions(query, signal), parse: VelocityReadSchema }
   );
   const body = response.data;
   return {
@@ -230,7 +255,8 @@ export const updateCycle = async (
 ): Promise<CycleRead> => {
   const response = await apiClient.patch<CycleRead>(
     cyclePath(workspaceId, cycleId),
-    body
+    body,
+    { parse: CycleReadSchema }
   );
   return response.data;
 };
@@ -245,7 +271,7 @@ export const getCycleCalendarFeed = async (
 ): Promise<CycleCalendarFeedRead> => {
   const response = await apiClient.get<CycleCalendarFeedRead>(
     cycleCalendarFeedPath(workspaceId),
-    { query: { team_id: teamId } }
+    { query: { team_id: teamId }, parse: CycleCalendarFeedReadSchema }
   );
   return response.data;
 };
@@ -260,7 +286,8 @@ export const createCycleCalendarFeed = async (
 ): Promise<CycleCalendarFeedRead> => {
   const response = await apiClient.post<CycleCalendarFeedRead>(
     cycleCalendarFeedPath(workspaceId),
-    { team_id: teamId }
+    { team_id: teamId },
+    { parse: CycleCalendarFeedReadSchema }
   );
   return response.data;
 };
@@ -270,7 +297,7 @@ export const revokeCycleCalendarFeed = async (
   workspaceId: string,
   teamId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(cycleCalendarFeedPath(workspaceId), {
+  await apiClient.delete(cycleCalendarFeedPath(workspaceId), {
     query: { team_id: teamId },
   });
 };
@@ -286,7 +313,8 @@ export const startCycleToday = async (
 ): Promise<CycleStartTodayRead> => {
   const response = await apiClient.post<CycleStartTodayRead>(
     `${cyclePath(workspaceId, cycleId)}/start-today`,
-    { team_id: teamId }
+    { team_id: teamId },
+    { parse: CycleStartTodayReadSchema }
   );
   return response.data;
 };
@@ -303,7 +331,8 @@ export const endCycleToday = async (
 ): Promise<CycleRead> => {
   const response = await apiClient.post<CycleRead>(
     `${cyclePath(workspaceId, cycleId)}/end-today`,
-    { team_id: teamId }
+    { team_id: teamId },
+    { parse: CycleReadSchema }
   );
   return response.data;
 };
@@ -317,7 +346,7 @@ export const deleteCycle = async (
   cycleId: string,
   teamId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(cyclePath(workspaceId, cycleId), {
+  await apiClient.delete(cyclePath(workspaceId, cycleId), {
     query: { team_id: teamId },
   });
 };
@@ -333,7 +362,7 @@ export const listProjects = async (
 ): Promise<ProjectListRead> => {
   const response = await apiClient.get<ProjectListRead>(
     projectsPath(workspaceId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: ProjectListReadSchema }
   );
   const body = response.data;
   return {
@@ -352,7 +381,8 @@ export const createProject = async (
 ): Promise<ProjectRead> => {
   const response = await apiClient.post<ProjectRead>(
     projectsPath(workspaceId),
-    body
+    body,
+    { parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -372,7 +402,7 @@ export const getProject = async (
 ): Promise<ProjectRead> => {
   const response = await apiClient.get<ProjectRead>(
     projectPath(workspaceId, projectId),
-    listOptions(teamQuery(teamId), signal)
+    { ...listOptions(teamQuery(teamId), signal), parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -385,7 +415,8 @@ export const updateProject = async (
 ): Promise<ProjectRead> => {
   const response = await apiClient.patch<ProjectRead>(
     projectPath(workspaceId, projectId),
-    body
+    body,
+    { parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -396,7 +427,9 @@ export const archiveProject = async (
   projectId: string
 ): Promise<ProjectRead> => {
   const response = await apiClient.post<ProjectRead>(
-    `${projectPath(workspaceId, projectId)}/archive`
+    `${projectPath(workspaceId, projectId)}/archive`,
+    undefined,
+    { parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -407,7 +440,9 @@ export const unarchiveProject = async (
   projectId: string
 ): Promise<ProjectRead> => {
   const response = await apiClient.post<ProjectRead>(
-    `${projectPath(workspaceId, projectId)}/unarchive`
+    `${projectPath(workspaceId, projectId)}/unarchive`,
+    undefined,
+    { parse: ProjectReadSchema }
   );
   return response.data;
 };
@@ -418,7 +453,7 @@ export const deleteProject = async (
   projectId: string,
   teamId?: string
 ): Promise<void> => {
-  await apiClient.delete<void>(projectPath(workspaceId, projectId), {
+  await apiClient.delete(projectPath(workspaceId, projectId), {
     query: teamQuery(teamId),
   });
 };
@@ -434,7 +469,7 @@ export const listProjectRelations = async (
 ): Promise<ProjectRelationRead[]> => {
   const response = await apiClient.get<ProjectRelationListRead>(
     projectRelationsPath(workspaceId, projectId),
-    listOptions({}, signal)
+    { ...listOptions({}, signal), parse: ProjectRelationListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.relations) ? body.relations : [];
@@ -451,7 +486,8 @@ export const createProjectRelation = async (
 ): Promise<ProjectRelationRead> => {
   const response = await apiClient.post<ProjectRelationRead>(
     projectRelationsPath(workspaceId, projectId),
-    body
+    body,
+    { parse: ProjectRelationReadSchema }
   );
   return response.data;
 };
@@ -462,7 +498,7 @@ export const deleteProjectRelation = async (
   projectId: string,
   relationId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     `${projectRelationsPath(workspaceId, projectId)}/${relationId}`
   );
 };
@@ -478,7 +514,7 @@ export const listMilestones = async (
 ): Promise<MilestoneRead[]> => {
   const response = await apiClient.get<MilestoneListRead>(
     milestonesPath(workspaceId, projectId),
-    listOptions({}, signal)
+    { ...listOptions({}, signal), parse: MilestoneListReadSchema }
   );
   const body = response.data;
   return Array.isArray(body?.milestones) ? body.milestones : [];
@@ -492,7 +528,8 @@ export const createMilestone = async (
 ): Promise<MilestoneRead> => {
   const response = await apiClient.post<MilestoneRead>(
     milestonesPath(workspaceId, projectId),
-    body
+    body,
+    { parse: MilestoneReadSchema }
   );
   return response.data;
 };
@@ -509,7 +546,8 @@ export const updateMilestone = async (
 ): Promise<MilestoneRead> => {
   const response = await apiClient.patch<MilestoneRead>(
     milestonePath(workspaceId, projectId, milestoneId),
-    body
+    body,
+    { parse: MilestoneReadSchema }
   );
   return response.data;
 };
@@ -523,9 +561,7 @@ export const deleteMilestone = async (
   projectId: string,
   milestoneId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    milestonePath(workspaceId, projectId, milestoneId)
-  );
+  await apiClient.delete(milestonePath(workspaceId, projectId, milestoneId));
 };
 
 /**
@@ -538,7 +574,9 @@ export const convertMilestoneToProject = async (
   milestoneId: string
 ): Promise<MilestoneConversionRead> => {
   const response = await apiClient.post<MilestoneConversionRead>(
-    `${milestonePath(workspaceId, projectId, milestoneId)}/convert-to-project`
+    `${milestonePath(workspaceId, projectId, milestoneId)}/convert-to-project`,
+    undefined,
+    { parse: MilestoneConversionReadSchema }
   );
   return response.data;
 };
@@ -551,7 +589,8 @@ export const createProjectLink = async (
 ): Promise<ProjectLinkRead> => {
   const response = await apiClient.post<ProjectLinkRead>(
     projectLinksPath(workspaceId, projectId),
-    body
+    body,
+    { parse: ProjectLinkReadSchema }
   );
   return response.data;
 };
@@ -568,7 +607,8 @@ export const updateProjectLink = async (
 ): Promise<ProjectLinkRead> => {
   const response = await apiClient.patch<ProjectLinkRead>(
     projectLinkPath(workspaceId, projectId, linkId),
-    body
+    body,
+    { parse: ProjectLinkReadSchema }
   );
   return response.data;
 };
@@ -579,7 +619,7 @@ export const deleteProjectLink = async (
   projectId: string,
   linkId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(projectLinkPath(workspaceId, projectId, linkId));
+  await apiClient.delete(projectLinkPath(workspaceId, projectId, linkId));
 };
 
 /**
@@ -593,7 +633,7 @@ export const getProjectHistory = async (
 ): Promise<ProjectHistoryRead> => {
   const response = await apiClient.get<ProjectHistoryRead>(
     `${projectPath(workspaceId, projectId)}/history`,
-    listOptions({}, signal)
+    { ...listOptions({}, signal), parse: ProjectHistoryReadSchema }
   );
   const body = response.data;
   return {
@@ -612,7 +652,10 @@ export const listProjectActivity = async (
 ): Promise<ProjectActivityListRead> => {
   const response = await apiClient.get<ProjectActivityListRead>(
     projectActivityPath(workspaceId, projectId),
-    listOptions({ ...query }, signal)
+    {
+      ...listOptions({ ...query }, signal),
+      parse: ProjectActivityListReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -630,7 +673,7 @@ export const listProjectUpdates = async (
 ): Promise<ProjectUpdateListRead> => {
   const response = await apiClient.get<ProjectUpdateListRead>(
     projectUpdatesPath(workspaceId, projectId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: ProjectUpdateListReadSchema }
   );
   const body = response.data;
   return {
@@ -650,7 +693,8 @@ export const createProjectUpdate = async (
 ): Promise<ProjectUpdateRead> => {
   const response = await apiClient.post<ProjectUpdateRead>(
     projectUpdatesPath(workspaceId, projectId),
-    body
+    body,
+    { parse: ProjectUpdateReadSchema }
   );
   return response.data;
 };
@@ -664,7 +708,8 @@ export const updateProjectUpdate = async (
 ): Promise<ProjectUpdateRead> => {
   const response = await apiClient.patch<ProjectUpdateRead>(
     projectUpdatePath(workspaceId, projectId, updateId),
-    body
+    body,
+    { parse: ProjectUpdateReadSchema }
   );
   return response.data;
 };
@@ -678,9 +723,7 @@ export const deleteProjectUpdate = async (
   projectId: string,
   updateId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
-    projectUpdatePath(workspaceId, projectId, updateId)
-  );
+  await apiClient.delete(projectUpdatePath(workspaceId, projectId, updateId));
 };
 
 /**
@@ -696,7 +739,7 @@ export const listRoadmap = async (
 ): Promise<RoadmapListRead> => {
   const response = await apiClient.get<RoadmapListRead>(
     roadmapPath(workspaceId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: RoadmapListReadSchema }
   );
   const body = response.data;
   return {

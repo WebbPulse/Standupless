@@ -37,7 +37,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LuChevronRight, LuEllipsis, LuEyeOff, LuPlus } from 'react-icons/lu';
 import type { OrderedIssueRead } from '../../../api/issues';
-import { cn } from '../../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import {
   groupIssues,
   hiddenColumnKey,
@@ -138,7 +138,7 @@ const BoardCard: React.FC<BoardCardProps> = ({
     env.state.visible.includes(property);
   const { focused: isFocused, peeked: isPeeked } = useRowFocus(issue);
   const isSelected = env.selected.has(issue.id);
-  const prefetch = useIssuePrefetch(issue.key, isFocused);
+  const prefetch = useIssuePrefetch(issue.key, isFocused, issue);
   const parent = env.parentOf?.(issue) ?? parentRefOf(issue);
   const titleTip = useTruncationTooltip<HTMLAnchorElement>({ chain: prefetch });
   return (

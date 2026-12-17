@@ -5,7 +5,7 @@
 
 import type React from 'react';
 import { viaLabel } from '../../lib/changeSource';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import type { ChangeSource } from '../../types/Api';
 
 /** Props for ViaSource: the row's source and optional classes. */

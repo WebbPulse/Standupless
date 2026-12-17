@@ -10,6 +10,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createAuthWrapper,
+  createStubAuthClient,
+} from '@webbpulse/auth/testing';
 import type { AuthContextType } from './contexts/AuthContextDefinition';
 
 const WORKSPACE_ID = 'ws-1';
@@ -22,7 +26,7 @@ const teams = Array.from({ length: TEAM_COUNT }, (_, index) => ({
   name: `Team ${index + 1}`,
   key_prefix: `T${index + 1}`,
   description: null,
-  estimate_scale: 'none',
+  estimate_scale: 'off',
   created_at: '2026-09-01T00:00:00Z',
   updated_at: '2026-09-01T00:00:00Z',
   role: 'admin',
@@ -155,6 +159,10 @@ const answer = (url: URL): unknown => {
 
 const gets: string[] = [];
 
+const AuthWrapper = createAuthWrapper(
+  createStubAuthClient({ user: { id: USER_ID } })
+);
+
 vi.mock('@webbpulse/auth/react', async () => {
   const actual = await vi.importActual<typeof import('@webbpulse/auth/react')>(
     '@webbpulse/auth/react'
@@ -234,9 +242,11 @@ describe('cold workspace load', () => {
     const { default: App } = await import('./App');
     render(
       <StrictMode>
-        <MemoryRouter initialEntries={['/w/acme']}>
-          <App />
-        </MemoryRouter>
+        <AuthWrapper>
+          <MemoryRouter initialEntries={['/w/acme']}>
+            <App />
+          </MemoryRouter>
+        </AuthWrapper>
       </StrictMode>
     );
 

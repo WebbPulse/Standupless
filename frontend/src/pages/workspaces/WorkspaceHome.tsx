@@ -83,6 +83,7 @@ import {
 } from './home/HomeParts';
 import { cachedHome, rememberHome } from './home/homeCache';
 import {
+  contextTeamIds,
   countLabel,
   focusGroups,
   greetingFor,
@@ -92,6 +93,8 @@ import {
   sectionStarts,
   type HomeNavItem,
 } from './home/homeModel';
+import { HomeReadSchema } from '../../api/schemas.generated';
+import { InstallationStateSchema } from '../../api/derivedSchemas';
 
 /** How often the home re-reads. */
 const POLL_MS = 30000;
@@ -225,6 +228,7 @@ const WorkspaceHome: React.FC = () => {
     [workspaceId, timezone]
   );
   const homeQuery = usePolledQuery(fetchHome, {
+    parse: HomeReadSchema,
     intervalMs: POLL_MS,
     enabled,
     queryKey: homeKey,
@@ -239,6 +243,7 @@ const WorkspaceHome: React.FC = () => {
   const installation = usePolledQuery(
     ({ signal }) => readInstallation(workspaceId, signal),
     {
+      parse: InstallationStateSchema,
       intervalMs: INSTALL_POLL_MS,
       enabled: workspaceId !== '' && isAdmin,
       queryKey: installationKey(workspaceId),
@@ -270,9 +275,13 @@ const WorkspaceHome: React.FC = () => {
     ],
     [groups]
   );
+  const contextTeams = useMemo(
+    () => contextTeamIds(teams ?? [], issueTeamIds),
+    [teams, issueTeamIds]
+  );
   const { context, forTeam, createLabel } = useIssueContext(
     workspaceId,
-    issueTeamIds,
+    contextTeams,
     user?.id
   );
 

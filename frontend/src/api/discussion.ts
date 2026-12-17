@@ -26,6 +26,18 @@ import type {
   UploadTicketRead,
   UrlAttachmentCreate,
 } from '../types/Api';
+import {
+  AttachmentListReadSchema,
+  AttachmentReadSchema,
+  CommentListReadSchema,
+  CommentReadSchema,
+  DownloadReadSchema,
+  MediaTokensReadSchema,
+  ReactionGroupReadSchema,
+  ReactionListReadSchema,
+  SubscribersReadSchema,
+  UploadTicketReadSchema,
+} from './schemas.generated';
 
 /** The route one issue's comment thread is read from. */
 export const issueCommentsPath = (
@@ -113,7 +125,7 @@ export const listComments = async (
 ): Promise<CommentListRead> => {
   const response = await apiClient.get<CommentListRead>(
     issueCommentsPath(workspaceId, issueId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: CommentListReadSchema }
   );
   const body = response.data;
   return {
@@ -133,7 +145,8 @@ export const createComment = async (
 ): Promise<CommentRead> => {
   const response = await apiClient.post<CommentRead>(
     issueCommentsPath(workspaceId, issueId),
-    body
+    body,
+    { parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -147,7 +160,7 @@ export const getComment = async (
 ): Promise<CommentRead> => {
   const response = await apiClient.get<CommentRead>(
     commentPath(workspaceId, commentId),
-    listOptions({ issue_id: issueId }, signal)
+    { ...listOptions({ issue_id: issueId }, signal), parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -161,7 +174,8 @@ export const updateComment = async (
 ): Promise<CommentRead> => {
   const response = await apiClient.patch<CommentRead>(
     commentPath(workspaceId, commentId),
-    { issue_id: issueId, body }
+    { issue_id: issueId, body },
+    { parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -175,7 +189,7 @@ export const deleteComment = async (
   commentId: string,
   issueId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(commentPath(workspaceId, commentId), {
+  await apiClient.delete(commentPath(workspaceId, commentId), {
     query: { issue_id: issueId },
   });
 };
@@ -187,7 +201,9 @@ export const resolveThread = async (
   commentId: string
 ): Promise<CommentRead> => {
   const response = await apiClient.put<CommentRead>(
-    threadResolutionPath(workspaceId, issueId, commentId)
+    threadResolutionPath(workspaceId, issueId, commentId),
+    undefined,
+    { parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -199,7 +215,8 @@ export const unresolveThread = async (
   commentId: string
 ): Promise<CommentRead> => {
   const response = await apiClient.delete<CommentRead>(
-    threadResolutionPath(workspaceId, issueId, commentId)
+    threadResolutionPath(workspaceId, issueId, commentId),
+    { parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -213,7 +230,7 @@ export const listDocumentComments = async (
 ): Promise<CommentListRead> => {
   const response = await apiClient.get<CommentListRead>(
     documentCommentsPath(workspaceId, documentId),
-    listOptions({ ...query }, signal)
+    { ...listOptions({ ...query }, signal), parse: CommentListReadSchema }
   );
   const body = response.data;
   return {
@@ -237,7 +254,8 @@ export const createDocumentComment = async (
 ): Promise<CommentRead> => {
   const response = await apiClient.post<CommentRead>(
     documentCommentsPath(workspaceId, documentId),
-    body
+    body,
+    { parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -251,7 +269,8 @@ export const updateDocumentComment = async (
 ): Promise<CommentRead> => {
   const response = await apiClient.patch<CommentRead>(
     documentCommentPath(workspaceId, documentId, commentId),
-    { body }
+    { body },
+    { parse: CommentReadSchema }
   );
   return response.data;
 };
@@ -262,7 +281,7 @@ export const deleteDocumentComment = async (
   documentId: string,
   commentId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(
+  await apiClient.delete(
     documentCommentPath(workspaceId, documentId, commentId)
   );
 };
@@ -276,8 +295,10 @@ export const setDocumentThreadResolved = async (
 ): Promise<CommentRead> => {
   const path = `${documentCommentPath(workspaceId, documentId, commentId)}/resolution`;
   const response = resolved
-    ? await apiClient.put<CommentRead>(path)
-    : await apiClient.delete<CommentRead>(path);
+    ? await apiClient.put<CommentRead>(path, undefined, {
+        parse: CommentReadSchema,
+      })
+    : await apiClient.delete<CommentRead>(path, { parse: CommentReadSchema });
   return response.data;
 };
 
@@ -289,7 +310,10 @@ export const listDocumentSubscribers = async (
 ): Promise<SubscribersRead> => {
   const response = await apiClient.get<SubscribersRead>(
     documentSubscribersPath(workspaceId, documentId),
-    signal === undefined ? undefined : { signal }
+    {
+      ...(signal === undefined ? undefined : { signal }),
+      parse: SubscribersReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -306,8 +330,12 @@ export const setDocumentSubscribed = async (
 ): Promise<SubscribersRead> => {
   const path = `${documentSubscribersPath(workspaceId, documentId)}/me`;
   const response = subscribed
-    ? await apiClient.put<SubscribersRead>(path)
-    : await apiClient.delete<SubscribersRead>(path);
+    ? await apiClient.put<SubscribersRead>(path, undefined, {
+        parse: SubscribersReadSchema,
+      })
+    : await apiClient.delete<SubscribersRead>(path, {
+        parse: SubscribersReadSchema,
+      });
   return response.data;
 };
 
@@ -324,10 +352,13 @@ export const listReactions = async (
 ): Promise<ReactionGroup[]> => {
   const response = await apiClient.get<ReactionListRead>(
     reactionsPath(workspaceId),
-    listOptions(
-      { target_id: targetId, target_kind: targetKind, issue_id: issueId },
-      signal
-    )
+    {
+      ...listOptions(
+        { target_id: targetId, target_kind: targetKind, issue_id: issueId },
+        signal
+      ),
+      parse: ReactionListReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.reactions) ? body.reactions : [];
@@ -344,7 +375,8 @@ export const addReaction = async (
 ): Promise<ReactionGroup> => {
   const response = await apiClient.put<ReactionGroup>(
     reactionsPath(workspaceId),
-    body
+    body,
+    { parse: ReactionGroupReadSchema }
   );
   return response.data;
 };
@@ -354,7 +386,7 @@ export const removeReaction = async (
   workspaceId: string,
   target: ReactionWrite
 ): Promise<void> => {
-  await apiClient.delete<void>(reactionsPath(workspaceId), {
+  await apiClient.delete(reactionsPath(workspaceId), {
     query: {
       target_id: target.target_id,
       target_kind: target.target_kind,
@@ -374,7 +406,10 @@ export const listAttachments = async (
 ): Promise<AttachmentListRead> => {
   const response = await apiClient.get<AttachmentListRead>(
     attachmentsPath(workspaceId),
-    listOptions({ issue_id: issueId, ...query }, signal)
+    {
+      ...listOptions({ issue_id: issueId, ...query }, signal),
+      parse: AttachmentListReadSchema,
+    }
   );
   const body = response.data;
   return {
@@ -393,7 +428,8 @@ export const createUrlAttachment = async (
 ): Promise<AttachmentRead> => {
   const response = await apiClient.post<AttachmentRead>(
     urlAttachmentsPath(workspaceId),
-    body
+    body,
+    { parse: AttachmentReadSchema }
   );
   return response.data;
 };
@@ -409,7 +445,8 @@ export const createUploadTicket = async (
 ): Promise<UploadTicketRead> => {
   const response = await apiClient.post<UploadTicketRead>(
     uploadTicketsPath(workspaceId),
-    body
+    body,
+    { parse: UploadTicketReadSchema }
   );
   return response.data;
 };
@@ -485,7 +522,8 @@ export const commitUpload = async (
   };
   const response = await apiClient.post<AttachmentRead>(
     attachmentsPath(workspaceId),
-    body
+    body,
+    { parse: AttachmentReadSchema }
   );
   return response.data;
 };
@@ -501,7 +539,10 @@ export const getMediaTokens = async (
 ): Promise<MediaTokensRead> => {
   const response = await apiClient.get<MediaTokensRead>(
     mediaTokensPath(workspaceId),
-    listOptions({ issue_id: issueId }, signal)
+    {
+      ...listOptions({ issue_id: issueId }, signal),
+      parse: MediaTokensReadSchema,
+    }
   );
   const body = response.data as Partial<MediaTokensRead> | undefined;
   return {
@@ -521,7 +562,7 @@ export const getAttachmentDownload = async (
 ): Promise<AttachmentDownloadRead> => {
   const response = await apiClient.get<AttachmentDownloadRead>(
     attachmentDownloadPath(workspaceId, attachmentId),
-    { query: { issue_id: issueId } }
+    { query: { issue_id: issueId }, parse: DownloadReadSchema }
   );
   return response.data;
 };
@@ -535,7 +576,7 @@ export const deleteAttachment = async (
   attachmentId: string,
   issueId: string
 ): Promise<void> => {
-  await apiClient.delete<void>(attachmentPath(workspaceId, attachmentId), {
+  await apiClient.delete(attachmentPath(workspaceId, attachmentId), {
     query: { issue_id: issueId },
   });
 };

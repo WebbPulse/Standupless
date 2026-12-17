@@ -21,6 +21,7 @@ import { fullTimestamp } from '../../lib/relativeTime';
 import type { IssueReleaseRead, TeamRead } from '../../types/Api';
 import RelativeTime from '../ui/relative-time';
 import RailSection from './RailSection';
+import { IssueReleaseListReadSchema } from '../../api/schemas.generated';
 
 /** How often the section re-reads. Releases land rarely, so this is slow. */
 const POLL_MS = 300000;
@@ -118,6 +119,7 @@ export const IssueReleasesSection: React.FC<IssueReleasesSectionProps> = ({
   const { data, error } = usePolledQuery(
     ({ signal }) => listIssueReleases(workspaceId, issueId, signal),
     {
+      parse: IssueReleaseListReadSchema,
       intervalMs: POLL_MS,
       queryKey: issueReleasesKey(workspaceId, issueId),
       auth,

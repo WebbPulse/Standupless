@@ -19,7 +19,7 @@ import { invalidateQueries } from '@webbpulse/api-client/react';
 import { updatePreferences } from '../../api/notifications';
 import { useAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../hooks/useTheme';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import { preferencesOf } from '../../lib/preferences';
 import { CURRENT_USER_KEY } from '../../lib/queryKeys';

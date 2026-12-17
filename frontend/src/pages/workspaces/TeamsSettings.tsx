@@ -248,7 +248,9 @@ const TeamsSettings: React.FC = () => {
                     {team.key_prefix}
                   </td>
                   <td className="py-2 pr-3 text-text-muted">
-                    {team.role === undefined ? 'None' : roleLabel(team.role)}
+                    {team.role === undefined || team.role === null
+                      ? 'None'
+                      : roleLabel(team.role)}
                   </td>
                   <td className="py-2 text-right">
                     <Menu

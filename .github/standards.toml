@@ -37,6 +37,12 @@ expires = 2027-03-08
 
 [[allow]]
 rule = "floor"
+path = "desktop/test/tsconfig.json"
+ticket = "STUP-945"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
 path = "desktop/package.json"
 contains = "--max-warnings 0"
 ticket = "STUP-945"

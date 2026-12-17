@@ -94,7 +94,7 @@ import {
   useSidebarIssueDrop,
   type IssueDropHandlers,
 } from '../../hooks/useSidebarIssueDrop';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { useTriageSummary } from '../../hooks/useSidebarData';
 import {
   ALL_WORKSPACES_PATH,

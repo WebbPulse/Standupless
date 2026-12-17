@@ -14,7 +14,7 @@
 
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cn } from '../../lib/cn';
+import { cn } from '@webbpulse/ui';
 import { TOOLTIP_DELAY_MS, TooltipBubble, focusIsVisible } from './tooltip';
 
 /** Whether an element's content overflows its box, across or down. */

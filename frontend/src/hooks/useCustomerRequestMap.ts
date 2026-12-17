@@ -10,6 +10,7 @@ import { usePolledQuery, type QueryKey } from '@webbpulse/api-client/react';
 import { listWorkspaceRequests } from '../api/customers';
 import { workspaceCustomerRequestsKey } from '../lib/queryKeys';
 import type { CustomerRequestRead } from '../types/Api';
+import { CustomerRequestReadArraySchema } from '../api/derivedSchemas';
 
 /** How often the requests re-read. */
 const POLL_MS = 60000;
@@ -54,6 +55,7 @@ export const useCustomerRequestMap = (
   );
 
   const { data, isLoading } = usePolledQuery(read, {
+    parse: CustomerRequestReadArraySchema,
     intervalMs: POLL_MS,
     enabled: enabled && workspaceId !== '',
     queryKey,

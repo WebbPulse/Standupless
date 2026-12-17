@@ -12,6 +12,7 @@ import { LuCircleDot } from 'react-icons/lu';
 import { getIssueSync } from '../../api/integrations';
 import { issueSyncKey } from '../../lib/queryKeys';
 import { PropertySection } from './IssueFields';
+import { IssueSyncReadNullableSchema } from '../../api/derivedSchemas';
 
 /** Props for GithubIssueSection: which issue's synced GitHub issue to show. */
 export interface GithubIssueSectionProps {
@@ -31,6 +32,7 @@ export const GithubIssueSection: React.FC<GithubIssueSectionProps> = ({
   const { data } = usePolledQuery(
     ({ signal }) => getIssueSync(workspaceId, issueId, signal),
     {
+      parse: IssueSyncReadNullableSchema,
       intervalMs: POLL_MS,
       queryKey: issueSyncKey(workspaceId, issueId),
       auth,

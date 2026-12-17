@@ -54,6 +54,11 @@ import type {
   StandupPerson,
   StandupProjectUpdate,
 } from '../../types/Api';
+import {
+  StandupDigestSchema,
+  StandupNoteReadSchema,
+  StandupSettingsReadSchema,
+} from '../../api/schemas.generated';
 
 /** How often the digest is re-read while the page is open. */
 const POLL_MS = 60000;
@@ -242,6 +247,7 @@ const NoteComposer: React.FC<NoteComposerProps> = ({
     [workspaceId, teamId, date]
   );
   const { data, error } = usePolledQuery(read, {
+    parse: StandupNoteReadSchema,
     intervalMs: POLL_MS,
     queryKey,
     auth,
@@ -390,6 +396,7 @@ export const Standup: React.FC = () => {
     [workspaceId, teamId, date, cadence]
   );
   const { data, error, isLoading, refetch } = usePolledQuery(read, {
+    parse: StandupDigestSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '',
     queryKey,
@@ -402,6 +409,7 @@ export const Standup: React.FC = () => {
     [workspaceId, teamId]
   );
   const { data: settings } = usePolledQuery(readSettings, {
+    parse: StandupSettingsReadSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '',
     queryKey: ['standup-settings', workspaceId, teamId],
