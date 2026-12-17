@@ -222,7 +222,8 @@ locals {
   } : {}
 
   lambda_domain_memory = {
-    views = 1769
+    views        = 1769
+    integrations = 1024
   }
 
   lambda_domain_timeouts = {
