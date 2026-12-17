@@ -265,6 +265,10 @@ export const ProjectDetail: React.FC = () => {
       getProject(workspaceId, projectId, undefined, signal),
     [workspaceId, projectId]
   );
+  const { projects: workspaceProjects } = useWorkspaceProjects(workspaceId, '');
+  const listed = workspaceProjects.find(
+    (candidate) => candidate.project_id === projectId
+  );
   const {
     data: server,
     error,
@@ -276,6 +280,7 @@ export const ProjectDetail: React.FC = () => {
     enabled: workspaceId !== '' && projectId !== '',
     queryKey: detailKey,
     auth,
+    ...(listed === undefined ? {} : { placeholderData: listed }),
   });
 
   useReadableAddress(projectId, server?.name);
@@ -310,10 +315,7 @@ export const ProjectDetail: React.FC = () => {
   const updates = useProjectUpdates(workspaceId, projectId);
   const history = useProjectHistory(workspaceId, projectId);
   const dependencies = useProjectDependencies(workspaceId, project);
-  const { projects: workspaceProjects } = useWorkspaceProjects(workspaceId, '');
-  const listedTeamIds = workspaceProjects.find(
-    (candidate) => candidate.project_id === projectId
-  )?.team_ids;
+  const listedTeamIds = listed?.team_ids;
   const serverTeamIds = project?.team_ids ?? listedTeamIds;
   const teamIds = useMemo(() => serverTeamIds ?? [], [serverTeamIds]);
   const { statuses, labels, people } = usePlanningTeamLists(

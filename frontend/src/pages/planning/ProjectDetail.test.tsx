@@ -17,6 +17,8 @@
 
 import type { Editor } from '@tiptap/core';
 import { ApiError } from '@webbpulse/api-client';
+import { setPolledQueryData } from '@webbpulse/api-client/react';
+import { projectsKey } from '../../lib/queryKeys';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -444,6 +446,26 @@ describe('ProjectDetail', () => {
     );
     expect(listMilestones).toHaveBeenCalled();
     expect(listProjectUpdates).toHaveBeenCalled();
+  });
+
+  it('paints the project from its list row while its own read is in flight', async () => {
+    getProject.mockReturnValue(new Promise(() => undefined));
+    listProjects.mockResolvedValue({ projects: [launch], next_cursor: null });
+    setPolledQueryData(projectsKey('ws-1', '', ''), [launch]);
+    renderPage();
+
+    expect(await screen.findByText('Getting it out')).toBeInTheDocument();
+    expect(getProject).toHaveBeenCalled();
+  });
+
+  it('waits on its own read for a project the list does not hold', async () => {
+    getProject.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    await waitFor(() => {
+      expect(listProjects).toHaveBeenCalled();
+    });
+    await act(() => Promise.resolve());
     expect(screen.queryByText('Getting it out')).not.toBeInTheDocument();
   });
 
