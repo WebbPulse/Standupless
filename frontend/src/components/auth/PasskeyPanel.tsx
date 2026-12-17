@@ -11,7 +11,7 @@ import { LuKeyRound, LuPlus } from 'react-icons/lu';
 import { ConfirmationAlert, ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import EmptyState from '../ui/empty-state';
-import Input from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import Spinner from '../ui/spinner';
 import {
   getIdentityClient,

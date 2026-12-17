@@ -3,8 +3,7 @@
  */
 
 import type React from 'react';
-import { cn } from '@webbpulse/ui';
-import Input, { type InputProps } from './input';
+import { cn, Input, type InputProps } from '@webbpulse/ui';
 import Label from './label';
 
 /** Props for Field: the input props plus the label text, its id and a hint. */

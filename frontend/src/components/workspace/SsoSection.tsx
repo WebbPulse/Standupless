@@ -31,7 +31,7 @@ import {
 } from '../../api/workspaces';
 import { useAuth } from '../../hooks/useAuth';
 import { useCopy } from '../../hooks/useCopy';
-import { cn } from '@webbpulse/ui';
+import { cn, Input, Textarea } from '@webbpulse/ui';
 import { errorCode, errorMessage } from '../../lib/errors';
 import { workspaceSsoKey } from '../../lib/queryKeys';
 import {
@@ -56,7 +56,6 @@ import { ConfirmationAlert, ErrorAlert } from '../ui/alert';
 import Badge from '../ui/badge';
 import Button, { IconButton } from '../ui/button';
 import Field from '../ui/field';
-import Input, { Textarea } from '../ui/input';
 import Label from '../ui/label';
 import TextLink from '../ui/link';
 import RelativeTime from '../ui/relative-time';

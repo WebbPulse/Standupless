@@ -21,7 +21,7 @@ import {
   workingHoursProblem,
 } from '../../lib/notificationPause';
 import { reminderLabel } from '../../lib/reminders';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import type {
   UserPreferencesUpdate,
   UserRead,
@@ -30,7 +30,6 @@ import type {
 } from '../../types/Api';
 import Button from '../ui/button';
 import Checkbox from '../ui/checkbox';
-import Input from '../ui/input';
 import PauseNotificationsDialog from './PauseNotificationsDialog';
 
 /** Props for NotificationScheduleSettings. */

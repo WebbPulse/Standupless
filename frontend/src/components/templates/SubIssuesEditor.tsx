@@ -27,7 +27,7 @@ import {
   StatusPicker,
 } from '../issues/PropertyPickers';
 import Button, { IconButton } from '../ui/button';
-import { Input, Textarea } from '../ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 
 /** How many sub-issues one template adds. */
 export const SUB_ISSUES_MAX = 25;

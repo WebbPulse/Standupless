@@ -29,7 +29,7 @@ import type {
   ProjectLinkUpdate,
 } from '../../types/Api';
 import { Button, IconButton } from '../ui/button';
-import { Input } from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';
 
 /** The longest URL a link may carry, as the server holds it. */

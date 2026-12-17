@@ -36,7 +36,7 @@ import type {
 } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button, { IconButton } from '../ui/button';
-import Input from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import Dialog from '../ui/dialog';
 import Field from '../ui/field';
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';

@@ -18,7 +18,7 @@ import type { FilterState } from '../../lib/issueFilters';
 import type { Assignable } from '../../lib/issuePeople';
 import { labelSections } from '../../lib/labelGroups';
 import type { IssueSort, LabelRead, StatusRead } from '../../types/Api';
-import Input from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import Label from '../ui/label';
 import { SelectField } from '../ui/select';
 

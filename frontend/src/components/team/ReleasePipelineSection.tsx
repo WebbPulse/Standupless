@@ -36,7 +36,7 @@ import { ErrorAlert } from '../ui/alert';
 import Badge from '../ui/badge';
 import Button, { IconButton } from '../ui/button';
 import Checkbox from '../ui/checkbox';
-import { Input } from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import Select from '../ui/select';
 import Spinner from '../ui/spinner';
 import { ReleasePipelineReadSchema } from '../../api/schemas.generated';
