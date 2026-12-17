@@ -314,17 +314,6 @@ variable "slack_config_role_arn" {
   }
 }
 
-variable "slack_config_trusted_role_arns" {
-  description = "Role ARNs, besides production's own deploy role, that the slack-config role trusts. Read only in production, where env/production.tfvars names the staging deploy role. Every ARN must name a role that already exists, or IAM rejects the trust policy."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = alltrue([for arn in var.slack_config_trusted_role_arns : can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", arn))])
-    error_message = "Every slack_config_trusted_role_arns entry must be an IAM role ARN."
-  }
-}
-
 variable "stripe_billing_managed" {
   description = "Whether Terraform manages the Stripe products, prices, webhook endpoint and customer portal configuration through the shared stripe-billing module, importing the objects STUP-35 made by hand on the first run. The Stripe provider reads its restricted Terraform key from the /<prefix>/stripe/terraform-api-key SecureString parameter, which an operator creates out of band, so turn this on only after that parameter exists."
   type        = bool
