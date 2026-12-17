@@ -428,6 +428,14 @@
       {
         "name": "project_order",
         "type": "S"
+      },
+      {
+        "name": "initiative_order",
+        "type": "S"
+      },
+      {
+        "name": "parent_initiative_id",
+        "type": "S"
       }
     ],
     "global_secondary_indexes": [
@@ -442,6 +450,18 @@
         "name": "workspace_id-project_order-index",
         "projection_type": "ALL",
         "range_key": "project_order"
+      },
+      {
+        "hash_key": "workspace_id",
+        "name": "workspace_id-initiative_order-index",
+        "projection_type": "ALL",
+        "range_key": "initiative_order"
+      },
+      {
+        "hash_key": "parent_initiative_id",
+        "name": "parent_initiative_id-workspace_id-index",
+        "projection_type": "ALL",
+        "range_key": "workspace_id"
       }
     ],
     "hash_key": "workspace_id",

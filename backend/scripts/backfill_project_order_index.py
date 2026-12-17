@@ -66,19 +66,21 @@ def stored_rows() -> Iterable[Mapping[str, Any]]:
     return build_repository(tables.PLANNING).iter_scan()
 
 
-def index_status() -> str:
-    """The project list index's status on this environment's planning table.
+def index_status(index_name: str) -> str:
+    """One index's status on this environment's planning table.
+
+    Args:
+        index_name: The global secondary index to look up.
 
     Returns:
         `ACTIVE` once the index serves reads, otherwise its build status or `MISSING`.
     """
     from app.common.db.dynamo import tables
     from app.common.db.dynamo.client import get_client, table_name
-    from app.common.db.dynamo.planning import PROJECT_ORDER_INDEX
 
     described = get_client().describe_table(TableName=table_name(tables.PLANNING))
     for index in described["Table"].get("GlobalSecondaryIndexes", []):
-        if index.get("IndexName") == PROJECT_ORDER_INDEX:
+        if index.get("IndexName") == index_name:
             return str(index.get("IndexStatus", "MISSING"))
     return "MISSING"
 
@@ -131,11 +133,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="Count what would be written and write nothing")
     arguments = parser.parse_args(argv)
     os.environ["DYNAMODB_TABLE_PREFIX"] = f"standupless-{arguments.stage}"
-    from app.common.db.dynamo.planning import PlanningRepository
+    from app.common.db.dynamo.planning import PROJECT_ORDER_INDEX, PlanningRepository
 
     planning = PlanningRepository()
     tally = run(planning, stored_rows(), dry_run=arguments.dry_run)
-    status = index_status()
+    status = index_status(PROJECT_ORDER_INDEX)
     print(
         ("dry-run " if arguments.dry_run else "")
         + f"rows={tally.rows} stamped={tally.stamped} skipped={tally.skipped} index={status}"

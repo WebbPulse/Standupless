@@ -57,8 +57,9 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     `dynamodb_resource` opens the mock and resets the package's resource cache on
     both sides. This product memoises a resource of its own, so it is dropped here
     too, on the way in and out, or a repository built in one test would hold a
-    resource pointing at another test's mock. The project order backfill is marked
-    done, as in a migrated environment, so the project list reads its index.
+    resource pointing at another test's mock. The project and initiative order
+    backfills are marked done, as in a migrated environment, so the project and
+    initiative lists read their indexes.
     """
     from webbpulse.identity.api_keys import API_KEY_TABLE
     from webbpulse.identity.share_tokens import SHARE_TOKEN_TABLE
@@ -78,7 +79,9 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     oauth_links = next(spec for spec in IDENTITY_TABLES if spec.logical_name == "oauth-links")
     for identity_spec in (API_KEY_TABLE, SHARE_TOKEN_TABLE, oauth_links):
         client.create_table(**identity_spec.create_table_request(settings.dynamodb_table_prefix))
-    PlanningRepository().mark_project_order_ready()
+    planning = PlanningRepository()
+    planning.mark_project_order_ready()
+    planning.mark_initiative_order_ready()
     yield
     reset_clients()
     clear_issue_keys()
