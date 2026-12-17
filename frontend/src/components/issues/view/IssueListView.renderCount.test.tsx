@@ -143,7 +143,7 @@ const sidebarWith = (count: number): SidebarDataContextType => ({
   workspaceId: 'ws-1',
   triage: { teams: [{ team_id: 'team-1', count }] },
   views: [],
-  inboxCount: count,
+  inboxCounts: { unread: count },
   reviews: null,
   pulseCount: count,
   favorites: EMPTY_FAVORITES,

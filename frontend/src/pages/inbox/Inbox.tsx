@@ -59,9 +59,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   invalidateQueries,
   useMutationWithRefetch,
-  usePolledQuery,
 } from '@webbpulse/api-client/react';
-import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   LuArrowLeft,
   LuBan,
@@ -93,7 +91,6 @@ import {
   appendNotifications,
   clearInbox,
   deleteNotification,
-  getInboxCounts,
   listInbox,
   markAllRead,
   markRead,
@@ -134,6 +131,7 @@ import Tooltip from '../../components/ui/tooltip';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useCursorPages } from '../../hooks/useCursorPages';
 import { usePriorityInbox } from '../../hooks/usePriorityInbox';
+import { useInboxCounts } from '../../hooks/useSidebarData';
 import { SubscriptionKeyContext } from '../../hooks/useIssueSubscription';
 import { displayKeys, useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
@@ -164,12 +162,7 @@ import {
   teamSettingsPath,
   teamStandupPath,
 } from '../../lib/paths';
-import {
-  inboxCountKey,
-  inboxCountsKey,
-  inboxKey,
-  subscribersKey,
-} from '../../lib/queryKeys';
+import { inboxCountsKey, inboxKey, subscribersKey } from '../../lib/queryKeys';
 import type { InboxBucket, InboxKind, NotificationRead } from '../../types/Api';
 import {
   DEFAULT_VIEW,
@@ -198,10 +191,7 @@ import { InboxDisplayMenu, InboxFilterMenu } from './InboxViewMenus';
 import { keepPinned, type PinnedRow } from './pinned';
 import SnoozeDialog from './SnoozeDialog';
 import { snoozeLabel } from './snooze';
-import {
-  InboxCountReadSchema,
-  NotificationReadSchema,
-} from '../../api/schemas.generated';
+import { NotificationReadSchema } from '../../api/schemas.generated';
 
 /** How often the inbox re-reads, matching the badge so the two agree. */
 const POLL_MS = 60000;
@@ -1447,7 +1437,6 @@ export const Inbox: React.FC = () => {
   const workspaceId = workspace?.id ?? '';
   const slug = workspace?.slug ?? '';
   const enabled = workspaceId !== '';
-  const auth = useQueryAuth();
   const priority = usePriorityInbox(workspaceId);
   const bucket: InboxBucket = priority.enabled ? tab : 'all';
   const queryKey = inboxKey(workspaceId, `${viewSlice(view)}|${bucket}`);
@@ -1458,16 +1447,7 @@ export const Inbox: React.FC = () => {
     }),
     [view, bucket]
   );
-  const { data: counts } = usePolledQuery(
-    ({ signal }) => getInboxCounts(workspaceId, signal),
-    {
-      parse: InboxCountReadSchema,
-      intervalMs: POLL_MS,
-      enabled: enabled && priority.enabled,
-      queryKey: inboxCountsKey(workspaceId),
-      auth,
-    }
-  );
+  const counts = useInboxCounts(workspaceId);
   const readAllLabel = markAllLabel(view);
   const selectedId = params.get(SELECTED_PARAM);
 
@@ -1572,11 +1552,7 @@ export const Inbox: React.FC = () => {
     [fetched]
   );
 
-  const refetchKeys = [
-    queryKey,
-    inboxCountKey(workspaceId),
-    inboxCountsKey(workspaceId),
-  ];
+  const refetchKeys = [queryKey, inboxCountsKey(workspaceId)];
   const coarse = useCoarsePointer();
   const pullList = usePullToRefresh(coarse, () => {
     invalidateQueries(refetchKeys);
@@ -1674,11 +1650,7 @@ export const Inbox: React.FC = () => {
         for (const id of hold.ids)
           void deleteNotification(workspaceId, id).catch(() => undefined);
       }
-      if (pending.length > 0)
-        invalidateQueries([
-          inboxCountKey(workspaceId),
-          inboxCountsKey(workspaceId),
-        ]);
+      if (pending.length > 0) invalidateQueries([inboxCountsKey(workspaceId)]);
     };
     window.addEventListener('pagehide', flush);
     return () => {

@@ -47,6 +47,7 @@ import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefini
 import type {
   InboxCountRead,
   NotificationListRead,
+  TriageSummaryRead,
   NotificationRead,
   SubscribersRead,
   UserPreferencesUpdate,
@@ -64,6 +65,9 @@ import BoundKeys from '../../test/BoundKeys';
 import { boundKeys, keysBound } from '../../test/shortcuts';
 import { swipe } from '../../test/touch';
 import Inbox from './Inbox';
+import SidebarDataProvider from '../../contexts/SidebarDataContext';
+import InboxBadge from '../../components/views/InboxBadge';
+import { useTriageSummary } from '../../hooks/useSidebarData';
 
 const auth = vi.hoisted(() => ({ user: null as UserRead | null }));
 const pointer = vi.hoisted(() => ({ coarse: false }));
@@ -137,6 +141,7 @@ vi.mock('../../api/views', async () => {
     listInbox: (_w: string, query: unknown) => listInbox(query),
     markRead: (_w: string, body: unknown) => markRead(body),
     getInboxCounts: () => getInboxCounts(),
+    listViews: () => Promise.resolve([]),
     markAllRead: (_w: string, kinds?: string[], bucket?: string) =>
       markAllRead(kinds, bucket),
     deleteNotification: (_w: string, id: string) => deleteNotification(id),
@@ -148,6 +153,37 @@ vi.mock('../../api/views', async () => {
     ) => snoozeNotifications(body),
   };
 });
+
+const getTriageSummary = vi.fn<() => Promise<TriageSummaryRead>>();
+
+vi.mock('../../api/triage', async () => ({
+  ...(await vi.importActual<typeof import('../../api/triage')>(
+    '../../api/triage'
+  )),
+  getTriageSummary: () => getTriageSummary(),
+}));
+
+vi.mock('../../api/reviews', async () => ({
+  ...(await vi.importActual<typeof import('../../api/reviews')>(
+    '../../api/reviews'
+  )),
+  getReviews: () => new Promise<never>(() => undefined),
+}));
+
+vi.mock('../../api/pulse', async () => ({
+  ...(await vi.importActual<typeof import('../../api/pulse')>(
+    '../../api/pulse'
+  )),
+  getPulseCount: () => Promise.resolve(0),
+}));
+
+vi.mock('../../api/favorites', async () => ({
+  ...(await vi.importActual<typeof import('../../api/favorites')>(
+    '../../api/favorites'
+  )),
+  listFavorites: () => Promise.resolve([]),
+  listFavoriteFolders: () => Promise.resolve([]),
+}));
 
 vi.mock('@webbpulse/auth/react', async () => {
   const actual = await vi.importActual<typeof import('@webbpulse/auth/react')>(
@@ -1791,13 +1827,63 @@ describe('split inbox', () => {
 
     const tab = await screen.findByRole('tab', { name: /^Priority/ });
     expect(tab).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByLabelText('2 unread')).toBeInTheDocument();
-    expect(screen.getByLabelText('3 unread')).toBeInTheDocument();
+    expect(await within(tab).findByLabelText('2 unread')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('tab', { name: /^Other/ })).getByLabelText(
+        '3 unread'
+      )
+    ).toBeInTheDocument();
     await waitFor(() => {
       expect(listInbox).toHaveBeenCalledWith(
         expect.objectContaining({ bucket: 'priority' })
       );
     });
+  });
+
+  it('reads the counts and the triage summary once with the sidebar and the inbox both mounted', async () => {
+    getTriageSummary.mockReset();
+    getTriageSummary.mockResolvedValue({
+      teams: [{ team_id: 'team-1', count: 4 }],
+    });
+    /** Shows the triage count the way the sidebar reads it. */
+    const TriageCount = () => {
+      const triage = useTriageSummary('ws-1');
+      return <output aria-label="triage">{triage?.teams[0]?.count}</output>;
+    };
+    render(
+      <MemoryRouter initialEntries={['/w/mine/inbox']}>
+        <SidebarDataProvider>
+          <ShortcutProvider>
+            <nav aria-label="Sidebar">
+              <InboxBadge workspaceId="ws-1" />
+              <TriageCount />
+            </nav>
+            <Routes>
+              <Route path="/w/:slug/inbox" element={<Inbox />} />
+            </Routes>
+          </ShortcutProvider>
+        </SidebarDataProvider>
+      </MemoryRouter>
+    );
+
+    await screen.findByRole('tab', { name: /^Priority/ });
+    const sidebar = screen.getByRole('navigation', { name: 'Sidebar' });
+    expect(
+      await within(sidebar).findByLabelText('2 unread')
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('tab', { name: /^Other/ })).getByLabelText(
+        '3 unread'
+      )
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(sidebar).getByLabelText('triage')).toHaveTextContent('4');
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(getInboxCounts).toHaveBeenCalledTimes(1);
+    expect(getTriageSummary).toHaveBeenCalledTimes(1);
   });
 
   it('reads the Other bucket once its tab is picked', async () => {
@@ -1856,7 +1942,6 @@ describe('split inbox', () => {
     expect(screen.queryByRole('tablist', { name: 'Inbox tabs' })).toBeNull();
     const [query] = listInbox.mock.calls[0] ?? [];
     expect(query).not.toHaveProperty('bucket');
-    expect(getInboxCounts).not.toHaveBeenCalled();
   });
 
   /** Answers each listInbox call from its bucket and cursor, empty when nothing is set. */

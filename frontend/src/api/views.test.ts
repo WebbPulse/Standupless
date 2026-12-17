@@ -18,7 +18,6 @@ import {
   deleteView,
   emptyInboxPage,
   getBoard,
-  getInboxCount,
   getInboxCounts,
   getView,
   inboxCountPath,
@@ -348,20 +347,17 @@ describe('the inbox', () => {
     });
   });
 
-  it('reads the badge count off its own route', async () => {
+  it('reads the counts off their own route, the badge falling back to the total', async () => {
     get.mockResolvedValue({ data: { unread: 7 } });
 
-    await expect(getInboxCount(WS)).resolves.toBe(7);
+    await expect(getInboxCounts(WS)).resolves.toMatchObject({
+      unread: 7,
+      badge: 7,
+    });
     expect(get).toHaveBeenCalledWith(
       '/workspaces/ws-mine/inbox/count',
       undefined
     );
-  });
-
-  it('reads the badge as the Priority count while the inbox is split', async () => {
-    get.mockResolvedValue({ data: { unread: 7, badge: 3 } });
-
-    await expect(getInboxCount(WS)).resolves.toBe(3);
   });
 
   it('reads every count for the split inbox tabs', async () => {
@@ -387,7 +383,13 @@ describe('the inbox', () => {
   it('reads a missing count as nothing unread rather than failing', async () => {
     get.mockResolvedValue({ data: {} });
 
-    await expect(getInboxCount(WS)).resolves.toBe(0);
+    await expect(getInboxCounts(WS)).resolves.toEqual({
+      unread: 0,
+      priority_unread: 0,
+      other_unread: 0,
+      priority_inbox: false,
+      badge: 0,
+    });
   });
 
   it('marks named rows read and reports how many changed', async () => {

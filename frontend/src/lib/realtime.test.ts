@@ -125,14 +125,13 @@ describe('noticeTargets', () => {
         ['issue', WS, 'ENG-12'],
         ['activity', 'iss-1'],
         ['links', 'iss-1'],
-        ['triage-summary', WS],
       ])
     );
     expect(targets.prefixes).toContainEqual(['issue-collection', WS]);
     expect(serialized(targets.delayedKeys)).toEqual(
       serialized([
-        ['inbox-count', WS],
         ['inbox-counts', WS],
+        ['triage-summary', WS],
       ])
     );
   });
@@ -226,6 +225,7 @@ describe('RealtimeConnection', () => {
       },
       flushMs: 500,
       delayedFlushMs: 2500,
+      delayedMaxMs: 10000,
       heartbeatMs: 1000,
       baseBackoffMs: 1000,
       maxBackoffMs: 8000,
@@ -268,7 +268,58 @@ describe('RealtimeConnection', () => {
     expect(new Set(keys).size).toBe(keys.length);
     await vi.advanceTimersByTimeAsync(2000);
     expect(invalidated).toHaveLength(2);
-    expect(invalidated[1]).toContainEqual(['inbox-count', WS]);
+    expect(invalidated[1]).toContainEqual(['inbox-counts', WS]);
+    expect(invalidated[1]).toContainEqual(['triage-summary', WS]);
+  });
+
+  it('reads the inbox and triage counts once for a burst that outlasts the flush window', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    for (let index = 0; index < 8; index += 1) {
+      latest().deliver(wire({ id: `iss-${index}` }));
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    const countReads = (): number =>
+      invalidated.filter((keys) =>
+        serialized(keys).includes(serializeQueryKey(['inbox-counts', WS]))
+      ).length;
+    expect(countReads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(countReads()).toBe(1);
+    const triageReads = invalidated.filter((keys) =>
+      serialized(keys).includes(serializeQueryKey(['triage-summary', WS]))
+    );
+    expect(triageReads).toHaveLength(1);
+  });
+
+  it('still reads the counts once the cap passes under an endless burst', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    for (let index = 0; index < 12; index += 1) {
+      latest().deliver(wire({ id: `iss-${index}` }));
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    const countReads = invalidated.filter((keys) =>
+      serialized(keys).includes(serializeQueryKey(['inbox-counts', WS]))
+    );
+    expect(countReads).toHaveLength(1);
+  });
+
+  it('does not hold back the counts for a notice that does not move them', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire());
+    await vi.advanceTimersByTimeAsync(2000);
+    latest().deliver(wire({ kind: 'cycle', id: 'cyc-1' }));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(
+      invalidated.some((keys) =>
+        serialized(keys).includes(serializeQueryKey(['inbox-counts', WS]))
+      )
+    ).toBe(true);
   });
 
   it('reconnects with doubling backoff and refreshes the token after a refused handshake', async () => {
@@ -296,7 +347,9 @@ describe('RealtimeConnection', () => {
     latest().open();
     await vi.advanceTimersByTimeAsync(500);
     expect(invalidated[0]).toContainEqual(['comments', 'iss-9']);
-    expect(invalidated[0]).toContainEqual(['triage-summary', WS]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(invalidated[1]).toContainEqual(['triage-summary', WS]);
+    expect(invalidated[1]).toContainEqual(['inbox-counts', WS]);
   });
 
   it('sends heartbeats and restarts when one goes unanswered', async () => {

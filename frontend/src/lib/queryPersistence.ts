@@ -32,7 +32,6 @@ import {
 import {
   WORKSPACES_KEY,
   favoritesKey,
-  inboxCountKey,
   inboxCountsKey,
   issueKey,
   memberDirectoryKey,
@@ -91,7 +90,6 @@ export const persistedQueryPrefixes = (workspaceId: string): QueryKey[] => [
   ['statuses'],
   ['labels'],
   ['inbox', workspaceId],
-  inboxCountKey(workspaceId),
   inboxCountsKey(workspaceId),
   triageSummaryKey(workspaceId),
   viewsKey(workspaceId, 'all', ''),
