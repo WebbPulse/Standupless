@@ -220,6 +220,30 @@ def enqueued(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
 
 
 @pytest.fixture(autouse=True)
+def slack_event_jobs(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> list[dict[str, Any]]:
+    """Run every queued Slack event job through the dispatch consumer in process.
+
+    The job goes through the same JSON round trip SQS gives it, and the consumer
+    narrows to its own grant, so a handler that reaches a table the dispatch
+    function is not granted fails here the way the deployed function would. Each
+    job is recorded for the tests that assert what was queued.
+    """
+    from app.domains.integrations.consumers import dispatch
+    from app.domains.integrations.slack import events
+
+    jobs: list[dict[str, Any]] = []
+
+    def send(job: Any) -> None:
+        """Record the job and hand it to the dispatch consumer against the test's tables."""
+        body = job.to_json()
+        jobs.append(json.loads(body))
+        dispatch.handle_record(request.getfixturevalue("repositories"), {"messageId": "m-slack", "body": body})
+
+    monkeypatch.setattr(events, "send_to_dispatch", send)
+    return jobs
+
+
+@pytest.fixture(autouse=True)
 def agents_consumer(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> list[dict[str, Any]]:
     """Run the workspaces agents consumer in process wherever MCP would invoke it.
 
