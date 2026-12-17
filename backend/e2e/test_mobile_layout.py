@@ -64,13 +64,34 @@ SECOND_CHILD: Final = 10
 
 MOBILE_SHELL_SCRIPT: Final = f"""
 (() => {{
-  const root = document.documentElement;
-  root.setAttribute('data-mobile-shell', '');
-  root.style.setProperty('--safe-area-inset-top', '{TOP_INSET}px');
-  root.style.setProperty('--safe-area-inset-bottom', '{BOTTOM_INSET}px');
+  const apply = () => {{
+    const root = document.documentElement;
+    if (root === null) return false;
+    root.setAttribute('data-mobile-shell', '');
+    root.style.setProperty('--safe-area-inset-top', '{TOP_INSET}px');
+    root.style.setProperty('--safe-area-inset-bottom', '{BOTTOM_INSET}px');
+    return true;
+  }};
+  if (!apply()) {{
+    new MutationObserver((_, observer) => {{
+      if (apply()) observer.disconnect();
+    }}).observe(document, {{ childList: true }});
+  }}
 }})();
 """
-"""Marks the page as the mobile shell and sets its insets before any app script runs."""
+"""Marks the page as the mobile shell and sets its insets before any app script runs.
+
+An init script runs before the parser has created the root element, so it waits for it.
+"""
+
+SHELL_STATE_SCRIPT: Final = """
+() => [
+  document.documentElement.hasAttribute('data-mobile-shell'),
+  getComputedStyle(document.documentElement).getPropertyValue('--safe-area-inset-top').trim(),
+  getComputedStyle(document.documentElement).getPropertyValue('--safe-area-inset-bottom').trim(),
+]
+"""
+"""The mobile shell marker and the two injected insets, as the page sees them."""
 
 SCROLL_TO_END_SCRIPT: Final = """
 (panel) => {
@@ -97,6 +118,21 @@ LAST_ROW_BOTTOM_SCRIPT: Final = """
 }
 """
 """The bottom edge of the last issue row the panel renders, or null when it has none."""
+
+OUTER_SCROLLER_SCRIPT: Final = """
+(panel) => {
+  const rows = panel.querySelectorAll('[data-row-id]');
+  const last = rows[rows.length - 1];
+  if (last === undefined) return null;
+  let outer = null;
+  for (let node = last.parentElement; node !== null && panel.contains(node); node = node.parentElement) {
+    if (node.scrollHeight > node.clientHeight + 1) outer = node;
+  }
+  if (outer === null) return null;
+  return [outer.getBoundingClientRect().bottom, parseFloat(getComputedStyle(outer, '::after').height) || 0];
+}
+"""
+"""The bottom edge of the outermost scroller holding the panel's rows, and its end spacer's height."""
 
 HAS_FOCUS_SCRIPT: Final = "(element) => element.contains(document.activeElement)"
 """True when the element or something inside it holds the document's focus."""
@@ -323,6 +359,21 @@ def phone_page(phone_context: BrowserContext) -> Iterator[Page]:
         page.close()
 
 
+def _assert_mobile_shell(page: Page) -> None:
+    """Fail unless the page carries the mobile shell marker and both injected insets.
+
+    Without them every layout assertion below would measure the browser layout and could
+    pass for the wrong reason, so each case checks this before measuring anything.
+
+    Args:
+        page: The phone page, after navigation.
+    """
+    marked, top, bottom = page.evaluate(SHELL_STATE_SCRIPT)
+    assert (marked, top, bottom) == (True, f"{TOP_INSET}px", f"{BOTTOM_INSET}px"), (
+        f"the page reads as marker={marked}, top inset {top!r}, bottom inset {bottom!r}, not the injected mobile shell"
+    )
+
+
 def _open_team_list(page: Page, workspace: PhoneWorkspace) -> Locator:
     """Open the team's issue list and wait for the parent's sub-issues to render under it.
 
@@ -334,6 +385,7 @@ def _open_team_list(page: Page, workspace: PhoneWorkspace) -> Locator:
         The content panel the list renders in.
     """
     page.goto(f"/w/{workspace.slug}/team/{TEAM_KEY}")
+    _assert_mobile_shell(page)
     page.locator(f"[data-row-id='{workspace.parent_id}']").wait_for(state="visible")
     for child_id in workspace.child_ids:
         page.locator(f"[data-row-id='{child_id}']").wait_for(state="visible")
@@ -416,6 +468,16 @@ def test_pages_reach_the_bottom_edge_and_scroll_clear_of_the_home_indicator(
         phone_page.wait_for_timeout(300)
     assert scrolled > 0, f"the {LIST_ISSUES} issue list does not scroll on a phone, so its end cannot be checked"
 
+    outer = panel.evaluate(OUTER_SCROLLER_SCRIPT)
+    assert isinstance(outer, list) and len(outer) == 2, "the issue list has no scroll container around its rows"
+    scroller_bottom, spacer = float(outer[0]), float(outer[1])
+    assert abs(scroller_bottom - PHONE_HEIGHT) <= TOLERANCE, (
+        f"the list's scroll container ends at y={scroller_bottom}, short of the {PHONE_HEIGHT}px bottom edge"
+    )
+    assert abs(spacer - BOTTOM_INSET) <= TOLERANCE, (
+        f"the list's scroll container ends with a {spacer}px spacer, not the {BOTTOM_INSET}px home indicator inset"
+    )
+
     last_bottom = panel.evaluate(LAST_ROW_BOTTOM_SCRIPT)
     assert isinstance(last_bottom, (int, float)), "the issue list rendered no rows after scrolling to its end"
     limit = PHONE_HEIGHT - BOTTOM_INSET
@@ -458,6 +520,7 @@ def test_focused_editor_is_large_enough_that_ios_does_not_zoom(
     """
     case = EDITORS[editor_name]
     phone_page.goto(case.path(phone_workspace))
+    _assert_mobile_shell(phone_page)
     editor = phone_page.locator(f".rich-markdown[contenteditable='true'][aria-label='{case.label}']").first
     editor.wait_for(state="visible")
     editor.click()
