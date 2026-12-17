@@ -15,6 +15,11 @@ routes. Its size is set by `PERF_TEAMS`, `PERF_ISSUES_PER_TEAM`, `PERF_LABELS`,
 `PERF_PROJECTS` and `PERF_PROJECT_ISSUES`. `PERF_NETWORK` picks the
 throttling profile (`none` or `fast4g`), and `PERF_RESULTS_PATH`, when set, receives one
 JSON line per page.
+
+The production-scale cases gate on time, not on requests: each page is loaded cold
+`GATE_RUNS` times under the fixed `GATE_NETWORK` and `GATE_CPU_SLOWDOWN` profile, and the
+median time to usable content and median largest contentful paint must stay within the
+page's `TIME_BUDGETS` entry. Request counts and depth are reported, never gated.
 """
 
 from __future__ import annotations
@@ -30,7 +35,17 @@ from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from perf_metrics import ApiCall, PageLoadReport, summarize, trend_row
+from perf_metrics import (
+    ApiCall,
+    PageLoadReport,
+    TimeBudget,
+    TimedLoad,
+    median_load,
+    summarize,
+    time_breaches,
+    time_row,
+    trend_row,
+)
 from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
@@ -61,6 +76,54 @@ Playwright release bundles exactly one Chrome for Testing build, so CI and a loc
 launch the same browser. A Playwright bump fails here until the budgets are re-measured
 on the new build and this constant moves with them.
 """
+
+GATE_NETWORK: Final[NetworkProfile] = "fast4g"
+"""The network the time gate loads every page over: 60 ms latency, 9 Mbps down, 1.5 Mbps up."""
+
+GATE_CPU_SLOWDOWN: Final = 2.0
+"""How many times slower than the runner the time gate runs the page's main thread.
+
+A GitHub-hosted runner is about as fast as a current developer laptop; halving it stands in
+for the older or busier machine a customer opens Standupless on.
+"""
+
+GATE_PROFILE: Final = f"{GATE_NETWORK}+cpu{GATE_CPU_SLOWDOWN:g}x"
+"""The time gate's throttling profile as it appears in reports."""
+
+GATE_RUNS: Final = 5
+"""How many cold loads of each page the time gate takes the median of."""
+
+GATE_SETTLE_CAP_MS: Final = 5000.0
+"""How long a timed load is watched after its content shows, long enough for LCP to settle."""
+
+DEFAULT_TIME_BUDGET: Final = TimeBudget(max_ready_ms=2000.0, max_lcp_ms=2500.0)
+"""The wait a user accepts when they open any main page cold from a link.
+
+About two seconds to usable content keeps a person on task rather than switching away while
+the page loads, and 2.5 seconds is the Core Web Vitals threshold for a good LCP.
+"""
+
+TIME_BUDGETS: Final[dict[str, TimeBudget]] = {
+    "home": DEFAULT_TIME_BUDGET,
+    "issue_list": DEFAULT_TIME_BUDGET,
+    "issue_detail": DEFAULT_TIME_BUDGET,
+    "board": DEFAULT_TIME_BUDGET,
+    "project": DEFAULT_TIME_BUDGET,
+}
+"""Per-page time ceilings at production scale, set from what the user waits for.
+
+Every gated page is a place people land on cold, from a notification, a pasted link or a
+bookmark, so each gets the same two-second budget; none is allowed more because it does more.
+"""
+
+LCP_OBSERVER: Final = """
+window.__stupLcp = null;
+new PerformanceObserver((list) => {
+  const entries = list.getEntries();
+  if (entries.length) window.__stupLcp = entries[entries.length - 1].startTime;
+}).observe({ type: "largest-contentful-paint", buffered: true });
+"""
+"""Records the latest largest-contentful-paint candidate on the page before any script runs."""
 
 SETTLE_QUIET_MS: Final = 2000.0
 """How long the page must make no new API call after its content shows to count as settled."""
@@ -477,26 +540,42 @@ def _browser_label(browser: Any) -> str:
     return f"Chrome for Testing {browser.version} (Playwright chromium channel, new headless)"
 
 
-def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_env: Any) -> PageLoadReport:
-    """Open one page cold and report its API calls and timings.
+def measure_page(
+    context: Any,
+    case: PageCase,
+    workspace: SeededWorkspace,
+    e2e_env: Any,
+    *,
+    network: NetworkProfile | None = None,
+    cpu_slowdown: float = 1.0,
+    settle_cap_ms: float = SETTLE_CAP_MS,
+) -> PageLoadReport:
+    """Open one page cold and report its API calls, timings and largest contentful paint.
 
     Args:
         context: The signed-in browser context.
         case: The page to open.
         workspace: The seeded workspace.
         e2e_env: The run's environment.
+        network: The network profile; `PERF_NETWORK` decides when None.
+        cpu_slowdown: How many times slower to run the page's main thread; 1 runs it unthrottled.
+        settle_cap_ms: The longest the page is watched after its content shows.
 
     Returns:
         The page's report.
     """
-    network = _network_profile()
+    network = _network_profile() if network is None else network
     page = context.new_page()
+    page.add_init_script(LCP_OBSERVER)
     recorder = _Recorder(urlsplit(e2e_env.api_base_url).hostname or "")
     try:
-        if network != "none":
+        if network != "none" or cpu_slowdown != 1.0:
             session = context.new_cdp_session(page)
-            session.send("Network.enable")
-            session.send("Network.emulateNetworkConditions", NETWORK_CONDITIONS[network])
+            if network != "none":
+                session.send("Network.enable")
+                session.send("Network.emulateNetworkConditions", NETWORK_CONDITIONS[network])
+            if cpu_slowdown != 1.0:
+                session.send("Emulation.setCPUThrottlingRate", {"rate": cpu_slowdown})
         page.on("requestfinished", recorder.on_finished)
         page.on("requestfailed", recorder.on_failed)
         started = time.time() * 1000
@@ -506,9 +585,10 @@ def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_e
         while True:
             now = time.time() * 1000
             quiet_since = max(recorder.last_seen_ms, usable)
-            if now - quiet_since >= SETTLE_QUIET_MS or now - usable >= SETTLE_CAP_MS:
+            if now - quiet_since >= SETTLE_QUIET_MS or now - usable >= settle_cap_ms:
                 break
             page.wait_for_timeout(250)
+        paint = page.evaluate("() => window.__stupLcp")
         calls = [call for call in recorder.calls if call.start_ms >= started]
         return summarize(
             case.name,
@@ -516,7 +596,8 @@ def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_e
             navigation_start_ms=started,
             usable_ms=usable,
             browser=_browser_label(context.browser),
-            network=network,
+            network=network if cpu_slowdown == 1.0 else f"{network}+cpu{cpu_slowdown:g}x",
+            lcp_ms=float(paint) if isinstance(paint, int | float) else None,
         )
     finally:
         page.close()
@@ -542,17 +623,45 @@ def _write_summary(report: PageLoadReport, heading: str = "Page-load budget (STU
         handle.write(trend_row(report) + "\n")
 
 
-def _write_result(report: PageLoadReport, workspace: SeededWorkspace) -> None:
+def _write_time_summary(load: TimedLoad, budget: TimeBudget) -> None:
+    """Append a page's median timings against its budget to the GitHub job summary, when there is one.
+
+    Args:
+        load: The page's median timings.
+        budget: That page's ceilings.
+    """
+    target = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not target:
+        return
+    with open(target, "a", encoding="utf-8") as handle:
+        if load.page == PROD_SCALE_PAGES[0].name:
+            handle.write(
+                "\n### Page-load time budget at production scale (STUP-1009)\n\n"
+                "| Page | Usable ms (median / budget) | LCP ms (median / budget) | Loads | Profile | Verdict |"
+                "\n|---|---|---|---|---|---|\n"
+            )
+        handle.write(time_row(load, budget, GATE_PROFILE) + "\n")
+
+
+def _write_result(
+    report: PageLoadReport, workspace: SeededWorkspace, extra: dict[str, float | int | str | None] | None = None
+) -> None:
     """Append the report to `PERF_RESULTS_PATH` as one JSON line, when that is set.
 
     Args:
         report: The page's report.
         workspace: The seeded workspace, for its size.
+        extra: More fields for the line, such as the time gate's medians.
     """
     target = os.environ.get("PERF_RESULTS_PATH", "").strip()
     if not target:
         return
-    line = {**asdict(report), "workspace_issue_count": workspace.issue_count, "teams": len(workspace.team_keys)}
+    line = {
+        **asdict(report),
+        "workspace_issue_count": workspace.issue_count,
+        "teams": len(workspace.team_keys),
+        **(extra or {}),
+    }
     with open(target, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(line) + "\n")
 
@@ -691,18 +800,47 @@ def prod_scale_context(
         context.close()
 
 
+KNOWN_SLOW: Final[dict[str, str]] = {
+    "home": (
+        "STUP-1009 F2/F4: home is usable after about 4.7 s at production scale, waiting on the "
+        "per-team config fetches (#1163) and the serial home view build (#1147)"
+    ),
+}
+"""Pages over their time budget at production scale today, with the fix that closes each.
+
+Each is a non-strict known failure: these cases run only after a deploy, so the PR that
+speeds a page up cannot see its own pass, and a strict entry would turn `e2e (staging)` red
+right after that fix merges. Remove an entry once a staging run shows the page within budget.
+"""
+
+
+def _prod_scale_param(case: PageCase) -> Any:
+    """The case as a pytest parameter, a non-strict known failure while the page is known slow.
+
+    Args:
+        case: The page.
+
+    Returns:
+        The parameter.
+    """
+    reason = KNOWN_SLOW.get(case.name)
+    marks = [pytest.mark.xfail(reason=reason, raises=AssertionError, strict=False)] if reason else []
+    return pytest.param(case, id=case.name, marks=marks)
+
+
 @pytest.mark.xdist_group("prod-scale")
-@pytest.mark.parametrize("case", PROD_SCALE_PAGES, ids=[case.name for case in PROD_SCALE_PAGES])
+@pytest.mark.parametrize("case", [_prod_scale_param(case) for case in PROD_SCALE_PAGES])
 def test_page_load_at_production_scale(
     case: PageCase,
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
     e2e_env: E2EEnvironment,
 ) -> None:
-    """Each page reaches usable content in the production-scale workspace, and its load is reported.
+    """Each page is usable, and paints its largest content, within its time budget at production scale.
 
-    The request count, waterfall depth and timings go to the job summary and the results
-    file and never fail the run, the same as the small seeded workspace.
+    The page is loaded cold `GATE_RUNS` times under the `GATE_PROFILE` throttling, and the
+    medians are gated against `TIME_BUDGETS`. The first load's request count, waterfall depth
+    and timings go to the job summary and the results file as report-only trend data.
 
     Args:
         case: The page to open.
@@ -710,8 +848,36 @@ def test_page_load_at_production_scale(
         prod_scale_workspace: The production-scale workspace.
         e2e_env: The run's environment.
     """
-    report = measure_page(prod_scale_context, case, prod_scale_workspace, e2e_env)
-    _write_result(report, prod_scale_workspace)
-    _write_summary(report, heading="Page loads at production scale (STUP-1009)")
-    print(trend_row(report))
-    assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
+    budget = TIME_BUDGETS[case.name]
+    reports = [
+        measure_page(
+            prod_scale_context,
+            case,
+            prod_scale_workspace,
+            e2e_env,
+            network=GATE_NETWORK,
+            cpu_slowdown=GATE_CPU_SLOWDOWN,
+            settle_cap_ms=SETTLE_CAP_MS if run == 0 else GATE_SETTLE_CAP_MS,
+        )
+        for run in range(GATE_RUNS)
+    ]
+    load = median_load(reports)
+    _write_result(
+        reports[0],
+        prod_scale_workspace,
+        {
+            "gate_profile": GATE_PROFILE,
+            "gate_runs": load.runs,
+            "ready_ms": load.ready_ms,
+            "lcp_ms_median": load.lcp_ms,
+            "max_ready_ms": budget.max_ready_ms,
+            "max_lcp_ms": budget.max_lcp_ms,
+        },
+    )
+    _write_summary(reports[0], heading="Page loads at production scale (STUP-1009)")
+    _write_time_summary(load, budget)
+    print(trend_row(reports[0]))
+    print(time_row(load, budget, GATE_PROFILE))
+    assert reports[0].request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
+    breaches = time_breaches(load, budget)
+    assert not breaches, "; ".join(breaches)
