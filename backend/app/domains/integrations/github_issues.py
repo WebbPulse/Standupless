@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
 import httpx
+from webbpulse.http import parse_retry_after
 from webbpulse.integrations.github import (
     ACCEPT,
     API_ROOT,
@@ -142,16 +144,24 @@ def _seconds(raw: str | None) -> float | None:
 def _retry_after(response: httpx.Response) -> float:
     """How many seconds to wait before calling again, in the order GitHub documents its signals.
 
-    `Retry-After` wins when it is readable. With the primary budget spent the wait
-    runs to `X-RateLimit-Reset`, at least a second. Anything else waits
+    `Retry-After` wins when it is readable, as delta-seconds or an HTTP-date, through
+    the shared `parse_retry_after`. With the primary budget spent the wait runs to
+    `X-RateLimit-Reset`, at least a second. Anything else waits
     `SECONDARY_RATE_LIMIT_SECONDS`.
+
+    Args:
+        response: The rate limited response.
+
+    Returns:
+        The seconds to wait before calling GitHub again.
     """
-    asked = _seconds(response.headers.get("retry-after"))
+    now = time.time()
+    asked = parse_retry_after(response, now=datetime.fromtimestamp(now, UTC))
     if asked is not None:
         return asked
     reset = _seconds(response.headers.get("x-ratelimit-reset"))
     if response.headers.get("x-ratelimit-remaining") == "0" and reset is not None:
-        return max(reset - time.time(), 1.0)
+        return max(reset - now, 1.0)
     return SECONDARY_RATE_LIMIT_SECONDS
 
 
