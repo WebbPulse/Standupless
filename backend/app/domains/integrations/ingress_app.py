@@ -18,6 +18,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, MutableMapping
 
 from app.common.core.config import settings
+from app.common.core.health import health_body
 from app.domains.integrations.slack import ingress, signature
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -36,9 +37,6 @@ SERVICE_NAME = "standupless-integrations-slack-events"
 
 HEALTH_PATH = "/health"
 """The path the Lambda Web Adapter's readiness check and the deploy smoke probe."""
-
-HEALTH_BODY: dict[str, str] = {"status": "healthy", "service": "Standupless API", "version": "0.1.0"}
-"""What every domain application's `/health` answers, answered here the same way."""
 
 INTERNAL_ERROR: dict[str, str] = {"error_code": "INTERNAL_ERROR", "message": "The event could not be queued."}
 """The answer when the event could not be claimed or queued, so Slack retries it."""
@@ -186,7 +184,7 @@ class SlackIngress:
         method = scope.get("method", "")
         path = scope.get("path", "")
         if path == HEALTH_PATH and method in ("GET", "HEAD"):
-            await _respond(send, 200, HEALTH_BODY, head=method == "HEAD")
+            await _respond(send, 200, health_body(), head=method == "HEAD")
             return
         if path != ingress.EVENTS_PATH or method != "POST" or not settings.slack_configured:
             await _respond(send, 404, NOT_FOUND, head=method == "HEAD")

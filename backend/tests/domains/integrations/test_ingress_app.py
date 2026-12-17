@@ -19,9 +19,9 @@ import pytest
 
 from app.common.composition.consumers import CONSUMERS
 from app.common.core.config import settings
+from app.common.core.health import health_body
 from app.domains.integrations import entrypoint, slack_events_entrypoint
 from app.domains.integrations.ingress_app import (
-    HEALTH_BODY,
     ASGIApp,
     Message,
     Scope,
@@ -209,7 +209,7 @@ def test_health_answers_the_readiness_check() -> None:
 
     status, body = _request(harness.ingress, "GET", "/health")
 
-    assert (status, json.loads(body)) == (200, HEALTH_BODY)
+    assert (status, json.loads(body)) == (200, health_body())
 
 
 @pytest.mark.usefixtures("configured")
@@ -375,7 +375,7 @@ def test_the_health_answer_matches_the_integrations_application() -> None:
     """The health body is the one the integrations application answers."""
     from fastapi.testclient import TestClient
 
-    assert TestClient(entrypoint.build_app()).get("/health").json() == HEALTH_BODY
+    assert TestClient(entrypoint.build_app()).get("/health").json() == health_body()
 
 
 def test_the_entrypoint_serves_the_slack_events_grant() -> None:
