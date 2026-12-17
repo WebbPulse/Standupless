@@ -7,7 +7,7 @@ locals {
 
   realtime_host = "realtime.${local.domain_name}"
 
-  realtime_management_url = local.realtime_enabled ? "https://${aws_apigatewayv2_api.realtime[0].id}.execute-api.${var.aws_region}.amazonaws.com/${local.realtime_stage}" : ""
+  realtime_management_url = !local.realtime_enabled ? "" : local.realtime_custom_domain ? "https://${local.realtime_host}" : "https://${aws_apigatewayv2_api.realtime[0].id}.execute-api.${var.aws_region}.amazonaws.com/${local.realtime_stage}"
 
   realtime_two_way_routes = ["heartbeat", "presence"]
 
@@ -21,6 +21,8 @@ resource "aws_apigatewayv2_api" "realtime" {
   description                = "Standupless ${var.environment} change notices over WebSocket"
   protocol_type              = "WEBSOCKET"
   route_selection_expression = "$request.body.action"
+
+  disable_execute_api_endpoint = local.realtime_custom_domain
 }
 
 resource "aws_apigatewayv2_integration" "realtime" {

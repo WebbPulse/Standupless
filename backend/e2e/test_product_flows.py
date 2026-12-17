@@ -3032,7 +3032,7 @@ class TestGitlabConnections:
 
 
 REALTIME_URL_ENV = "E2E_REALTIME_URL"
-"""The variable naming the stage's WebSocket API, `wss://<api>.execute-api.<region>.amazonaws.com/<stage>`."""
+"""The variable naming a stage's WebSocket API where it has no `api.*` custom host to derive one from."""
 
 
 class _WebSocket:
@@ -3043,8 +3043,12 @@ class _WebSocket:
     carries the access token, so nothing here ever puts the URL in a message.
     """
 
-    def __init__(self, url: str, timeout: float = 15.0) -> None:
-        """Open the TCP and TLS connection and send the upgrade, recording the status it answers."""
+    def __init__(self, url: str, timeout: float = 15.0, cookie: str = "") -> None:
+        """Open the TCP and TLS connection and send the upgrade, recording the status it answers.
+
+        `cookie` is sent as the `Cookie` header when set, the way a browser sends the
+        staging gate's session to every host under the staging apex.
+        """
         parts = urlsplit(url)
         host = parts.hostname or ""
         port = parts.port or (443 if parts.scheme == "wss" else 80)
@@ -3056,9 +3060,10 @@ class _WebSocket:
         if parts.query:
             target = f"{target}?{parts.query}"
         key = base64.b64encode(os.urandom(16)).decode()
+        cookie_line = f"Cookie: {cookie}\r\n" if cookie else ""
         request = (
             f"GET {target} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{cookie_line}\r\n"
         )
         self._sock.sendall(request.encode())
         self._buffer = b""
@@ -3138,12 +3143,27 @@ class _WebSocket:
         self._sock.close()
 
 
-def _realtime_url() -> str:
-    """The stage's WebSocket API, skipping the case on a stage that names none."""
+def _realtime_url(e2e_env: Any) -> str:
+    """The stage's WebSocket API, skipping the case on a stage that has none.
+
+    A stage whose API is on `https://api.<domain>` serves realtime on
+    `wss://realtime.<domain>`, the same convention the frontend deploy builds with.
+    Anywhere else, such as a local stack, `E2E_REALTIME_URL` names it or the case skips.
+    """
+    api_base_url = str(e2e_env.api_base_url).rstrip("/")
+    if api_base_url.startswith("https://api."):
+        return "wss://realtime." + api_base_url.removeprefix("https://api.")
     url = os.environ.get(REALTIME_URL_ENV, "").strip().rstrip("/")
     if not url:
         pytest.skip(f"{REALTIME_URL_ENV} is unset, so this stage has no WebSocket API to reach")
     return url
+
+
+def _gate_cookie(gate_cookies: Any) -> str:
+    """The staging gate's session as one `Cookie` header value, empty where there is no gate."""
+    if gate_cookies is None:
+        return ""
+    return "; ".join(f"{name}={value}" for name, value in gate_cookies.values.items())
 
 
 def _bearer(api: Any) -> str:
@@ -3157,16 +3177,28 @@ def _bearer(api: Any) -> str:
 class TestRealtimeNotices:
     """The WebSocket API reaches its route, accepts a member and pushes a change notice."""
 
-    def test_a_connect_with_a_bad_token_is_refused_by_the_route(self) -> None:
+    def test_a_connect_without_the_gate_session_is_refused(self, e2e_env: Any, gate_cookies: Any) -> None:
+        """On a gated stage a socket with no gate cookies answers 403 before any token is read."""
+        if gate_cookies is None:
+            pytest.skip("this stage has no staging access gate")
+        url = _realtime_url(e2e_env)
+        query = urlencode({"token": "not-a-token", "workspace_id": ABSENT_ID})
+        socket_ = _WebSocket(f"{url}?{query}")
+        try:
+            assert socket_.status == 403, f"a connect without the gate session answered {socket_.status}"
+        finally:
+            socket_.close()
+
+    def test_a_connect_with_a_bad_token_is_refused_by_the_route(self, e2e_env: Any, gate_cookies: Any) -> None:
         """A bad token answers 401, which only the route itself sends.
 
         A 502 here means the integration never reached the handler, which is what a
         function still on its placeholder image or an adapter that drops the event
         looks like from outside.
         """
-        url = _realtime_url()
+        url = _realtime_url(e2e_env)
         query = urlencode({"token": "not-a-token", "workspace_id": ABSENT_ID})
-        socket_ = _WebSocket(f"{url}?{query}")
+        socket_ = _WebSocket(f"{url}?{query}", cookie=_gate_cookie(gate_cookies))
         try:
             assert socket_.status == 401, f"a bad token answered {socket_.status} on the WebSocket connect"
         finally:
@@ -3174,12 +3206,12 @@ class TestRealtimeNotices:
 
     @WRITES
     def test_a_member_connects_and_hears_an_issue_change(
-        self, api: Any, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+        self, api: Any, workspace: "dict[str, Any]", issue: "dict[str, Any]", e2e_env: Any, gate_cookies: Any
     ) -> None:
         """A member's socket opens, answers a heartbeat and receives the notice for an issue it can read."""
-        url = _realtime_url()
+        url = _realtime_url(e2e_env)
         query = urlencode({"token": _bearer(api), "workspace_id": workspace["id"]})
-        socket_ = _WebSocket(f"{url}?{query}")
+        socket_ = _WebSocket(f"{url}?{query}", cookie=_gate_cookie(gate_cookies))
         try:
             assert socket_.status == 101, f"the member's WebSocket connect answered {socket_.status}"
 
