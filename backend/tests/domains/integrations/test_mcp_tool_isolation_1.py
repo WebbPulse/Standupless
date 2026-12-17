@@ -15,6 +15,7 @@ from tests.domains.integrations.mcp_isolation import ANSWERS_AT_HOME
 from tests.domains.integrations.mcp_tool_helpers import (
     FOREIGN_ISSUE,
     FOREIGN_TEAM,
+    ISOLATION_PARTS,
     SECRET_WORD,
     foreign_arguments,
     mint_for,
@@ -23,7 +24,7 @@ from tests.domains.integrations.mcp_tool_helpers import (
 from tests.domains.integrations.test_mcp import tool
 
 
-@pytest.mark.parametrize("name", tool_names_part(0))
+@pytest.mark.parametrize("name", tool_names_part(0, ISOLATION_PARTS))
 def test_every_tool_stays_inside_its_keys_workspace(
     client: TestClient, repositories: Any, issue: Issue, foreign: dict[str, str], name: str
 ) -> None:

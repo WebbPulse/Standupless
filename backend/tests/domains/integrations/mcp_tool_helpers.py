@@ -172,21 +172,25 @@ def foreign_arguments(name: str, foreign: dict[str, str], home_issue: str) -> di
     return merged[name]
 
 
-TOOL_PARTS = 4
-"""How many modules each per-tool sweep is split across, so no one module carries every tool."""
+SCOPE_PARTS = 4
+"""How many modules the per-tool scope refusal sweep is split across."""
+
+ISOLATION_PARTS = 8
+"""How many modules the per-tool workspace isolation sweep is split across; its cases cost more."""
 
 
-def tool_names_part(index: int) -> list[str]:
+def tool_names_part(index: int, parts: int) -> list[str]:
     """One contiguous slice of the sorted tool names, for one module of a per-tool sweep.
 
-    The slices of every index from 0 to `TOOL_PARTS - 1` together hold every tool
+    The slices of every index from 0 to `parts - 1` together hold every tool
     exactly once, so splitting a sweep across modules cannot drop a tool.
 
     Args:
-        index: Which slice, from 0 to `TOOL_PARTS - 1`.
+        index: Which slice, from 0 to `parts - 1`.
+        parts: How many slices the sweep is split into.
 
     Returns:
         The tool names in that slice, sorted.
     """
     names = sorted(TOOLS_BY_NAME)
-    return names[index * len(names) // TOOL_PARTS : (index + 1) * len(names) // TOOL_PARTS]
+    return names[index * len(names) // parts : (index + 1) * len(names) // parts]
