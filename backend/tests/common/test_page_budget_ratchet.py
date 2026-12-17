@@ -1,4 +1,4 @@
-"""Unit tests for the check that page-load ceilings only ratchet down without a decision."""
+"""Unit tests for the check that page-load ceilings and baselines only ratchet down without a decision."""
 
 from __future__ import annotations
 
@@ -119,3 +119,46 @@ def test_main_passes_when_the_base_has_no_budget_file(tmp_path: Path, monkeypatc
 def test_main_refuses_bad_usage() -> None:
     """Anything but two paths is a usage error."""
     assert main([]) == 2
+
+
+def _with_baseline(document: dict[str, object], **pages: dict[str, float | None]) -> dict[str, object]:
+    """A copy of a budget document carrying a CI runner baseline for `pages`.
+
+    Args:
+        document: The budget document to extend.
+        **pages: The baseline medians by page.
+
+    Returns:
+        The budget document with its baseline.
+    """
+    baseline = {"run_id": 1, "runner": "ubuntu-latest", "date": "2026-12-17", "pages": pages}
+    return {**document, "baseline": baseline}
+
+
+def test_adding_a_baseline_is_not_a_raise() -> None:
+    """A baseline the base did not record is new, not raised."""
+    head = _with_baseline(BASE, home={"ready_ms": 3320, "lcp_ms": 3308, "inp_ms": None})
+    assert raised_ceilings(BASE, head) == []
+
+
+def test_a_raised_baseline_fails_without_a_decision() -> None:
+    """Raising a baseline median needs the same decision as raising a ceiling."""
+    base = _with_baseline(BASE, home={"ready_ms": 3320, "lcp_ms": 3308, "inp_ms": None})
+    head = _with_baseline(BASE, home={"ready_ms": 3600, "lcp_ms": 3308, "inp_ms": None})
+    failure = ratchet_failure(base, head, "")
+    assert failure is not None
+    assert "baseline.home.ready_ms rises from 3320 to 3600" in failure
+    assert ratchet_failure(base, head, "**Decision (page budget, 2026-12-17):** rebaseline.") is None
+
+
+def test_a_lowered_baseline_passes_without_a_decision() -> None:
+    """A faster baseline is the ratchet's direction."""
+    base = _with_baseline(BASE, home={"ready_ms": 3320, "lcp_ms": 3308})
+    head = _with_baseline(BASE, home={"ready_ms": 3000, "lcp_ms": 3308})
+    assert ratchet_failure(base, head, "") is None
+
+
+def test_a_malformed_baseline_is_refused() -> None:
+    """A baseline that is not an object is malformed, not silently allowed."""
+    with pytest.raises(ValueError, match="baseline is not an object"):
+        raised_ceilings(BASE, {**BASE, "baseline": []})

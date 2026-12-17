@@ -69,7 +69,7 @@ jobs:
       pytest-args: "--no-cov -n auto --dist loadgroup"
       codeartifact-domain: webbpulse
       terraform-workspaces: Standupless-staging
-      enforce-page-budget: false
+      enforce-page-budget: true
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
 

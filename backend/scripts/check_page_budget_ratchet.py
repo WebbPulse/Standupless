@@ -1,9 +1,10 @@
-"""Fail a pull request that raises a page-load ceiling without a recorded decision.
+"""Fail a pull request that raises a page-load ceiling or baseline without a recorded decision.
 
-`page-budget.json` holds the ready and LCP ceilings the staging e2e gate enforces. Ceilings
-only ratchet down: lowering one, adding a page or removing one is free, but raising any
-`max_*_ms` value needs a `Decision (page budget` marker in the pull request body, the same
-`**Decision (page budget, YYYY-MM-DD):**` line the owner audits on the ticket.
+`page-budget.json` holds the ready and LCP ceilings the staging e2e gate enforces, and the CI
+runner `baseline` medians that switch enforcement on. Both only ratchet down: lowering a
+value, adding a page or removing one is free, but raising any `max_*_ms` ceiling or any
+`baseline` page timing needs a `Decision (page budget` marker in the pull request body, the
+same `**Decision (page budget, YYYY-MM-DD):**` line the owner audits on the ticket.
 
 Usage:
     python -m scripts.check_page_budget_ratchet BASE_FILE HEAD_FILE
@@ -30,17 +31,20 @@ CEILING_SUFFIX: Final = "_ms"
 CEILING_PREFIX: Final = "max_"
 """Every ceiling key starts with `max_`."""
 
+BASELINE_PREFIX: Final = "baseline."
+"""Baseline timings are reported under `baseline.<page>` so they read apart from ceilings."""
+
 ARGUMENT_COUNT: Final = 2
 """The command takes the base file path and the head file path."""
 
 
 @dataclass(frozen=True)
 class RaisedCeiling:
-    """One ceiling that is higher on the head branch than on the base.
+    """One ceiling or baseline timing that is higher on the head branch than on the base.
 
     Attributes:
-        page: The page name in `page-budget.json`.
-        metric: The ceiling key, for example `max_ready_ms`.
+        page: The page name in `page-budget.json`, or `baseline.<page>` for a baseline timing.
+        metric: The key, for example `max_ready_ms` or `ready_ms`.
         base: The base branch's value.
         head: The head branch's value.
     """
@@ -57,6 +61,26 @@ class RaisedCeiling:
             The page, metric and both values.
         """
         return f"{self.page}.{self.metric} rises from {self.base:g} to {self.head:g}"
+
+
+def _numeric_timings(entry: dict[object, object], prefix: str) -> dict[str, float]:
+    """The numeric millisecond values of one page entry whose keys carry `prefix`.
+
+    Args:
+        entry: One page's object.
+        prefix: The prefix a key must start with; empty accepts every `_ms` key.
+
+    Returns:
+        The values keyed by metric.
+    """
+    return {
+        str(metric): float(value)
+        for metric, value in entry.items()
+        if str(metric).startswith(prefix)
+        and str(metric).endswith(CEILING_SUFFIX)
+        and isinstance(value, int | float)
+        and not isinstance(value, bool)
+    }
 
 
 def page_ceilings(document: object) -> dict[str, dict[str, float]]:
@@ -80,32 +104,55 @@ def page_ceilings(document: object) -> dict[str, dict[str, float]]:
     for page, entry in pages.items():
         if not isinstance(entry, dict):
             raise ValueError(f"the page budget entry for {page} is not an object")
-        ceilings[str(page)] = {
-            str(metric): float(value)
-            for metric, value in entry.items()
-            if str(metric).startswith(CEILING_PREFIX)
-            and str(metric).endswith(CEILING_SUFFIX)
-            and isinstance(value, int | float)
-            and not isinstance(value, bool)
-        }
+        ceilings[str(page)] = _numeric_timings(entry, CEILING_PREFIX)
     return ceilings
 
 
-def raised_ceilings(base: object, head: object) -> list[RaisedCeiling]:
-    """Every ceiling the head budget sets higher than the base budget.
+def baseline_timings(document: object) -> dict[str, dict[str, float]]:
+    """The numeric `*_ms` medians of every page in the document's CI runner baseline.
 
-    A page or metric only the head has is new, not raised. One only the base has was removed,
-    which also counts as no raise.
+    Args:
+        document: The parsed `page-budget.json`.
+
+    Returns:
+        The medians keyed by `baseline.<page>`, then by metric; empty when there is no baseline.
+
+    Raises:
+        ValueError: The baseline is not an object, or its pages or a page are not objects.
+    """
+    if not isinstance(document, dict):
+        raise ValueError("the page budget is not a JSON object")
+    baseline: object = document.get("baseline")
+    if baseline is None:
+        return {}
+    if not isinstance(baseline, dict):
+        raise ValueError("the page budget baseline is not an object")
+    pages: object = baseline.get("pages")
+    if not isinstance(pages, dict):
+        raise ValueError("the page budget baseline has no pages object")
+    timings: dict[str, dict[str, float]] = {}
+    for page, entry in pages.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"the baseline entry for {page} is not an object")
+        timings[f"{BASELINE_PREFIX}{page}"] = _numeric_timings(entry, "")
+    return timings
+
+
+def raised_ceilings(base: object, head: object) -> list[RaisedCeiling]:
+    """Every ceiling and baseline timing the head budget sets higher than the base budget.
+
+    A page or metric only the head has is new, not raised, and so is a baseline the base did
+    not record. One only the base has was removed, which also counts as no raise.
 
     Args:
         base: The parsed base branch budget.
         head: The parsed head branch budget.
 
     Returns:
-        The raised ceilings, in page then metric order.
+        The raised values, in page key then metric order.
     """
-    base_ceilings = page_ceilings(base)
-    head_ceilings = page_ceilings(head)
+    base_ceilings = page_ceilings(base) | baseline_timings(base)
+    head_ceilings = page_ceilings(head) | baseline_timings(head)
     raised: list[RaisedCeiling] = []
     for page in sorted(head_ceilings):
         before = base_ceilings.get(page, {})
@@ -145,9 +192,9 @@ def ratchet_failure(base: object, head: object, body: str) -> str | None:
         return None
     lines = "\n".join(f"  - {ceiling.describe()}" for ceiling in raised)
     return (
-        "page-budget.json raises a ceiling, and ceilings only ratchet down:\n"
+        "page-budget.json raises a ceiling or baseline, and both only ratchet down:\n"
         f"{lines}\n"
-        f"Lower the ceiling, or record the decision in the pull request body as a "
+        f"Lower it, or record the decision in the pull request body as a "
         f"`**{DECISION_MARKER}, YYYY-MM-DD):** ...` line."
     )
 
