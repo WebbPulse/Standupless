@@ -461,6 +461,11 @@ PLANNING = TableSpec(
             hash_key=KeyAttribute("parent_initiative_id"),
             range_key=KeyAttribute("workspace_id"),
         ),
+        IndexSpec(
+            name="workspace_id-document_recency-index",
+            hash_key=KeyAttribute("workspace_id"),
+            range_key=KeyAttribute("document_recency"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
@@ -487,6 +492,10 @@ sub-initiative under its parent, so a page of the list reads the subtrees of its
 own initiatives rather than the whole tree. `initiative_project#<iid>#<pid>` rows
 record each project's initiatives, so a page reads the projects of its own
 initiatives rather than every project.
+
+`document_recency` is written on document summary rows alone, so
+`workspace_id-document_recency-index` holds each workspace's documents by last
+edit, and a page of the workspace documents list reads only the rows it answers.
 
 `milestone#<pid>#<mid>` files a project's milestones under their own prefix, so
 the project listing never reads one. The stream feeds the issues consumer, which

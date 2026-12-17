@@ -22,14 +22,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Iterable, cast
+from typing import Any, Iterable, Optional, cast
 
 from fastapi import HTTPException, status
-from webbpulse.dynamodb import ConditionFailed
+from webbpulse.dynamodb import ConditionFailed, encode_start_key
 
 from app.common import document_templates
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
+from app.common.api.pagination import decode_offset_cursor, digest_scope, encode_offset_cursor, resume_key
 from app.common.api.schemas.documents import (
     DocumentCreate,
     DocumentMentionRead,
@@ -43,6 +44,8 @@ from app.common.body_versions import body_changed, body_condition, body_version,
 from app.common.change_source import ChangeSource
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.documents import (
+    DOCUMENT_INDEX_KEY_ATTRIBUTES,
+    LIST_MAX,
     PARENT_KINDS,
     Document,
     DocumentBody,
@@ -184,6 +187,105 @@ def readable_parents(repositories: Repositories, context: AuthzContext) -> dict[
     return parents
 
 
+@dataclass
+class PageParents:
+    """The parents of one page of documents, each read once and only when a document on the page names it.
+
+    The workspace listing decides each document's visibility through this rather
+    than through `readable_parents`, so a page reads the parents it shows, never
+    every project and initiative in the workspace.
+
+    Attributes:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        resolved: Each parent read so far, `None` when the caller may not read it.
+        visible_teams: The names of the teams the caller can see, by id, once read.
+    """
+
+    repositories: Repositories
+    context: AuthzContext
+    resolved: dict[tuple[str, str], Parent | None] = field(default_factory=dict)
+    visible_teams: dict[str, str] | None = field(default=None, init=False)
+
+    def teams(self) -> dict[str, str]:
+        """The names of the teams the caller can see, by id, read once.
+
+        Returns:
+            Each visible team's name, by team id.
+        """
+        if self.visible_teams is None:
+            self.visible_teams = {
+                team.team_id: team.name
+                for team in self.repositories.teams.list_for_workspace(self.context.workspace_id)
+                if self.context.can_see_team(team.team_id)
+            }
+        return self.visible_teams
+
+    def parent(self, parent_kind: str, parent_id: str) -> Parent | None:
+        """One parent as this caller sees it, or `None` when they may not read it.
+
+        Args:
+            parent_kind: `project`, `initiative` or `team`.
+            parent_id: The parent's id.
+
+        Returns:
+            The parent, or `None` when it is gone or hidden from the caller.
+        """
+        key = (parent_kind, parent_id)
+        if key not in self.resolved:
+            self.resolved[key] = self._read(parent_kind, parent_id)
+        return self.resolved[key]
+
+    def readable(self, document: Document) -> bool:
+        """Whether the caller may read one document, which is whether they may read its parent.
+
+        Args:
+            document: The document.
+
+        Returns:
+            True when its parent is readable.
+        """
+        return self.parent(document.parent_kind, document.parent_id) is not None
+
+    def _read(self, parent_kind: str, parent_id: str) -> Parent | None:
+        """Read one parent and decide whether the caller may read it, as `readable_parents` does.
+
+        Args:
+            parent_kind: `project`, `initiative` or `team`.
+            parent_id: The parent's id.
+
+        Returns:
+            The parent, or `None` when it is gone or hidden from the caller.
+        """
+        workspace_id = self.context.workspace_id
+        if parent_kind == "project":
+            project = self.repositories.planning.get_project(workspace_id, parent_id)
+            if project is None:
+                return None
+            project_teams = visible_project_teams(project, set(self.teams()))
+            if not project_teams:
+                return None
+            return Parent(kind="project", parent_id=project.project_id, name=project.name, teams=project_teams)
+        if parent_kind == "initiative":
+            if self.context.is_guest:
+                return None
+            initiative = self.repositories.planning.get_initiative(workspace_id, parent_id)
+            if initiative is None or not can_see_initiative(self.context, initiative):
+                return None
+            return Parent(
+                kind="initiative",
+                parent_id=initiative.initiative_id,
+                name=initiative.name,
+                owners=(initiative.created_by, initiative.owner_id),
+            )
+        if parent_kind == "team":
+            name = self.teams().get(parent_id)
+            if name is None:
+                return None
+            return Parent(kind="team", parent_id=parent_id, name=name, teams=[parent_id])
+        return None
+
+
 def mention_keys(*parts: str | None) -> list[str]:
     """The distinct issue keys some text names, in the order written, capped at `MENTIONS_MAX`."""
     keys: dict[str, None] = {}
@@ -269,18 +371,97 @@ def list_documents(
     return _by_recency([_summary(rights, parent, row) for row in rows])
 
 
-def list_workspace_documents(repositories: Repositories, context: AuthzContext) -> list[DocumentSummaryRead]:
-    """Every document the caller may read across the workspace, most recently edited first."""
-    parents = readable_parents(repositories, context)
+def list_workspace_documents(
+    repositories: Repositories,
+    context: AuthzContext,
+    *,
+    cursor: Optional[str] = None,
+    limit: int = LIST_MAX,
+) -> tuple[list[DocumentSummaryRead], Optional[str]]:
+    """One page of the documents the caller may read across the workspace, most recently edited first.
+
+    Once the document recency backfill has run, the page is read off
+    `workspace_id-document_recency-index` with a keyed cursor, and only the parents
+    the page names are read. Before it, the whole document prefix is read and paged
+    by offset, as the listing always did.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        cursor: The previous page's cursor, or `None` for the first page.
+        limit: The most documents to answer.
+
+    Returns:
+        The page's documents and the next page's cursor, or `None` at the end.
+    """
+    scope = f"documents:{context.workspace_id}"
     rights = Rights(repositories, context)
+    if repositories.documents.recency_ready():
+        return _keyed_document_page(repositories, context, rights, cursor, limit, digest_scope(f"keyed:{scope}"))
+    parents = readable_parents(repositories, context)
     rows = repositories.documents.list_for_workspace(context.workspace_id)
-    return _by_recency(
+    ordered = _by_recency(
         [
             _summary(rights, parents[(row.parent_kind, row.parent_id)], row)
             for row in rows
             if (row.parent_kind, row.parent_id) in parents
         ]
     )
+    offset_scope = digest_scope(scope)
+    offset = decode_offset_cursor(cursor, offset_scope)
+    end = offset + limit
+    return ordered[offset:end], encode_offset_cursor(end, offset_scope) if end < len(ordered) else None
+
+
+def _keyed_document_page(
+    repositories: Repositories,
+    context: AuthzContext,
+    rights: Rights,
+    cursor: Optional[str],
+    limit: int,
+    scope: str,
+) -> tuple[list[DocumentSummaryRead], Optional[str]]:
+    """One page of the workspace documents list, read off the document recency index.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        rights: The caller's edit and delete rights, cached for the request.
+        cursor: The previous page's cursor, or `None` for the first page.
+        limit: The most documents to answer.
+        scope: The digest a cursor is bound to.
+
+    Returns:
+        The page's documents and the next page's cursor, or `None` at the end.
+    """
+    parents = PageParents(repositories, context)
+    start_key = _document_start_key(resume_key(cursor, scope), context.workspace_id)
+    rows, last_key = repositories.documents.page_for_workspace(
+        context.workspace_id, limit=limit, start_key=start_key, keep=parents.readable
+    )
+    window: list[DocumentSummaryRead] = []
+    for row in rows:
+        parent = parents.parent(row.parent_kind, row.parent_id)
+        if parent is not None:
+            window.append(_summary(rights, parent, row))
+    return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+
+
+def _document_start_key(payload: Optional[dict[str, Any]], workspace_id: str) -> Optional[dict[str, Any]]:
+    """A decoded cursor as a document recency index key, or `None` to start from the first page.
+
+    Args:
+        payload: The cursor's decoded start key, or `None` when it would not decode.
+        workspace_id: The workspace being listed, which the key must name.
+
+    Returns:
+        The key, when it holds exactly the index's string attributes and this workspace.
+    """
+    if payload is None or set(payload) != set(DOCUMENT_INDEX_KEY_ATTRIBUTES):
+        return None
+    if not all(isinstance(value, str) for value in payload.values()) or payload["workspace_id"] != workspace_id:
+        return None
+    return payload
 
 
 def document_terms(title: str, body: str) -> list[str]:

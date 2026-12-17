@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 
 from app.common import document_templates
 from app.common.api.dependencies.authz import AuthzContext, Capability, require
@@ -26,6 +26,7 @@ from app.common.api.schemas.documents import (
     DocumentVersionRestore,
 )
 from app.common.api.schemas.templates import DocumentTemplateListRead, TemplateRead
+from app.common.db.dynamo.documents import LIST_MAX
 from app.common.documents import (
     create_document,
     delete_document,
@@ -172,9 +173,16 @@ def list_all_documents(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
     workspace_id: Annotated[str, Path()],
+    cursor: Annotated[Optional[str], Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=LIST_MAX)] = LIST_MAX,
 ) -> Any:
-    """Every document the caller can read, most recently edited first, for the command palette."""
-    return DocumentListRead(items=list_workspace_documents(repositories, context), next_cursor=None)
+    """One page of the documents the caller can read, most recently edited first, for the command palette.
+
+    Without a `limit` the page is as large as the listing ever answered, so a caller
+    that reads one unpaged list keeps getting it.
+    """
+    items, next_cursor = list_workspace_documents(repositories, context, cursor=cursor, limit=limit)
+    return DocumentListRead(items=items, next_cursor=next_cursor)
 
 
 @router.get("/{workspace_id}/documents/{document_id}", response_model=DocumentRead)

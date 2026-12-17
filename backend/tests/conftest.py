@@ -58,8 +58,9 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     both sides. This product memoises a resource of its own, so it is dropped here
     too, on the way in and out, or a repository built in one test would hold a
     resource pointing at another test's mock. The project and initiative order
-    backfills and the team updated index are marked done, as in a migrated
-    environment, so the project, initiative and issue lists read their indexes.
+    backfills, the team updated index and the document recency backfill are
+    marked done, as in a migrated environment, so the project, initiative,
+    issue and workspace document lists read their indexes.
     """
     from webbpulse.identity.api_keys import API_KEY_TABLE
     from webbpulse.identity.share_tokens import SHARE_TOKEN_TABLE
@@ -67,6 +68,7 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
 
     from app.common.core.config import settings
     from app.common.db.dynamo.client import get_client, reset_clients, table_name
+    from app.common.db.dynamo.documents import DocumentRepository
     from app.common.db.dynamo.issues import IssueRepository
     from app.common.db.dynamo.planning import PlanningRepository
     from app.common.db.dynamo.tables import TABLES
@@ -85,6 +87,7 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     planning.mark_initiative_order_ready()
     planning.mark_blocked_by_ready()
     IssueRepository().mark_team_updated_ready()
+    DocumentRepository().mark_recency_ready()
     yield
     reset_clients()
     clear_issue_keys()
