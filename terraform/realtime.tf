@@ -3,6 +3,10 @@ locals {
 
   realtime_stage = var.environment
 
+  realtime_custom_domain = local.realtime_enabled && local.custom_domain
+
+  realtime_host = "realtime.${local.domain_name}"
+
   realtime_management_url = local.realtime_enabled ? "https://${aws_apigatewayv2_api.realtime[0].id}.execute-api.${var.aws_region}.amazonaws.com/${local.realtime_stage}" : ""
 
   realtime_two_way_routes = ["heartbeat", "presence"]
@@ -79,4 +83,56 @@ resource "aws_lambda_permission" "realtime" {
   function_name = module.lambda_domain["integrations-realtime-consumer"].function_name
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.realtime[0].execution_arn}/*/*"
+}
+
+module "realtime_certificate" {
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
+  version = "2.78.0"
+
+  providers = {
+    aws         = aws
+    aws.records = aws
+  }
+
+  enabled     = local.realtime_custom_domain
+  domain_name = local.realtime_host
+  zone_id     = module.staging_dns.zone_id
+
+  depends_on = [module.staging_dns]
+}
+
+resource "aws_apigatewayv2_domain_name" "realtime" {
+  count = local.realtime_custom_domain ? 1 : 0
+
+  domain_name = local.realtime_host
+
+  domain_name_configuration {
+    certificate_arn = module.realtime_certificate.certificate_arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
+  }
+
+  tags = { Name = "${local.prefix}-realtime-domain" }
+}
+
+resource "aws_apigatewayv2_api_mapping" "realtime" {
+  count = local.realtime_custom_domain ? 1 : 0
+
+  api_id      = aws_apigatewayv2_api.realtime[0].id
+  domain_name = aws_apigatewayv2_domain_name.realtime[0].id
+  stage       = aws_apigatewayv2_stage.realtime[0].id
+}
+
+resource "aws_route53_record" "realtime" {
+  count = local.realtime_custom_domain ? 1 : 0
+
+  zone_id = module.staging_dns.zone_id
+  name    = local.realtime_host
+  type    = "A"
+
+  alias {
+    name                   = aws_apigatewayv2_domain_name.realtime[0].domain_name_configuration[0].target_domain_name
+    zone_id                = aws_apigatewayv2_domain_name.realtime[0].domain_name_configuration[0].hosted_zone_id
+    evaluate_target_health = false
+  }
 }
