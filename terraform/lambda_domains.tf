@@ -112,6 +112,13 @@ locals {
       tables      = ["github", "realtime_connections", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "team_config", "issues", "activity", "comments", "planning"]
     }
+    integrations-slack-events = {
+      secrets     = true
+      ses         = false
+      memory      = 512
+      tables      = ["idempotency"]
+      read_tables = []
+    }
     integrations-realtime-consumer = {
       secrets     = false
       ses         = false
@@ -136,6 +143,7 @@ locals {
     integrations-dispatch-consumer = "integrations"
     integrations-stream-consumer   = "integrations"
     integrations-realtime-consumer = "integrations"
+    integrations-slack-events      = "integrations"
     discussion-purge-consumer      = "discussion"
     integrations-purge-consumer    = "integrations"
     views-purge-consumer           = "views"
@@ -158,6 +166,7 @@ locals {
     integrations-dispatch-consumer = ["python", "-m", "app.domains.integrations.consumers.dispatch_entrypoint"]
     integrations-stream-consumer   = ["python", "-m", "app.domains.integrations.consumers.stream_entrypoint"]
     integrations-realtime-consumer = ["python", "-m", "app.domains.integrations.consumers.realtime_entrypoint"]
+    integrations-slack-events      = ["python", "-m", "app.domains.integrations.slack_events_entrypoint"]
     discussion-purge-consumer      = ["python", "-m", "app.domains.discussion.consumers.purge_entrypoint"]
     integrations-purge-consumer    = ["python", "-m", "app.domains.integrations.consumers.purge_entrypoint"]
     views-purge-consumer           = ["python", "-m", "app.domains.views.consumers.purge_entrypoint"]

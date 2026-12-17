@@ -130,7 +130,7 @@ jobs:
          "integrations": ["integrations-events-consumer", "integrations-dispatch-consumer",
            "integrations-stream-consumer", "integrations-realtime-consumer",
            "integrations-purge-consumer", "integrations-import-consumer",
-           "integrations-email-consumer"],
+           "integrations-email-consumer", "integrations-slack-events"],
          "discussion": ["discussion-purge-consumer"],
          "issues": ["issues-purge-consumer"],
          "teams": ["teams-purge-consumer", "teams-escalation-consumer"],

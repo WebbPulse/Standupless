@@ -65,6 +65,25 @@ resource "aws_iam_role_policy" "integrations_queues" {
   })
 }
 
+resource "aws_iam_role_policy" "slack_events_dispatch_queue" {
+  count = local.slack_events_routed ? 1 : 0
+
+  name = "integrations-slack-events-dispatch-queue"
+  role = module.lambda_domain["integrations-slack-events"].role_id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "SendSlackEventsToTheDispatchQueue"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage", "sqs:GetQueueUrl", "sqs:GetQueueAttributes"]
+        Resource = [module.webhook_dispatch_queue[0].queue_arn]
+      },
+    ]
+  })
+}
+
 resource "aws_iam_role_policy" "github_events_rate_limit_hold" {
   count = local.github_queues_enabled ? 1 : 0
 
