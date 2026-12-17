@@ -17,7 +17,12 @@ Usage, from backend/:
     python scripts/recount_planning_rollups.py --stage staging --dry-run
     python scripts/recount_planning_rollups.py --stage staging
 
-`--workspace <id>` limits the run. It prints counts only, never ids.
+`--workspace <id>` limits the run. `--project <id>`, repeatable, recounts only
+those projects of the named workspaces and skips cycles, which is the repair for
+projects a bulk move left stale before STUP-1027:
+    python scripts/recount_planning_rollups.py --stage production --workspace <ws> --project <id> --dry-run
+
+It prints counts only, never ids.
 """
 
 from __future__ import annotations
@@ -52,16 +57,34 @@ def team_cycles(repositories: Any, workspace_id: str, team_id: str) -> Iterator[
             return
 
 
-def recount_workspace(repositories: Any, workspace_id: str, tally: Tally, *, dry_run: bool) -> None:
-    """Recount one workspace's cycles and then its projects and milestones."""
+def recount_workspace(
+    repositories: Any,
+    workspace_id: str,
+    tally: Tally,
+    *,
+    dry_run: bool,
+    project_ids: frozenset[str] = frozenset(),
+) -> None:
+    """Recount one workspace's cycles and then its projects and milestones.
+
+    Args:
+        repositories: A bundle carrying every repository the recount reads and writes.
+        workspace_id: The workspace to recount.
+        tally: The run's running totals, updated in place.
+        dry_run: Count what would be written and write nothing.
+        project_ids: When given, recount only these projects and leave cycles alone.
+    """
     from app.domains.planning.consumers.rollup import recount_cycle, recount_project
 
-    for team in repositories.teams.list_for_workspace(workspace_id, limit=1000):
-        for cycle in team_cycles(repositories, workspace_id, team.team_id):
-            tally.cycles += 1
-            if recount_cycle(repositories, workspace_id, cycle, write=not dry_run):
-                tally.cycles_written += 1
+    if not project_ids:
+        for team in repositories.teams.list_for_workspace(workspace_id, limit=1000):
+            for cycle in team_cycles(repositories, workspace_id, team.team_id):
+                tally.cycles += 1
+                if recount_cycle(repositories, workspace_id, cycle, write=not dry_run):
+                    tally.cycles_written += 1
     for project in repositories.planning.list_projects(workspace_id):
+        if project_ids and project.project_id not in project_ids:
+            continue
         tally.projects += 1
         tally.project_rows_written += recount_project(
             repositories, workspace_id, project.project_id, {}, write=not dry_run
@@ -76,11 +99,21 @@ def workspace_ids() -> list[str]:
     return sorted(str(item["id"]) for item in build_repository(tables.WORKSPACES).iter_scan() if "alias_of" not in item)
 
 
-def run(repositories: Any, workspaces: Sequence[str], *, dry_run: bool) -> Tally:
-    """Recount each named workspace."""
+def run(repositories: Any, workspaces: Sequence[str], *, dry_run: bool, project_ids: Sequence[str] = ()) -> Tally:
+    """Recount each named workspace.
+
+    Args:
+        repositories: A bundle carrying every repository the recount reads and writes.
+        workspaces: The workspace ids to recount.
+        dry_run: Count what would be written and write nothing.
+        project_ids: When given, recount only these projects and skip cycles.
+
+    Returns:
+        What the run read and wrote.
+    """
     tally = Tally()
     for workspace_id in workspaces:
-        recount_workspace(repositories, workspace_id, tally, dry_run=dry_run)
+        recount_workspace(repositories, workspace_id, tally, dry_run=dry_run, project_ids=frozenset(project_ids))
     return tally
 
 
@@ -89,6 +122,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, help="The environment whose tables to read, such as staging")
     parser.add_argument("--workspace", action="append", default=[], help="Limit the run to this workspace id")
+    parser.add_argument("--project", action="append", default=[], help="Recount only this project id, skipping cycles")
     parser.add_argument("--dry-run", action="store_true", help="Count what would be written and write nothing")
     arguments = parser.parse_args(argv)
     os.environ["DYNAMODB_TABLE_PREFIX"] = f"standupless-{arguments.stage}"
@@ -96,7 +130,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     repositories = build_bundle(ALL_REPOSITORY_NAMES, name="recount-planning-rollups")
     workspaces = arguments.workspace or workspace_ids()
-    tally = run(repositories, workspaces, dry_run=arguments.dry_run)
+    tally = run(repositories, workspaces, dry_run=arguments.dry_run, project_ids=arguments.project)
     print(
         ("dry-run " if arguments.dry_run else "")
         + f"workspaces={len(workspaces)} cycles={tally.cycles} cycles_written={tally.cycles_written}"
