@@ -7,16 +7,17 @@ date rules a person's does.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional, get_args
 
 from fastapi import HTTPException, status
-from webbpulse.dynamodb import ConditionFailed
+from webbpulse.dynamodb import ConditionFailed, encode_start_key
 
 from app.common import project_activity, pulse
 from app.common.api.dependencies.authz import AuthzContext, require_scopes_present
 from app.common.api.dependencies.repositories import Repositories
-from app.common.api.pagination import decode_offset_cursor, digest_scope, encode_offset_cursor
+from app.common.api.pagination import decode_offset_cursor, digest_scope, encode_offset_cursor, resume_key
 from app.common.api.schemas.planning import (
     ProjectCreate,
     ProjectMilestoneMarkerRead,
@@ -38,7 +39,14 @@ from app.common.customer_index import (
 from app.common.date_resolution import DateEdge, settle_date_fields, stored_resolution
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
-from app.common.db.dynamo.planning import Project, new_planning_id, normalise_project_status, project_key
+from app.common.db.dynamo.planning import (
+    PROJECT_INDEX_KEY_ATTRIBUTES,
+    Project,
+    ProjectStatusRow,
+    new_planning_id,
+    normalise_project_status,
+    project_key,
+)
 from app.common.db.dynamo.workspaces import WorkspaceFeature
 from app.common.description_editor_writes import stamp_editor
 from app.common.initiative_writes import require_initiative_access, require_initiative_target
@@ -219,31 +227,49 @@ def list_projects(
     if filtered or sort in CUSTOMER_SORTS:
         index = load_customer_index(repositories, context.workspace_id, with_revenue=sort == REVENUE_SORT)
 
-    wanted_properties = properties if properties is not None and properties.active else None
-    now = utc_now()
-    visible = set(visible_team_ids(repositories, context))
+    listed = _ProjectFilter(
+        visible=set(visible_team_ids(repositories, context)),
+        wanted_teams=wanted_teams,
+        statuses=statuses,
+        wanted_status=wanted_status,
+        initiative_id=initiative_id,
+        wanted_labels=wanted_labels,
+        properties=properties if properties is not None and properties.active else None,
+        include_archived=include_archived,
+        now=utc_now(),
+    )
     default_days = workspace_interval(repositories.workspaces, context.workspace_id)
+    narrowed = f"{team_id}:subs" if include_sub_teams and team_id is not None else team_id or "all"
+    customers = f"{customer_scope(wanted_customers)}!{customer_scope(unwanted_customers)}"
+    scope = (
+        f"projects:{context.workspace_id}:{narrowed}:{':'.join(wanted_status) if wanted_status else 'all'}"
+        f":{initiative_id or 'all'}"
+        f":{customers}:{sort or PROJECT_DEFAULT_SORT}"
+    )
+    if wanted_labels:
+        scope = f"{scope}:labels={label_scope(wanted_labels)}"
+    if listed.properties is not None:
+        scope = f"{scope}:{listed.properties.scope()}"
+    if include_archived:
+        scope = f"{scope}:archived"
+    if is_blocked is not None or is_blocking is not None:
+        scope = f"{scope}:{_flag_scope(is_blocked)}{_flag_scope(is_blocking)}"
+    if index is None and is_blocked is None and is_blocking is None and repositories.planning.project_order_ready():
+        return _keyed_project_page(
+            repositories, context, listed, default_days, cursor, limit, digest_scope(f"keyed:{scope}")
+        )
+
     bodies: list[ProjectRead] = []
     readable: set[str] = set()
     closed: set[str] = set()
     for row in repositories.planning.list_projects(context.workspace_id):
-        teams = visible_project_teams(row, visible)
+        teams = visible_project_teams(row, listed.visible)
         if not teams:
             continue
         readable.add(row.project_id)
         if normalise_project_status(row.status) in CLOSED_STATUSES:
             closed.add(row.project_id)
-        if row.archived_at is not None and not include_archived:
-            continue
-        if wanted_teams is not None and wanted_teams.isdisjoint(teams):
-            continue
-        if wanted_status is not None and not project_in_filter(statuses, row, wanted_status):
-            continue
-        if initiative_id is not None and initiative_id not in row.initiative_ids:
-            continue
-        if not label_match(wanted_labels, row.label_ids):
-            continue
-        if wanted_properties is not None and not wanted_properties.matches(row, now):
+        if not listed.keeps(row, teams):
             continue
         if index is not None and not customer_match(
             wanted_customers,
@@ -273,21 +299,6 @@ def list_projects(
             for body in bodies
             if _dependency_flags_match(body.project_id, dependencies, closed, is_blocked, is_blocking)
         ]
-    narrowed = f"{team_id}:subs" if include_sub_teams and team_id is not None else team_id or "all"
-    customers = f"{customer_scope(wanted_customers)}!{customer_scope(unwanted_customers)}"
-    scope = (
-        f"projects:{context.workspace_id}:{narrowed}:{':'.join(wanted_status) if wanted_status else 'all'}"
-        f":{initiative_id or 'all'}"
-        f":{customers}:{sort or PROJECT_DEFAULT_SORT}"
-    )
-    if wanted_labels:
-        scope = f"{scope}:labels={label_scope(wanted_labels)}"
-    if wanted_properties is not None:
-        scope = f"{scope}:{wanted_properties.scope()}"
-    if include_archived:
-        scope = f"{scope}:archived"
-    if is_blocked is not None or is_blocking is not None:
-        scope = f"{scope}:{_flag_scope(is_blocked)}{_flag_scope(is_blocking)}"
     scope = digest_scope(scope)
     offset = decode_offset_cursor(cursor, scope)
     window = [with_dependencies(body, dependencies) for body in bodies[offset : offset + limit]]
@@ -297,6 +308,158 @@ def list_projects(
     next_offset = offset + len(window)
     next_cursor = encode_offset_cursor(next_offset, scope) if next_offset < len(bodies) else None
     return window, next_cursor
+
+
+@dataclass(frozen=True)
+class _ProjectFilter:
+    """The row filters of one project list call, every one decided by the project row alone.
+
+    Attributes:
+        visible: The teams the caller can see; a project on none of them is never listed.
+        wanted_teams: The teams `team_id` narrows to, or `None` for every team.
+        statuses: The workspace's project statuses, read only when a status filter is set.
+        wanted_status: What the status filter keeps, as `status_filter_match` answers it.
+        initiative_id: The initiative the list narrows to, or `None`.
+        wanted_labels: The project labels a listed project carries one of, empty for any.
+        properties: The active health, priority, member, date and update age filters, or `None`.
+        include_archived: Whether archived projects are listed.
+        now: The instant update age filters measure back from.
+    """
+
+    visible: set[str]
+    wanted_teams: set[str] | None
+    statuses: list[ProjectStatusRow]
+    wanted_status: tuple[str, str] | None
+    initiative_id: Optional[str]
+    wanted_labels: frozenset[Optional[str]]
+    properties: Optional[ProjectPropertyFilter]
+    include_archived: bool
+    now: datetime
+
+    def keeps(self, row: Project, teams: list[str]) -> bool:
+        """Whether a project the caller can see passes every row filter.
+
+        Args:
+            row: The stored project.
+            teams: The project's teams the caller can see, never empty.
+
+        Returns:
+            True when the project belongs in the list.
+        """
+        if row.archived_at is not None and not self.include_archived:
+            return False
+        if self.wanted_teams is not None and self.wanted_teams.isdisjoint(teams):
+            return False
+        if self.wanted_status is not None and not project_in_filter(self.statuses, row, self.wanted_status):
+            return False
+        if self.initiative_id is not None and self.initiative_id not in row.initiative_ids:
+            return False
+        if not label_match(self.wanted_labels, row.label_ids):
+            return False
+        return self.properties is None or self.properties.matches(row, self.now)
+
+    def accepts(self, row: Project) -> bool:
+        """Whether the caller can see a project and it passes every row filter.
+
+        Args:
+            row: The stored project.
+
+        Returns:
+            True when the project belongs in the list.
+        """
+        teams = visible_project_teams(row, self.visible)
+        return bool(teams) and self.keeps(row, teams)
+
+
+def _keyed_project_page(
+    repositories: Repositories,
+    context: AuthzContext,
+    listed: _ProjectFilter,
+    default_days: int,
+    cursor: Optional[str],
+    limit: int,
+    scope: str,
+) -> tuple[list[ProjectRead], Optional[str]]:
+    """One page of the default-ordered project list, read off the project order index.
+
+    The cursor is the index key the previous page ended on, so a page reads only
+    the rows it answers and the rows the filters turn away, never the whole
+    workspace. Dependencies are resolved for the page alone: a linked project
+    outside it is read by key to learn whether the caller may see it.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        listed: The row filters of this call.
+        default_days: The workspace's project update interval, for each body.
+        cursor: The previous page's cursor, or `None` for the first page.
+        limit: The most projects to answer.
+        scope: The digest a cursor is bound to.
+
+    Returns:
+        The page's projects and the next page's cursor, or `None` at the end.
+    """
+    start_key = _project_start_key(resume_key(cursor, scope), context.workspace_id)
+    rows, last_key = repositories.planning.page_projects(
+        context.workspace_id, limit=limit, start_key=start_key, keep=listed.accepts
+    )
+    window_ids = {row.project_id for row in rows}
+    dependencies = _page_dependencies(repositories, context.workspace_id, window_ids, listed.visible)
+    markers = milestone_markers(repositories, context.workspace_id, window_ids)
+    window: list[ProjectRead] = []
+    for row in rows:
+        body = ProjectRead.from_row(row, visible_project_teams(row, listed.visible), default_interval_days=default_days)
+        body = with_dependencies(body, dependencies)
+        body.milestone_markers = markers.get(row.project_id, [])
+        window.append(body)
+    return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+
+
+def _project_start_key(payload: Optional[dict[str, Any]], workspace_id: str) -> Optional[dict[str, Any]]:
+    """A decoded cursor as a project order index key, or `None` to start from the first page.
+
+    Args:
+        payload: The cursor's decoded start key, or `None` when it would not decode.
+        workspace_id: The workspace being listed, which the key must name.
+
+    Returns:
+        The key, when it holds exactly the index's string attributes and this workspace.
+    """
+    if payload is None or set(payload) != set(PROJECT_INDEX_KEY_ATTRIBUTES):
+        return None
+    if not all(isinstance(value, str) for value in payload.values()) or payload["workspace_id"] != workspace_id:
+        return None
+    return payload
+
+
+def _page_dependencies(
+    repositories: Repositories, workspace_id: str, window_ids: set[str], visible: set[str]
+) -> Dependencies:
+    """The blockers and blocked projects of one page's projects, both ends visible to the caller.
+
+    Args:
+        repositories: The repositories to read from.
+        workspace_id: The workspace the page belongs to.
+        window_ids: The page's projects, every one visible to the caller.
+        visible: The teams the caller can see.
+
+    Returns:
+        Each page project's visible blockers and blocked projects.
+    """
+    if not window_ids:
+        return {}
+    relations = [
+        relation
+        for relation in repositories.planning.list_project_relations(workspace_id)
+        if relation.project_id in window_ids or relation.target_project_id in window_ids
+    ]
+    readable = set(window_ids)
+    others = {end for relation in relations for end in (relation.project_id, relation.target_project_id)}
+    for project_id in sorted(others - window_ids):
+        row = repositories.planning.get_project(workspace_id, project_id)
+        if row is not None and visible_project_teams(row, visible):
+            readable.add(project_id)
+    return dependency_map(relations, readable)
 
 
 def _flag_scope(flag: Optional[bool]) -> str:
