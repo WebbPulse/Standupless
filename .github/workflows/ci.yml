@@ -112,6 +112,7 @@ jobs:
         uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package webbpulse -o /tmp/requirements-audit.txt && pip-audit --no-deps --ignore-vuln CVE-2026-116694 -r /tmp/requirements-audit.txt
       pytest-args: "--dist=loadfile"
       pytest-workers: auto
+      pytest-shards: '{"integrations": 3, "shared": 2}'
       coverage-source: app
       domains-filter: ${{ needs.affected.outputs.domains }}
       run-shared: ${{ needs.affected.outputs.shared == 'true' }}
@@ -179,6 +180,7 @@ jobs:
       format-check-command: npm run format:check
       typecheck-command: npm run type-check
       test-command: npm run test:run -- --coverage
+      vitest-shards: 3
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
