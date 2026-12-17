@@ -22,7 +22,8 @@ from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
 from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid, read_all_pages
 
 from app.common.db.dynamo.base import build_repository, delete_partition, utc_now
-from app.common.db.dynamo.tables import ISSUES
+from app.common.db.dynamo.planning import MIGRATION_PARTITION
+from app.common.db.dynamo.tables import ISSUES, PLANNING
 
 STATUS_UPDATED_INDEX = "ws_team-status_updated-index"
 
@@ -41,6 +42,16 @@ PROJECT_INDEX = "ws_team-project_id-index"
 CYCLE_INDEX = "ws_team-cycle_id-index"
 
 CHANGED_INDEX = "ws_team-changed_at-index"
+
+TEAM_UPDATED_INDEX = "ws_team-updated_at-index"
+"""Each team's issues by `updated_at`, the issue list's default order."""
+
+TEAM_UPDATED_READY_KEY = "team_updated_index"
+"""The marker the team updated index backfill writes once the index is active.
+
+Filed in the planning table's migration partition beside the other list markers,
+since a row in the issues table would reach every issues stream consumer.
+"""
 
 CHANGED_AT = "changed_at"
 """The stamp every write moves, which the change feed index is ranged on.
@@ -510,6 +521,80 @@ class IssueRepository:
     def __init__(self, repository: Repository | None = None) -> None:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(ISSUES, repository)
+        self._team_updated_ready = False
+
+    def team_updated_ready(self) -> bool:
+        """Whether `ws_team-updated_at-index` is active, so the issue list may page off it.
+
+        Read from the marker the backfill writes once the index serves reads. Until
+        then the list keeps its team walk, so deploying before the index is built
+        changes nothing. A true answer is kept for the life of this repository, since
+        the marker is never removed.
+        """
+        if self._team_updated_ready:
+            return True
+        marker = build_repository(PLANNING).get(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": TEAM_UPDATED_READY_KEY}
+        )
+        self._team_updated_ready = marker is not None
+        return self._team_updated_ready
+
+    def mark_team_updated_ready(self) -> None:
+        """Record that `ws_team-updated_at-index` is active, switching the issue list onto it."""
+        build_repository(PLANNING).put(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": TEAM_UPDATED_READY_KEY, "kind": "migration"}
+        )
+        self._team_updated_ready = True
+
+    def read_team_updated(
+        self, workspace_id: str, team_id: str, *, bound: str | None, strict: bool, ascending: bool, max_items: int
+    ) -> tuple[list[tuple[Issue, str]], bool]:
+        """About `max_items` of one team's issues in `updated_at` order, each with its stored `updated_at`.
+
+        The read never ends inside a run of issues sharing one `updated_at`: when
+        the first page stops in one, the rest of the run is read too, so a caller
+        can order the run by id and resume past it with a strict bound. The stored
+        value is answered beside the issue because the index orders by that string,
+        and a cursor must compare the way the index does.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team to read.
+            bound: The `updated_at` to start from, or `None` for the start of the order.
+            strict: Whether issues stamped exactly `bound` are left out.
+            ascending: Oldest first rather than newest first.
+            max_items: How many issues the first page reads.
+
+        Returns:
+            The issues with their stored `updated_at`, in index order, and whether the
+            index may hold more past the last one.
+        """
+        if not workspace_id or not team_id or max_items <= 0:
+            return [], False
+        partition = Key("ws_team").eq(ws_team(workspace_id, team_id))
+        condition = partition
+        if bound is not None:
+            stamp = Key("updated_at")
+            if ascending:
+                condition = partition & (stamp.gt(bound) if strict else stamp.gte(bound))
+            else:
+                condition = partition & (stamp.lt(bound) if strict else stamp.lte(bound))
+        page = self._repository.query(condition, index_name=TEAM_UPDATED_INDEX, limit=max_items, ascending=ascending)
+        items = list(page.items)
+        resume = page.last_evaluated_key
+        if resume is not None and items:
+            run = Key("updated_at").eq(str(items[-1]["updated_at"]))
+            while resume is not None:
+                tied = self._repository.query(
+                    partition & run,
+                    index_name=TEAM_UPDATED_INDEX,
+                    limit=TEAM_READ_PAGE,
+                    start_key=resume,
+                    ascending=ascending,
+                )
+                items.extend(tied.items)
+                resume = tied.last_evaluated_key
+        return [(as_issue(item), str(item["updated_at"])) for item in items], page.has_more
 
     def delete_workspace_rows(self, workspace_id: str) -> int:
         """Delete every row this table holds for one workspace, for the workspace purge."""
