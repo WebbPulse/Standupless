@@ -97,6 +97,7 @@ jobs:
       terraform-workspaces: Standupless-staging
       live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       enforce-page-budget: true
+      seed-profile: seed.job:JOB
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
 
