@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UseTeamResult } from '../../../hooks/useTeam';
 import type { TeamRead } from '../../../types/Api';
 import TeamIssuesPage from './TeamIssuesPage';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 /** The team every test opens. */
 const TEAM: TeamRead = {
@@ -110,6 +111,7 @@ describe('TeamIssuesPage while the team list read', () => {
       vi.advanceTimersByTime(150);
     });
     expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    expect(findPlaceholderText(document.body)).toEqual([]);
     expect(screen.queryByText(/No team in this workspace/)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });

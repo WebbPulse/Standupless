@@ -1,13 +1,17 @@
 /**
  * Holds a pending flag back for a short delay, so a read that lands quickly
- * never flashes a placeholder. Built locally until the shared unstyled
- * delayed-pending primitive ships in `@webbpulse/*` (PLAT-ts), then swapped.
+ * never flashes a placeholder. The delay itself is the shared `useLoadState`
+ * from `@webbpulse/api-client`; this hook keeps the boolean shape the
+ * Standupless placeholders read.
  */
 
-import { useEffect, useState } from 'react';
+import {
+  DEFAULT_LOAD_STATE_DELAY_MS,
+  useLoadState,
+} from '@webbpulse/api-client/react';
 
 /** How long a read must stay pending before its placeholder shows. */
-export const PENDING_DELAY_MS = 150;
+export const PENDING_DELAY_MS = DEFAULT_LOAD_STATE_DELAY_MS;
 
 /**
  * Whether a placeholder should show: true once `pending` has held for
@@ -20,21 +24,8 @@ export const PENDING_DELAY_MS = 150;
 export const useDelayedPending = (
   pending: boolean,
   delayMs: number = PENDING_DELAY_MS
-): boolean => {
-  const [elapsed, setElapsed] = useState(false);
-
-  useEffect(() => {
-    if (!pending) return undefined;
-    const timer = setTimeout(() => {
-      setElapsed(true);
-    }, delayMs);
-    return () => {
-      clearTimeout(timer);
-      setElapsed(false);
-    };
-  }, [pending, delayMs]);
-
-  return pending && elapsed;
-};
+): boolean =>
+  useLoadState({ isPending: pending, isError: false, data: true }, { delayMs })
+    .status === 'loading';
 
 export default useDelayedPending;

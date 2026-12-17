@@ -68,6 +68,7 @@ import Inbox from './Inbox';
 import SidebarDataProvider from '../../contexts/SidebarDataContext';
 import InboxBadge from '../../components/views/InboxBadge';
 import { useTriageSummary } from '../../hooks/useSidebarData';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const auth = vi.hoisted(() => ({ user: null as UserRead | null }));
 const pointer = vi.hoisted(() => ({ coarse: false }));
@@ -809,6 +810,7 @@ describe('inbox', () => {
     await waitFor(() => {
       expect(placeholder).toHaveAttribute('data-pending', 'shown');
     });
+    expect(findPlaceholderText(document.body)).toEqual([]);
     expect(screen.queryByText('Nothing here yet.')).toBeNull();
     expect(screen.queryByText('You are all caught up.')).toBeNull();
   });
