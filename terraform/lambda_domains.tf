@@ -31,7 +31,7 @@ locals {
     views = {
       secrets     = true
       ses         = false
-      memory      = 512
+      memory      = 1769
       tables      = ["views", "inbox", "search_index", "share-tokens", "audit", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "team_config", "issues", "comments", "subscriptions", "planning", "counters", "api-keys", "activity", "relations"]
     }
