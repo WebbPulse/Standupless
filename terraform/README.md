@@ -188,11 +188,13 @@ staging workspace's `github_actions_ci_role_arn`.
 
 Production owns `standupless-production/slack-config`, the only copy of the Slack App configuration
 refresh token for both environments, and the `standupless-production-slack-config` role, limited to
-reading and writing that one secret. The deploy roles of both environments may assume it: production
-trusts its own deploy role plus `slack_config_trusted_role_arns`, and staging's deploy role is granted
-`sts:AssumeRole` on `slack_config_role_arn`. The secret's resource policy denies the value to every
-other principal except AdministratorAccess. It uses the AWS managed key, so no KMS grant is needed:
-the staging job reaches it through a production-account session.
+reading and writing that one secret. Only production's own deploy role may assume it. A Slack
+configuration token can rewrite every App its owner manages, so no staging principal may hold it:
+the production deploy (push to `main`) applies `slack/manifest.staging.json` and
+`slack/manifest.production.json`, each when it changed since the last production deploy, and a push
+to `staging` applies no manifest. A staging manifest change therefore reaches the staging Slack App
+with the release that carries it. The secret's resource policy denies the value to every other
+principal except AdministratorAccess. It uses the AWS managed key, so no KMS grant is needed.
 
 ## Gotchas
 

@@ -70,12 +70,12 @@ data "aws_iam_policy_document" "slack_config_trust" {
   count = local.slack_config_count
 
   statement {
-    sid     = "DeployRolesAssume"
+    sid     = "ProductionDeployRoleAssume"
     actions = ["sts:AssumeRole"]
 
     principals {
       type        = "AWS"
-      identifiers = distinct(concat([module.github_actions_role.role_arn], var.slack_config_trusted_role_arns))
+      identifiers = [module.github_actions_role.role_arn]
     }
   }
 }
@@ -84,7 +84,7 @@ resource "aws_iam_role" "slack_config" {
   count = local.slack_config_count
 
   name                 = local.slack_config_role_name
-  description          = "Assumed by the staging and production deploy roles to apply Slack App manifests. Reads and writes only the slack-config secret."
+  description          = "Assumed only by the production deploy role to apply the staging and production Slack App manifests. Reads and writes only the slack-config secret."
   assume_role_policy   = data.aws_iam_policy_document.slack_config_trust[0].json
   max_session_duration = 3600
 }
