@@ -36,6 +36,7 @@ import {
 import { useScopeDisplayMemory } from '../../../hooks/useScopeDisplayMemory';
 import { useSubTeamRollUp } from '../../../hooks/useSubTeamRollUp';
 import { useTeam } from '../../../hooks/useTeam';
+import { useTeamIssuesPrefetch } from '../../../hooks/useTeamIssuesPrefetch';
 import { useWorkspace } from '../../../hooks/useWorkspace';
 import { canWriteIssues, isTeamAdmin } from '../../../lib/capabilities';
 import { errorMessage } from '../../../lib/errors';
@@ -170,10 +171,24 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     [insightsStored, admin, writeInsightsDefault]
   );
   const defaultsReady = !(defaults.isLoading && defaults.data === null);
-  useScopeDisplayMemory(
-    team === null || archive || !defaultsReady
+  const displayKey =
+    team === null || archive
       ? undefined
-      : scopeDisplayKey(team.id, layout, preset)
+      : scopeDisplayKey(team.id, layout, preset);
+  useScopeDisplayMemory(defaultsReady ? displayKey : undefined);
+  const scopeKey =
+    team === null
+      ? ''
+      : [
+          'team',
+          team.id,
+          ...(rollUp ? ['sub-teams'] : []),
+          ...(preset === 'all' ? [] : [preset]),
+        ].join(':');
+  useTeamIssuesPrefetch(
+    displayKey === undefined || defaultsReady
+      ? null
+      : { workspaceId, scopeKey, scope, layout, params, displayKey }
   );
 
   if (notFound || (!isLoading && team === null)) {
@@ -271,12 +286,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
           )}
         </>
       }
-      scopeKey={[
-        'team',
-        team.id,
-        ...(rollUp ? ['sub-teams'] : []),
-        ...(preset === 'all' ? [] : [preset]),
-      ].join(':')}
+      scopeKey={scopeKey}
       scope={scope}
       teams={teams}
       base={base}
