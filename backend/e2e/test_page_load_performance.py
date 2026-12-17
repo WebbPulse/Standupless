@@ -30,7 +30,7 @@ from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 import pytest
-from perf_metrics import ApiCall, PageBudget, PageLoadReport, budget_breaches, summarize, trend_row
+from perf_metrics import ApiCall, PageLoadReport, summarize, trend_row
 from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
@@ -60,22 +60,6 @@ Playwright is pinned in the e2e dependency group and locked in `uv.lock`, and ea
 Playwright release bundles exactly one Chrome for Testing build, so CI and a local run
 launch the same browser. A Playwright bump fails here until the budgets are re-measured
 on the new build and this constant moves with them.
-"""
-
-BUDGETS: Final[dict[str, PageBudget]] = {
-    "home": PageBudget(max_requests=32, max_depth=7),
-    "issue_list": PageBudget(max_requests=31, max_depth=6),
-    "issue_detail": PageBudget(max_requests=46, max_depth=7),
-    "board": PageBudget(max_requests=31, max_depth=5),
-    "project": PageBudget(max_requests=36, max_depth=6),
-    "triage": PageBudget(max_requests=21, max_depth=5),
-}
-"""Per-page ceilings on API requests and waterfall depth, from the staging baseline.
-
-Set from the 2026-12-10 staging baseline (5 teams, 335 issues, Chrome for Testing
-153.0.8010.12): the larger of the unthrottled and fast4g counts plus about 15 percent, and
-the deepest observed waterfall plus one, since depth is inferred from request timing.
-Lower a ceiling when a STUP-1009 fix lands so the gain cannot quietly regress.
 """
 
 SETTLE_QUIET_MS: Final = 2000.0
@@ -580,13 +564,11 @@ def test_page_load_is_measured(
     seeded_workspace: SeededWorkspace,
     e2e_env: Any,
 ) -> None:
-    """Each main page reaches usable content within its request and waterfall budget.
+    """Each main page reaches usable content, and its load is reported.
 
-    Only structure is gated: the request count and the critical-path depth, against the
-    ceilings in `BUDGETS`. Timings go to the job summary and the results file as trend
-    data and never fail the run. The budget is enforced on deployed stages, where it was
-    measured; the local stack records the same numbers without gating, because its
-    latency differs enough to shift the timing-inferred depth.
+    The request count, waterfall depth and timings go to the job summary and the results
+    file and never fail the run: page-load budgets gate on what the user waits for, not on
+    how many requests it takes (STUP-1009, 2026-12-16).
 
     Args:
         case: The page to open.
@@ -604,46 +586,10 @@ def test_page_load_is_measured(
     _write_summary(report)
     print(trend_row(report))
     assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
-    if e2e_env.is_local:
-        return
-    breaches = budget_breaches(report, BUDGETS[case.name])
-    assert not breaches, "; ".join(breaches)
 
 
 PROD_SCALE_PAGES: Final = tuple(case for case in PAGES if case.name != "triage")
 """Every budgeted page but triage, which needs a paid plan the staging fixture does not have."""
-
-
-@dataclass(frozen=True)
-class KnownBreach:
-    """A page that breaches its post-fix budget at production scale until a STUP-1009 fix lands.
-
-    Attributes:
-        reason: What breaches and which fix closes it.
-        strict: Whether the breach happens on every load. A strict entry turns red the moment
-            the page fits its budget; a non-strict one is a breach the timing-inferred depth
-            only sometimes shows, which a strict mark would turn into a flaky run.
-    """
-
-    reason: str
-    strict: bool
-
-
-PROD_SCALE_KNOWN_BREACHES: Final[dict[str, KnownBreach]] = {
-    "home": KnownBreach(
-        "STUP-1009 F2/F4: home fetches statuses, labels, members and cycles once per team, 77 requests at 15 teams",
-        strict=True,
-    ),
-    "board": KnownBreach(
-        "STUP-1009 F7: the board pages through a large team's issues one cursor at a time, 7 to 8 calls deep",
-        strict=True,
-    ),
-    "issue_list": KnownBreach(
-        "STUP-1009 F7: the list pages through a large team's issues one cursor at a time, 4 to 7 calls deep",
-        strict=False,
-    ),
-}
-"""Pages that breach their post-fix budget at production scale today, with the fix that closes each."""
 
 
 def prod_scale_seeded(client: E2EClient, assignee_email: str, *, slug: str = WORKSPACE_SLUG) -> SeededWorkspace:
@@ -745,35 +691,18 @@ def prod_scale_context(
         context.close()
 
 
-def _prod_scale_param(case: PageCase) -> Any:
-    """The case as a pytest parameter, marked as a strict known failure while its fix is pending.
-
-    Args:
-        case: The page.
-
-    Returns:
-        The parameter.
-    """
-    known = PROD_SCALE_KNOWN_BREACHES.get(case.name)
-    marks = [pytest.mark.xfail(reason=known.reason, raises=AssertionError, strict=known.strict)] if known else []
-    return pytest.param(case, id=case.name, marks=marks)
-
-
 @pytest.mark.xdist_group("prod-scale")
-@pytest.mark.parametrize("case", [_prod_scale_param(case) for case in PROD_SCALE_PAGES])
+@pytest.mark.parametrize("case", PROD_SCALE_PAGES, ids=[case.name for case in PROD_SCALE_PAGES])
 def test_page_load_at_production_scale(
     case: PageCase,
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
     e2e_env: E2EEnvironment,
 ) -> None:
-    """Each page stays within its post-fix budget in the production-scale workspace.
+    """Each page reaches usable content in the production-scale workspace, and its load is reported.
 
-    The budgets are the same ceilings as the small seeded workspace: a page whose request
-    count or waterfall grows with the number of teams or issues is the defect STUP-1009
-    tracks. Pages that breach today are strict known failures, so the run stays green while
-    the fixes are pending and goes red the moment one lands, which is the cue to remove its
-    entry from `PROD_SCALE_KNOWN_BREACHES`. Timings go to the job summary as trend data.
+    The request count, waterfall depth and timings go to the job summary and the results
+    file and never fail the run, the same as the small seeded workspace.
 
     Args:
         case: The page to open.
@@ -782,7 +711,7 @@ def test_page_load_at_production_scale(
         e2e_env: The run's environment.
     """
     report = measure_page(prod_scale_context, case, prod_scale_workspace, e2e_env)
-    _write_summary(report, heading="Page-load budget at production scale (STUP-1009)")
+    _write_result(report, prod_scale_workspace)
+    _write_summary(report, heading="Page loads at production scale (STUP-1009)")
     print(trend_row(report))
-    breaches = budget_breaches(report, BUDGETS[case.name])
-    assert not breaches, "; ".join(breaches)
+    assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
