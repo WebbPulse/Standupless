@@ -21,6 +21,7 @@ that is gone.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Optional
 
 from fastapi import HTTPException, status
@@ -29,7 +30,7 @@ from webbpulse.dynamodb import ConditionFailed, encode_start_key
 from app.common import audit, document_templates, pulse
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
-from app.common.api.pagination import decode_offset_cursor, encode_offset_cursor, resume_key
+from app.common.api.pagination import decode_offset_cursor, digest_scope, encode_offset_cursor, resume_key
 from app.common.api.schemas.planning import (
     MAX_LIMIT,
     PROJECT_INITIATIVES_MAX,
@@ -46,17 +47,19 @@ from app.common.body_versions import body_changed, body_condition, is_stale
 from app.common.date_resolution import DateEdge, settle_date_fields, stored_resolution
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.planning import (
+    INITIATIVE_INDEX_KEY_ATTRIBUTES,
     INITIATIVE_STATUSES,
     Initiative,
     InitiativeUpdateRow,
     Project,
+    index_start_key,
     initiative_key,
     initiative_update_key,
     initiative_update_prefix,
     new_planning_id,
 )
 from app.common.description_editor_writes import stamp_editor
-from app.common.initiative_tree import InitiativeTree
+from app.common.initiative_tree import MAX_INITIATIVE_DEPTH, InitiativeTree
 from app.common.initiative_update_report import take_snapshot, update_report
 from app.common.order_keys import order_key_first
 from app.common.planning_rules import (
@@ -223,8 +226,19 @@ def list_initiatives(
     require_initiative_access(context)
     if status_filter is not None and status_filter not in INITIATIVE_STATUSES:
         raise unprocessable(f"Unknown initiative status: {status_filter}")
-    grouped = visible_projects_by_initiative(repositories, context)
     default_days = workspace_interval(repositories.workspaces, context.workspace_id)
+    scope = f"initiatives:{context.workspace_id}:{status_filter or 'all'}:{team_filter or 'all'}"
+    if repositories.planning.initiative_order_ready():
+        return _keyed_initiative_page(
+            repositories,
+            context,
+            _InitiativeFilter(status_filter, team_filter),
+            default_days,
+            cursor,
+            limit,
+            digest_scope(f"keyed:{scope}"),
+        )
+    grouped = visible_projects_by_initiative(repositories, context)
     rows = repositories.planning.list_initiatives(context.workspace_id)
     tree = InitiativeTree.build(rows)
     hidden = hidden_initiative_ids(context, rows)
@@ -236,12 +250,130 @@ def list_initiatives(
         and (status_filter is None or row.status == status_filter)
         and (team_filter is None or row.team_id == wanted_team)
     ]
-    scope = f"initiatives:{context.workspace_id}:{status_filter or 'all'}:{team_filter or 'all'}"
     offset = decode_offset_cursor(cursor, scope)
     window = bodies[offset : offset + limit]
     next_offset = offset + len(window)
     next_cursor = encode_offset_cursor(next_offset, scope) if next_offset < len(bodies) else None
     return window, next_cursor
+
+
+@dataclass(frozen=True)
+class _InitiativeFilter:
+    """The row filters of one initiative list call.
+
+    Attributes:
+        status: The one status listed, or `None` for every status.
+        team: The lead team listed, `none` for workspace level initiatives alone, or `None` for every one.
+    """
+
+    status: Optional[str]
+    team: Optional[str]
+
+    def keeps(self, context: AuthzContext, row: Initiative) -> bool:
+        """Whether the caller can see an initiative and it passes the status and team filters.
+
+        Args:
+            context: The caller and their workspace.
+            row: The stored initiative.
+
+        Returns:
+            True when the initiative belongs in the list.
+        """
+        if not can_see_initiative(context, row):
+            return False
+        if self.status is not None and row.status != self.status:
+            return False
+        return self.team is None or row.team_id == (None if self.team == NO_TEAM else self.team)
+
+
+def _keyed_initiative_page(
+    repositories: Repositories,
+    context: AuthzContext,
+    listed: _InitiativeFilter,
+    default_days: int,
+    cursor: Optional[str],
+    limit: int,
+    scope: str,
+) -> tuple[list[InitiativeRead], Optional[str]]:
+    """One page of the initiative list, read off the initiative order index.
+
+    The cursor is the index key the previous page ended on. The tree each body
+    needs is built from the page's initiatives, their ancestors and their
+    subtrees alone, and the projects rolled up are read through the membership
+    rows of those initiatives, so a page never reads the whole workspace.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        listed: The row filters of this call.
+        default_days: The workspace's initiative update interval, for each body.
+        cursor: The previous page's cursor, or `None` for the first page.
+        limit: The most initiatives to answer.
+        scope: The digest a cursor is bound to.
+
+    Returns:
+        The page's initiatives and the next page's cursor, or `None` at the end.
+    """
+    workspace_id = context.workspace_id
+    start_key = index_start_key(resume_key(cursor, scope), INITIATIVE_INDEX_KEY_ATTRIBUTES, workspace_id)
+    rows, last_key = repositories.planning.page_initiatives(
+        workspace_id, limit=limit, start_key=start_key, keep=lambda row: listed.keeps(context, row)
+    )
+    tree = _page_tree(repositories, workspace_id, rows)
+    visible = set(visible_team_ids(repositories, context))
+    grouped = {
+        initiative_id: [project for project in projects if visible_project_teams(project, visible)]
+        for initiative_id, projects in repositories.planning.initiative_projects(workspace_id, tree.rows).items()
+    }
+    hidden = hidden_initiative_ids(context, tree.rows.values())
+    window = [_initiative_read(row, tree, grouped, default_days, hidden) for row in rows]
+    return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+
+
+def _page_tree(repositories: Repositories, workspace_id: str, rows: list[Initiative]) -> InitiativeTree:
+    """The part of the sub-initiative tree a page of initiatives needs: each one's ancestors and subtree.
+
+    Ancestors are read by key one level at a time and subtrees through the parent
+    index one parent at a time, so the reads follow the page's own branches.
+    Every walk stops at an initiative already read, so a cycle that slipped in
+    reads as a cut branch, as `InitiativeTree` reads it.
+
+    Args:
+        repositories: The repositories to read from.
+        workspace_id: The workspace the page belongs to.
+        rows: The page's initiatives.
+
+    Returns:
+        A tree whose `ancestors`, `children` and `subtree` answer for every page initiative
+        as the whole workspace's tree would, its rows in the list's order so children
+        come out in the same order too.
+    """
+    known = {row.initiative_id: row for row in rows}
+    wanted = {row.parent_initiative_id for row in rows if row.parent_initiative_id}
+    for _ in range(MAX_INITIATIVE_DEPTH):
+        wanted -= set(known)
+        if not wanted:
+            break
+        parents = repositories.planning.get_initiatives(workspace_id, wanted)
+        known.update((parent.initiative_id, parent) for parent in parents)
+        wanted = {parent.parent_initiative_id for parent in parents if parent.parent_initiative_id}
+    frontier = [row.initiative_id for row in rows]
+    expanded: set[str] = set()
+    while frontier:
+        next_frontier: list[str] = []
+        for parent_id in frontier:
+            if parent_id in expanded:
+                continue
+            expanded.add(parent_id)
+            for child in repositories.planning.initiative_children(workspace_id, parent_id):
+                if child.initiative_id not in known:
+                    known[child.initiative_id] = child
+                next_frontier.append(child.initiative_id)
+        frontier = next_frontier
+    ordered = sorted(
+        known.values(), key=lambda row: (row.target_date is None, row.target_date or "", row.initiative_id)
+    )
+    return InitiativeTree.build(ordered)
 
 
 def require_parent(

@@ -440,6 +440,16 @@ PLANNING = TableSpec(
             hash_key=KeyAttribute("workspace_id"),
             range_key=KeyAttribute("project_order"),
         ),
+        IndexSpec(
+            name="workspace_id-initiative_order-index",
+            hash_key=KeyAttribute("workspace_id"),
+            range_key=KeyAttribute("initiative_order"),
+        ),
+        IndexSpec(
+            name="parent_initiative_id-workspace_id-index",
+            hash_key=KeyAttribute("parent_initiative_id"),
+            range_key=KeyAttribute("workspace_id"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
@@ -458,6 +468,14 @@ team's cycles on the date a roadmap draws them at. Projects stay out of it.
 `workspace_id-project_order-index` holds each workspace's projects in the project
 list's order, target date then undated, and a page of the list reads only the rows
 it answers, never a stranded `project#<id>#cycle#` row.
+
+`initiative_order` is written on initiative rows alone, so
+`workspace_id-initiative_order-index` holds each workspace's initiatives in the
+initiative list's order. `parent_initiative_id-workspace_id-index` holds every
+sub-initiative under its parent, so a page of the list reads the subtrees of its
+own initiatives rather than the whole tree. `initiative_project#<iid>#<pid>` rows
+record each project's initiatives, so a page reads the projects of its own
+initiatives rather than every project.
 
 `milestone#<pid>#<mid>` files a project's milestones under their own prefix, so
 the project listing never reads one. The stream feeds the issues consumer, which
