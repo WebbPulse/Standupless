@@ -37,6 +37,7 @@ def _write_summary(line: str) -> None:
             summary.write(f"{line}\n")
 
 
+@pytest.mark.xdist_group("prod-scale")
 def test_prod_scale_workspace_is_seeded(anon: E2EClient, e2e_env: E2EEnvironment) -> None:
     """The production-scale workspace exists in full, and its home view answers.
 

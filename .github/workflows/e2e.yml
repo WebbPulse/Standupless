@@ -63,6 +63,7 @@ jobs:
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       working-directory: backend
       install-command: uv sync --locked --group e2e
+      browser-channel: chromium
       pytest-args: "--no-cov -n auto --dist loadgroup"
       codeartifact-domain: webbpulse
       terraform-workspaces: Standupless-staging
@@ -83,6 +84,7 @@ jobs:
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       working-directory: backend
       install-command: uv sync --locked --group e2e
+      browser-channel: chromium
       pytest-args: "--no-cov"
       codeartifact-domain: webbpulse
       terraform-workspaces: Standupless
