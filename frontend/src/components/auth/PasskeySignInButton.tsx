@@ -1,15 +1,16 @@
 /**
  * The passkey sign-in button, hidden unless the browser supports WebAuthn and
- * the deployment enables passwordless sign in. `usePasskeySignInSupport` answers
- * both questions and reports whether the browser can also put a passkey in its
- * email autofill dropdown. It also stays hidden in the desktop app, whose
- * window has no dependable platform authenticator, so a ceremony could hang.
+ * the deployment enables passwordless sign in. The shared
+ * `usePasskeySignInButton` hook answers both questions, arms the email
+ * autofill ceremony and runs the click ceremony. It also stays hidden in the
+ * desktop app, whose window has no dependable platform authenticator, so a
+ * ceremony could hang.
  */
 
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback } from 'react';
 import type { PasskeySignInOutcome } from '@webbpulse/auth';
-import { usePasskeySignInSupport } from '@webbpulse/auth/react';
+import { usePasskeySignInButton } from '@webbpulse/auth/react';
 import { LuKeyRound } from 'react-icons/lu';
 import {
   PASSKEY_AVAILABILITY_PATH,
@@ -20,12 +21,17 @@ import {
 import { isDesktopShell } from '../../lib/desktop';
 import Button from '../ui/button';
 
-/** Props for PasskeySignInButton: the email hint and the outcome callback. */
+/** Props for PasskeySignInButton: the email hint and the outcome callbacks. */
 export interface PasskeySignInButtonProps {
   /** Whatever is in the email field, so a known user skips the chooser. */
   email?: string;
   /** Called for every outcome except a cancellation, which is silent. */
   onResult: (result: PasskeySignInOutcome) => void | Promise<void>;
+  /**
+   * Called when the ceremony throws, which the client reserves for a network
+   * failure or a server error it could not turn into an outcome.
+   */
+  onError?: (error: unknown) => void;
   disabled?: boolean;
   /** Whether to arm conditional mediation on mount. Off in tests by default. */
   conditional?: boolean;
@@ -36,74 +42,43 @@ export interface PasskeySignInButtonProps {
  * The conditional request armed on mount can be refused by a browser that
  * passed the support probe but holds no discoverable credentials; that settles
  * as an `unsupported` outcome rather than a throw, so the plain button stays.
+ *
+ * @param props - The email hint, outcome callbacks and disabled state.
+ * @returns The button, or null when passkey sign-in is not offered here.
  */
 const PasskeySignInButton: React.FC<PasskeySignInButtonProps> = ({
   email,
   onResult,
+  onError,
   disabled = false,
   conditional = true,
 }) => {
-  const [busy, setBusy] = useState(false);
-  const client = getIdentityClient();
-  const handler = useRef(onResult);
-  handler.current = onResult;
-
   const probe = useCallback(
     () => passkeyLoginAvailability(identityUrl(PASSKEY_AVAILABILITY_PATH)),
     []
   );
-  const support = usePasskeySignInSupport({
+  const button = usePasskeySignInButton({
+    client: getIdentityClient(),
     probe,
-    enabled: client !== null && !isDesktopShell(),
+    ...(email === undefined ? {} : { email }),
+    onResult,
+    ...(onError === undefined ? {} : { onError }),
+    conditional,
+    enabled: !isDesktopShell(),
   });
-  const armed = conditional && support.conditional && client !== null;
 
-  useEffect(() => {
-    if (!armed || client === null) return;
-    const controller = new AbortController();
-    void client
-      .signInWithPasskey({
-        mediation: 'conditional',
-        signal: controller.signal,
-      })
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        if (!result.ok) return;
-        void handler.current(result);
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [armed, client]);
-
-  if (client === null || !support.offered) return null;
-
-  const handleClick = async () => {
-    setBusy(true);
-    try {
-      const trimmed = email?.trim() ?? '';
-      const result = await client.signInWithPasskey(
-        trimmed === ''
-          ? { mediation: 'optional' }
-          : { email: trimmed, mediation: 'optional' }
-      );
-      if (!result.ok && result.reason === 'cancelled') return;
-      await handler.current(result);
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (!button.offered) return null;
 
   return (
     <Button
       variant="secondary"
       className="w-full"
-      onClick={() => void handleClick()}
-      disabled={disabled || busy}
+      onClick={() => void button.signIn()}
+      disabled={disabled || button.busy}
     >
       <LuKeyRound className="h-3.5 w-3.5" aria-hidden="true" />
       <span>
-        {busy ? 'Waiting for your passkey' : 'Sign in with a passkey'}
+        {button.busy ? 'Waiting for your passkey' : 'Sign in with a passkey'}
       </span>
     </Button>
   );
