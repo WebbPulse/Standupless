@@ -67,7 +67,7 @@ const config: CapacitorConfig = {
       splashImmersive: false,
     },
     PushNotifications: {
-      presentationOptions: ['badge', 'sound', 'alert'],
+      presentationOptions: ['badge', 'sound', 'banner', 'list'],
     },
     Keyboard: {
       resize: 'native',

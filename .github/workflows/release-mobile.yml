@@ -39,7 +39,7 @@ jobs:
   ios:
     name: Build iOS (${{ matrix.environment }})
     needs: check
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 30
     environment: signing
     strategy:
@@ -64,7 +64,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
@@ -243,7 +243,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
