@@ -1709,6 +1709,24 @@ class PlanningRepository:
             return None
         return as_project(item)
 
+    def get_projects(self, workspace_id: str, project_ids: Iterable[str]) -> list[Project]:
+        """The current projects among `project_ids`, read in batches by key, in no particular order.
+
+        Args:
+            workspace_id: The workspace the projects belong to.
+            project_ids: The ids to read; an id with no current project is left out.
+
+        Returns:
+            The projects found.
+        """
+        wanted = sorted({project_id for project_id in project_ids if project_id})
+        if not workspace_id or not wanted:
+            return []
+        items = self._repository.batch_get(
+            [{"workspace_id": workspace_id, "planning_key": project_key(project_id)} for project_id in wanted]
+        )
+        return [as_project(item) for item in items if is_current_project(item)]
+
     def get_milestone(self, workspace_id: str, project_id: str, milestone_id: str) -> ProjectMilestone | None:
         """One milestone of one project, or `None`.
 

@@ -40,8 +40,10 @@ from app.domains.integrations.mcp.toolkit import (
     Tool,
     ToolCall,
     issue_ref,
+    limit,
     nullable,
     object_schema,
+    page_properties,
     project_id_ref,
     string,
     string_list,
@@ -137,8 +139,11 @@ def _target(call: ToolCall) -> tuple[str, str]:
 
 
 def _list_customers(call: ToolCall) -> Any:
-    """Every customer of the workspace by name, with request counts."""
-    return {"customers": [_customer_json(row) for row in list_customers(call.repositories, call.context)]}
+    """One page of the workspace's customers, oldest first, with request counts and the next cursor."""
+    rows, next_cursor = list_customers(
+        call.repositories, call.context, cursor=call.optional("cursor"), limit=limit(call.optional("limit"))
+    )
+    return {"customers": [_customer_json(row) for row in rows], "next_cursor": next_cursor}
 
 
 def _list_customer_statuses(call: ToolCall) -> Any:
@@ -217,8 +222,11 @@ def _list_customer_requests(call: ToolCall) -> Any:
     if len(named) > 1:
         raise ToolError("give at most one of customer_id, issue_id or project_id")
     if not named:
-        rows = list_workspace_requests(call.repositories, call.context)
-    elif named[0] == "customer_id":
+        rows, next_cursor = list_workspace_requests(
+            call.repositories, call.context, cursor=call.optional("cursor"), limit=limit(call.optional("limit"))
+        )
+        return {"requests": [_request_json(row) for row in rows], "next_cursor": next_cursor}
+    if named[0] == "customer_id":
         rows = list_customer_requests(call.repositories, call.context, _customer_id(call))
     else:
         kind, target_id = _target(call)
@@ -249,9 +257,10 @@ CUSTOMER_PROPERTIES: dict[str, Any] = {
 CUSTOMER_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="list_customers",
-        description="Every customer of the workspace by name, with how many requests each has made.",
+        description="One page of the workspace's customers, oldest first, with how many requests each has made. "
+        "Pass next_cursor back as cursor for the next page; it is null at the end.",
         scopes=("projects:read",),
-        schema=object_schema({}),
+        schema=object_schema(page_properties()),
         handler=_list_customers,
     ),
     Tool(
@@ -351,14 +360,16 @@ CUSTOMER_TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="list_customer_requests",
-        description="Customer requests, newest first: one customer's, one issue's or one project's, or the "
-        "whole workspace's when none is named.",
+        description="Customer requests: one customer's, one issue's or one project's, newest first, or with "
+        "none named one page of the whole workspace's, grouped by customer, with next_cursor to pass back as "
+        "cursor for the next page.",
         scopes=("projects:read",),
         schema=object_schema(
             {
                 "customer_id": string(CUSTOMER_REFERENCE),
                 "issue_id": string("The issue: id or key such as ABC-12"),
                 "project_id": string("The project: id or name"),
+                **page_properties(),
             }
         ),
         handler=_list_customer_requests,

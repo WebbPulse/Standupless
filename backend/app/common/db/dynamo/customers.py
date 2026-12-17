@@ -22,7 +22,7 @@ customer request webhooks; the status and tier rows do not.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Iterable, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
@@ -236,6 +236,46 @@ class CustomerRepository:
         )
         return [Customer.model_validate(dict(item)) for item in items if item.get("kind") == CUSTOMER]
 
+    def customer_page(
+        self, workspace_id: str, *, limit: int, start_key: Mapping[str, Any] | None = None
+    ) -> tuple[list[Customer], Mapping[str, Any] | None]:
+        """One page of the workspace's customers, oldest first, and the key to resume from.
+
+        Args:
+            workspace_id: The workspace whose customers are read.
+            limit: The most rows the page reads.
+            start_key: The key the previous page ended on, or `None` for the first page.
+
+        Returns:
+            The customers on the page and the key to resume from, `None` at the end.
+        """
+        if not workspace_id:
+            return [], None
+        page = self._repository.query(
+            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(CUSTOMER_KEY_PREFIX),
+            limit=limit,
+            start_key=dict(start_key) if start_key else None,
+        )
+        rows = [Customer.model_validate(dict(item)) for item in page.items if item.get("kind") == CUSTOMER]
+        return rows, page.last_evaluated_key
+
+    def get_many(self, workspace_id: str, customer_ids: Iterable[str]) -> dict[str, Customer]:
+        """The stored customers among `customer_ids`, keyed by id, read in batches by key.
+
+        Args:
+            workspace_id: The workspace the customers belong to.
+            customer_ids: The ids to read; an id with no customer is left out.
+
+        Returns:
+            The customers found, by id.
+        """
+        wanted = sorted({customer_id for customer_id in customer_ids if customer_id})
+        if not workspace_id or not wanted:
+            return {}
+        items = self._repository.batch_get([_key(workspace_id, customer_key(customer_id)) for customer_id in wanted])
+        customers = (Customer.model_validate(dict(item)) for item in items if item.get("kind") == CUSTOMER)
+        return {customer.customer_id: customer for customer in customers}
+
     def create(self, customer: Customer) -> Customer:
         """Store a new customer, raising `ConditionFailed` when the id is taken."""
         self._repository.put(customer.model_dump(mode="json"), condition=Attr("planning_key").not_exists())
@@ -382,6 +422,54 @@ class CustomerRepository:
         items = self._repository.iter_query(
             Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(CUSTOMER_REQUEST_KEY_PREFIX),
             max_items=max_items,
+        )
+        return [CustomerRequest.model_validate(dict(item)) for item in items if item.get("kind") == CUSTOMER_REQUEST]
+
+    def request_page(
+        self, workspace_id: str, *, limit: int, start_key: Mapping[str, Any] | None = None
+    ) -> tuple[list[CustomerRequest], Mapping[str, Any] | None]:
+        """One page of the workspace's requests, grouped by customer, and the key to resume from.
+
+        Args:
+            workspace_id: The workspace whose requests are read.
+            limit: The most rows the page reads.
+            start_key: The key the previous page ended on, or `None` for the first page.
+
+        Returns:
+            The requests on the page and the key to resume from, `None` at the end.
+        """
+        if not workspace_id:
+            return [], None
+        page = self._repository.query(
+            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(CUSTOMER_REQUEST_KEY_PREFIX),
+            limit=limit,
+            start_key=dict(start_key) if start_key else None,
+        )
+        rows = [
+            CustomerRequest.model_validate(dict(item)) for item in page.items if item.get("kind") == CUSTOMER_REQUEST
+        ]
+        return rows, page.last_evaluated_key
+
+    def requests_between(self, workspace_id: str, first_id: str, last_id: str) -> list[CustomerRequest]:
+        """Every request of the customers whose ids sort from `first_id` to `last_id`, in one key range.
+
+        Requests sort under their customer's id, so a page of customers read in key
+        order owns one contiguous run of request rows, and their counts cost one
+        query bounded by those customers' requests rather than the workspace's.
+
+        Args:
+            workspace_id: The workspace the customers belong to.
+            first_id: The lowest customer id in the range.
+            last_id: The highest customer id in the range.
+
+        Returns:
+            The requests of every customer in the range, grouped by customer.
+        """
+        if not workspace_id or not first_id or not last_id:
+            return []
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id)
+            & Key("planning_key").between(customer_request_prefix(first_id), f"{CUSTOMER_REQUEST}#{last_id}$"),
         )
         return [CustomerRequest.model_validate(dict(item)) for item in items if item.get("kind") == CUSTOMER_REQUEST]
 
