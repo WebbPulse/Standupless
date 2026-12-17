@@ -10,14 +10,18 @@ the first one.
 The files go under `page-traces/` in the browser artifacts directory, which the shared e2e
 workflow uploads. The Chrome trace opens in the DevTools Performance panel or in Perfetto.
 The HAR file is built from the browser's resource timing and carries no headers, cookies,
-bodies or query values, so no credential can reach the artifact through it.
+bodies or query values. The Chrome trace records only `TRACE_CATEGORIES`, with no
+screenshots and no network log, and `sanitize_trace` rewrites it before it is kept: every
+header, cookie and body field is dropped, and every URL loses its user info, query values
+and fragment. The artifacts are public, so no token, OAuth code or state, or presigned
+signature can reach them.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,7 +37,34 @@ TRACES_DIR_NAME: Final = "page-traces"
 HAR_CREATOR: Final = {"name": "standupless-e2e-perf-trace", "version": "1"}
 """The HAR `creator` block."""
 
+TRACE_CATEGORIES: Final = (
+    "-*",
+    "devtools.timeline",
+    "disabled-by-default-devtools.timeline",
+    "disabled-by-default-devtools.timeline.frame",
+    "disabled-by-default-devtools.timeline.stack",
+    "toplevel",
+    "v8.execute",
+    "blink.console",
+    "blink.user_timing",
+    "latencyInfo",
+    "disabled-by-default-v8.cpu_profiler",
+)
+"""The Chrome trace categories: main-thread tasks, network timing, frames and the V8 CPU profile.
+
+No screenshot, netlog or memory-dump category is listed, so the trace holds no page image
+and no request or response body.
+"""
+
+DROPPED_TRACE_KEYS: Final = frozenset(
+    {"headers", "requestheaders", "responseheaders", "cookie", "cookies", "setcookie", "postdata", "body"}
+)
+"""Trace fields removed wherever they appear, compared lower-cased without `-` or `_`."""
+
 _UNSAFE_NAME = re.compile(r"[^a-z0-9_-]+")
+_URL_USER_INFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#@\"'<>]*@")
+_URL_FRAGMENT = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s#\"'<>]*)#[^\s\"'<>]*")
+_QUERY_VALUE = re.compile(r"([?&;][^=&;?#\s\"'<>]+)=[^&;#\s\"'<>]*")
 
 
 def should_trace(page: str) -> bool:
@@ -98,6 +129,67 @@ def redact_url(url: str) -> str:
     if parts.port is not None:
         netloc = f"{netloc}:{parts.port}"
     return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
+
+
+def redact_text(text: str) -> str:
+    """Remove user info, query values and fragments from every URL inside a string.
+
+    Query values are emptied wherever a `?name=` or `&name=` pair appears, so relative URLs
+    and URLs inside stack frames or messages lose them too.
+
+    Args:
+        text: Any string from the trace.
+
+    Returns:
+        The string with every credential-bearing URL part removed.
+    """
+    text = _URL_USER_INFO.sub(r"\1", text)
+    text = _URL_FRAGMENT.sub(r"\1", text)
+    return _QUERY_VALUE.sub(r"\1=", text)
+
+
+def _normalized_key(key: str) -> str:
+    """A trace field name lower-cased without `-` or `_`, for `DROPPED_TRACE_KEYS`.
+
+    Args:
+        key: The field name.
+
+    Returns:
+        The normalized name.
+    """
+    return key.lower().replace("-", "").replace("_", "")
+
+
+def sanitize_trace(node: object) -> object:
+    """A copy of a decoded trace with header, cookie and body fields dropped and URLs redacted.
+
+    Args:
+        node: The decoded trace, or any value inside it.
+
+    Returns:
+        The sanitized copy.
+    """
+    if isinstance(node, str):
+        return redact_text(node)
+    if isinstance(node, Mapping):
+        return {
+            redact_text(str(key)): sanitize_trace(value)
+            for key, value in node.items()
+            if _normalized_key(str(key)) not in DROPPED_TRACE_KEYS
+        }
+    if isinstance(node, Sequence) and not isinstance(node, bytes | bytearray):
+        return [sanitize_trace(item) for item in node]
+    return node
+
+
+def sanitize_trace_file(path: Path) -> None:
+    """Rewrite a Chrome trace file in place through `sanitize_trace`.
+
+    Args:
+        path: The trace JSON file.
+    """
+    document = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(sanitize_trace(document), separators=(",", ":")), encoding="utf-8")
 
 
 class ResponseLike(Protocol):
@@ -356,8 +448,8 @@ class ContextLike(Protocol):
 class BrowserLike(Protocol):
     """The part of a Playwright browser the capture drives."""
 
-    def start_tracing(self, *, path: str, screenshots: bool) -> None:
-        """Start a Chrome performance trace written to `path`."""
+    def start_tracing(self, *, path: str, screenshots: bool, categories: Sequence[str]) -> None:
+        """Start a Chrome performance trace of `categories` written to `path`."""
         ...
 
     def stop_tracing(self) -> bytes:
@@ -374,7 +466,7 @@ def capture_page_trace(
     *,
     clock: Callable[[], float],
 ) -> None:
-    """Run one traced load and write its Chrome trace and HAR file.
+    """Run one traced load and write its sanitized Chrome trace and its HAR file.
 
     Args:
         browser: The browser the context belongs to, which records the Chrome trace.
@@ -388,13 +480,15 @@ def capture_page_trace(
     context.on("requestfinished", recorder.on_finished)
     context.on("requestfailed", recorder.on_failed)
     started_ms = clock() * 1000
-    browser.start_tracing(path=str(paths.trace), screenshots=False)
+    browser.start_tracing(path=str(paths.trace), screenshots=False, categories=list(TRACE_CATEGORIES))
     try:
         report = load()
     finally:
         browser.stop_tracing()
         context.remove_listener("requestfinished", recorder.on_finished)
         context.remove_listener("requestfailed", recorder.on_failed)
+        if paths.trace.exists():
+            sanitize_trace_file(paths.trace)
     paths.har.write_text(
         json.dumps(recorder.document(started_ms=started_ms, ready_ms=report.ready_ms)), encoding="utf-8"
     )

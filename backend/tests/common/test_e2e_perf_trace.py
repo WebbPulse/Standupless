@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -32,6 +32,71 @@ def _load_perf_trace() -> ModuleType:
 
 
 perf_trace = _load_perf_trace()
+
+SECRETS = (
+    "tok-SECRET-1",
+    "code-SECRET-2",
+    "state-SECRET-3",
+    "sig-SECRET-4",
+    "cred-SECRET-5",
+    "pw-SECRET-6",
+    "frag-SECRET-7",
+    "hdr-SECRET-8",
+    "cookie-SECRET-9",
+    "body-SECRET-10",
+)
+"""Every value the synthetic inputs hide; none may survive sanitizing."""
+
+SYNTHETIC_TRACE: dict[str, object] = {
+    "traceEvents": [
+        {
+            "name": "ResourceSendRequest",
+            "cat": "devtools.timeline",
+            "args": {
+                "data": {
+                    "url": "wss://realtime.example.test/socket?token=tok-SECRET-1&v=2",
+                    "requestMethod": "GET",
+                    "postData": "body-SECRET-10",
+                    "initiator": {
+                        "stack": {
+                            "callFrames": [
+                                {
+                                    "url": "https://app.example.test/auth/callback?code=code-SECRET-2&state=state-SECRET-3"
+                                }
+                            ]
+                        }
+                    },
+                }
+            },
+        },
+        {
+            "name": "ResourceReceiveResponse",
+            "cat": "devtools.timeline",
+            "args": {
+                "data": {
+                    "statusCode": 200,
+                    "headers": [{"name": "Authorization", "value": "Bearer hdr-SECRET-8"}],
+                    "responseHeaders": {"set-cookie": "sid=cookie-SECRET-9"},
+                    "documentURL": "https://user:pw-SECRET-6@app.example.test/w/x#frag-SECRET-7",
+                }
+            },
+        },
+        {
+            "name": "FrameCommittedInBrowser",
+            "args": {
+                "data": {
+                    "frame": "F1",
+                    "requestURL": (
+                        "https://bucket.s3.amazonaws.com/a.png?X-Amz-Credential=cred-SECRET-5"
+                        "&X-Amz-Signature=sig-SECRET-4"
+                    ),
+                }
+            },
+        },
+        {"name": "ProfileChunk", "args": {"data": {"message": "fetch /api/me?token=tok-SECRET-1 failed"}}},
+    ],
+    "metadata": {"source": "test"},
+}
 
 
 @dataclass
@@ -196,14 +261,16 @@ class FakeBrowser:
     calls: list[str] = field(default_factory=list)
     path: str = ""
 
-    def start_tracing(self, *, path: str, screenshots: bool) -> None:
+    def start_tracing(self, *, path: str, screenshots: bool, categories: Sequence[str]) -> None:
         """Start tracing.
 
         Args:
             path: Where the trace goes.
             screenshots: Whether screenshots are captured.
+            categories: The trace categories.
         """
         assert screenshots is False
+        assert list(categories) == list(perf_trace.TRACE_CATEGORIES)
         self.path = path
         self.calls.append("start")
 
@@ -214,7 +281,7 @@ class FakeBrowser:
             The trace bytes.
         """
         self.calls.append("stop")
-        Path(self.path).write_text('{"traceEvents": []}', encoding="utf-8")
+        Path(self.path).write_text(json.dumps(SYNTHETIC_TRACE), encoding="utf-8")
         return b""
 
 
@@ -256,3 +323,49 @@ def test_capture_stops_the_trace_and_detaches_when_the_load_fails(tmp_path: Path
     assert browser.calls == ["start", "stop"]
     assert not paths.har.exists()
     assert all(not listeners for listeners in context.listeners.values())
+
+
+def test_sanitize_trace_removes_tokens_codes_signatures_headers_and_bodies() -> None:
+    """No hidden value survives, while URL paths, query names and timings stay readable."""
+    sanitized = json.dumps(perf_trace.sanitize_trace(SYNTHETIC_TRACE))
+
+    for secret in SECRETS:
+        assert secret not in sanitized
+    assert "wss://realtime.example.test/socket?token=&v=" in sanitized
+    assert "https://app.example.test/auth/callback?code=&state=" in sanitized
+    assert "https://app.example.test/w/x" in sanitized
+    assert "X-Amz-Signature=" in sanitized
+    assert '"statusCode": 200' in sanitized
+    assert '"headers"' not in sanitized
+    assert '"postData"' not in sanitized
+
+
+def test_capture_leaves_a_sanitized_trace_on_disk(tmp_path: Path) -> None:
+    """The trace the browser wrote is rewritten before it can be uploaded."""
+    browser = FakeBrowser()
+    paths = perf_trace.trace_paths(tmp_path, "home")
+
+    perf_trace.capture_page_trace(
+        browser, FakeContext(), lambda: FakeReport(ready_ms=1.0), paths, "home", clock=lambda: 0.0
+    )
+
+    written = paths.trace.read_text(encoding="utf-8")
+    for secret in SECRETS:
+        assert secret not in written
+
+
+def test_har_keeps_no_token_code_state_or_signature() -> None:
+    """Query values of realtime, OAuth and presigned URLs never reach the HAR."""
+    recorder = perf_trace.HarRecorder("home")
+    for url in (
+        "wss://realtime.example.test/socket?token=tok-SECRET-1",
+        "https://app.example.test/auth/callback?code=code-SECRET-2&state=state-SECRET-3#frag-SECRET-7",
+        "https://user:pw-SECRET-6@bucket.s3.amazonaws.com/a.png?X-Amz-Credential=cred-SECRET-5&X-Amz-Signature=sig-SECRET-4",
+    ):
+        recorder.on_finished(FakeRequest(url=url))
+
+    har = json.dumps(recorder.document(started_ms=0.0, ready_ms=1.0))
+
+    for secret in SECRETS:
+        assert secret not in har
+    assert "X-Amz-Signature" in har
