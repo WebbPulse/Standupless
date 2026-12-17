@@ -14,13 +14,13 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi.testclient import TestClient
+from webbpulse.testing import DynamoDBReads, count_dynamodb_reads
 
 from app.common import issue_keys
 from app.common.db.dynamo.planning import ProjectUpdateRow, project_update_key
 from tests.domains.helpers import OWNER, add_member, add_team_member, make_team, make_user, sign_in
 from tests.domains.views.conftest import TEAM
 from tests.domains.views.test_home import home, make_cycle, make_project, make_release
-from tests.dynamo_calls import DynamoCalls, count_dynamo_calls
 
 TEAMS_PER_SIZE = 10
 """How many teams a workspace of size one has, besides the fixture's two."""
@@ -142,8 +142,8 @@ def grow_workspace(repositories: Any, issues_client: TestClient, workspace: str,
         )
 
 
-def measure_home(client: TestClient, workspace: str) -> tuple[DynamoCalls, "dict[str, Any]"]:
-    """Read the caller's home with a cold key cache and count the DynamoDB calls of that read.
+def measure_home(client: TestClient, workspace: str) -> tuple[DynamoDBReads, "dict[str, Any]"]:
+    """Read the caller's home with a cold key cache and count the DynamoDB reads it makes.
 
     One home is read first and not counted, so the one-off table description a
     fresh process makes is left out of both sizes alike.
@@ -151,7 +151,7 @@ def measure_home(client: TestClient, workspace: str) -> tuple[DynamoCalls, "dict
     sign_in(client, OWNER)
     home(client, workspace)
     issue_keys.clear()
-    with count_dynamo_calls() as calls:
+    with count_dynamodb_reads() as calls:
         payload = home(client, workspace)
     return calls, payload
 
@@ -159,7 +159,7 @@ def measure_home(client: TestClient, workspace: str) -> tuple[DynamoCalls, "dict
 def test_home_read_count_does_not_grow_with_the_workspace(
     client: TestClient, issues_client: TestClient, repositories: Any, workspace: str
 ) -> None:
-    """Four times the teams, issues, members and projects cost the home no extra DynamoDB call."""
+    """Four times the teams, issues, members and projects cost the home no extra DynamoDB read."""
     seed_scope(repositories, workspace)
     grow_workspace(repositories, issues_client, workspace, 1)
     small, small_home = measure_home(client, workspace)
@@ -172,4 +172,5 @@ def test_home_read_count_does_not_grow_with_the_workspace(
     assert len(small_home["cycles"]) == len(SCOPE)
     assert len(large_home["pulse"]) > 0
     assert large_home["shipped"]["count"] > small_home["shipped"]["count"]
+    large.assert_no_growth_over(small)
     assert large.total == small.total, (small.snapshot(), large.snapshot())
