@@ -55,6 +55,7 @@ from app.common.issue_rules import (
     not_found,
     unprocessable,
 )
+from app.common.issue_totals import issue_list_total
 from app.common.issue_trash import delete_issue as trash_issue_row
 from app.common.issue_trash import list_trash, purge_now
 from app.common.issue_trash import restore_issue as restore_issue_row
@@ -225,6 +226,12 @@ def list_issues(
     the delta is too large to carry. A delta costs one key-bounded query per team
     on the change feed index, so a poll that finds nothing reads almost nothing.
 
+    The first page of a full read carries `total` and `total_is_lower_bound` for
+    the whole list, read from the maintained counts when the filter is a team,
+    status, assignee, creator or project scope, so it never walks the list; see
+    `issue_list_total`. `status_totals` holds the exact count per status when the
+    counts answered. Later pages and delta reads carry no total.
+
     A delta answer carries a weak `ETag` over its body. Two polls that find the
     same thing answer the same body, so a poll that sends the tag back in
     `If-None-Match` gets a 304 with no body instead. A full read carries none,
@@ -347,11 +354,25 @@ def list_issues(
         completed_by_recency=completed_by_recency,
     )
     parents = parents_of(repositories.issues, repositories.teams, context.workspace_id, rows)
-    return IssueSyncListRead(
+    body = IssueSyncListRead(
         items=[IssueRead.from_row(issue, parents.get(issue.parent_id or "")) for issue in rows],
         next_cursor=next_cursor,
         synced_at=synced_at,
     )
+    if cursor is None:
+        counted = issue_list_total(
+            repositories,
+            context,
+            wanted,
+            team_id=team_id,
+            include_sub_teams=include_sub_teams,
+            subscribed=subscribed,
+            loaded=len(rows),
+            has_more=next_cursor is not None,
+        )
+        body.with_total(counted.total)
+        body.status_totals = counted.status_totals
+    return body
 
 
 @router.post("/{workspace_id}/issues", response_model=IssueRead, status_code=status.HTTP_201_CREATED)

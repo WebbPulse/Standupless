@@ -93,12 +93,17 @@ def inbox_counts(repositories: Repositories, context: AuthzContext) -> InboxCoun
         context.workspace_id, context.user_id, lambda kind: kind in priority
     )
     total = min(priority_unread + other_unread, COUNT_CAP)
+    badge = priority_unread if split else total
     return InboxCountRead(
         unread=total,
         priority_unread=priority_unread,
         other_unread=other_unread,
         priority_inbox=split,
-        badge=priority_unread if split else total,
+        badge=badge,
+        unread_is_lower_bound=total >= COUNT_CAP,
+        priority_unread_is_lower_bound=priority_unread >= COUNT_CAP,
+        other_unread_is_lower_bound=other_unread >= COUNT_CAP,
+        badge_is_lower_bound=badge >= COUNT_CAP,
     )
 
 
