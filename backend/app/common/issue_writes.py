@@ -131,6 +131,13 @@ class FillBudget:
 SEARCH_FILL_BUDGET = FillBudget(rows=5 * TEAM_SCAN_BUDGET, seconds=8.0)
 """The fill bound `search_issues` walks under, so an agent's first page holds its matches."""
 
+LIST_FILL_BUDGET = FillBudget(rows=5 * TEAM_SCAN_BUDGET, seconds=8.0)
+"""The fill bound the issue list walks under, so a sparse filter's page holds its matches.
+
+Without it a workspace-wide list stopped at the first stretch, so a project filter
+whose issues sat past it answered an empty page with a cursor.
+"""
+
 
 StatusRanks = dict[tuple[str, str], tuple[int, int]]
 """Each `(team_id, status_id)` mapped to where that status sits on its team's board."""
@@ -329,7 +336,9 @@ def list_issues(
     lists the closed issues after the open ones, newest closed first. With no team
     named, retired teams are left out unless the team filter asks for one. A team
     filter value may be a team id, a team key or `my_teams`, and one naming no
-    team is refused with a 400.
+    team is refused with a 400. A page that starts a stretch of the walk keeps
+    reading stretches under `LIST_FILL_BUDGET` until it holds `limit` matches, so
+    it comes back short with a cursor only when that bound stopped the walk.
 
     A status category filter reads the statuses of each team only once a row of
     that team is weighed, so a keyed read never pays for teams it finds nothing
@@ -375,6 +384,7 @@ def list_issues(
         rows=keyed,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
         completed_by_recency=completed_by_recency,
+        fill=LIST_FILL_BUDGET,
     )
 
 

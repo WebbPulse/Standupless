@@ -178,6 +178,40 @@ def test_list_issues_pages_with_a_cursor(client: TestClient, repositories: Any, 
     assert second["next_cursor"] is None
 
 
+def test_list_issues_by_several_projects_fills_its_first_page_past_the_scan_budget(
+    client: TestClient, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Projects whose issues sit past the first stretch of the walk answer them all on page one, with no cursor.
+
+    With no team named, the first stretch used to read only the unrelated team,
+    so the tool answered an empty page with a cursor (STUP-1012, STUP-1041).
+    """
+    from app.common import issue_writes
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 2)
+    for number in range(1, 4):
+        seed_issue(repositories, WORKSPACE, TEAM, f"01JB000000000000000000ISA{number}", "ABC", number)
+    projects: list[str] = []
+    expected: set[str] = set()
+    for index in range(3):
+        project = Project(
+            workspace_id=WORKSPACE, planning_key="", team_ids=[OTHER_TEAM], name=f"Plan {index}", created_by=OWNER
+        )
+        project.planning_key = project_key(project.project_id)
+        repositories.planning.create_project(project)
+        projects.append(project.project_id)
+        number = index + 1
+        row = seed_issue(repositories, WORKSPACE, OTHER_TEAM, f"01JB000000000000000000ISB{number}", "XYZ", number)
+        repositories.issues.replace(row.model_copy(update={"project_id": project.project_id}))
+        expected.add(row.issue_id)
+    secret = mint_for(repositories, OWNER, ("issues:read",))
+
+    page = answer(tool(client, secret, "list_issues", {"project_id": projects, "fields": ["project_id"]}))
+
+    assert {row["issue_id"] for row in page["issues"]} == expected
+    assert page["next_cursor"] is None
+
+
 def test_list_issues_reverses_the_sort(client: TestClient, repositories: Any, issue: Issue) -> None:
     """`reverse` turns the key order around, the newest number first."""
     seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS3", "ABC", 2)
