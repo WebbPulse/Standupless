@@ -1,10 +1,10 @@
 {
   "runs": 5,
   "pages": {
-    "home": {"max_ready_ms": 3845, "max_lcp_ms": 3810},
-    "issue_list": {"max_ready_ms": 5650, "max_lcp_ms": 2143},
-    "issue_detail": {"max_ready_ms": 2956, "max_lcp_ms": 2484},
-    "board": {"max_ready_ms": 5424, "max_lcp_ms": 2264},
-    "project": {"max_ready_ms": 3139, "max_lcp_ms": 2792}
+    "home": {"max_ready_ms": 3652, "max_lcp_ms": 3639},
+    "issue_list": {"max_ready_ms": 5090, "max_lcp_ms": 2072},
+    "issue_detail": {"max_ready_ms": 2946, "max_lcp_ms": 2477},
+    "board": {"max_ready_ms": 4794, "max_lcp_ms": 2262},
+    "project": {"max_ready_ms": 3042, "max_lcp_ms": 2649}
   }
 }
