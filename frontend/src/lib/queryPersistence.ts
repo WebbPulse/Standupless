@@ -9,7 +9,11 @@
  * and the open workspace. Nothing from auth, tokens or settings is ever on
  * that list. Of the issues read, only the {@link PERSISTED_ISSUE_LIMIT} most
  * recently opened are kept, so hover cards and chips do not crowd out the
- * issues a person actually looked at. Opening another workspace deletes every
+ * issues a person actually looked at. Of the issue lists and boards, only the
+ * {@link PERSISTED_COLLECTION_LIMIT} most recently read are kept, since each
+ * can hold hundreds of rows and every stored record is read back and handed
+ * to the cache on each reload, before the first list paints. Opening another
+ * workspace deletes every
  * other namespace this browser holds, and signing out deletes them all.
  *
  * The browser's local storage holds one small index beside it: the workspace
@@ -55,6 +59,9 @@ export const PERSISTED_QUERY_MAX_ENTRIES = 300;
 
 /** How many opened issues one namespace keeps. */
 export const PERSISTED_ISSUE_LIMIT = 50;
+
+/** How many issue lists and boards one namespace keeps. */
+export const PERSISTED_COLLECTION_LIMIT = 4;
 
 /** The local storage key the namespace index used to live under, removed on sign out. */
 const LEGACY_NAMESPACES_STORAGE_KEY = 'standupless.queryCache.v1.namespaces';
@@ -115,6 +122,76 @@ const isIssueRecord = (key: string): boolean => {
   } catch {
     return false;
   }
+};
+
+/** Whether a stored record holds the rows of an issue list or board. */
+const isCollectionRecord = (key: string): boolean => {
+  try {
+    const parts: unknown = JSON.parse(key);
+    return Array.isArray(parts) && parts[0] === 'issue-collection';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Wraps a store so that, of the issue list and board records in one
+ * namespace, only the {@link PERSISTED_COLLECTION_LIMIT} most recently read
+ * are loaded, written and kept. A write counts as a read, newest first, and
+ * pushes the oldest list out of the store. Other namespaces and every other
+ * record pass straight through.
+ *
+ * @param base - The store to wrap.
+ * @param namespace - The namespace whose lists are limited.
+ * @returns The wrapped store.
+ */
+export const withCollectionLimit = (
+  base: QueryCacheStore,
+  namespace: string
+): QueryCacheStore => {
+  let recent: string[] = [];
+  const keep = (keys: readonly string[]): string[] => {
+    recent = [...new Set([...keys, ...recent])];
+    const dropped = recent.slice(PERSISTED_COLLECTION_LIMIT);
+    recent = recent.slice(0, PERSISTED_COLLECTION_LIMIT);
+    return dropped;
+  };
+  const listNamespaces = base.listNamespaces?.bind(base);
+  const clearAll = base.clearAll?.bind(base);
+  return {
+    load: async (ns) => {
+      const records = await base.load(ns);
+      if (ns !== namespace) return records;
+      const held = records
+        .filter((record) => isCollectionRecord(record.key))
+        .sort((a, b) => b.fetchedAt - a.fetchedAt)
+        .map((record) => record.key);
+      recent = [];
+      const dropped = new Set(keep(held));
+      if (dropped.size > 0) await base.remove(ns, [...dropped]);
+      return records.filter((record) => !dropped.has(record.key));
+    },
+    save: async (ns, queries) => {
+      if (ns !== namespace) {
+        await base.save(ns, queries);
+        return;
+      }
+      const written = queries
+        .filter((query) => isCollectionRecord(query.key))
+        .sort((a, b) => b.fetchedAt - a.fetchedAt)
+        .map((query) => query.key);
+      const dropped = new Set(keep(written));
+      await base.save(
+        ns,
+        queries.filter((query) => !dropped.has(query.key))
+      );
+      if (dropped.size > 0) await base.remove(ns, [...dropped]);
+    },
+    remove: (ns, keys) => base.remove(ns, keys),
+    clear: (ns) => base.clear(ns),
+    ...(listNamespaces === undefined ? {} : { listNamespaces }),
+    ...(clearAll === undefined ? {} : { clearAll }),
+  };
 };
 
 /** A store that keeps only the most recently opened issues, and the call that opens one. */
@@ -278,7 +355,13 @@ export const startQueryPersistence = (
   if (running?.namespace === namespace) return running;
   const base = store ?? createIndexedDbQueryStore();
   opened =
-    base === undefined ? null : withIssueLimit(base, namespace, workspaceId);
+    base === undefined
+      ? null
+      : withIssueLimit(
+          withCollectionLimit(base, namespace),
+          namespace,
+          workspaceId
+        );
   running = persistPolledQueryCache({
     namespace,
     prefixes: persistedQueryPrefixes(workspaceId),
