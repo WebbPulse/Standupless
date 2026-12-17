@@ -155,4 +155,50 @@ describe('the authenticator app panel', () => {
     ).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });
+
+  it('shows a failed setup request as an error and stays off', async () => {
+    enrolTotp.mockResolvedValue({
+      ok: false,
+      reason: 'request-failed',
+      code: undefined,
+      message: 'That request could not be completed. Try again.',
+      error: new Error('network down'),
+    });
+    render(<TwoFactorPanel />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Set up' }));
+
+    expect(
+      await screen.findByText('That request could not be completed. Try again.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('img', { name: 'QR code for your authenticator app' })
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeEnabled();
+  });
+
+  it('shows a failed removal request as an error and keeps the app on', async () => {
+    currentUser = user(true);
+    disableTotp.mockResolvedValue({
+      ok: false,
+      reason: 'request-failed',
+      code: undefined,
+      message: 'The server could not remove it. Try again.',
+      error: new Error('500'),
+    });
+    render(<TwoFactorPanel />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await userEvent.type(
+      screen.getByLabelText('Code to remove the authenticator app'),
+      '654321{Enter}'
+    );
+
+    expect(
+      await screen.findByText('The server could not remove it. Try again.')
+    ).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.getByText('On')).toBeInTheDocument();
+  });
 });
