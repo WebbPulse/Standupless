@@ -1,6 +1,12 @@
 locals {
   routed_lambda_domains_declared = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "integrations", "admin"]
 
+  slack_events_routed = local.github_queues_enabled && contains(keys(local.lambda_domains), "integrations-slack-events")
+
+  slack_events_integration = local.slack_events_routed ? "integrations-slack-events" : "integrations"
+
+  routed_lambda_functions = concat(local.routed_lambda_domains, local.slack_events_routed ? ["integrations-slack-events"] : [])
+
   routed_lambda_domains = [
     for name in local.routed_lambda_domains_declared : name
     if contains(keys(local.lambda_domains), name)
@@ -164,7 +170,7 @@ locals {
 
   slack_route_keys = contains(local.routed_lambda_domains, "integrations") ? {
     "GET /api/slack/oauth/callback" = { integration = "integrations", authorization_type = "NONE" }
-    "POST /api/slack/events"        = { integration = "integrations", authorization_type = "NONE" }
+    "POST /api/slack/events"        = { integration = local.slack_events_integration, authorization_type = "NONE" }
     "POST /api/slack/commands"      = { integration = "integrations", authorization_type = "NONE" }
     "POST /api/slack/interactions"  = { integration = "integrations", authorization_type = "NONE" }
   } : {}
@@ -316,7 +322,7 @@ module "api" {
 
   integrations = merge(
     {
-      for name in local.routed_lambda_domains : name => {
+      for name in local.routed_lambda_functions : name => {
         lambda_function_name = module.lambda_domain[name].function_name
         lambda_invoke_arn    = module.lambda_domain[name].invoke_arn
         timeout_milliseconds = 29000
