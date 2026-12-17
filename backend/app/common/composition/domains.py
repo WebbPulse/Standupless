@@ -121,6 +121,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
         recurring,
         releases,
         statuses,
+        team_config,
         teams,
         templates,
         triage_settings,
@@ -128,6 +129,7 @@ def _teams_routers() -> "Sequence[RouterSpec]":
     )
 
     return [
+        (team_config.router, "/workspaces", ("teams",)),
         (teams.router, "/workspaces", ("teams",)),
         (releases.router, "/workspaces", ("teams",)),
         (triage_settings.router, "/workspaces", ("teams",)),

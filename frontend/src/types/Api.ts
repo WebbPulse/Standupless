@@ -870,6 +870,23 @@ export interface TeamMemberListRead {
   members: TeamMemberRead[];
 }
 
+/**
+ * One team's statuses, labels, members and cycles, each as its own route
+ * answers it. `cycles` is empty for a private team an admin is outside.
+ */
+export interface TeamConfigRead {
+  team_id: string;
+  statuses: StatusRead[];
+  labels: LabelRead[];
+  members: TeamMemberRead[];
+  cycles: CycleRead[];
+}
+
+/** The body the workspace team config route answers with, one entry per team the caller finds. */
+export interface TeamConfigListRead {
+  teams: TeamConfigRead[];
+}
+
 /** A role grant on one team member. */
 export interface TeamMemberUpdate {
   role: TeamRole;

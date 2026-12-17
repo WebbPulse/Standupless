@@ -41,6 +41,7 @@ import { BoundKeys } from '../../test/BoundKeys';
 import { keysBound } from '../../test/shortcuts';
 import { clearToasts, currentToasts } from '../../lib/toast';
 import Board from './Board';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const listStatuses = vi.fn<() => Promise<StatusRead[]>>();
@@ -90,6 +91,12 @@ vi.mock('../../api/issues', async () => {
 });
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['team-1'], {
+      statuses: () => listStatuses(),
+      labels: () => listLabels(),
+      members: () => listTeamMembers(),
+    }),
   listTeams: () => listTeams(),
   listStatuses: () => listStatuses(),
   listLabels: () => listLabels(),
