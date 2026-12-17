@@ -772,13 +772,43 @@ describe('inbox', () => {
     expect(screen.getByText('You are all caught up.')).toBeInTheDocument();
   });
 
-  it('surfaces a failed read', async () => {
-    listInbox.mockRejectedValue(new Error('boom'));
+  it('surfaces a failed read with a retry, says nothing is empty, and reports it', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    listInbox.mockRejectedValueOnce(new Error('boom'));
+    listInbox.mockResolvedValue({ notifications: [], next_cursor: null });
     renderPage();
 
-    expect(
-      await screen.findByText('Could not load your inbox.')
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your inbox.'
+    );
+    expect(screen.queryByText('Nothing here yet.')).toBeNull();
+    expect(screen.queryByText('You are all caught up.')).toBeNull();
+    expect(consoleError).toHaveBeenCalledWith(
+      '[standupless] required read failed',
+      { read: 'inbox', message: 'boom', status: null }
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Nothing here yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  it('holds a placeholder, not an empty state, while the first read is pending', async () => {
+    listInbox.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    const placeholder = screen
+      .getByRole('status', { name: 'Loading inbox' })
+      .closest('[data-pending]');
+    expect(placeholder).toHaveAttribute('data-pending', 'held');
+    await waitFor(() => {
+      expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    });
+    expect(screen.queryByText('Nothing here yet.')).toBeNull();
+    expect(screen.queryByText('You are all caught up.')).toBeNull();
   });
   it('keeps snoozed rows in the list when Show snoozed is on', async () => {
     const user = userEvent.setup();
