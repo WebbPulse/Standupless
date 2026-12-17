@@ -2246,6 +2246,96 @@ def test_a_release_naming_the_key_completes_an_issue_its_shipped_pull_request_fi
     assert {link["pr_number"]: link["magic_word"] for link in links} == {10: "fixes", 90: "fixes"}
 
 
+def test_a_release_whose_refs_footer_lists_its_keys_completes_the_issues_its_staging_pull_requests_fixed(
+    repositories: Any,
+    workspace: str,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """STUP-934, the #975 shape: a release body ending in `Refs` with every key still finishes the fixed ones."""
+    second = seed_issue(repositories, workspace, TEAM, "01JB0000000000000000000IS7", "ABC", 2)
+    place(repositories, issue, preset["In Review"])
+    place(repositories, second, preset["In Review"])
+    merge_into_staging(repositories, number=10, title="ABC-1: first fix", body="Fixes ABC-1", branch="abc-1")
+    merge_into_staging(repositories, number=11, title="ABC-2: second fix", body="Fixes ABC-2", branch="abc-2")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    assert status_of(repositories, second.issue_id) == preset["On Staging"]
+
+    merge_promotion(
+        repositories,
+        pr_commits,
+        ["ABC-1: first fix (#10)", "ABC-2: second fix (#11)"],
+        title="Release 2026-12-09: two fixes",
+        body="Ships #10 and #11.\n\nRefs ABC-1, ABC-2",
+    )
+
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+    assert status_of(repositories, second.issue_id) == preset["Done"]
+    for target in (issue, second):
+        links = repositories.github.list_links_for_issue(WORKSPACE, target.issue_id).items
+        release = next(link for link in links if link["pr_number"] == 90)
+        assert release["magic_word"] == "fixes"
+        assert release["holds_on_merge"] is False
+        assert release["applied_status_id"] == preset["Done"]
+
+
+def test_a_release_whose_refs_footer_lists_a_key_its_staging_pull_request_only_referenced_leaves_it(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A `Refs` release footer over a staging pull request that also said `Refs` keeps the issue On Staging."""
+    place(repositories, issue, preset["In Review"])
+    merge_into_staging(repositories, number=10, title="ABC-1: a slice", body="Refs ABC-1", branch="abc-1")
+
+    merge_promotion(
+        repositories,
+        pr_commits,
+        ["ABC-1: a slice (#10)"],
+        title="Release 2026-12-09: a slice",
+        body="Refs ABC-1",
+    )
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    links = repositories.github.list_links_for_issue(WORKSPACE, issue.issue_id).items
+    assert {link["pr_number"]: link.get("magic_word") for link in links} == {10: None, 90: None}
+    assert {link["pr_number"]: link["holds_on_merge"] for link in links} == {10: True, 90: True}
+
+
+def test_a_release_whose_refs_footer_lists_a_key_keeps_it_held_against_an_uncited_fixes_commit(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A commit citing no shipped pull request cannot close a key the release body holds with `Refs`."""
+    place(repositories, issue, preset["In Review"])
+
+    merge_promotion(
+        repositories,
+        pr_commits,
+        ["ABC-1 a direct change\n\nFixes ABC-1"],
+        title="Release 2026-12-09: a direct change",
+        body="Refs ABC-1",
+    )
+
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+    link = stored_link(repositories, issue)
+    assert link.get("magic_word") is None
+    assert link["holds_on_merge"] is True
+
+
 def test_a_promotion_closes_an_issue_when_any_shipped_pull_request_fixed_it(
     repositories: Any,
     installed: str,
