@@ -47,6 +47,7 @@ from app.domains.integrations.chat import issues as chat_issues
 from app.domains.integrations.chat.people import NotLinked, member_context
 from app.domains.integrations.slack import install, people, threads
 from app.domains.integrations.slack.api import SlackError
+from app.domains.integrations.slack.filters import message_wanted, reaction_wanted
 
 _log = logging.getLogger(__name__)
 
@@ -55,9 +56,6 @@ FALLBACK_TITLE = "Message from Slack"
 REQUIRED_SCOPE = "reactions:read"
 
 ACK_SCOPE = "reactions:write"
-
-TOP_LEVEL_SUBTYPES = frozenset({"", "file_share"})
-"""Message subtypes a person writes as a new message; joins, edits, deletes and broadcasts are left alone."""
 
 _EMOJI = re.compile(r"^[a-z0-9_+\-']{1,100}$")
 
@@ -73,14 +71,6 @@ def normalize_emoji(value: str) -> str:
 def valid_emoji(name: str) -> bool:
     """Whether a normalized name is one Slack could send as a reaction."""
     return bool(_EMOJI.fullmatch(name))
-
-
-def wanted(event: Mapping[str, Any]) -> bool:
-    """Whether a `reaction_added` event is on a message at all, before any table is read."""
-    item = event.get("item") or {}
-    if not isinstance(item, Mapping) or item.get("type") != "message":
-        return False
-    return bool(item.get("channel")) and bool(item.get("ts")) and bool(event.get("reaction"))
 
 
 def _matching(
@@ -228,7 +218,7 @@ def receive(repositories: Repositories, installation: SlackInstallation, event: 
     a team. The claim is dropped again when the issue could not be written, so a
     later reaction can try once more.
     """
-    if not wanted(event):
+    if not reaction_wanted(event):
         return 0
     slack_user_id = str(event.get("user", ""))
     if not slack_user_id or slack_user_id == installation.bot_user_id:
@@ -316,30 +306,6 @@ def _file_all(
         store.mark_filed(claim, issue.issue_id)
         filed.append(intake)
     return filed
-
-
-def message_wanted(event: Mapping[str, Any]) -> bool:
-    """Whether a `message` event is a person's new top-level message in a channel, before any table is read.
-
-    Thread replies, edits, deletes, joins and other subtypes, bot and app posts
-    and direct messages are all left alone.
-    """
-    if event.get("type") != "message":
-        return False
-    if str(event.get("subtype") or "") not in TOP_LEVEL_SUBTYPES:
-        return False
-    if event.get("bot_id") or event.get("bot_profile") or event.get("app_id"):
-        return False
-    if event.get("hidden"):
-        return False
-    channel_id = str(event.get("channel") or "")
-    if not channel_id.startswith(("C", "G")) or event.get("channel_type") == "im":
-        return False
-    ts = str(event.get("ts") or "")
-    thread_ts = str(event.get("thread_ts") or "")
-    if not ts or (thread_ts and thread_ts != ts):
-        return False
-    return bool(event.get("user"))
 
 
 def _message_channels(

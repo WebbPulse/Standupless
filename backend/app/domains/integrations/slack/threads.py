@@ -46,6 +46,7 @@ from app.domains.integrations.channels.messages import clip, excerpt, slack_esca
 from app.domains.integrations.chat.people import NotLinked, member_context
 from app.domains.integrations.slack import install
 from app.domains.integrations.slack.api import SlackError
+from app.domains.integrations.slack.filters import thread_reply_wanted
 from app.domains.integrations.slack.people import email_of
 
 _log = logging.getLogger(__name__)
@@ -58,9 +59,6 @@ ROOT_BODY = (
     "Synced with the Slack thread this issue was created from. "
     "Replies here are posted to Slack, and replies in Slack land here."
 )
-
-ACCEPTED_SUBTYPES = frozenset({"", "thread_broadcast", "file_share"})
-"""Message subtypes a person writes; joins, edits, deletes and app posts are left alone."""
 
 RETRYABLE_ERRORS = frozenset(
     {"ratelimited", "unreachable", "invalid_response", "internal_error", "service_unavailable", "fatal_error"}
@@ -187,23 +185,6 @@ def pair(
     return True
 
 
-def wanted(event: Mapping[str, Any]) -> bool:
-    """Whether a `message` event is a person's reply in a thread, the only kind that crosses.
-
-    Checked before the event is claimed, so the stream of ordinary channel
-    messages the bot sees costs no write.
-    """
-    if event.get("type") != "message":
-        return False
-    if str(event.get("subtype") or "") not in ACCEPTED_SUBTYPES:
-        return False
-    if event.get("bot_id") or event.get("bot_profile") or event.get("app_id"):
-        return False
-    thread_ts = str(event.get("thread_ts") or "")
-    ts = str(event.get("ts") or "")
-    return bool(thread_ts) and bool(ts) and thread_ts != ts and bool(event.get("user"))
-
-
 def _profile(installation: SlackInstallation, slack_user_id: str) -> Mapping[str, Any]:
     """The `users.info` answer for one Slack user, or an empty mapping."""
     try:
@@ -282,7 +263,7 @@ def receive(repositories: Repositories, installation: SlackInstallation, event: 
     posts of Standupless comments never come back as comments. A reply written
     before the pairing, which a late redelivery could carry, is ignored too.
     """
-    if not wanted(event):
+    if not thread_reply_wanted(event):
         return 0
     slack_user_id = str(event.get("user") or "")
     if installation.bot_user_id and slack_user_id == installation.bot_user_id:
