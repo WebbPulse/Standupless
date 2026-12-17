@@ -44555,7 +44555,7 @@
     },
     "/api/workspaces/{workspace_id}/documents": {
       "get": {
-        "description": "Every document the caller can read, most recently edited first, for the command palette.",
+        "description": "One page of the documents the caller can read, most recently edited first, for the command palette.\n\nWithout a `limit` the page is as large as the listing ever answered, so a caller\nthat reads one unpaged list keeps getting it.",
         "operationId": "list_all_documents_api_workspaces__workspace_id__documents_get",
         "parameters": [
           {
@@ -44566,6 +44566,34 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],

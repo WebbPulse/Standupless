@@ -13,8 +13,15 @@ from typing import Any
 from fastapi.testclient import TestClient
 from webbpulse.testing import DynamoDBReads, count_dynamodb_reads
 
-from tests.domains.helpers import MEMBER, sign_in
-from tests.domains.planning.conftest import seed_project
+from app.common.db.dynamo.documents import (
+    DOCUMENT_RECENCY_ATTRIBUTE,
+    DOCUMENT_RECENCY_READY_KEY,
+    document_body_key,
+)
+from app.common.db.dynamo.planning import MIGRATION_PARTITION
+from scripts.backfill_document_recency_index import run
+from tests.domains.helpers import GUEST, MEMBER, OWNER, sign_in
+from tests.domains.planning.conftest import OTHER_TEAM, WORKSPACE, seed_project
 
 PAGE = 5
 
@@ -145,3 +152,129 @@ def test_a_page_reads_the_same_whatever_the_workspace_holds(client: TestClient, 
     large.assert_at_most(8)
     assert len(page["documents"]) == PAGE
     assert page["next_cursor"]
+
+
+def _walk(client: TestClient, workspace: str, *, limit: int = 2) -> list[str]:
+    """Every document id the workspace list answers, page by page, failing on a repeat.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace listed.
+        limit: The page size asked for.
+
+    Returns:
+        The ids in the order the pages answered them.
+    """
+    seen: list[str] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, Any] = {"limit": limit} | ({"cursor": cursor} if cursor else {})
+        response = client.get(f"{_base(workspace)}/documents", params=params)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert len(page["documents"]) <= limit
+        seen.extend(row["document_id"] for row in page["documents"])
+        cursor = page["next_cursor"]
+        if not cursor:
+            break
+    assert len(seen) == len(set(seen))
+    return seen
+
+
+def _unmark(repositories: Any) -> None:
+    """Remove the backfill marker, as in an environment the backfill has not reached.
+
+    Args:
+        repositories: The mocked repositories.
+    """
+    repositories.documents._repository.delete(
+        {"workspace_id": MIGRATION_PARTITION, "planning_key": DOCUMENT_RECENCY_READY_KEY}
+    )
+    repositories.documents._recency_ready = False
+
+
+def test_pages_walk_the_whole_list_most_recently_edited_first(client: TestClient, workspace: str) -> None:
+    """Small pages answer every document once, newest edit first, and an edit moves a document to the front."""
+    sign_in(client, MEMBER)
+    ids = _seed(client, workspace, _parents(client, workspace), 7, "Plan")
+
+    assert _walk(client, workspace) == list(reversed(ids))
+    unpaged = client.get(f"{_base(workspace)}/documents").json()
+    assert [row["document_id"] for row in unpaged["documents"]] == list(reversed(ids))
+    assert unpaged["next_cursor"] is None
+
+    edited = client.patch(f"{_base(workspace)}/documents/{ids[0]}", json={"title": "Renamed"})
+    assert edited.status_code == 200, edited.text
+    assert _walk(client, workspace, limit=3) == [ids[0], *reversed(ids[1:])]
+
+
+def test_pages_skip_documents_the_caller_cannot_read(client: TestClient, workspace: str) -> None:
+    """A guest walks only the documents under their own team, however the hidden ones interleave."""
+    sign_in(client, OWNER)
+    visible_project = seed_project(client, workspace)["project_id"]
+    hidden_project = seed_project(client, workspace, team_id=OTHER_TEAM)["project_id"]
+    initiative = client.post(f"{_base(workspace)}/initiatives", json={"name": "Grow"}).json()["initiative_id"]
+    parents = [
+        ("project", visible_project),
+        ("project", hidden_project),
+        ("initiative", initiative),
+        ("team", OTHER_TEAM),
+    ]
+    ids = _seed(client, workspace, parents, 12, "Plan")
+
+    sign_in(client, GUEST)
+
+    assert _walk(client, workspace) == list(reversed(ids[0::4]))
+
+
+def test_a_foreign_cursor_starts_from_the_first_page(client: TestClient, workspace: str) -> None:
+    """A cursor minted elsewhere answers the first page rather than an error."""
+    sign_in(client, MEMBER)
+    ids = _seed(client, workspace, _parents(client, workspace), 3, "Plan")
+    foreign = client.get(f"{_base(workspace)}/projects", params={"limit": 1}).json()["next_cursor"]
+
+    page = client.get(f"{_base(workspace)}/documents", params={"limit": 1, "cursor": foreign or "junk"})
+
+    assert page.status_code == 200, page.text
+    assert [row["document_id"] for row in page.json()["documents"]] == [ids[-1]]
+
+
+def test_before_the_backfill_the_list_pages_the_prefix_read(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Without the marker the list keeps the prefix read, paged by offset in the same order."""
+    _unmark(repositories)
+    sign_in(client, MEMBER)
+    ids = _seed(client, workspace, _parents(client, workspace), 5, "Plan")
+
+    with count_dynamodb_reads() as reads:
+        walked = _walk(client, workspace)
+
+    assert walked == list(reversed(ids))
+    assert not any(call.index == "workspace_id-document_recency-index" for call in reads.calls)
+
+
+def test_the_backfill_stamps_old_rows_and_switches_the_list_onto_the_index(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Summaries saved before the index gain `document_recency`, other rows stay out, and the list finds them all."""
+    _unmark(repositories)
+    sign_in(client, MEMBER)
+    ids = _seed(client, workspace, _parents(client, workspace), 4, "Plan")
+    table = repositories.documents._repository
+    for document_id in ids:
+        body = table.get({"workspace_id": WORKSPACE, "planning_key": document_body_key(document_id)})
+        assert body is not None
+        summary_key = f"document#{body['parent_kind']}#{body['parent_id']}#{document_id}"
+        table.remove_attributes({"workspace_id": WORKSPACE, "planning_key": summary_key}, [DOCUMENT_RECENCY_ATTRIBUTE])
+    stored = list(table.iter_scan())
+
+    dry = run(repositories.documents, stored, dry_run=True)
+    tally = run(repositories.documents, stored, dry_run=False)
+    again = run(repositories.documents, list(table.iter_scan()), dry_run=False)
+    repositories.documents.mark_recency_ready()
+
+    assert (dry.stamped, tally.stamped, again.stamped) == (4, 4, 0)
+    assert again.skipped == 4
+    assert all(DOCUMENT_RECENCY_ATTRIBUTE not in item for item in table.iter_scan() if item.get("kind") != "document")
+    assert _walk(client, workspace) == list(reversed(ids))
