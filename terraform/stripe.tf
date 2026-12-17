@@ -57,7 +57,7 @@ ephemeral "aws_ssm_parameter" "stripe_terraform_api_key" {
 
 module "stripe_billing" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/stripe-billing"
-  version = "2.83.0"
+  version = "2.86.0"
   count   = var.stripe_billing_managed ? 1 : 0
 
   product           = local.project
@@ -86,8 +86,9 @@ module "stripe_billing" {
     terms_of_service_url = "https://${var.domain_name}/terms"
     default_return_url   = "https://${local.domain_name}/"
     plan_switching = {
-      enabled  = true
-      products = ["standard", "business"]
+      enabled             = true
+      products            = ["standard", "business"]
+      adjustable_quantity = { enabled = false }
     }
   }
 }
