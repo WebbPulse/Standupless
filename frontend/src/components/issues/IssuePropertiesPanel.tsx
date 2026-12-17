@@ -26,7 +26,13 @@ import {
   LuPlus,
   LuTriangle,
 } from 'react-icons/lu';
+import { invalidateQueries } from '@webbpulse/api-client/react';
 import type { IssueSubscription } from '../../hooks/useIssueSubscription';
+import { useWorkspaceAgents } from '../../hooks/useAgentSessions';
+import { useDelayedPending } from '../../hooks/useDelayedPending';
+import { useReadState } from '../../hooks/useReadState';
+import { workspaceAgentsKey } from '../../api/agentSessions';
+import type { ReadState } from '../../lib/readState';
 import { useTriageOn } from '../../hooks/useTriageTeams';
 import { useBranchNaming } from '../../hooks/useBranchNaming';
 import { useWorkspace } from '../../hooks/useWorkspace';
@@ -51,6 +57,8 @@ import type {
   TeamRead,
 } from '../../types/Api';
 import { IconButton } from '../ui/button';
+import LoadError from '../ui/load-error';
+import { Skeleton } from '../ui/skeleton';
 import Menu, { MenuItem, MenuSeparator } from '../ui/menu';
 import DelegatePicker from '../agents/DelegatePicker';
 import CustomerRequestsSection from '../customers/CustomerRequestsSection';
@@ -89,6 +97,18 @@ const REVEAL_TRIGGER: Record<RevealField, string> = {
   parent: 'Parent:',
 };
 
+/**
+ * The reads the panel's pickers resolve ids against. Until one is ready its
+ * fields show a placeholder rather than an empty-value label, and when one
+ * failed the panel says so with a retry.
+ */
+export interface IssuePanelReads {
+  /** The team config read behind statuses, labels and people. */
+  lists: ReadState;
+  projects: ReadState;
+  cycles: ReadState;
+}
+
 /** Props for IssuePropertiesPanel. */
 export interface IssuePropertiesPanelProps {
   workspaceId: string;
@@ -104,6 +124,8 @@ export interface IssuePropertiesPanelProps {
   parents: IssueRead[];
   projects: ProjectRead[];
   cycles: CycleRead[];
+  /** Where each read behind the pickers stands. */
+  reads: IssuePanelReads;
   links: LinkRead[];
   canEdit: boolean;
   /** Whether the caller may run the issue's commands, such as moving it. */
@@ -137,6 +159,60 @@ const PanelSection: React.FC<{ title: string; children: React.ReactNode }> = ({
   </section>
 );
 
+/**
+ * One property row's placeholder, the height of a picker row, so the panel
+ * keeps its layout when the value lands.
+ */
+const PropertyRowSkeleton: React.FC = () => (
+  <div className="flex min-h-7 items-center gap-2 px-2 pointer-coarse:min-h-11">
+    <Skeleton className="h-3.5 w-3.5 shrink-0 rounded-full" />
+    <Skeleton className="h-3 w-24" />
+  </div>
+);
+
+/** Props for PanelField. */
+interface PanelFieldProps {
+  read: ReadState;
+  /** What a screen reader hears while the field is pending. */
+  label: string;
+  children: React.ReactNode;
+}
+
+/**
+ * A field that waits on a read: a placeholder while it is pending, shown
+ * only after the delay, nothing when it failed, since the panel's error
+ * states that once, and the picker once it is ready.
+ *
+ * @param props - The read, the pending label and the picker.
+ * @returns What the read's state calls for.
+ */
+const PanelField: React.FC<PanelFieldProps> = ({ read, label, children }) => {
+  const pending = read.status === 'pending';
+  const shown = useDelayedPending(pending);
+  if (read.status === 'error') return null;
+  if (!pending) return <>{children}</>;
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-pending={shown ? 'shown' : 'held'}
+      className={cn(!shown && 'invisible')}
+    >
+      <PropertyRowSkeleton />
+    </div>
+  );
+};
+
+/** What each failed read's error says. */
+const READ_FAILURE_MESSAGES: Record<keyof IssuePanelReads | 'agents', string> =
+  {
+    lists: "Couldn't load this team's statuses, labels and members.",
+    projects: "Couldn't load this team's projects.",
+    cycles: "Couldn't load this team's cycles.",
+    agents: "Couldn't load the workspace's agents.",
+  };
+
 /** The panel of an issue's properties, compact until something is set. */
 export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
   workspaceId,
@@ -151,6 +227,7 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
   parents,
   projects,
   cycles,
+  reads,
   links,
   canEdit,
   canAct,
@@ -211,6 +288,24 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
       clearTimeout(timer);
     };
   }, [opening]);
+
+  const agents = useWorkspaceAgents(workspaceId);
+  const needsAgents = (issue.delegate_id ?? null) !== null;
+  const agentsRead = useReadState('workspace-agents', {
+    hasData: !needsAgents || (!agents.isLoading && agents.error === null),
+    error: needsAgents ? agents.error : null,
+    refetch: () => {
+      invalidateQueries(workspaceAgentsKey(workspaceId));
+    },
+  });
+  const failed = (
+    [
+      ['lists', reads.lists],
+      ['projects', reads.projects],
+      ['cycles', reads.cycles],
+      ['agents', agentsRead],
+    ] as const
+  ).filter(([, read]) => read.status === 'error');
 
   const { workspace } = useWorkspace();
   const branchNaming = useBranchNaming(people, currentUserId);
@@ -339,16 +434,30 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
         {addMenu}
       </div>
 
+      {failed.length > 0 && (
+        <div className="space-y-1 pb-1">
+          {failed.map(([name, read]) => (
+            <LoadError
+              key={name}
+              message={READ_FAILURE_MESSAGES[name]}
+              onRetry={read.retry}
+            />
+          ))}
+        </div>
+      )}
+
       <div className="space-y-px">
-        <StatusPicker
-          disabled={disabled}
-          statuses={statuses}
-          triage={triageOn}
-          value={shownStatusId(issue)}
-          onChange={(statusId) => {
-            onUpdate({ status_id: statusId });
-          }}
-        />
+        <PanelField read={reads.lists} label="Loading status">
+          <StatusPicker
+            disabled={disabled}
+            statuses={statuses}
+            triage={triageOn}
+            value={shownStatusId(issue)}
+            onChange={(statusId) => {
+              onUpdate({ status_id: statusId });
+            }}
+          />
+        </PanelField>
         <PriorityPicker
           disabled={disabled}
           value={issue.priority}
@@ -356,32 +465,36 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
             onUpdate({ priority });
           }}
         />
-        <PlanningRowLink
-          to={
-            issue.assignee_id === null
-              ? null
-              : memberPath(slug, issue.assignee_id)
-          }
-          label="Open member page"
-        >
-          <AssigneePicker
+        <PanelField read={reads.lists} label="Loading assignee">
+          <PlanningRowLink
+            to={
+              issue.assignee_id === null
+                ? null
+                : memberPath(slug, issue.assignee_id)
+            }
+            label="Open member page"
+          >
+            <AssigneePicker
+              disabled={disabled}
+              people={people}
+              value={issue.assignee_id}
+              currentUserId={currentUserId}
+              onChange={(assigneeId) => {
+                onUpdate({ assignee_id: assigneeId });
+              }}
+            />
+          </PlanningRowLink>
+        </PanelField>
+        <PanelField read={agentsRead} label="Loading delegate">
+          <DelegatePicker
+            workspaceId={workspaceId}
             disabled={disabled}
-            people={people}
-            value={issue.assignee_id}
-            currentUserId={currentUserId}
-            onChange={(assigneeId) => {
-              onUpdate({ assignee_id: assigneeId });
+            value={issue.delegate_id ?? null}
+            onChange={(delegateId) => {
+              onUpdate({ delegate_id: delegateId });
             }}
           />
-        </PlanningRowLink>
-        <DelegatePicker
-          workspaceId={workspaceId}
-          disabled={disabled}
-          value={issue.delegate_id ?? null}
-          onChange={(delegateId) => {
-            onUpdate({ delegate_id: delegateId });
-          }}
-        />
+        </PanelField>
         <IssueTeamRow team={team} canMove={canAct} onMove={onMove} />
         {showEstimate && (
           <EstimatePicker
@@ -425,35 +538,41 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
       </div>
 
       <PanelSection title="Labels">
-        <LabelsPicker
-          disabled={disabled}
-          labels={labels}
-          value={issue.label_ids}
-          {...(onCreateLabel === undefined ? {} : { onCreate: onCreateLabel })}
-          onChange={(labelIds) => {
-            onUpdate({ label_ids: labelIds });
-          }}
-        />
+        <PanelField read={reads.lists} label="Loading labels">
+          <LabelsPicker
+            disabled={disabled}
+            labels={labels}
+            value={issue.label_ids}
+            {...(onCreateLabel === undefined
+              ? {}
+              : { onCreate: onCreateLabel })}
+            onChange={(labelIds) => {
+              onUpdate({ label_ids: labelIds });
+            }}
+          />
+        </PanelField>
       </PanelSection>
 
       <PanelSection title="Project">
-        <PlanningRowLink
-          to={
-            issue.project_id === null
-              ? null
-              : projectPath(slug, projectRef ?? issue.project_id)
-          }
-          label="Open project"
-        >
-          <ProjectPicker
-            disabled={disabled}
-            projects={projects}
-            value={issue.project_id}
-            onChange={(projectId) => {
-              onUpdate(projectPatch(issue, projectId));
-            }}
-          />
-        </PlanningRowLink>
+        <PanelField read={reads.projects} label="Loading project">
+          <PlanningRowLink
+            to={
+              issue.project_id === null
+                ? null
+                : projectPath(slug, projectRef ?? issue.project_id)
+            }
+            label="Open project"
+          >
+            <ProjectPicker
+              disabled={disabled}
+              projects={projects}
+              value={issue.project_id}
+              onChange={(projectId) => {
+                onUpdate(projectPatch(issue, projectId));
+              }}
+            />
+          </PlanningRowLink>
+        </PanelField>
         {issue.project_id !== null && (
           <PlanningRowLink
             to={
@@ -481,14 +600,16 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
       </PanelSection>
 
       <PanelSection title="Cycle">
-        <CyclePicker
-          disabled={disabled}
-          cycles={cycles}
-          value={issue.cycle_id}
-          onChange={(cycleId) => {
-            onUpdate({ cycle_id: cycleId });
-          }}
-        />
+        <PanelField read={reads.cycles} label="Loading cycle">
+          <CyclePicker
+            disabled={disabled}
+            cycles={cycles}
+            value={issue.cycle_id}
+            onChange={(cycleId) => {
+              onUpdate({ cycle_id: cycleId });
+            }}
+          />
+        </PanelField>
       </PanelSection>
 
       <div className="mt-2 space-y-2 border-t border-line px-1 pt-2 empty:hidden [&>section:last-child]:border-b-0 [&>section:last-child]:pb-0">

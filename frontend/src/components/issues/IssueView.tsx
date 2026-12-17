@@ -110,6 +110,7 @@ import {
 import { useIssueSubscription } from '../../hooks/useIssueSubscription';
 import { useProjectMilestones } from '../../hooks/useProjectMilestones';
 import { useShortcut } from '../../hooks/useShortcuts';
+import { useReadState } from '../../hooks/useReadState';
 import { useTeamOptions } from '../../hooks/useTeamOptions';
 import { useTeams } from '../../hooks/useTeams';
 import { useWorkspace } from '../../hooks/useWorkspace';
@@ -364,7 +365,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
 
   const options = useTeamOptions(workspaceId, teamId, { parents: true });
 
-  const { data: cycles } = usePolledQuery(
+  const cyclesQuery = usePolledQuery(
     ({ signal }) => listCycles(workspaceId, { team_id: teamId }, signal),
     {
       parse: CycleListReadSchema,
@@ -375,7 +376,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
     }
   );
 
-  const { data: projects } = usePolledQuery(
+  const projectsQuery = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
     {
       parse: ProjectListReadSchema,
@@ -385,6 +386,18 @@ export const IssueView: React.FC<IssueViewProps> = ({
       auth,
     }
   );
+  const cycles = cyclesQuery.data;
+  const projects = projectsQuery.data;
+  const cyclesRead = useReadState('team-cycles', {
+    hasData: cycles !== null,
+    error: cyclesQuery.error,
+    refetch: cyclesQuery.refetch,
+  });
+  const projectsRead = useReadState('team-projects', {
+    hasData: projects !== null,
+    error: projectsQuery.error,
+    refetch: projectsQuery.refetch,
+  });
 
   const { data: linkRows } = usePolledQuery(
     ({ signal }) => listLinks(workspaceId, issueId, signal),
@@ -1361,6 +1374,11 @@ export const IssueView: React.FC<IssueViewProps> = ({
                   parents={parents}
                   projects={projects?.projects ?? []}
                   cycles={cycles?.cycles ?? []}
+                  reads={{
+                    lists: options.read,
+                    projects: projectsRead,
+                    cycles: cyclesRead,
+                  }}
                   links={links}
                   canEdit={canEdit}
                   canAct={canAct}

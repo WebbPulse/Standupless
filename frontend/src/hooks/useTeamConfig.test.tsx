@@ -20,6 +20,7 @@ import type {
   TeamMemberRead,
 } from '../types/Api';
 import { statusesKey } from '../lib/queryKeys';
+import { subscribeToReadFailures, type ReadFailure } from '../lib/readState';
 import { useIssueContext } from './useIssueContext';
 import { usePlanningTeamLists } from './usePlanningTeamLists';
 import { useTeamOptions } from './useTeamOptions';
@@ -143,6 +144,50 @@ describe('useTeamConfig', () => {
 
     await waitFor(() => {
       expect(listTeamConfigs).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('reports a failed config read once and hands back an error state, not empty lists', async () => {
+    const failure = Object.assign(new Error('Not Found'), { status: 404 });
+    listTeamConfigs.mockRejectedValue(failure);
+    const reports: ReadFailure[] = [];
+    const stop = subscribeToReadFailures((report) => {
+      reports.push(report);
+    });
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    /** Shows the team options' read state. */
+    const ReadProbe: React.FC = () => {
+      const options = useTeamOptions('ws-1', 'team-2');
+      return <span data-testid="read">{options.read.status}</span>;
+    };
+    render(<ReadProbe />);
+    expect(screen.getByTestId('read')).toHaveTextContent('pending');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('read')).toHaveTextContent('error');
+    });
+    expect(reports).toEqual([
+      { read: 'teams-config', message: 'Not Found', status: 404 },
+    ]);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+
+    stop();
+    consoleError.mockRestore();
+  });
+
+  it('turns ready once the config lands', async () => {
+    /** Shows the team options' read state. */
+    const ReadProbe: React.FC = () => {
+      const options = useTeamOptions('ws-1', 'team-2');
+      return <span data-testid="read">{options.read.status}</span>;
+    };
+    render(<ReadProbe />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('read')).toHaveTextContent('ready');
     });
   });
 });

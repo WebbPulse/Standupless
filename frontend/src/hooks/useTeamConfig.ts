@@ -27,8 +27,13 @@ import {
   teamConfigKey,
   teamMembersKey,
 } from '../lib/queryKeys';
+import { useReadState } from './useReadState';
 import { useSharedValue } from './useSharedValue';
+import type { ReadState } from '../lib/readState';
 import type { TeamConfigRead } from '../types/Api';
+
+/** The name a failed config read is reported under. */
+export const TEAM_CONFIG_READ = 'teams-config';
 
 /** How often the config is re-read when the caller names no interval. */
 const POLL_MS = 60000;
@@ -50,6 +55,11 @@ export interface TeamConfigState {
   teams: TeamConfigRead[];
   /** True until the config is known, cached or read. */
   isLoading: boolean;
+  /**
+   * Pending until the config is known, an error when its read failed with
+   * nothing held, ready once it is held. A failure is reported once.
+   */
+  read: ReadState;
 }
 
 /**
@@ -91,7 +101,7 @@ const useForwardedTeamKeys = (
  * @param workspaceId - The workspace to read.
  * @param teamIds - The teams the caller needs, in the order it wants them.
  * @param options - Whether to read, and how often.
- * @returns The named teams' config and whether it is still loading.
+ * @returns The named teams' config, whether it is still loading, and its read state.
  */
 export const useTeamConfig = (
   workspaceId: string,
@@ -126,7 +136,13 @@ export const useTeamConfig = (
     });
   }, [all, idsJson]);
 
-  return { teams, isLoading: enabled && result.isLoading };
+  const read = useReadState(TEAM_CONFIG_READ, {
+    hasData: result.data !== null,
+    error: enabled ? result.error : null,
+    refetch: result.refetch,
+  });
+
+  return { teams, isLoading: enabled && result.isLoading, read };
 };
 
 export default useTeamConfig;
