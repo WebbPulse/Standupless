@@ -785,10 +785,12 @@ describe('inbox', () => {
     );
     expect(screen.queryByText('Nothing here yet.')).toBeNull();
     expect(screen.queryByText('You are all caught up.')).toBeNull();
-    expect(consoleError).toHaveBeenCalledWith(
-      '[standupless] required read failed',
-      { read: 'inbox', message: 'boom', status: null }
-    );
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'inbox', message: 'boom', status: null }
+      );
+    });
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Nothing here yet.')).toBeInTheDocument();

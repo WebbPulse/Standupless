@@ -614,10 +614,12 @@ describe('WorkspaceHome while its reads are pending or failed', () => {
     expect(
       screen.queryByRole('list', { name: 'Your open issues' })
     ).not.toBeInTheDocument();
-    expect(consoleError).toHaveBeenCalledWith(
-      '[standupless] required read failed',
-      { read: 'home', message: 'boom', status: null }
-    );
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'home', message: 'boom', status: null }
+      );
+    });
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(

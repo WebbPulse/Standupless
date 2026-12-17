@@ -787,10 +787,12 @@ describe('the Pulse page while its feed loads', () => {
       'Could not load your Pulse.'
     );
     expect(screen.queryByText(/No updates/)).not.toBeInTheDocument();
-    expect(consoleError).toHaveBeenCalledWith(
-      '[standupless] required read failed',
-      { read: 'pulse', message: 'Service Unavailable', status: 503 }
-    );
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'pulse', message: 'Service Unavailable', status: 503 }
+      );
+    });
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(
       await screen.findByText(
