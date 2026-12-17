@@ -215,10 +215,11 @@ def test_a_filter_finds_an_issue_older_than_the_first_read_window(
 def test_a_spent_scan_budget_hands_back_a_cursor_that_resumes_the_walk(
     client: TestClient, workspace: str, statuses: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When the budget stops the team walk, the cursor carries on across teams without a gap."""
+    """When the budget and the fill bound stop the team walk, the cursor carries on across teams without a gap."""
     from app.common import issue_writes
 
     monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 2)
+    monkeypatch.setattr(issue_writes, "LIST_FILL_BUDGET", issue_writes.FillBudget(rows=2, seconds=8.0))
     sign_in(client, OWNER)
     expected = {create_issue(client, workspace, title=f"Here {n}")["id"] for n in range(3)}
     expected |= {create_issue(client, workspace, team_id=OTHER_TEAM, title=f"There {n}")["id"] for n in range(2)}
@@ -237,6 +238,104 @@ def test_a_spent_scan_budget_hands_back_a_cursor_that_resumes_the_walk(
             break
 
     assert cursor is None
+    assert len(seen) == len(set(seen))
+    assert set(seen) == expected
+
+
+def _project_on(repositories: Any, workspace: str, team_id: str, name: str) -> str:
+    """Seed one project on one team and answer its id.
+
+    Args:
+        repositories: The mocked repositories.
+        workspace: The workspace the project belongs to.
+        team_id: The one team the project spans.
+        name: The project's name.
+
+    Returns:
+        The new project's id.
+    """
+    from app.common.db.dynamo.planning import Project, project_key
+
+    project = Project(workspace_id=workspace, planning_key="", team_ids=[team_id], name=name, created_by=OWNER)
+    project.planning_key = project_key(project.project_id)
+    repositories.planning.create_project(project)
+    return project.project_id
+
+
+def _walk(client: TestClient, workspace: str, params: "dict[str, Any]") -> "tuple[list[list[str]], str | None]":
+    """Every page one list query answers, following its cursor.
+
+    Args:
+        client: The signed in test client.
+        workspace: The workspace to list.
+        params: The query, without a cursor.
+
+    Returns:
+        The ids of each page in turn, and the last cursor, `None` once the walk ended.
+    """
+    pages: "list[list[str]]" = []
+    cursor = None
+    for _ in range(20):
+        body = client.get(
+            f"/api/workspaces/{workspace}/issues", params={**params, **({"cursor": cursor} if cursor else {})}
+        ).json()
+        pages.append(_ids(body))
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+    return pages, cursor
+
+
+def test_a_project_filter_without_a_team_fills_its_first_page_past_the_scan_budget(
+    client: TestClient, workspace: str, repositories: Any, statuses: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Projects whose issues sit past the first stretch of the walk still answer them on page one.
+
+    The first stretch used to read only the unrelated team, so the page came back
+    empty with a cursor (STUP-1012), and every project's issues needed another call.
+    """
+    from app.common import issue_writes
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 2)
+    sign_in(client, OWNER)
+    for n in range(3):
+        create_issue(client, workspace, title=f"Unrelated {n}")
+    projects = [_project_on(repositories, workspace, OTHER_TEAM, f"Project {n}") for n in range(3)]
+    expected = {
+        create_issue(client, workspace, team_id=OTHER_TEAM, title=f"Planned {n}", project_id=project)["id"]
+        for project in projects
+        for n in range(2)
+    }
+
+    pages, cursor = _walk(client, workspace, {"project_id": projects, "limit": 50})
+
+    assert pages == [pages[0]]
+    assert set(pages[0]) == expected
+    assert cursor is None
+
+
+def test_several_projects_in_one_team_page_disjointly_to_the_end(
+    client: TestClient, workspace: str, repositories: Any, statuses: Any
+) -> None:
+    """A project filter holding several ids advances page by page over every match, then ends (STUP-1041)."""
+    sign_in(client, OWNER)
+    projects = [_project_on(repositories, workspace, TEAM, f"Project {n}") for n in range(3)]
+    expected = {
+        create_issue(client, workspace, title=f"Planned {n}", project_id=project)["id"]
+        for project in projects
+        for n in range(3)
+    }
+    create_issue(client, workspace, title="Unplanned")
+
+    pages, cursor = _walk(
+        client,
+        workspace,
+        {"team_id": TEAM, "project_id": projects, "status_category_not": ["completed", "cancelled"], "limit": 2},
+    )
+    seen = [issue_id for page in pages for issue_id in page]
+
+    assert cursor is None
+    assert all(pages)
     assert len(seen) == len(set(seen))
     assert set(seen) == expected
 
