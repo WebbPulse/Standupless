@@ -1106,6 +1106,30 @@ def test_a_rate_limit_raises_the_shared_error_for_the_queue_to_retry() -> None:
     assert raised.value.status_code == 403
 
 
+def test_a_retry_after_http_date_waits_until_that_date() -> None:
+    """A `Retry-After` given as an HTTP-date asks the caller to wait until that moment."""
+    when = datetime.now(timezone.utc) + timedelta(seconds=90)
+    header = when.strftime("%a, %d %b %Y %H:%M:%S GMT")
+    transport = httpx.MockTransport(lambda request: httpx.Response(429, headers={"retry-after": header}))
+    with httpx.Client(transport=transport) as http, pytest.raises(github_issues.GitHubRateLimited) as raised:
+        github_issues.update_issue("ghs_test", REPOSITORY_ID, 12, {"title": "x"}, client=http)
+
+    assert raised.value.retry_after is not None
+    assert 80 < raised.value.retry_after <= 90
+
+
+def test_an_unreadable_retry_after_falls_back_to_the_primary_reset() -> None:
+    """A `Retry-After` that is neither seconds nor a date is ignored in favour of `X-RateLimit-Reset`."""
+    reset = int(time.time()) + 120
+    headers = {"retry-after": "soon", "x-ratelimit-remaining": "0", "x-ratelimit-reset": str(reset)}
+    transport = httpx.MockTransport(lambda request: httpx.Response(403, headers=headers))
+    with httpx.Client(transport=transport) as http, pytest.raises(github_issues.GitHubRateLimited) as raised:
+        github_issues.update_issue("ghs_test", REPOSITORY_ID, 12, {"title": "x"}, client=http)
+
+    assert raised.value.retry_after is not None
+    assert 100 < raised.value.retry_after <= 120
+
+
 def test_a_spent_primary_budget_waits_until_its_reset() -> None:
     """With no `Retry-After`, a spent budget asks the caller to wait until `X-RateLimit-Reset`."""
     reset = int(time.time()) + 120
