@@ -1,49 +1,59 @@
 /**
- * The shared polled query cache ends with the session. Several cached keys,
- * such as a team's statuses or the current user, carry no user, so a sign out
- * here and a session that ends some other way both empty the cache before the
- * next person can paint from it.
+ * The cached reads end with the session. Several cached keys, such as a team's
+ * statuses or the current user, carry no user, so a sign out here and a
+ * session that ends some other way both empty the in-memory polled query cache
+ * and delete the device copy before the next person can paint from them. The
+ * provider runs against a real `@webbpulse/auth` client held in memory, so the
+ * package's own identity-change clear is what empties the cache.
  */
 
 import type React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  getPolledQueryData,
+  setPolledQueryData,
+} from '@webbpulse/api-client/react';
+import {
+  createStubAuthClient,
+  type StubAuthClient,
+} from '@webbpulse/auth/testing';
 import { useAuth } from '../hooks/useAuth';
+import type { UserRead } from '../types/Api';
 import { AuthProvider } from './AuthContext';
 
-const clearPolledQueryCache = vi.fn();
+const clearQueryPersistence = vi.fn(() => Promise.resolve());
 
-vi.mock('@webbpulse/api-client/react', async (importOriginal) => ({
+vi.mock('../lib/queryPersistence', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  clearPolledQueryCache: () => {
-    clearPolledQueryCache();
-  },
+  clearQueryPersistence: () => clearQueryPersistence(),
 }));
 
-/** The package session the provider reads, changed per test. */
-const session = {
-  isAuthenticated: true,
-  isLoading: false,
-  isBusy: false,
-  user: { id: 'u-1', timezone: 'UTC' } as unknown,
-  setUser: vi.fn(),
-  reloadUser: vi.fn(() => Promise.resolve()),
-  logout: vi.fn(() => Promise.resolve()),
-};
-
-vi.mock('./userAuth', () => ({
-  userAuth: {
-    AuthProvider: ({ children }: { children: React.ReactNode }) => (
-      <>{children}</>
-    ),
-    useAuth: () => session,
-  },
-}));
+/** The client the provider is handed, replaced per test. */
+let client: StubAuthClient<UserRead>;
 
 vi.mock('../api/identityClient', () => ({
-  getIdentityClient: () => ({}),
+  getIdentityClient: () => client,
 }));
+
+/** A cached key that names no user, as a team's statuses do. */
+const STATUSES_KEY = ['statuses', 'team-1'];
+
+/** The signed in user the stub session holds. */
+const USER: UserRead = {
+  id: 'u-1',
+  email: 'me@example.com',
+  display_name: 'Me',
+  email_verified: true,
+  timezone: 'UTC',
+};
 
 /** A sign out button, as the sidebar menu renders one. */
 const SignOut: React.FC = () => {
@@ -66,48 +76,44 @@ const renderProvider = () =>
   );
 
 beforeEach(() => {
-  clearPolledQueryCache.mockReset();
-  session.isAuthenticated = true;
-  session.isLoading = false;
-  session.user = { id: 'u-1', timezone: 'UTC' };
+  clearQueryPersistence.mockClear();
+  client = createStubAuthClient<UserRead>({ user: USER });
+  setPolledQueryData(STATUSES_KEY, [{ id: 'st-1' }]);
 });
 
-describe('the polled query cache across sign out', () => {
-  it('is emptied by a sign out', async () => {
+describe('the cached reads across sign out', () => {
+  it('are emptied by a sign out', async () => {
     renderProvider();
-    expect(clearPolledQueryCache).not.toHaveBeenCalled();
+    expect(getPolledQueryData(STATUSES_KEY)).toEqual([{ id: 'st-1' }]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 
     await waitFor(() => {
-      expect(clearPolledQueryCache).toHaveBeenCalled();
+      expect(getPolledQueryData(STATUSES_KEY)).toBeUndefined();
     });
-    expect(session.logout).toHaveBeenCalled();
+    expect(clearQueryPersistence).toHaveBeenCalled();
   });
 
-  it('is emptied when the session ends some other way', () => {
-    const { rerender } = renderProvider();
-    expect(clearPolledQueryCache).not.toHaveBeenCalled();
+  it('are emptied when the session ends some other way', async () => {
+    renderProvider();
+    expect(getPolledQueryData(STATUSES_KEY)).toEqual([{ id: 'st-1' }]);
 
-    session.isAuthenticated = false;
-    session.user = null;
-    rerender(
-      <MemoryRouter>
-        <AuthProvider>
-          <SignOut />
-        </AuthProvider>
-      </MemoryRouter>
-    );
+    act(() => {
+      client.moveTo('signed-out');
+    });
 
-    expect(clearPolledQueryCache).toHaveBeenCalledTimes(1);
+    expect(getPolledQueryData(STATUSES_KEY)).toBeUndefined();
+    await waitFor(() => {
+      expect(clearQueryPersistence).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it('is left alone for a visitor who was never signed in', () => {
-    session.isAuthenticated = false;
-    session.user = null;
+  it('are left alone for a visitor who was never signed in', () => {
+    client = createStubAuthClient<UserRead>('signed-out');
 
     renderProvider();
 
-    expect(clearPolledQueryCache).not.toHaveBeenCalled();
+    expect(getPolledQueryData(STATUSES_KEY)).toEqual([{ id: 'st-1' }]);
+    expect(clearQueryPersistence).not.toHaveBeenCalled();
   });
 });

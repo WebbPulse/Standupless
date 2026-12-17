@@ -6,7 +6,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import { useNavigate } from 'react-router-dom';
 import { getIdentityClient } from '../api/identityClient';
 import { isMobileShell } from '../lib/mobile';
@@ -174,13 +173,13 @@ const usePreferenceSync = (user: UserRead | null): void => {
 };
 
 /**
- * Empties the shared polled query cache once a signed in session ends, however
- * it ended: a sign out here, one in another tab, or an expired session. Several
- * cached keys, such as a team's statuses or the current user, carry no user,
- * so the next person signing in on this browser must not paint from them. The
- * device copy of the workspace's reads is deleted with it.
+ * Deletes the device copy of the workspace's reads once a signed in session
+ * ends, however it ended: a sign out here, one in another tab, or an expired
+ * session. The `@webbpulse/auth` provider empties the in-memory polled query
+ * cache and shared reads itself on every identity change, so the next person
+ * signing in on this browser paints from neither copy.
  */
-const useSignedOutCacheClear = (
+const useSignedOutPersistenceClear = (
   isAuthenticated: boolean,
   isLoading: boolean
 ): void => {
@@ -194,7 +193,6 @@ const useSignedOutCacheClear = (
     if (!isLoading && signedIn.current) {
       signedIn.current = false;
       void clearQueryPersistence();
-      clearPolledQueryCache();
     }
   }, [isAuthenticated, isLoading]);
 };
@@ -220,7 +218,7 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
   } = userAuth.useAuth();
 
   useSignedInHint(isAuthenticated, isLoading);
-  useSignedOutCacheClear(isAuthenticated, isLoading);
+  useSignedOutPersistenceClear(isAuthenticated, isLoading);
   useTimezoneCapture(isAuthenticated ? user : null, setUser);
   usePreferenceSync(isAuthenticated ? user : null);
   useThemeSync(isAuthenticated ? user : null, setUser);
@@ -246,7 +244,6 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
         void 0;
       }
       void clearQueryPersistence();
-      clearPolledQueryCache();
       clearSignedIn();
       void navigate(to, { replace: true });
     },

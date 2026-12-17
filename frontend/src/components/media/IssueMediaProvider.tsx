@@ -37,7 +37,6 @@ export const IssueMediaProvider: React.FC<IssueMediaProviderProps> = ({
       parse: MediaTokensReadSchema,
       intervalMs: REFRESH_MS,
       enabled: workspaceId !== '' && issueId !== '',
-      refetchOnFocus: false,
       queryKey: mediaTokensKey(issueId),
       auth,
     }
