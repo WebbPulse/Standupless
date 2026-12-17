@@ -15,6 +15,9 @@ import type { Editor } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import type React from 'react';
 import { useContext, useEffect, useRef, useState } from 'react';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
+import { DocumentSummaryReadArraySchema } from '../../api/derivedSchemas';
 import { createDocument, listWorkspaceDocuments } from '../../api/documents';
 import {
   DocumentLinkContext,
@@ -30,6 +33,7 @@ import { errorMessage } from '../../lib/errors';
 import { isFeatureOn } from '../../lib/features';
 import { currentOrigin, referenceHref } from '../../lib/references';
 import { showErrorToast } from '../../lib/toast';
+import { workspaceDocumentsKey } from '../../lib/queryKeys';
 import type { DocumentSummaryRead } from '../../types/Api';
 import {
   actOnDocumentLink,
@@ -165,26 +169,30 @@ const createAndLink = (
     });
 };
 
-/** Reads the workspace's documents each time the picker opens. */
+/** How often the documents re-read while the picker is open. */
+const DOCUMENTS_POLL_MS = 60000;
+
+/**
+ * Reads the workspace's documents while the picker is open, through the
+ * query the command palette shares, so an open on fresh data sends nothing.
+ *
+ * @param workspaceId - The workspace whose documents to list.
+ * @param open - Whether the picker is open.
+ * @returns The documents, and whether the first read is still out.
+ */
 const useOpenDocuments = (workspaceId: string, open: boolean): Loaded => {
-  const [loaded, setLoaded] = useState<Loaded>({ rows: [], loading: false });
-  useEffect(() => {
-    if (!open) return undefined;
-    const controller = new AbortController();
-    setLoaded((previous) => ({ rows: previous.rows, loading: true }));
-    listWorkspaceDocuments(workspaceId, controller.signal)
-      .then((rows) => {
-        setLoaded({ rows, loading: false });
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setLoaded((previous) => ({ rows: previous.rows, loading: false }));
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [workspaceId, open]);
-  return loaded;
+  const auth = useQueryAuth();
+  const { data, isLoading } = usePolledQuery(
+    ({ signal }) => listWorkspaceDocuments(workspaceId, signal),
+    {
+      parse: DocumentSummaryReadArraySchema,
+      intervalMs: DOCUMENTS_POLL_MS,
+      enabled: open && workspaceId !== '',
+      queryKey: workspaceDocumentsKey(workspaceId),
+      auth,
+    }
+  );
+  return { rows: data ?? [], loading: isLoading };
 };
 
 /** The picker for one editor in one workspace. */

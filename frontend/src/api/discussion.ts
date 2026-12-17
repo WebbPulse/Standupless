@@ -558,11 +558,15 @@ export const getMediaTokens = async (
 export const getAttachmentDownload = async (
   workspaceId: string,
   attachmentId: string,
-  issueId: string
+  issueId: string,
+  signal?: AbortSignal
 ): Promise<AttachmentDownloadRead> => {
   const response = await apiClient.get<AttachmentDownloadRead>(
     attachmentDownloadPath(workspaceId, attachmentId),
-    { query: { issue_id: issueId }, parse: DownloadReadSchema }
+    {
+      ...listOptions({ issue_id: issueId }, signal),
+      parse: DownloadReadSchema,
+    }
   );
   return response.data;
 };

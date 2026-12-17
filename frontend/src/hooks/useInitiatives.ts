@@ -15,6 +15,9 @@ import { InitiativeReadArraySchema } from '../api/derivedSchemas';
 /** How often the initiatives re-read. */
 const POLL_MS = 60000;
 
+/** The largest page the initiatives list serves, so a workspace reads in one request. */
+export const INITIATIVES_PAGE_LIMIT = 100;
+
 /** What {@link useInitiatives} hands back. */
 export interface WorkspaceInitiatives {
   initiatives: InitiativeRead[];
@@ -24,7 +27,16 @@ export interface WorkspaceInitiatives {
   queryKey: QueryKey;
 }
 
-/** Reads every initiative, stopping on a repeated cursor rather than looping. */
+/**
+ * Reads every initiative in pages of the largest size the server serves, so a
+ * workspace of up to a hundred initiatives is one request, following the
+ * cursor only when more remain. Stops on a repeated cursor rather than
+ * looping on it.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param signal - Aborts the read.
+ * @returns Every initiative the caller sees.
+ */
 export const listAllInitiatives = async (
   workspaceId: string,
   signal?: AbortSignal
@@ -34,7 +46,10 @@ export const listAllInitiatives = async (
   do {
     const page = await listInitiatives(
       workspaceId,
-      cursor === null ? {} : { cursor },
+      {
+        limit: INITIATIVES_PAGE_LIMIT,
+        ...(cursor === null ? {} : { cursor }),
+      },
       signal
     );
     initiatives.push(...page.initiatives);

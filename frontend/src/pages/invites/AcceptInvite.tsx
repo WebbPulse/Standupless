@@ -8,6 +8,9 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
+import { WorkspaceReadArraySchema } from '../../api/derivedSchemas';
 import { acceptInvite, listWorkspaces } from '../../api/workspaces';
 import AccountShell from '../../components/layout/AccountShell';
 import { ErrorAlert } from '../../components/ui/alert';
@@ -18,7 +21,8 @@ import ProfileUnavailable from '../../components/auth/ProfileUnavailable';
 import { useAuth } from '../../hooks/useAuth';
 import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
 import { errorMessage, isEmailNotVerified } from '../../lib/errors';
-import type { WorkspaceRead } from '../../types/Api';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { WORKSPACES_KEY } from '../../lib/queryKeys';
 
 /** What the redemption is doing right now. */
 type AcceptState = 'accepting' | 'accepted' | 'failed';
@@ -34,9 +38,27 @@ const AcceptInvite: React.FC = () => {
   const gate = useEmailVerificationGate();
   const token = params.get('token');
   const attempted = useRef(false);
+  const known = useRef<ReadonlySet<string>>(new Set());
   const [state, setState] = useState<AcceptState>('accepting');
   const [message, setMessage] = useState<string | null>(null);
-  const [workspace, setWorkspace] = useState<WorkspaceRead | null>(null);
+  const auth = useQueryAuth();
+  const {
+    data: workspaces,
+    error: workspacesError,
+    refetch,
+  } = usePolledQuery(({ signal }) => listWorkspaces(signal), {
+    parse: WorkspaceReadArraySchema,
+    intervalMs: LOOKUP_POLL_MS,
+    enabled:
+      !isLoading && isAuthenticated && gate === 'clear' && token !== null,
+    queryKey: WORKSPACES_KEY,
+    auth,
+  });
+  const listed = workspaces !== null || workspacesError !== null;
+  const workspace =
+    state === 'accepted'
+      ? (workspaces?.find((item) => !known.current.has(item.id)) ?? null)
+      : null;
 
   useEffect(() => {
     if (isLoading || !isAuthenticated || token === null) return;
@@ -44,25 +66,17 @@ const AcceptInvite: React.FC = () => {
       attempted.current = false;
       return;
     }
-    if (attempted.current) return;
+    if (attempted.current || !listed) return;
     attempted.current = true;
+    known.current = new Set((workspaces ?? []).map((item) => item.id));
 
-    const controller = new AbortController();
-    const before = listWorkspaces(controller.signal).catch(
-      (): WorkspaceRead[] => []
-    );
-
-    before
-      .then(async (existing) => {
-        await acceptInvite(token);
-        const after = await listWorkspaces(controller.signal);
-        if (controller.signal.aborted) return;
-        const known = new Set(existing.map((item) => item.id));
-        setWorkspace(after.find((item) => !known.has(item.id)) ?? null);
+    acceptInvite(token)
+      .then(async () => {
+        await refetch();
         setState('accepted');
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted || isEmailNotVerified(error)) return;
+        if (isEmailNotVerified(error)) return;
         setMessage(
           errorMessage(
             error,
@@ -71,11 +85,7 @@ const AcceptInvite: React.FC = () => {
         );
         setState('failed');
       });
-
-    return () => {
-      controller.abort();
-    };
-  }, [isLoading, isAuthenticated, gate, token]);
+  }, [isLoading, isAuthenticated, gate, token, listed, workspaces, refetch]);
 
   if (token === null) {
     return (

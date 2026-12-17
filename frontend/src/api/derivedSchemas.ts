@@ -20,6 +20,7 @@ import {
   DashboardReadSchema,
   DiscordChannelReadSchema,
   DocumentSummaryReadSchema,
+  DraftReadSchema,
   DocumentVersionReadSchema,
   FavoriteFolderReadSchema,
   FavoriteReadSchema,
@@ -54,6 +55,7 @@ import {
   TeamReadSchema,
   TeamSyncReadSchema,
   TransitionReadSchema,
+  UpdateDraftReadSchema,
   ViewReadSchema,
   WebhookDeliveryReadSchema,
   WebhookEndpointReadSchema,
@@ -133,6 +135,9 @@ export const InviteReadArraySchema = InviteReadSchema.array();
 /** A list of `IssueDescriptionVersionRead`. */
 export const IssueDescriptionVersionReadArraySchema =
   IssueDescriptionVersionReadSchema.array();
+
+/** A list of `DraftRead`. */
+export const DraftReadArraySchema = DraftReadSchema.array();
 
 /** A list of `IssueImportRead`. */
 export const IssueImportReadArraySchema = IssueImportReadSchema.array();
@@ -250,3 +255,6 @@ export const InstallationStateSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('not_installed') }),
   z.object({ status: z.literal('not_configured') }),
 ]);
+
+/** A `UpdateDraftRead`, or null. */
+export const UpdateDraftReadNullableSchema = UpdateDraftReadSchema.nullable();

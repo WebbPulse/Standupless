@@ -25,6 +25,11 @@ const saveUpdateDraft =
   >();
 const deleteUpdateDraft = vi.fn<(target: UpdateDraftTarget) => Promise<void>>();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../api/drafts', () => ({
   getUpdateDraft: (target: UpdateDraftTarget) => getUpdateDraft(target),
   saveUpdateDraft: (target: UpdateDraftTarget, write: UpdateDraftWrite) =>

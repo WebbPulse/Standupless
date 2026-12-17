@@ -8,13 +8,18 @@
  */
 
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   type CommentDraftParent,
   deleteDraft,
   listIssueDrafts,
   saveDraft,
 } from '../api/drafts';
+import { DraftReadArraySchema } from '../api/derivedSchemas';
 import type { RichMarkdownHandle } from '../components/editor/RichMarkdownEditor';
+import { READ_ON_MOUNT } from '../lib/polling';
+import { commentDraftsKey } from '../lib/queryKeys';
 
 /** How long typing pauses before the draft is saved. */
 export const DRAFT_SAVE_DELAY_MS = 800;
@@ -90,25 +95,32 @@ export const useCommentDraft = (
     handle.setMarkdown(body);
   }, [editorRef]);
 
+  const auth = useQueryAuth();
+  const { data: drafts } = usePolledQuery(
+    ({ signal }) => listIssueDrafts(workspaceId, parent, signal),
+    {
+      ...READ_ON_MOUNT,
+      parse: DraftReadArraySchema,
+      enabled,
+      queryKey: commentDraftsKey(workspaceId, key),
+      auth,
+    }
+  );
+
   useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
     restored.current = null;
     applied.current = false;
-    listIssueDrafts(workspaceId, target.current.parent, controller.signal)
-      .then((drafts) => {
-        const mine = drafts.find(
-          (row) => (row.parent_comment_id ?? null) === thread
-        );
-        if (mine === undefined || mine.body.trim() === '') return;
-        restored.current = mine.body;
-        restore();
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [workspaceId, key, thread, restore, enabled]);
+  }, [workspaceId, key, thread, enabled]);
+
+  useEffect(() => {
+    if (!enabled || drafts === null) return;
+    const mine = drafts.find(
+      (row) => (row.parent_comment_id ?? null) === thread
+    );
+    if (mine === undefined || mine.body.trim() === '') return;
+    restored.current = mine.body;
+    restore();
+  }, [drafts, thread, restore, enabled]);
 
   useEffect(
     () => () => {

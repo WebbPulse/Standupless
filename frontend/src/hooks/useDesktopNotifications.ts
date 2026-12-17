@@ -17,8 +17,8 @@
 
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { listInbox } from '../api/views';
 import { useAuth } from './useAuth';
+import { useNewestUnread, useUnreadChangeRead } from './useNewestUnread';
 import { useInboxCount } from './useSidebarData';
 import {
   desktopNotificationsActive,
@@ -37,8 +37,16 @@ export const DESKTOP_NOTIFY_LIMIT = 10;
 /** The most rows shown one by one before a single summary takes their place. */
 export const DESKTOP_NOTIFY_BURST = 3;
 
-/** The unread count each workspace last acted on, kept across page mounts. */
-const actedOn = new Map<string, number>();
+/**
+ * Whether a change in the unread count calls for a read: any change to a
+ * count above zero, the first one included.
+ *
+ * @param before - The count seen before, or null for the first one.
+ * @param count - The count now.
+ * @returns True when there may be rows to notify about.
+ */
+const countMoved = (before: number | null, count: number): boolean =>
+  count !== 0 && count !== before;
 
 /** Whether the person is looking at this tab right now. */
 const tabFocused = (): boolean =>
@@ -104,12 +112,16 @@ export const useDesktopNotifications = (
     userRef.current = user;
   }, [user]);
 
+  const read = useUnreadChangeRead(count, countMoved);
+  const rows = useNewestUnread(
+    watching ? workspaceId : '',
+    read,
+    DESKTOP_NOTIFY_LIMIT
+  );
+
   useEffect(() => {
-    if (workspaceId === '' || count === null) return;
+    if (workspaceId === '' || rows === null || rows.length === 0) return;
     if (isDesktopShell() || !desktopNotificationsActive()) return;
-    const before = actedOn.get(workspaceId);
-    actedOn.set(workspaceId, count);
-    if (count === 0 || count === before) return;
 
     const show = (title: string, body: string, tag: string, path: string) => {
       const notification = new Notification(title, { body, tag });
@@ -120,38 +132,27 @@ export const useDesktopNotifications = (
       };
     };
 
-    void listInbox(workspaceId, { unread: true, limit: DESKTOP_NOTIFY_LIMIT })
-      .then(({ notifications }) => {
-        if (notifications.length === 0) return;
-        const mark = readNotifiedMark(workspaceId);
-        const fresh =
-          mark === null
-            ? []
-            : notifications.filter((row) => isNewer(row, mark));
-        if (mark !== null && fresh.length === 0) return;
-        writeNotifiedMark(
-          workspaceId,
-          markOf(mark === null ? notifications : fresh)
-        );
-        if (fresh.length === 0 || tabFocused()) return;
-        const shown = fresh.filter((row) =>
-          desktopNotificationAllowed(userRef.current, row.kind)
-        );
-        if (shown.length === 0) return;
-        if (shown.length > DESKTOP_NOTIFY_BURST) {
-          show(
-            'Standupless',
-            `${shown.length} new notifications in your inbox`,
-            `inbox-${workspaceId}`,
-            inboxPath(slug)
-          );
-          return;
-        }
-        for (const row of [...shown].reverse()) {
-          const { title, body } = describeRow(row);
-          show(title, body, row.notification_id, pathOf(slug, row));
-        }
-      })
-      .catch(() => undefined);
-  }, [count, slug, workspaceId]);
+    const mark = readNotifiedMark(workspaceId);
+    const fresh = mark === null ? [] : rows.filter((row) => isNewer(row, mark));
+    if (mark !== null && fresh.length === 0) return;
+    writeNotifiedMark(workspaceId, markOf(mark === null ? rows : fresh));
+    if (fresh.length === 0 || tabFocused()) return;
+    const shown = fresh.filter((row) =>
+      desktopNotificationAllowed(userRef.current, row.kind)
+    );
+    if (shown.length === 0) return;
+    if (shown.length > DESKTOP_NOTIFY_BURST) {
+      show(
+        'Standupless',
+        `${shown.length} new notifications in your inbox`,
+        `inbox-${workspaceId}`,
+        inboxPath(slug)
+      );
+      return;
+    }
+    for (const row of [...shown].reverse()) {
+      const { title, body } = describeRow(row);
+      show(title, body, row.notification_id, pathOf(slug, row));
+    }
+  }, [rows, slug, workspaceId]);
 };

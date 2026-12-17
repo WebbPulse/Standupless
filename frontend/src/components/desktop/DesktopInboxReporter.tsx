@@ -10,8 +10,11 @@
 
 import type React from 'react';
 import { useEffect, useRef } from 'react';
-import { listInbox } from '../../api/views';
 import { useAuth } from '../../hooks/useAuth';
+import {
+  useNewestUnread,
+  useUnreadChangeRead,
+} from '../../hooks/useNewestUnread';
 import { useInboxCount } from '../../hooks/useSidebarData';
 import { desktopBridge, type DesktopBridge } from '../../lib/desktop';
 import { desktopNotificationAllowed } from '../../lib/notificationPause';
@@ -26,6 +29,17 @@ export interface DesktopInboxReporterProps {
   workspaceId: string;
   slug: string;
 }
+
+/**
+ * Whether the unread count rose since the last one seen, which is when new
+ * rows may have arrived.
+ *
+ * @param before - The count seen before, or null for the first one.
+ * @param count - The count now.
+ * @returns True on a rise after the first count.
+ */
+const countRose = (before: number | null, count: number): boolean =>
+  before !== null && count > before;
 
 /** The notification text for one inbox row. */
 const describe = (row: NotificationRead): { title: string; body: string } => {
@@ -42,7 +56,6 @@ const Reporter: React.FC<
   DesktopInboxReporterProps & { bridge: DesktopBridge }
 > = ({ workspaceId, slug, bridge }) => {
   const count = useInboxCount(workspaceId);
-  const previous = useRef<number | null>(null);
   const seenSince = useRef<string>('');
   const { user } = useAuth();
   const userRef = useRef(user);
@@ -66,39 +79,25 @@ const Reporter: React.FC<
     [bridge]
   );
 
+  const read = useUnreadChangeRead(count, countRose);
+  const rows = useNewestUnread(workspaceId, read, NOTIFY_LIMIT);
+
   useEffect(() => {
-    if (count === null) return;
-    const before = previous.current;
-    previous.current = count;
-    if (before === null || count <= before) return;
-    const controller = new AbortController();
-    void listInbox(
-      workspaceId,
-      { unread: true, limit: NOTIFY_LIMIT },
-      controller.signal
-    )
-      .then(({ notifications }) => {
-        const fresh = notifications.filter(
-          (row) => row.created_at > seenSince.current
-        );
-        if (fresh.length === 0) return;
-        seenSince.current = fresh.reduce(
-          (latest, row) => (row.created_at > latest ? row.created_at : latest),
-          seenSince.current
-        );
-        for (const row of fresh.reverse()) {
-          if (!desktopNotificationAllowed(userRef.current, row.kind)) continue;
-          bridge.notify({
-            ...describe(row),
-            path: `${inboxPath(slug)}?n=${encodeURIComponent(row.notification_id)}`,
-          });
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [bridge, count, slug, workspaceId]);
+    if (rows === null) return;
+    const fresh = rows.filter((row) => row.created_at > seenSince.current);
+    if (fresh.length === 0) return;
+    seenSince.current = fresh.reduce(
+      (latest, row) => (row.created_at > latest ? row.created_at : latest),
+      seenSince.current
+    );
+    for (const row of fresh.reverse()) {
+      if (!desktopNotificationAllowed(userRef.current, row.kind)) continue;
+      bridge.notify({
+        ...describe(row),
+        path: `${inboxPath(slug)}?n=${encodeURIComponent(row.notification_id)}`,
+      });
+    }
+  }, [bridge, rows, slug]);
 
   return null;
 };

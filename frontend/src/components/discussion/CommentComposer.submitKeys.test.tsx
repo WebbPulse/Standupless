@@ -19,6 +19,11 @@ import CommentComposer from './CommentComposer';
 
 const createComment = vi.fn<(body: unknown) => Promise<CommentRead>>();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/drafts', () => ({
   listIssueDrafts: () => Promise.resolve([]),
   saveDraft: () => Promise.resolve({}),

@@ -19,6 +19,11 @@ import GithubApp from './GithubApp';
 const getGithubAppStatus = vi.fn<() => Promise<GithubAppStatusRead>>();
 const startGithubApp = vi.fn<() => Promise<GithubAppManifestRead>>();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/admin', () => ({
   getGithubAppStatus: () => getGithubAppStatus(),
   startGithubApp: () => startGithubApp(),
