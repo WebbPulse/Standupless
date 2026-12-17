@@ -54,9 +54,15 @@ export const useCustomEmojiList = (
 /**
  * Publishes the workspace's custom emoji for every surface outside the
  * settings page, and clears them when the workspace closes.
+ *
+ * @param workspaceId - The workspace whose emoji to read.
+ * @param enabled - Whether the read may start; it waits while false.
  */
-export const usePublishCustomEmoji = (workspaceId: string): void => {
-  const { emoji } = useCustomEmojiList(workspaceId);
+export const usePublishCustomEmoji = (
+  workspaceId: string,
+  enabled = true
+): void => {
+  const { emoji } = useCustomEmojiList(workspaceId, enabled);
   useEffect(() => {
     publishCustomEmoji(emoji);
   }, [emoji]);

@@ -15,7 +15,7 @@ index sparse: an unassigned issue costs nothing in `ws_assignee-updated_at-index
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Callable, Iterator, Literal, Mapping
+from typing import Any, Callable, Iterable, Iterator, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
@@ -1443,23 +1443,59 @@ class IssueRepository:
         What a status delete moves and a status hide counts. Every partition is a key
         read, so none pays for the rest of the team.
         """
-        if not workspace_id or not team_id or not status_id:
+        if not status_id:
             return []
-        items = list(
-            self._repository.iter_query(
+        return self.iter_for_statuses(
+            workspace_id, team_id, [status_id], include_archived=include_archived, max_items=max_items
+        )
+
+    def iter_for_statuses(
+        self,
+        workspace_id: str,
+        team_id: str,
+        status_ids: Iterable[str],
+        *,
+        include_archived: bool,
+        max_items: int = 5000,
+    ) -> list[Issue]:
+        """Every issue of one team in any of several statuses, reading the team's triage partition once.
+
+        Each status's live column is read, then the triage partition once for the
+        issues in any of the statuses, then each status's archive when asked. Reading
+        the statuses one `iter_for_status` call at a time would read triage once per
+        status.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose issues are read.
+            status_ids: The statuses wanted; repeats and empty ids are ignored.
+            include_archived: Whether each status's archive is read as well.
+            max_items: The most rows read from any one partition.
+
+        Returns:
+            The live issues status by status, then the triage issues in those statuses,
+            then the archived ones status by status.
+        """
+        wanted = list(dict.fromkeys(status_id for status_id in status_ids if status_id))
+        if not workspace_id or not team_id or not wanted:
+            return []
+        issues: list[Issue] = []
+        for status_id in wanted:
+            items = self._repository.iter_query(
                 Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
                 index_name=STATUS_UPDATED_INDEX,
                 max_items=max_items,
             )
-        )
-        issues = [as_issue(item) for item in items]
+            issues += [as_issue(item) for item in items]
+        statuses = set(wanted)
         issues += [
             issue
             for issue in self.iter_triage(workspace_id, team_id, max_items=max_items)
-            if issue.status_id == status_id
+            if issue.status_id in statuses
         ]
         if include_archived:
-            issues += self.iter_archived_for_status(workspace_id, team_id, status_id, max_items=max_items)
+            for status_id in wanted:
+                issues += self.iter_archived_for_status(workspace_id, team_id, status_id, max_items=max_items)
         return issues
 
     def iter_assigned_with_due_date(

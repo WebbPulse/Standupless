@@ -11,8 +11,14 @@ import {
   serializeQueryKey,
   type QueryCacheStore,
 } from '@webbpulse/api-client/react';
-import { issueKey, memberDirectoryKey, membersKey } from './queryKeys';
 import {
+  issueKey,
+  memberDirectoryKey,
+  membersKey,
+  teamsKey,
+} from './queryKeys';
+import {
+  PERSISTED_COLLECTION_LIMIT,
   PERSISTED_ISSUE_LIMIT,
   PERSISTED_QUERY_VERSION,
   clearQueryPersistence,
@@ -23,6 +29,7 @@ import {
   rememberWorkspaceId,
   rememberedWorkspaceId,
   startQueryPersistence,
+  withCollectionLimit,
 } from './queryPersistence';
 
 /** A stored record under one key. */
@@ -36,6 +43,16 @@ const record = (key: string, fetchedAt = Date.now()) => ({
 
 /** The stored key of one issue in workspace ws-1. */
 const issue = (ref: string): string => serializeQueryKey(issueKey('ws-1', ref));
+
+/** The stored key of one issue list in workspace ws-1. */
+const list = (scope: string): string =>
+  serializeQueryKey(['issue-collection', 'ws-1', scope, '{}']);
+
+/** The keys a namespace holds. */
+const keysIn = async (
+  held: QueryCacheStore,
+  namespace: string
+): Promise<string[]> => (await held.load(namespace)).map((each) => each.key);
 
 /** Lets queued promise callbacks run. */
 const settle = (): Promise<void> =>
@@ -72,6 +89,12 @@ describe('queryPersistence', () => {
         expect(prefix[1]).toBe('ws-1');
       }
     }
+  });
+
+  it('stores each team display defaults beside the teams list', () => {
+    const prefixes = persistedQueryPrefixes('ws-1');
+    expect(prefixes).toContainEqual(teamsKey('ws-1'));
+    expect(prefixes).toContainEqual(['team-display-defaults', 'ws-1']);
   });
 
   it('stores the members but never the admin directory', () => {
@@ -111,6 +134,65 @@ describe('queryPersistence', () => {
     const after = (await store.load(namespace)).map((held) => held.key);
     expect(after).not.toContain(issue('i-2'));
     expect(after).toContain(issue('i-3'));
+  });
+
+  it('loads and keeps only the most recently read issue lists', async () => {
+    const namespace = persistedNamespace('u-1', 'ws-1');
+    const total = PERSISTED_COLLECTION_LIMIT + 2;
+    await store.save(namespace, [
+      record(issue('i-1')),
+      ...Array.from({ length: total }, (_, index) =>
+        record(list(`team-${String(index)}`), Date.now() - (total - index))
+      ),
+    ]);
+    const limited = withCollectionLimit(store, namespace);
+
+    const loaded = (await limited.load(namespace)).map((each) => each.key);
+
+    expect(loaded).toHaveLength(PERSISTED_COLLECTION_LIMIT + 1);
+    expect(loaded).toContain(issue('i-1'));
+    expect(loaded).not.toContain(list('team-0'));
+    expect(loaded).not.toContain(list('team-1'));
+    expect(loaded).toContain(list(`team-${String(total - 1)}`));
+    await expect(keysIn(store, namespace)).resolves.toEqual(
+      expect.not.arrayContaining([list('team-0'), list('team-1')])
+    );
+  });
+
+  it('pushes the oldest issue list out when another is written', async () => {
+    const namespace = persistedNamespace('u-1', 'ws-1');
+    await store.save(
+      namespace,
+      Array.from({ length: PERSISTED_COLLECTION_LIMIT }, (_, index) =>
+        record(list(`team-${String(index)}`), Date.now() - 100 + index)
+      )
+    );
+    const limited = withCollectionLimit(store, namespace);
+    await limited.load(namespace);
+
+    await limited.save(namespace, [record(list('team-new'))]);
+
+    const kept = await keysIn(store, namespace);
+    expect(kept).toHaveLength(PERSISTED_COLLECTION_LIMIT);
+    expect(kept).toContain(list('team-new'));
+    expect(kept).not.toContain(list('team-0'));
+  });
+
+  it('leaves the issue lists of other namespaces alone', async () => {
+    const other = persistedNamespace('u-2', 'ws-1');
+    const total = PERSISTED_COLLECTION_LIMIT + 1;
+    await store.save(
+      other,
+      Array.from({ length: total }, (_, index) =>
+        record(list(`team-${String(index)}`))
+      )
+    );
+    const limited = withCollectionLimit(
+      store,
+      persistedNamespace('u-1', 'ws-1')
+    );
+
+    await expect(limited.load(other)).resolves.toHaveLength(total);
   });
 
   it('deletes the previous workspace when another opens', async () => {

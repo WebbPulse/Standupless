@@ -429,3 +429,32 @@ def test_the_moved_domains_routes_integrate_with_the_api_function() -> None:
     assert "module.backend[0].http_api_integration" in integrations.group(1)
     assert re.search(r"^  routes = local\.api_route_keys$", source, re.M)
     assert re.search(r'contains\(local\.backend_routed_domains, route\.integration\) \? "backend"', source)
+
+
+def test_slack_events_reach_their_own_function_where_the_dispatch_queue_exists() -> None:
+    """`POST /api/slack/events` integrates with the Slack events function, which the API integrates.
+
+    The function only queues, so it is routed only where the dispatch queue exists, and
+    every other Slack route stays on the integrations function, which answers them inline.
+    """
+    source = _terraform_source()
+    explicit = _explicit_route_keys(source)
+
+    assert re.search(r"integration\s*=\s*local\.slack_events_integration\b", explicit[("POST", "/api/slack/events")])
+    assert re.search(
+        r'slack_events_integration\s*=\s*local\.slack_events_routed \? "integrations-slack-events" : "integrations"',
+        source,
+    )
+    assert re.search(r"slack_events_routed\s*=\s*local\.github_queues_enabled\b", source)
+    for path in ("/api/slack/commands", "/api/slack/interactions", "/api/slack/oauth/callback"):
+        method = "GET" if path.endswith("callback") else "POST"
+        assert _integration_of(explicit[(method, path)]) == "integrations"
+
+    integrations = re.search(r"^  integrations = (.*?)^  default_integration", source, re.S | re.M)
+    assert integrations, "module.api declares no integrations"
+    assert "for name in local.routed_lambda_functions" in integrations.group(1)
+    assert re.search(
+        r"routed_lambda_functions\s*=\s*concat\(local\.routed_lambda_domains, "
+        r'local\.slack_events_routed \? \["integrations-slack-events"\] : \[\]\)',
+        source,
+    )

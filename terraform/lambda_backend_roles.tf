@@ -1,7 +1,7 @@
 locals {
   backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "admin"]
 
-  backend_standalone_functions = ["workspaces-agents-consumer", "integrations"]
+  backend_standalone_functions = ["workspaces-agents-consumer", "integrations", "integrations-slack-events"]
 
   backend_role_functions = {
     api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domains), name)]

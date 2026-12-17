@@ -6,7 +6,7 @@ module "github_events_queue" {
   count = local.github_queues_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "2.83.0"
+  version = "2.89.0"
 
   name = "${local.prefix}-github-events"
 
@@ -24,7 +24,7 @@ module "webhook_dispatch_queue" {
   count = local.github_queues_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "2.83.0"
+  version = "2.89.0"
 
   name = "${local.prefix}-webhook-dispatch"
 
@@ -60,6 +60,25 @@ resource "aws_iam_role_policy" "integrations_queues" {
           module.github_events_queue[0].queue_arn,
           module.webhook_dispatch_queue[0].queue_arn,
         ]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "slack_events_dispatch_queue" {
+  count = local.slack_events_routed ? 1 : 0
+
+  name = "integrations-slack-events-dispatch-queue"
+  role = module.lambda_domain["integrations-slack-events"].role_id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "SendSlackEventsToTheDispatchQueue"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage", "sqs:GetQueueUrl", "sqs:GetQueueAttributes"]
+        Resource = [module.webhook_dispatch_queue[0].queue_arn]
       },
     ]
   })
@@ -152,7 +171,7 @@ module "team_purge_queue" {
   for_each = local.team_purge_enabled ? toset(local.team_purge_stages) : toset([])
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "2.83.0"
+  version = "2.89.0"
 
   name = "${local.prefix}-team-purge-${each.key}"
 
@@ -252,7 +271,7 @@ module "workspace_export_queue" {
   count = local.workspace_export_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "2.83.0"
+  version = "2.89.0"
 
   name = "${local.prefix}-workspace-export"
 
@@ -293,7 +312,7 @@ module "issue_import_queue" {
   count = local.issue_import_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "2.83.0"
+  version = "2.89.0"
 
   name = "${local.prefix}-issue-import"
 
@@ -340,7 +359,7 @@ module "email_intake_queue" {
   count = local.email_intake_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
-  version = "2.83.0"
+  version = "2.89.0"
 
   name = "${local.prefix}-email-intake"
 

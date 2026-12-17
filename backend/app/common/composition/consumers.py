@@ -165,6 +165,12 @@ CONSUMERS: Dict[str, ConsumerScope] = {
             ),
         ),
         ConsumerScope(
+            name="integrations-slack-events",
+            domain="integrations",
+            repositories=("idempotency",),
+            read_repositories=(),
+        ),
+        ConsumerScope(
             name="integrations-realtime-consumer",
             domain="integrations",
             repositories=("realtime_connections", "realtime_presence"),

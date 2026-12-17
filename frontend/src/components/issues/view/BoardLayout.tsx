@@ -76,6 +76,13 @@ import {
   type DropLanding,
 } from './issueDrop';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
+import {
+  FILL_CARDS_STEP,
+  FIRST_PAINT_CARDS,
+  useFocusBeyondDrawn,
+  useProgressiveLimit,
+  useScrollFocusedIntoView,
+} from './progressiveRender';
 
 /** Where a dragged card would land. */
 interface DropTarget {
@@ -335,6 +342,42 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     return cells;
   }, [lanes]);
 
+  const tallestCell = useMemo(
+    () =>
+      lanes.reduce(
+        (tallest, { cells }) =>
+          cells.reduce(
+            (most, cell) => Math.max(most, cell.issues.length),
+            tallest
+          ),
+        0
+      ),
+    [lanes]
+  );
+  const [revealed, setRevealed] = useState(false);
+  const { limit: cardLimit } = useProgressiveLimit(
+    tallestCell,
+    FIRST_PAINT_CARDS,
+    FILL_CARDS_STEP,
+    drag !== null || revealed
+  );
+  const drawnIds = useMemo(
+    () =>
+      new Set(
+        lanes.flatMap(({ cells }) =>
+          cells.flatMap((cell) =>
+            cell.issues.slice(0, cardLimit).map((issue) => issue.id)
+          )
+        )
+      ),
+    [lanes, cardLimit]
+  );
+  const focusBeyond = useFocusBeyondDrawn(
+    (id) => !byId.has(id) || drawnIds.has(id)
+  );
+  if (focusBeyond && !revealed) setRevealed(true);
+  useScrollFocusedIntoView(revealed);
+
   const cellIssues = (lane: string, column: string): OrderedIssueRead[] =>
     lanes
       .find((item) => item.lane.key === lane)
@@ -474,7 +517,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
           isTarget && drag !== null ? 'bg-surface/80' : 'bg-surface/40'
         )}
       >
-        {cell.issues.map((issue, index) => (
+        {cell.issues.slice(0, cardLimit).map((issue, index) => (
           <React.Fragment key={issue.id}>
             {showsPlaceholder && target.index === index && placeholder}
             <BoardCard

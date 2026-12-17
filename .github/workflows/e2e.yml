@@ -69,6 +69,7 @@ jobs:
       pytest-args: "--no-cov -n auto --dist loadgroup"
       codeartifact-domain: webbpulse
       terraform-workspaces: Standupless-staging
+      live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       enforce-page-budget: true
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
@@ -91,6 +92,7 @@ jobs:
       pytest-args: "--no-cov"
       codeartifact-domain: webbpulse
       terraform-workspaces: Standupless
+      live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       terraform-timeout-minutes: 45
       page-budget-config: ""
     secrets:
