@@ -29,6 +29,7 @@ from typing import Any, Final
 
 import pytest
 from page_budget_expectation import unrecorded_budget_reason
+from perf_trace import capture_page_trace, should_trace, trace_paths
 from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
@@ -543,23 +544,38 @@ def test_page_load_at_production_scale(
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
     page_budget: PageBudgetHarness,
+    browser_artifacts_dir: Path,
 ) -> None:
     """Each page is loaded cold several times in the production-scale workspace and recorded.
 
     The harness measures the page `page_budget.runs` times under `slow4g` and writes one
     result line per load. The shared e2e workflow gate fails the run when the median ready
-    time or LCP is over the page's ceiling in `page-budget.json`.
+    time or LCP is over the page's ceiling in `page-budget.json`. After the measured runs,
+    one more load of the page is traced into the browser artifacts and never recorded, so
+    the trace cannot move the medians.
 
     Args:
         case: The page to open.
         prod_scale_context: The browser context signed in as the durable e2e user.
         prod_scale_workspace: The production-scale workspace.
         page_budget: The shared page-load harness.
+        browser_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
     """
+    path = case.path(prod_scale_workspace)
+    marker = case.marker(prod_scale_workspace)
     page_budget.record(
         prod_scale_context,
-        case.path(prod_scale_workspace),
-        case.marker(prod_scale_workspace),
+        path,
+        marker,
         name=case.name,
         extra=_workspace_size(prod_scale_workspace),
     )
+    if should_trace(case.name):
+        capture_page_trace(
+            prod_scale_context.browser,
+            prod_scale_context,
+            lambda: page_budget.measure(prod_scale_context, path, marker, name=f"trace_{case.name}"),
+            trace_paths(browser_artifacts_dir, case.name),
+            case.name,
+            clock=time.time,
+        )
