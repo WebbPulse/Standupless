@@ -479,3 +479,138 @@ def test_main_fails_on_an_unprovisioned_role_by_default(monkeypatch: pytest.Monk
 
 
 MANIFEST = SCRIPT.parent.parent / "slack" / "manifest.staging.json"
+
+
+class RecordingSlack:
+    """Answers every Slack method the script calls and records each one."""
+
+    def __init__(self) -> None:
+        """Start with the seeded refresh token valid and no calls recorded."""
+        self.rotation = FakeSlack()
+        self.methods: list[str] = []
+
+    def call(self, method: str, token: str | None, **params: str) -> dict[str, Any]:
+        """Record the method, rotate through the fake and export the committed manifest."""
+        self.methods.append(method)
+        if method == "tooling.tokens.rotate":
+            return self.rotation.rotate(params["refresh_token"])
+        if method == "apps.manifest.export":
+            return {"ok": True, "manifest": json.loads(MANIFEST.read_text())}
+        return {"ok": True}
+
+
+def run_main(
+    monkeypatch: pytest.MonkeyPatch,
+    legacy: FakeSecrets,
+    dedicated: FakeDedicated,
+    slack: RecordingSlack,
+    *flags: str,
+) -> int:
+    """Run ``main`` on the staging manifest with both secrets and Slack faked, and return its exit code."""
+    monkeypatch.setattr(script, "call", slack.call)
+    monkeypatch.setattr(
+        script,
+        "open_secret",
+        lambda secret_id, region, role_arn=None: script.TokenSecret(dedicated, secret_id),
+    )
+    monkeypatch.setattr(
+        script, "open_legacy_secret", lambda secret_id, region: script.RefreshTokenSecret(legacy, secret_id)
+    )
+    monkeypatch.setattr(sys, "argv", ["apply_slack_manifest.py", "staging", "--app-id", "A0123456789", *flags])
+    return script.main()
+
+
+class WriteRefusingDedicated(FakeDedicated):
+    """A dedicated secret that fails the test on any write."""
+
+    def put_secret_value(self, SecretId: str, SecretString: str, ClientRequestToken: str) -> dict[str, Any]:
+        """Fail on the write."""
+        raise AssertionError(f"PutSecretValue on {SecretId} during a dry run")
+
+
+class WriteRefusingSecrets(FakeSecrets):
+    """A legacy app secret that fails the test on any write."""
+
+    def put_secret_value(
+        self, SecretId: str, SecretString: str, ClientRequestToken: str, VersionStages: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Fail on the write."""
+        raise AssertionError(f"PutSecretValue on {SecretId} during a dry run")
+
+
+def test_a_dry_run_with_a_pending_migration_rotates_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A pending migration under ``--dry-run`` is only described: no rotate, no secret write, no manifest call."""
+    monkeypatch.delenv("SLACK_CONFIG_TOKEN", raising=False)
+    legacy = WriteRefusingSecrets({"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-old", "OTHER": "kept"})
+    dedicated = WriteRefusingDedicated()
+    slack = RecordingSlack()
+
+    code = run_main(monkeypatch, legacy, dedicated, slack, "--dry-run")
+
+    assert code == 0
+    assert slack.methods == []
+    assert legacy.puts == 0
+    assert dedicated.current is None
+    assert legacy.current == {"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-old", "OTHER": "kept"}
+    output = capsys.readouterr()
+    assert f"would migrate SLACK_CONFIG_REFRESH_TOKEN from secret {SECRET_ID} to secret {DEDICATED_ID}" in output.out
+    assert "xoxe" not in output.out + output.err
+
+
+def test_a_dry_run_with_a_stored_token_does_not_rotate_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With the token already in the dedicated secret ``--dry-run`` names the rotation and leaves the token unspent."""
+    monkeypatch.delenv("SLACK_CONFIG_TOKEN", raising=False)
+    legacy = WriteRefusingSecrets({"OTHER": "kept"})
+    dedicated = WriteRefusingDedicated({"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-old"})
+    slack = RecordingSlack()
+
+    code = run_main(monkeypatch, legacy, dedicated, slack, "--dry-run")
+
+    assert code == 0
+    assert slack.methods == []
+    assert dedicated.current == {"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-old"}
+    output = capsys.readouterr()
+    assert f"would rotate SLACK_CONFIG_REFRESH_TOKEN in secret {DEDICATED_ID}" in output.out
+    assert "xoxe" not in output.out + output.err
+
+
+def test_a_dry_run_with_an_access_token_diffs_without_writing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With ``SLACK_CONFIG_TOKEN`` set ``--dry-run`` validates and diffs, opens no secret and never updates the App."""
+    monkeypatch.setenv("SLACK_CONFIG_TOKEN", "xoxe.xoxp-env")
+    slack = RecordingSlack()
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        """Fail if a secret is opened."""
+        raise AssertionError("a secret was opened")
+
+    monkeypatch.setattr(script, "call", slack.call)
+    monkeypatch.setattr(script, "open_secret", refuse)
+    monkeypatch.setattr(script, "open_legacy_secret", refuse)
+    monkeypatch.setattr(sys, "argv", ["apply_slack_manifest.py", "staging", "--app-id", "A0123456789", "--dry-run"])
+
+    assert script.main() == 0
+    assert slack.methods == ["apps.manifest.validate", "apps.manifest.export", "apps.manifest.export"]
+
+
+def test_a_real_run_migrates_once_and_then_rotates_in_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first real run moves the token into the dedicated secret; the second finds it there and only rotates."""
+    monkeypatch.delenv("SLACK_CONFIG_TOKEN", raising=False)
+    legacy = FakeSecrets({"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-old", "OTHER": "kept"})
+    dedicated = FakeDedicated()
+    slack = RecordingSlack()
+
+    assert run_main(monkeypatch, legacy, dedicated, slack) == 0
+    assert dedicated.current == {"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-new-1"}
+    assert legacy.current == {"OTHER": "kept"}
+    legacy_puts = legacy.puts
+
+    assert run_main(monkeypatch, legacy, dedicated, slack) == 0
+    assert dedicated.current == {"SLACK_CONFIG_REFRESH_TOKEN": "xoxe-new-2"}
+    assert legacy.current == {"OTHER": "kept"}
+    assert legacy.puts == legacy_puts
+    assert slack.methods.count("tooling.tokens.rotate") == 2
+    assert slack.methods.count("apps.manifest.update") == 2

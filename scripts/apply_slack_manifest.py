@@ -3,8 +3,11 @@
 Validates the environment's manifest with ``apps.manifest.validate``, writes it with
 ``apps.manifest.update`` and reads it back with ``apps.manifest.export``, then prints
 the bot scopes and bot events that differ between the committed file and the live
-App. ``--dry-run`` validates and diffs against the live App without writing. The
-script refuses an App whose name does not match the manifest.
+App. ``--dry-run`` writes nothing anywhere: it never rotates the configuration token
+and never writes a secret. With ``SLACK_CONFIG_TOKEN`` set it validates and diffs
+against the live App; without it, it only reads the dedicated secret and prints the
+token rotation or migration a real run would perform, naming keys and secrets but
+never values. The script refuses an App whose name does not match the manifest.
 
 The App ID comes from ``--app-id`` or, when that is omitted, from the environment's
 entry in ``slack/app_ids.json``, which holds no secret.
@@ -30,11 +33,13 @@ The token used to live in the shared ``standupless-production/app`` secret. Whil
 dedicated secret holds no token, the script migrates it once: it rotates the old
 ``SLACK_CONFIG_REFRESH_TOKEN`` from the app secret, writes the new refresh token only
 into the dedicated secret, then removes the old key. The deploy roles cannot read the
-app secret, so the migration runs from the production AdministratorAccess profile,
-and ``--dry-run`` does it without writing the manifest::
+app secret, so the migration runs from the production AdministratorAccess profile
+as a real run; ``--dry-run`` first shows whether it is still pending::
 
     AWS_PROFILE=Standupless-Production/AdministratorAccess \\
         uv run --no-sync python ../scripts/apply_slack_manifest.py staging --dry-run
+    AWS_PROFILE=Standupless-Production/AdministratorAccess \\
+        uv run --no-sync python ../scripts/apply_slack_manifest.py staging
 
 Run it from the ``backend`` directory, since the refresh path needs boto3. When the
 dedicated secret cannot take the new token during the migration, the token is kept in
@@ -65,7 +70,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 SLACK_API = "https://slack.com/api/"
 MANIFESTS = {
@@ -73,7 +78,8 @@ MANIFESTS = {
     "production": "manifest.production.json",
 }
 ACCESS_TOKEN_ENV = "SLACK_CONFIG_TOKEN"
-REFRESH_TOKEN_KEY = "SLACK_CONFIG_REFRESH_TOKEN"
+REFRESH_KEY_NAME = "SLACK_CONFIG_REFRESH_TOKEN"
+REFRESH_TOKEN_KEY = REFRESH_KEY_NAME
 DEFAULT_SECRET_ID = "standupless-production/slack-config"
 LEGACY_SECRET_ID = "standupless-production/app"
 DEFAULT_REGION = "us-west-2"
@@ -393,6 +399,66 @@ def resolve_token(
     return rotate_config_token(store, rotate)
 
 
+TokenAction = Literal["migrate", "rotate"]
+
+
+def planned_token_action(
+    environ: Mapping[str, str],
+    open_store: Callable[[], RefreshTokenSecret | TokenSecret],
+    *,
+    can_migrate: bool = True,
+) -> TokenAction | None:
+    """Decide which token step ``resolve_token`` would take, without taking it.
+
+    Only reads: the dedicated secret is peeked to learn whether the migration is still
+    pending, and no refresh token is spent and no secret is written.
+
+    Args:
+        environ: The process environment, checked for ``SLACK_CONFIG_TOKEN``.
+        open_store: Opens the secret that holds the refresh token.
+        can_migrate: Whether an empty dedicated secret would be filled from the app secret.
+
+    Returns:
+        ``None`` when ``SLACK_CONFIG_TOKEN`` supplies an access token, so nothing would be
+        rotated; ``"migrate"`` while the dedicated secret holds no token; otherwise ``"rotate"``.
+
+    Raises:
+        TokenError: ``SLACK_CONFIG_TOKEN`` is an unresolved reference or the secret is malformed.
+    """
+    access = environ.get(ACCESS_TOKEN_ENV, "")
+    if access.startswith("{{resolve:"):
+        raise TokenError(f"{ACCESS_TOKEN_ENV} is an unresolved reference; run through asm-exec")
+    if access:
+        return None
+    store = open_store()
+    if can_migrate and isinstance(store, TokenSecret) and store.peek() is None:
+        return "migrate"
+    return "rotate"
+
+
+def describe_token_action(action: TokenAction, store_name: str, legacy_store_name: str) -> str:
+    """Describe a planned token step by key and secret names, never by value.
+
+    Args:
+        action: The step ``planned_token_action`` chose.
+        store_name: The dedicated secret's id.
+        legacy_store_name: The shared app secret's id.
+
+    Returns:
+        One sentence naming the key, the secrets involved and the writes a real run would make.
+    """
+    if action == "migrate":
+        return (
+            f"would migrate {REFRESH_KEY_NAME} from secret {legacy_store_name} to secret {store_name}: rotate it "
+            f"with tooling.tokens.rotate, write the successor to secret {store_name} and remove the key from "
+            f"secret {legacy_store_name}"
+        )
+    return (
+        f"would rotate {REFRESH_KEY_NAME} in secret {store_name} with tooling.tokens.rotate "
+        "and write the successor back"
+    )
+
+
 def committed_app_id(environment: str, directory: Path) -> str:
     """Return the environment's App ID from ``slack/app_ids.json``, raising ``TokenError`` when it is unset."""
     try:
@@ -425,10 +491,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("environment", choices=sorted(MANIFESTS))
     parser.add_argument("--app-id", help="The App ID from Basic Information, defaulting to slack/app_ids.json")
-    parser.add_argument("--dry-run", action="store_true", help="Validate and diff only")
-    parser.add_argument("--secret-id", default=DEFAULT_SECRET_ID, help="The secret holding the refresh token")
     parser.add_argument(
-        "--legacy-secret-id", default=LEGACY_SECRET_ID, help="The shared secret the token is migrated out of"
+        "--dry-run", action="store_true", help="Change nothing: no manifest write, token rotation or secret write"
+    )
+    parser.add_argument(
+        "--secret-id", dest="store_name", default=DEFAULT_SECRET_ID, help="The secret holding the refresh token"
+    )
+    parser.add_argument(
+        "--legacy-secret-id",
+        dest="legacy_store_name",
+        default=LEGACY_SECRET_ID,
+        help="The shared secret the token is migrated out of",
     )
     parser.add_argument("--role-arn", help="A role to assume for the refresh token secret, as the deploy pipeline does")
     parser.add_argument("--region", default=DEFAULT_REGION, help="The secrets' AWS region")
@@ -448,18 +521,25 @@ def main() -> int:
             return 2
     path = slack_dir / MANIFESTS[args.environment]
     manifest = json.loads(path.read_text())
-    if manifest.get("display_information", {}).get("name", "").endswith("Staging") != (
-        args.environment == "staging"
-    ):
+    if manifest.get("display_information", {}).get("name", "").endswith("Staging") != (args.environment == "staging"):
         print(f"{path.name} does not match environment {args.environment}", file=sys.stderr)
         return 2
     encoded = json.dumps(manifest)
 
     try:
-        token = resolve_token(
-            os.environ,
-            lambda: open_secret(args.secret_id, args.region, args.role_arn),
-            open_legacy=lambda: open_legacy_secret(args.legacy_secret_id, args.region),
+        plan = (
+            planned_token_action(os.environ, lambda: open_secret(args.store_name, args.region, args.role_arn))
+            if args.dry_run
+            else None
+        )
+        token = (
+            ""
+            if plan is not None
+            else resolve_token(
+                os.environ,
+                lambda: open_secret(args.store_name, args.region, args.role_arn),
+                open_legacy=lambda: open_legacy_secret(args.legacy_store_name, args.region),
+            )
         )
     except WriteBackError as error:
         print(f"nothing applied: {error}", file=sys.stderr)
@@ -476,6 +556,11 @@ def main() -> int:
     except Exception as error:
         print(f"no App configuration token: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
+
+    if plan is not None:
+        print(f"dry run: {describe_token_action(plan, args.store_name, args.legacy_store_name)}")
+        print(f"dry run: nothing rotated or written; set {ACCESS_TOKEN_ENV} to validate and diff against the live App")
+        return 0
 
     try:
         call("apps.manifest.validate", token, app_id=args.app_id, manifest=encoded)
