@@ -38,21 +38,13 @@ from app.domains.integrations.install_state import (
 )
 from app.domains.integrations.schemas.slack import SlackConnectionRead, SlackInstallUrlRead, SlackLinkRead
 from app.domains.integrations.service import not_configured, not_found
-from app.domains.integrations.slack import api, commands, direct, events, install, reactions, signature, threads
+from app.domains.integrations.slack import api, commands, direct, events, ingress, install, signature
 
 router = APIRouter()
 
 public_router = APIRouter(prefix="/api", tags=["integrations"])
 
 _log = logging.getLogger(__name__)
-
-PLATFORM_SCOPE = "_platform"
-
-EVENT_SCOPE = "slack-event"
-
-EVENT_TTL_SECONDS = 86400.0
-
-RETRY_HEADER = "x-slack-retry-num"
 
 WorkspaceReader = Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))]
 
@@ -331,10 +323,7 @@ async def _verified_body(request: Request) -> bytes | None:
 
 def _rejected() -> JSONResponse:
     """The answer to a request whose signature did not verify."""
-    return JSONResponse(
-        {"error_code": "INVALID_SIGNATURE", "message": "The signature does not verify."},
-        status_code=status.HTTP_401_UNAUTHORIZED,
-    )
+    return JSONResponse(ingress.INVALID_SIGNATURE.body, status_code=ingress.INVALID_SIGNATURE.status)
 
 
 def _form(body: bytes) -> dict[str, str]:
@@ -355,42 +344,14 @@ async def receive_slack_event(request: Request, repositories: Bundle) -> Respons
     body = await _verified_body(request)
     if body is None:
         return _rejected()
-    try:
-        envelope = json.loads(body)
-    except ValueError:
-        return JSONResponse({"error_code": "INVALID_BODY"}, status_code=status.HTTP_400_BAD_REQUEST)
-    if not isinstance(envelope, dict):
-        return JSONResponse({"error_code": "INVALID_BODY"}, status_code=status.HTTP_400_BAD_REQUEST)
-    if envelope.get("type") == "url_verification":
-        return JSONResponse({"challenge": str(envelope.get("challenge", ""))})
-    if envelope.get("type") != "event_callback":
-        return JSONResponse({"ok": True})
-    event = envelope.get("event") or {}
-    if (
-        isinstance(event, Mapping)
-        and event.get("type") == "message"
-        and not threads.wanted(event)
-        and not reactions.message_wanted(event)
-    ):
-        return JSONResponse({"ok": True})
-    if isinstance(event, Mapping) and event.get("type") == "reaction_added" and not reactions.wanted(event):
-        return JSONResponse({"ok": True})
-    event_id = str(envelope.get("event_id", ""))
-    if not event_id and request.headers.get(RETRY_HEADER):
-        return JSONResponse({"ok": True, "duplicate": True})
-    if event_id and not repositories.idempotency.claim(
-        PLATFORM_SCOPE, EVENT_SCOPE, event_id, ttl_seconds=EVENT_TTL_SECONDS
-    ):
-        return JSONResponse({"ok": True, "duplicate": True})
-    try:
-        queued = events.queue_event(envelope)
-    except Exception:
-        if event_id:
-            repositories.idempotency.release(PLATFORM_SCOPE, EVENT_SCOPE, event_id)
-        raise
-    if not queued:
-        events.handle_event(repositories, envelope)
-    return JSONResponse({"ok": True})
+    answer = ingress.acknowledge(
+        body,
+        retried=bool(request.headers.get(ingress.RETRY_HEADER)),
+        claims=repositories.idempotency,
+        enqueue=events.queue_event,
+        run_inline=lambda envelope: events.handle_event(repositories, envelope),
+    )
+    return JSONResponse(answer.body, status_code=answer.status)
 
 
 @public_router.post("/slack/commands", responses=SIGNED_RESPONSES)
