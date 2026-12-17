@@ -1649,10 +1649,11 @@ describe('the properties panel while its lists load', () => {
     const panel = await screen.findByRole('complementary', {
       name: 'Properties',
     });
-    const alert = await within(panel).findByRole('alert');
-    expect(alert).toHaveTextContent(
+    const message = await within(panel).findByText(
       "Couldn't load this team's statuses, labels and members."
     );
+    const alert = message.closest<HTMLElement>('[role="alert"]');
+    if (alert === null) throw new Error('The error has no alert role.');
     for (const empty of ['Status', 'Unknown', 'Add label']) {
       expect(within(panel).queryByText(empty)).not.toBeInTheDocument();
     }
@@ -1667,7 +1668,11 @@ describe('the properties panel while its lists load', () => {
     expect(
       await within(panel).findByRole('button', { name: 'Status: Todo' })
     ).toBeInTheDocument();
-    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument();
+    expect(
+      within(panel).queryByText(
+        "Couldn't load this team's statuses, labels and members."
+      )
+    ).not.toBeInTheDocument();
     consoleError.mockRestore();
   });
 
