@@ -192,13 +192,63 @@ def hidden_initiative_ids(context: AuthzContext, rows: Iterable[Initiative]) -> 
     return frozenset(row.initiative_id for row in rows if not can_see_initiative(context, row))
 
 
+def initiative_scope(
+    repositories: Repositories, context: AuthzContext, initiative: Initiative
+) -> tuple[InitiativeTree, dict[str, list[Project]]]:
+    """The tree and visible projects one initiative's read needs, read off its own branches once backfilled.
+
+    Once `initiative_order_ready` answers true, the tree holds the initiative, its
+    ancestors and its subtree alone, and the projects are read through the
+    membership rows of its subtree, so the cost follows the initiative rather than
+    the workspace. Before then both come from the whole-workspace read.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        initiative: The initiative read, as freshly written when it was just saved.
+
+    Returns:
+        A tree whose `ancestors`, `children` and `subtree` answer for the initiative,
+        and the projects the caller can see grouped under each initiative of its subtree.
+    """
+    if not repositories.planning.initiative_order_ready():
+        return (
+            initiative_tree(repositories, context.workspace_id, initiative),
+            visible_projects_by_initiative(repositories, context),
+        )
+    tree = _page_tree(repositories, context.workspace_id, [initiative])
+    return tree, _visible_member_projects(repositories, context, tree.subtree(initiative.initiative_id))
+
+
+def _visible_member_projects(
+    repositories: Repositories, context: AuthzContext, initiative_ids: Iterable[str]
+) -> dict[str, list[Project]]:
+    """The projects the caller can see under each of `initiative_ids`, read through their membership rows.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        initiative_ids: The initiatives whose projects are read.
+
+    Returns:
+        Each initiative with a project mapped to the projects of it the caller can see.
+    """
+    visible = set(visible_team_ids(repositories, context))
+    return {
+        initiative_id: [project for project in projects if visible_project_teams(project, visible)]
+        for initiative_id, projects in repositories.planning.initiative_projects(
+            context.workspace_id, initiative_ids
+        ).items()
+    }
+
+
 def read_initiative(repositories: Repositories, context: AuthzContext, initiative: Initiative) -> InitiativeRead:
     """One initiative in its response shape, rolled up from the projects this caller sees across its subtree."""
-    tree = initiative_tree(repositories, context.workspace_id, initiative)
+    tree, grouped = initiative_scope(repositories, context, initiative)
     return _initiative_read(
         initiative,
         tree,
-        visible_projects_by_initiative(repositories, context),
+        grouped,
         workspace_interval(repositories.workspaces, context.workspace_id),
         hidden_initiative_ids(context, tree.rows.values()),
     )
@@ -320,11 +370,7 @@ def _keyed_initiative_page(
         workspace_id, limit=limit, start_key=start_key, keep=lambda row: listed.keeps(context, row)
     )
     tree = _page_tree(repositories, workspace_id, rows)
-    visible = set(visible_team_ids(repositories, context))
-    grouped = {
-        initiative_id: [project for project in projects if visible_project_teams(project, visible)]
-        for initiative_id, projects in repositories.planning.initiative_projects(workspace_id, tree.rows).items()
-    }
+    grouped = _visible_member_projects(repositories, context, tree.rows)
     hidden = hidden_initiative_ids(context, tree.rows.values())
     window = [_initiative_read(row, tree, grouped, default_days, hidden) for row in rows]
     return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
