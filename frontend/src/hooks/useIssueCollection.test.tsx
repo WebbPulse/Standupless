@@ -241,3 +241,64 @@ describe('useIssueCollection delta polling', () => {
     expect(listIssues.mock.calls[1]?.[1]).not.toHaveProperty('updated_since');
   });
 });
+
+/** A page of `count` issues whose ids start at `from`. */
+const rowsFrom = (from: number, count: number): OrderedIssueRead[] =>
+  Array.from({ length: count }, (_unused, offset) =>
+    issue(String(from + offset), '2026-09-17T02:00:00Z')
+  );
+
+describe('useIssueCollection first page', () => {
+  beforeEach(() => {
+    listIssues.mockReset();
+    listIssueDelta.mockReset();
+  });
+
+  it('shows the first page while later pages are still pending', async () => {
+    let finish: (body: IssueListRead) => void = () => undefined;
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(0, 100), next_cursor: 'c1' })
+    );
+    listIssues.mockReturnValueOnce(
+      new Promise<IssueListRead>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(100);
+    });
+    expect(hook.result.current.isLoading).toBe(false);
+    expect(hook.result.current.loadingMore).toBe(true);
+    expect(hook.result.current.truncated).toBe(false);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      finish(page({ issues: rowsFrom(100, 20) }));
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(120);
+    });
+    expect(hook.result.current.loadingMore).toBe(false);
+  });
+
+  it('stops at the ceiling and says the rows are partial', async () => {
+    for (let index = 0; index < 6; index += 1) {
+      listIssues.mockResolvedValueOnce(
+        page({
+          issues: rowsFrom(index * 100, 100),
+          next_cursor: `c${String(index + 1)}`,
+        })
+      );
+    }
+    const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(500);
+    });
+    expect(listIssues).toHaveBeenCalledTimes(5);
+    expect(hook.result.current.truncated).toBe(true);
+    expect(hook.result.current.loadingMore).toBe(false);
+  });
+});
