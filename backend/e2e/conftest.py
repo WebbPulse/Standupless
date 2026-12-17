@@ -19,8 +19,9 @@ from typing import Any
 import pytest
 from route_coverage_allowlist import UNCOVERED_BY_DESIGN
 from webbpulse.e2e import LoginForm, RouteSpec
+from webbpulse.e2e.page_budget import PathTemplater, Templater
 
-pytest_plugins = ["webbpulse.e2e"]
+pytest_plugins = ["webbpulse.e2e", "webbpulse.e2e.page_budget"]
 
 CORS_REQUEST_HEADERS = (
     "authorization",
@@ -189,6 +190,16 @@ def e2e_openapi_document() -> Mapping[str, Any]:
     from app.common.composition.app import build_app
 
     return build_app().openapi()
+
+
+@pytest.fixture(scope="session")
+def page_budget_templater() -> Templater:
+    """Groups page-load API calls by path with Standupless ids templated, issue keys included.
+
+    Returns:
+        The generic templater extended with issue keys and auto-numbered ids.
+    """
+    return PathTemplater().with_patterns(r"^[A-Z][A-Z0-9]{1,9}-\d+$", r"^auto-\d+$")
 
 
 @pytest.fixture(scope="session")
