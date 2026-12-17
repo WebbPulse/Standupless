@@ -7,13 +7,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from webbpulse.testing import count_dynamodb_reads
 
 from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.comments import build_comment
-from app.common.db.dynamo.issues import Issue
+from app.common.db.dynamo.issues import STATUS_UPDATED_INDEX, Issue
 from app.common.db.dynamo.planning import Project, ProjectUpdateRow, project_key, project_update_key
 from app.common.db.dynamo.team_config import default_standup_settings
-from app.common.standup import StandupWindowError, build_digest, next_digest_date, window_for
+from app.common.standup import OPEN_CATEGORIES, StandupWindowError, build_digest, next_digest_date, window_for
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, add_team_member, sign_in, sign_out
 from tests.domains.integrations.conftest import OTHER_TEAM, TEAM, WORKSPACE
 from tests.domains.integrations.test_mcp import tool
@@ -363,3 +364,75 @@ def test_note_references_rewrite_whole_uppercase_keys_only() -> None:
         "STUP-12 and STUP-3, not SUPER-1 or sup-2"
     )
     assert current_references("SUP-12", {}) == "SUP-12"
+
+
+def _open_status_count(repositories: Any) -> int:
+    """How many of the seeded team's statuses, hidden ones included, are open."""
+    return sum(
+        1
+        for row in repositories.team_config.list_statuses(WORKSPACE, TEAM, include_hidden=True)
+        if row.category in OPEN_CATEGORIES
+    )
+
+
+def _status_index_queries(repositories: Any) -> int:
+    """The status index queries one digest of the seeded team makes."""
+    with count_dynamodb_reads() as reads:
+        build_digest(repositories, WORKSPACE, TEAM, TUESDAY)
+    return sum(1 for call in reads.of("Query") if call.index == STATUS_UPDATED_INDEX)
+
+
+def test_the_digest_reads_each_open_column_and_the_triage_partition_once(repositories: Any, workspace: str) -> None:
+    """Open issues cost one query per open status plus one triage query, not a triage query per status."""
+    eastern(repositories)
+    open_statuses = _open_status_count(repositories)
+    assert open_statuses > 1
+
+    assert _status_index_queries(repositories) == open_statuses + 1
+
+
+def test_the_digest_read_count_does_not_grow_with_open_or_triage_issues(repositories: Any, workspace: str) -> None:
+    """Adding open and triage issues leaves the status index query count where it was."""
+    eastern(repositories)
+    before = _status_index_queries(repositories)
+    for number in range(1, 21):
+        make_issue(repositories, number, in_triage=number % 2 == 0)
+
+    assert _status_index_queries(repositories) == before
+
+
+def test_triage_issues_in_open_statuses_carry_their_open_state(repositories: Any, workspace: str) -> None:
+    """A triage issue in an open status is overdue or blocked like any other, and listed once."""
+    eastern(repositories)
+    add_team_member(repositories, WORKSPACE, TEAM, MEMBER, "member")
+    make_issue(repositories, 1, assignee_id=MEMBER, due_date="2026-10-05", in_triage=True)
+    make_issue(repositories, 2, assignee_id=MEMBER, blocked_by_open_count=1, in_triage=True)
+    make_issue(repositories, 3, assignee_id=MEMBER, due_date="2026-10-04")
+
+    digest = build_digest(repositories, WORKSPACE, TEAM, TUESDAY)
+
+    member = person(digest, MEMBER)
+    assert keys(member.overdue) == ["ABC-3", "ABC-1"]
+    assert keys(member.blocked) == ["ABC-2"]
+
+
+def test_iter_for_statuses_reads_columns_triage_in_those_statuses_and_archives(
+    repositories: Any, workspace: str
+) -> None:
+    """Live, triage and archived issues of the named statuses come back once each, and no other status's."""
+    status = statuses(repositories)
+    make_issue(repositories, 1, status_id=status["backlog"])
+    make_issue(repositories, 2, status_id=status["unstarted"])
+    make_issue(repositories, 3, status_id=status["unstarted"], in_triage=True)
+    make_issue(repositories, 4, status_id=status["started"], in_triage=True)
+    make_issue(repositories, 5, status_id=status["unstarted"], archived_at=WINDOW_START)
+    make_issue(repositories, 6, status_id=status["started"])
+    wanted = [status["backlog"], status["unstarted"], status["unstarted"]]
+
+    live = repositories.issues.iter_for_statuses(WORKSPACE, TEAM, wanted, include_archived=False)
+    every = repositories.issues.iter_for_statuses(WORKSPACE, TEAM, wanted, include_archived=True)
+    single = repositories.issues.iter_for_status(WORKSPACE, TEAM, status["unstarted"], include_archived=True)
+
+    assert [issue.key for issue in live] == ["ABC-1", "ABC-2", "ABC-3"]
+    assert [issue.key for issue in every] == ["ABC-1", "ABC-2", "ABC-3", "ABC-5"]
+    assert [issue.key for issue in single] == ["ABC-2", "ABC-3", "ABC-5"]
