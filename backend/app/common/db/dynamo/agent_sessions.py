@@ -569,14 +569,16 @@ class AgentSessionRepository:
         *,
         limit: int = 50,
         start_key: Optional[Mapping[str, Any]] = None,
+        newest_first: bool = False,
     ) -> Page:
-        """One page of a session's activities, oldest first, superseded ephemeral ones included.
+        """One page of a session's activities, oldest first by default, superseded ephemeral ones included.
 
         Args:
             workspace_id: The workspace.
             session_id: The session.
             limit: The most rows to read.
             start_key: Where the previous page stopped.
+            newest_first: Read from the newest activity back instead.
 
         Returns:
             The page of stored items.
@@ -585,7 +587,7 @@ class AgentSessionRepository:
             Key(PARTITION_KEY).eq(activities_partition(workspace_id, session_id)),
             limit=limit,
             start_key=dict(start_key) if start_key else None,
-            ascending=True,
+            ascending=not newest_first,
         )
 
     def delete_for_issue(self, workspace_id: str, issue_id: str) -> int:

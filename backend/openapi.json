@@ -38489,7 +38489,7 @@
     },
     "/api/workspaces/{workspace_id}/agent-sessions/{session_id}/activities": {
       "get": {
-        "description": "One page of a session's activities, oldest first.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page stopped.\n    limit: The most activities to read.\n\nReturns:\n    The page.",
+        "description": "One page of a session's activities, oldest first unless the newest are asked for.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page of the same order stopped.\n    limit: The most activities to read.\n    order: `oldest` first, the default, or `newest` first.\n\nReturns:\n    The page.",
         "operationId": "list_agent_activities_api_workspaces__workspace_id__agent_sessions__session_id__activities_get",
         "parameters": [
           {
@@ -38538,6 +38538,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
