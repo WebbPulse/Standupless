@@ -102,8 +102,8 @@ locals {
       secrets     = true
       ses         = false
       memory      = 512
-      tables      = ["github", "idempotency", "team_config", "inbox", "rate-limits"]
-      read_tables = ["memberships", "workspaces", "users", "teams", "issues", "activity", "comments", "oauth-links", "planning"]
+      tables      = ["github", "idempotency", "team_config", "inbox", "comments", "counters", "issues", "activity", "subscriptions", "rate-limits"]
+      read_tables = ["memberships", "workspaces", "users", "teams", "oauth-links", "planning"]
     }
     integrations-stream-consumer = {
       secrets     = false

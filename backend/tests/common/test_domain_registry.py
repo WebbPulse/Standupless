@@ -206,7 +206,7 @@ def test_a_consumer_bundle_refuses_what_its_function_is_not_granted() -> None:
     assert narrowed.bundle_name == scope.name
     assert scope.narrow(narrowed) is narrowed
     assert not narrowed.is_read_only("inbox")
-    assert narrowed.is_read_only("issues")
+    assert narrowed.is_read_only("planning")
     with pytest.raises(RepositoryNotInBundle):
         _ = narrowed.views
 

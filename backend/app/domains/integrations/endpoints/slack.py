@@ -38,7 +38,7 @@ from app.domains.integrations.install_state import (
 )
 from app.domains.integrations.schemas.slack import SlackConnectionRead, SlackInstallUrlRead, SlackLinkRead
 from app.domains.integrations.service import not_configured, not_found
-from app.domains.integrations.slack import api, commands, direct, install, reactions, signature, threads, unfurls
+from app.domains.integrations.slack import api, commands, direct, events, install, reactions, signature, threads
 
 router = APIRouter()
 
@@ -51,6 +51,8 @@ PLATFORM_SCOPE = "_platform"
 EVENT_SCOPE = "slack-event"
 
 EVENT_TTL_SECONDS = 86400.0
+
+RETRY_HEADER = "x-slack-retry-num"
 
 WorkspaceReader = Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))]
 
@@ -346,38 +348,6 @@ def _installation(repositories: Repositories, slack_team_id: str) -> SlackInstal
     return repositories.github.slack.installation_for_team(slack_team_id) if slack_team_id else None
 
 
-def _handle_event(repositories: Repositories, envelope: Mapping[str, Any]) -> None:
-    """Act on one `event_callback`: an unfurl, a thread reply, an intake reaction or message, or the App leaving."""
-    event = envelope.get("event") or {}
-    if not isinstance(event, Mapping):
-        return
-    slack_team_id = str(envelope.get("team_id", ""))
-    kind = event.get("type")
-    if kind == "app_uninstalled":
-        install.forget_team(repositories, slack_team_id)
-        return
-    if kind == "tokens_revoked":
-        tokens = event.get("tokens") or {}
-        if isinstance(tokens, Mapping) and tokens.get("bot"):
-            install.forget_team(repositories, slack_team_id)
-        return
-    if kind == "link_shared":
-        installation = _installation(repositories, slack_team_id)
-        if installation is not None:
-            unfurls.unfurl(repositories, installation, event)
-        return
-    if kind == "message":
-        installation = _installation(repositories, slack_team_id)
-        if installation is not None:
-            threads.receive(repositories, installation, event)
-            reactions.receive_message(repositories, installation, event)
-        return
-    if kind == "reaction_added":
-        installation = _installation(repositories, slack_team_id)
-        if installation is not None:
-            reactions.receive(repositories, installation, event)
-
-
 @public_router.post("/slack/events", responses=SIGNED_RESPONSES)
 async def receive_slack_event(request: Request, repositories: Bundle) -> Response:
     """Verify one Events API request, then answer its challenge or act on its event once."""
@@ -406,11 +376,20 @@ async def receive_slack_event(request: Request, repositories: Bundle) -> Respons
     if isinstance(event, Mapping) and event.get("type") == "reaction_added" and not reactions.wanted(event):
         return JSONResponse({"ok": True})
     event_id = str(envelope.get("event_id", ""))
+    if not event_id and request.headers.get(RETRY_HEADER):
+        return JSONResponse({"ok": True, "duplicate": True})
     if event_id and not repositories.idempotency.claim(
         PLATFORM_SCOPE, EVENT_SCOPE, event_id, ttl_seconds=EVENT_TTL_SECONDS
     ):
         return JSONResponse({"ok": True, "duplicate": True})
-    _handle_event(repositories, envelope)
+    try:
+        queued = events.queue_event(envelope)
+    except Exception:
+        if event_id:
+            repositories.idempotency.release(PLATFORM_SCOPE, EVENT_SCOPE, event_id)
+        raise
+    if not queued:
+        events.handle_event(repositories, envelope)
     return JSONResponse({"ok": True})
 
 
