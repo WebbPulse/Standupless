@@ -28,6 +28,7 @@ import {
   type ViewState,
 } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 vi.mock(
   '../../../hooks/useProjectStatuses',
@@ -104,6 +105,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 

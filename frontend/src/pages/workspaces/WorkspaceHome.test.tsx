@@ -32,6 +32,7 @@ import type {
 } from '../../types/Api';
 import WorkspaceHome from './WorkspaceHome';
 import { clearHomeCache } from './home/homeCache';
+import { READY_READ } from '../../test/readState';
 
 const getHome = vi.fn<() => Promise<HomeRead>>();
 const useTeamsMock = vi.fn<() => UseTeamsResult>();
@@ -160,6 +161,7 @@ vi.mock('../../hooks/useIssueContext', () => ({
         cycles: [],
       }),
       isLoading: false,
+      read: READY_READ,
       createLabel: () => Promise.resolve(null),
     };
   },

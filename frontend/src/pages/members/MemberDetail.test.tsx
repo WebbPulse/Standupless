@@ -28,6 +28,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import MemberDetail from './MemberDetail';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const getMemberProfile =
   vi.fn<(userId: string) => Promise<MemberProfileRead>>();
@@ -70,6 +71,13 @@ vi.mock('../../api/issues', async () => {
 });
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    listTeams().then((all) =>
+      teamConfigsFrom(
+        all.map((team) => team.id),
+        { statuses: (teamId) => listStatuses(teamId) }
+      )
+    ),
   listTeams: () => listTeams(),
   listStatuses: (_w: string, teamId: string) => listStatuses(teamId),
   listLabels: () => Promise.resolve([]),
