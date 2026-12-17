@@ -61,7 +61,14 @@ from app.common.db.dynamo.teams import DEFAULT_TEAM_TIMEZONE, Team, new_team_id
 from app.common.plan_features import Feature, enforce_feature
 from app.common.plan_limits import LimitedResource
 from app.common.planning_rules import unprocessable
-from app.common.sla import FINISHED_CATEGORIES, recalendar_team, retime_column, team_clock_zone
+from app.common.sla import (
+    FINISHED_CATEGORIES,
+    changed_priorities,
+    recalendar_team,
+    resize_team,
+    retime_column,
+    team_clock_zone,
+)
 from app.common.sub_teams import check_parent, sub_team_ids
 from app.common.team_time import team_today
 
@@ -652,8 +659,11 @@ def update_sla_settings(
 ) -> SlaSettings:
     """Turn a team's SLAs on or off, change the hours each priority gets, and pick the paused statuses.
 
-    A priority's hours sent as `null` removes its rule. Issues already carrying a
-    deadline keep it; new rules apply as issues are created or move. Turning SLAs
+    A priority's hours sent as `null` removes its rule. Open issues already
+    carrying a deadline follow the new rules on the spot: a changed window moves
+    the deadline from the same start, and a removed rule, or SLAs turned off,
+    drops the timer. Issues without a timer get one as they are created or
+    move, and finished issues are never touched. Turning SLAs
     on or setting a rule's hours needs a plan that includes SLAs; turning them off
     or removing a rule never does, so a downgrade never traps a team. Paused
     statuses must be open statuses of the team, and issues already sitting in a
@@ -678,6 +688,9 @@ def update_sla_settings(
     saved = repositories.team_config.put_sla_settings(current.model_copy(update=changes))
     if saved.calendar != current.calendar:
         recalendar_team(repositories, workspace_id, team_id, team_clock_zone(repositories, saved))
+    affected = changed_priorities(current, saved)
+    if affected:
+        resize_team(repositories, workspace_id, team_id, saved, priorities=affected)
     before, after = set(current.paused_status_ids), set(saved.paused_status_ids)
     now = utc_now()
     for status_id in sorted(before ^ after):

@@ -70588,7 +70588,7 @@
         ]
       },
       "patch": {
-        "description": "Turn a team's SLAs on or off and change the hours each priority gets.\n\nIssues already carrying a deadline keep it; the new rules apply as issues are\ncreated, change priority, or enter an open status.",
+        "description": "Turn a team's SLAs on or off and change the hours each priority gets.\n\nOpen issues already carrying a deadline are fitted to the new rules at once:\na changed window moves the deadline from the same start, and a removed rule\nor SLAs turned off drops the timer. Issues without a timer get one as they\nare created, change priority, or enter an open status.",
         "operationId": "update_sla_settings_api_workspaces__workspace_id__teams__team_id__sla_settings_patch",
         "parameters": [
           {
