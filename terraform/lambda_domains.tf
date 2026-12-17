@@ -221,6 +221,10 @@ locals {
     }
   } : {}
 
+  lambda_domain_memory = {
+    views = 1769
+  }
+
   lambda_domain_timeouts = {
     workspaces-export-consumer   = 900
     integrations-import-consumer = 900
@@ -666,7 +670,7 @@ module "lambda_domain" {
   package_type = "Image"
 
   architectures = ["arm64"]
-  memory_size   = each.value.memory
+  memory_size   = lookup(local.lambda_domain_memory, each.key, each.value.memory)
 
   timeout = lookup(local.lambda_domain_timeouts, each.key, 29)
 
