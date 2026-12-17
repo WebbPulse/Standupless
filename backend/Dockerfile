@@ -37,6 +37,8 @@ USER root
 COPY --from=builder /opt/venv /opt/venv
 COPY app/ /var/task/app/
 
+RUN /opt/venv/bin/python -m compileall -q -j 0 --invalidation-mode unchecked-hash /opt/venv /var/task/app
+
 ARG DOMAIN
 RUN set -eu; \
     test -n "${DOMAIN}" || { \
