@@ -136,3 +136,76 @@ def test_trend_row_carries_structure_and_timings() -> None:
     row = pm.trend_row(_home_report())
     assert row.startswith("| home | 2 | 2 | 0 | 900 | 800 |")
     assert row.endswith("| none | CfT |")
+
+
+def _timed(page: str, ready: float, lcp: float | None) -> object:
+    """A one-call report with the given ready time and LCP, for the time-budget tests.
+
+    Args:
+        page: The page's name.
+        ready: Milliseconds from navigation start to usable content.
+        lcp: The largest contentful paint, or None when the browser reported none.
+
+    Returns:
+        The report.
+    """
+    calls = [_call("/home", 1000, 1500)]
+    return pm.summarize(
+        page, calls, navigation_start_ms=0, usable_ms=ready, browser="CfT", network="fast4g", lcp_ms=lcp
+    )
+
+
+def test_summarize_carries_the_lcp() -> None:
+    """The report keeps the LCP it was given, rounded to a tenth of a millisecond."""
+    assert _timed("home", 900, 1234.56).lcp_ms == pytest.approx(1234.6)
+
+
+def test_median_load_takes_the_median_and_skips_missing_paints() -> None:
+    """Ready time is the median of every load; LCP the median of loads that reported one."""
+    load = pm.median_load(
+        [_timed("home", ready, paint) for ready, paint in ((900, 1000), (5000, None), (1100, 1400), (1000, 1200))]
+    )
+    assert (load.page, load.runs, load.ready_ms, load.lcp_ms) == ("home", 4, 1050, 1200)
+
+
+def test_median_load_rejects_mixed_or_empty_input() -> None:
+    """A median over no loads, or over two pages, is an error rather than a number."""
+    with pytest.raises(ValueError, match="at least one"):
+        pm.median_load([])
+    with pytest.raises(ValueError, match="one page"):
+        pm.median_load([_timed("home", 900, 1000), _timed("board", 900, 1000)])
+
+
+def test_time_breaches_is_empty_at_the_ceiling() -> None:
+    """A page exactly at its ceilings is within budget."""
+    load = pm.median_load([_timed("home", 2000, 2500)])
+    assert pm.time_breaches(load, pm.TimeBudget(max_ready_ms=2000, max_lcp_ms=2500)) == []
+
+
+def test_time_breaches_names_each_slow_ceiling() -> None:
+    """A page over both ceilings gets one message for each, with the median and the budget."""
+    load = pm.median_load([_timed("home", 4100, 3000)])
+    breaches = pm.time_breaches(load, pm.TimeBudget(max_ready_ms=2000, max_lcp_ms=2500))
+    assert len(breaches) == 2
+    assert "usable after a median 4100 ms" in breaches[0]
+    assert "budget of 2000 ms" in breaches[0]
+    assert "median 3000 ms" in breaches[1]
+
+
+def test_time_breaches_fails_a_load_with_no_lcp() -> None:
+    """With no LCP reported the gate cannot vouch for the paint, so it breaches."""
+    load = pm.median_load([_timed("home", 900, None)])
+    assert pm.time_breaches(load, pm.TimeBudget(max_ready_ms=2000, max_lcp_ms=2500)) == [
+        "home reported no largest contentful paint in 1 loads"
+    ]
+
+
+def test_time_row_shows_medians_against_budgets() -> None:
+    """The summary row carries each median beside its ceiling, the profile and a verdict."""
+    budget = pm.TimeBudget(max_ready_ms=2000, max_lcp_ms=2500)
+    assert pm.time_row(pm.median_load([_timed("home", 900, 1000)]), budget, "fast4g+cpu2x") == (
+        "| home | 900 / 2000 | 1000 / 2500 | 1 | fast4g+cpu2x | ok |"
+    )
+    assert pm.time_row(pm.median_load([_timed("home", 900, None)]), budget, "p").endswith(
+        "| none / 2500 | 1 | p | over |"
+    )

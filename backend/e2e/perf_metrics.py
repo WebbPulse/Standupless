@@ -22,8 +22,12 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Final
+from statistics import median
+from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qsl, urlsplit
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 DEPENDENCY_GAP_MS: Final = 150.0
 """How soon after one call ends another must start to count as waiting on it."""
@@ -174,6 +178,8 @@ class PageLoadReport:
         critical_path: The templates on the critical path, in order.
         server_wait_ms: The summed time to first byte of every call.
         critical_wait_ms: The summed time to first byte of the critical-path calls.
+        lcp_ms: The page's largest contentful paint from navigation start, when the
+            browser reported one.
     """
 
     page: str
@@ -188,6 +194,7 @@ class PageLoadReport:
     critical_path: list[str] = field(default_factory=list)
     server_wait_ms: float = 0.0
     critical_wait_ms: float = 0.0
+    lcp_ms: float | None = None
 
 
 def summarize(
@@ -198,6 +205,7 @@ def summarize(
     usable_ms: float,
     browser: str,
     network: str,
+    lcp_ms: float | None = None,
 ) -> PageLoadReport:
     """Build one navigation's report from the calls it made.
 
@@ -208,6 +216,7 @@ def summarize(
         usable_ms: When the usable-content marker appeared, on the same clock.
         browser: The browser name and exact version.
         network: The network profile in force.
+        lcp_ms: The largest contentful paint from navigation start, when reported.
 
     Returns:
         The report for this navigation.
@@ -227,6 +236,7 @@ def summarize(
         critical_path=[call.template for call in chain],
         server_wait_ms=round(sum(max(call.wait_ms, 0.0) for call in calls), 1),
         critical_wait_ms=round(sum(max(call.wait_ms, 0.0) for call in chain), 1),
+        lcp_ms=None if lcp_ms is None else round(lcp_ms, 1),
     )
 
 
@@ -283,4 +293,111 @@ def trend_row(report: PageLoadReport) -> str:
         f"| {report.page} | {report.request_count} | {report.waterfall_depth} | "
         f"{sum(report.duplicates.values())} | {report.time_to_usable_ms:.0f} | "
         f"{report.last_api_response_ms:.0f} | {report.critical_wait_ms:.0f} | {report.network} | {report.browser} |"
+    )
+
+
+@dataclass(frozen=True)
+class TimeBudget:
+    """How long a user may wait for one page, the ceilings a timed load is gated on.
+
+    Attributes:
+        max_ready_ms: The longest the page may take to show its usable content.
+        max_lcp_ms: The latest its largest contentful paint may land.
+    """
+
+    max_ready_ms: float
+    max_lcp_ms: float
+
+
+@dataclass(frozen=True)
+class TimedLoad:
+    """The median timings of several cold loads of one page.
+
+    Attributes:
+        page: The page's name in the report.
+        runs: How many loads the medians cover.
+        ready_ms: The median time from navigation start to usable content.
+        lcp_ms: The median largest contentful paint over the loads that reported one, or
+            None when none did.
+    """
+
+    page: str
+    runs: int
+    ready_ms: float
+    lcp_ms: float | None
+
+
+def median_load(reports: Sequence[PageLoadReport]) -> TimedLoad:
+    """The median ready time and LCP of several loads of the same page.
+
+    Args:
+        reports: One report per cold load, all of the same page.
+
+    Returns:
+        The page's median timings.
+
+    Raises:
+        ValueError: When there are no reports, or they are not all of one page.
+    """
+    if not reports:
+        msg = "median_load needs at least one report"
+        raise ValueError(msg)
+    pages = {report.page for report in reports}
+    if len(pages) != 1:
+        msg = f"median_load needs reports of one page, got {sorted(pages)}"
+        raise ValueError(msg)
+    paints = [report.lcp_ms for report in reports if report.lcp_ms is not None]
+    return TimedLoad(
+        page=reports[0].page,
+        runs=len(reports),
+        ready_ms=round(median(report.time_to_usable_ms for report in reports), 1),
+        lcp_ms=round(median(paints), 1) if paints else None,
+    )
+
+
+def time_breaches(load: TimedLoad, budget: TimeBudget) -> list[str]:
+    """Each way the page's median timings exceed its time budget, as a sentence.
+
+    A load whose browser never reported an LCP breaches, since the gate cannot vouch for
+    what the user saw.
+
+    Args:
+        load: The page's median timings.
+        budget: That page's ceilings.
+
+    Returns:
+        One message per exceeded ceiling; empty when the page is within budget.
+    """
+    breaches: list[str] = []
+    if load.ready_ms > budget.max_ready_ms:
+        breaches.append(
+            f"{load.page} was usable after a median {load.ready_ms:.0f} ms over {load.runs} loads, "
+            f"over its budget of {budget.max_ready_ms:.0f} ms"
+        )
+    if load.lcp_ms is None:
+        breaches.append(f"{load.page} reported no largest contentful paint in {load.runs} loads")
+    elif load.lcp_ms > budget.max_lcp_ms:
+        breaches.append(
+            f"{load.page} painted its largest content after a median {load.lcp_ms:.0f} ms over "
+            f"{load.runs} loads, over its budget of {budget.max_lcp_ms:.0f} ms"
+        )
+    return breaches
+
+
+def time_row(load: TimedLoad, budget: TimeBudget, profile: str) -> str:
+    """One Markdown table row of a page's median timings against its budget.
+
+    Args:
+        load: The page's median timings.
+        budget: That page's ceilings.
+        profile: The throttling profile the loads ran under.
+
+    Returns:
+        The row, without a trailing newline.
+    """
+    lcp = "none" if load.lcp_ms is None else f"{load.lcp_ms:.0f}"
+    verdict = "over" if time_breaches(load, budget) else "ok"
+    return (
+        f"| {load.page} | {load.ready_ms:.0f} / {budget.max_ready_ms:.0f} | {lcp} / {budget.max_lcp_ms:.0f} | "
+        f"{load.runs} | {profile} | {verdict} |"
     )
