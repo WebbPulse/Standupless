@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 import type { IssueListFilters } from '../api/issues';
 import type { ViewLayout } from '../api/views';
 import { parseViewState, viewStateQuery } from '../lib/issueView';
+import { claimSecondaryReads } from '../lib/secondaryReads';
 import { teamDefaultState } from '../lib/teamDisplay';
 import { readScopeDisplay, withScopeDisplay } from '../lib/teamIssueScope';
 import { prefetchIssueCollection } from './useIssueCollection';
@@ -49,7 +50,8 @@ export const teamIssuesFirstQuery = (
 };
 
 /**
- * Prefetches the team page's first issues read while `read` is given. Pass
+ * Prefetches the team page's first issues read while `read` is given, and
+ * claims the secondary-reads gate so the shell's badges wait behind it. Pass
  * null once the display defaults have landed, when the page reads for itself.
  * `scope` should keep its identity between renders, as a memoized value does.
  *
@@ -80,6 +82,7 @@ export const useTeamIssuesPrefetch = (
       params: new URLSearchParams(search),
       displayKey,
     });
+    claimSecondaryReads();
     void prefetchIssueCollection(workspaceId, scopeKey, query);
   }, [workspaceId, scopeKey, scope, layout, search, displayKey]);
 };
