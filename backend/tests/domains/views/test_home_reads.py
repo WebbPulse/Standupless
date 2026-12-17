@@ -174,3 +174,49 @@ def test_home_read_count_does_not_grow_with_the_workspace(
     assert large_home["shipped"]["count"] > small_home["shipped"]["count"]
     large.assert_no_growth_over(small)
     assert large.total == small.total, (small.snapshot(), large.snapshot())
+
+
+WIDER_SCOPE = [f"01JB000000000000000000WSC{index}" for index in range(3)]
+"""Three more teams the caller joins, doubling the home's scope."""
+
+
+def team_reads(calls: DynamoDBReads, table: str) -> int:
+    """How many of the recorded reads named one table."""
+    return sum(1 for call in calls.calls if any(name.endswith(table) for name in call.tables))
+
+
+def test_statuses_and_cycles_cost_the_same_however_many_teams_are_in_scope(
+    client: TestClient, issues_client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """Doubling the caller's teams adds no read of statuses and no per-team cycle read.
+
+    Every visible team's statuses come from one workspace read of the team
+    configuration and the cycles from one workspace read of planning, so only the
+    sections that are one read a team by design grow with the scope: what shipped
+    reads each team's activity feed, and the releases, which share the planning
+    table, read each team's newest few.
+    """
+    seed_scope(repositories, workspace)
+    grow_workspace(repositories, issues_client, workspace, 1)
+    narrow, narrow_home = measure_home(client, workspace)
+
+    for index, team in enumerate(WIDER_SCOPE):
+        make_team(repositories, workspace, team, f"WS{index}")
+        add_team_member(repositories, workspace, team, OWNER, "member")
+        make_cycle(
+            repositories,
+            workspace,
+            team,
+            f"01JB0000000000000000WCYC{index:02d}",
+            date.today() - timedelta(days=1),
+            date.today() + timedelta(days=6),
+        )
+    wide, wide_home = measure_home(client, workspace)
+
+    assert len(wide_home["team_ids"]) == len(narrow_home["team_ids"]) + len(WIDER_SCOPE)
+    assert len(wide_home["cycles"]) == len(narrow_home["cycles"]) + len(WIDER_SCOPE)
+    assert team_reads(wide, "team_config") == team_reads(narrow, "team_config"), wide.describe()
+    assert team_reads(wide, "activity") - team_reads(narrow, "activity") == len(WIDER_SCOPE), wide.describe()
+    assert team_reads(wide, "planning") - team_reads(narrow, "planning") == len(WIDER_SCOPE), wide.describe()
+    assert wide.total - narrow.total == 2 * len(WIDER_SCOPE), (narrow.describe(), wide.describe())
+    assert not [call for call in wide.calls if call.index == "ws_team-target_date-index"], wide.describe()

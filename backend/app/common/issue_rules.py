@@ -635,6 +635,25 @@ class TeamCategories:
                 self._loaded[team_id] = status_categories(self._repositories, self._workspace_id, team_id)
             return self._loaded[team_id]
 
+    def preload(self, team_ids: Iterable[str]) -> None:
+        """Read the statuses of every named team not yet loaded, in one workspace read.
+
+        `list_workflows` resolves any number of teams from three queries, where a
+        lookup on first use costs several queries for each team, so a request that
+        knows up front which teams it will weigh loads them all here.
+
+        Args:
+            team_ids: The teams whose statuses are wanted.
+        """
+        with self._guard:
+            missing = [team_id for team_id in dict.fromkeys(team_ids) if team_id not in self._loaded]
+        if not missing:
+            return
+        workflows = self._repositories.team_config.list_workflows(self._workspace_id, missing)
+        with self._guard:
+            for team_id, workflow in workflows.items():
+                self._loaded.setdefault(team_id, {row.status_id: row.category for row in workflow.statuses})
+
 
 def count_progress(children: list[Issue], categories: dict[str, str]) -> tuple[int, int]:
     """One parent's rollup: how many direct children, and how many are finished."""
