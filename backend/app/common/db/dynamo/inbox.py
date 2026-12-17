@@ -517,19 +517,38 @@ class InboxRepository:
     def split_unread_counts(self, workspace_id: str, user_id: str, priority: Callable[[str], bool]) -> tuple[int, int]:
         """How many unread notifications fall in the Priority tab and in Other, each capped.
 
-        Walks the sparse index as `unread_count` does, sorting each row by its kind,
-        and stops once both tabs reach the cap or the bounded read runs out.
+        Reads the sparse index as `unread_count` does, sorting each row by its kind,
+        in one query bounded at `SPLIT_COUNT_SCAN` rows and projected to the kind
+        alone, so a poll costs one round trip rather than a page per hundred rows.
+        A second query follows only when DynamoDB's response size cap ends the first
+        before the bound.
+
+        Args:
+            workspace_id: The workspace the inbox belongs to.
+            user_id: The member whose inbox is counted.
+            priority: Answers whether a kind belongs in the Priority tab.
+
+        Returns:
+            The Priority and Other unread counts, each no higher than `COUNT_CAP`.
         """
         held = [0, 0]
-        for item in self._repository.iter_query(
-            Key("ws_user").eq(inbox_partition(workspace_id, user_id)) & Key("unread_at").lte(instant(utc_now())),
-            index_name=UNREAD_INDEX,
-            max_items=SPLIT_COUNT_SCAN,
-            page_size=COUNT_CAP + 1,
-        ):
-            held[0 if priority(str(item.get("kind", ""))) else 1] += 1
-            if held[0] >= COUNT_CAP and held[1] >= COUNT_CAP:
+        scanned = 0
+        start_key: dict[str, Any] | None = None
+        condition = Key("ws_user").eq(inbox_partition(workspace_id, user_id)) & Key("unread_at").lte(instant(utc_now()))
+        while scanned < SPLIT_COUNT_SCAN:
+            page = self._repository.query(
+                condition,
+                index_name=UNREAD_INDEX,
+                limit=SPLIT_COUNT_SCAN - scanned,
+                start_key=start_key,
+                projection="kind",
+            )
+            for item in page.items:
+                held[0 if priority(str(item.get("kind", ""))) else 1] += 1
+            scanned += len(page.items)
+            if page.last_evaluated_key is None:
                 break
+            start_key = dict(page.last_evaluated_key)
         return min(held[0], COUNT_CAP), min(held[1], COUNT_CAP)
 
     def mark_read(self, workspace_id: str, user_id: str, notification_ids: Iterable[str]) -> int:
