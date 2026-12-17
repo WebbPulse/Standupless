@@ -29,7 +29,14 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.core.config import settings
 from app.domains.integrations import github_oauth
 from app.domains.integrations.github_event_time import is_stale
-from app.domains.integrations.install_state import StateError, redeem_state, workspace_hint
+from app.domains.integrations.install_state import (
+    GITHUB_BINDING,
+    StateError,
+    browser_binder,
+    redeem_state,
+    release_browser,
+    workspace_hint,
+)
 from app.domains.integrations.installs import BindRejected, bind_installation, refresh_installation
 from app.domains.integrations.pr_status import is_own_check
 from app.domains.integrations.service import not_configured
@@ -145,6 +152,7 @@ def _refuse_unproven(code: str, installation_id: str) -> str:
 
 @router.get("/github/callback", status_code=status.HTTP_302_FOUND, response_class=RedirectResponse)
 def github_callback(
+    request: Request,
     repositories: Annotated[Repositories, Depends(get_repositories)],
     state: str = "",
     installation_id: str = "",
@@ -167,11 +175,34 @@ def github_callback(
     An `update` that GitHub sends with no state, because the change started on
     GitHub, only refreshes an installation that is already bound, and an install
     with no state, as when an organization owner approves a member's request, binds
-    nothing.
+    nothing. The state is redeemed only from the browser that holds its binder
+    cookie, which is cleared on the way out.
     """
     if not settings.github_configured:
         raise not_configured()
+    response = _finish_callback(
+        repositories, state, installation_id, setup_action, code, browser_binder(request, GITHUB_BINDING)
+    )
+    release_browser(response, GITHUB_BINDING)
+    return response
 
+
+def _finish_callback(
+    repositories: Repositories, state: str, installation_id: str, setup_action: str, code: str, binder: str
+) -> Response:
+    """The redirect one GitHub callback answers with, after binding whatever it proves.
+
+    Args:
+        repositories: The repository bundle.
+        state: The signed state GitHub handed back, or `""`.
+        installation_id: The installation GitHub names.
+        setup_action: What GitHub says happened.
+        code: The user authorization code, when configured.
+        binder: The binder cookie the browser presented.
+
+    Returns:
+        A redirect to the settings page carrying the outcome.
+    """
     if installation_id and not installation_id.isdigit():
         return _redirect(repositories, "", "error")
 
@@ -183,7 +214,7 @@ def github_callback(
         return _redirect(repositories, "", "unbound" if installation_id else "invalid_state")
 
     try:
-        claims = redeem_state(state, repositories.idempotency)
+        claims = redeem_state(state, repositories.idempotency, binder=binder)
     except StateError:
         _log.warning("A GitHub callback carried an unusable state.", extra={"event": "integrations.state_rejected"})
         return _redirect(repositories, workspace_hint(state), "invalid_state")

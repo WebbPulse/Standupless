@@ -35652,7 +35652,7 @@
     },
     "/api/github/callback": {
       "get": {
-        "description": "Bind a finished GitHub install to the workspace whose admin started it.\n\nGitHub sends the browser here with `installation_id`, `setup_action` and the\n`state` the install url carried, either as the Setup URL or, with user\nauthorization during installation on, as the Callback URL with a `code` added.\nThe workspace comes from the signed state alone and never from a query\nparameter, the state is redeemed once, and the installation id is checked\nagainst GitHub with the App JWT before anything is written. Whenever user\nauthorization is configured, a `code` is required and exchanged to ask GitHub\nwhether the person who came back can reach the installation: yes binds it even\nwhen it predates the state, while no, no code or no answer refuses it. Only an\nenvironment without user authorization falls back to the freshness check, which\nreads the installation's `created_at` and never the caller's `setup_action`.\nAn `update` that GitHub sends with no state, because the change started on\nGitHub, only refreshes an installation that is already bound, and an install\nwith no state, as when an organization owner approves a member's request, binds\nnothing.",
+        "description": "Bind a finished GitHub install to the workspace whose admin started it.\n\nGitHub sends the browser here with `installation_id`, `setup_action` and the\n`state` the install url carried, either as the Setup URL or, with user\nauthorization during installation on, as the Callback URL with a `code` added.\nThe workspace comes from the signed state alone and never from a query\nparameter, the state is redeemed once, and the installation id is checked\nagainst GitHub with the App JWT before anything is written. Whenever user\nauthorization is configured, a `code` is required and exchanged to ask GitHub\nwhether the person who came back can reach the installation: yes binds it even\nwhen it predates the state, while no, no code or no answer refuses it. Only an\nenvironment without user authorization falls back to the freshness check, which\nreads the installation's `created_at` and never the caller's `setup_action`.\nAn `update` that GitHub sends with no state, because the change started on\nGitHub, only refreshes an installation that is already bound, and an install\nwith no state, as when an organization owner approves a member's request, binds\nnothing. The state is redeemed only from the browser that holds its binder\ncookie, which is cleared on the way out.",
         "operationId": "github_callback_api_github_callback_get",
         "parameters": [
           {
@@ -37224,7 +37224,7 @@
     },
     "/api/slack/oauth/callback": {
       "get": {
-        "description": "Bind a finished Slack install to the workspace whose admin started it.\n\nThe workspace comes from the signed state alone, redeemed once, and the code is\nexchanged with the client secret before anything is written, so a callback\nnobody started from Standupless binds nothing.",
+        "description": "Bind a finished Slack install to the workspace whose admin started it.\n\nThe workspace comes from the signed state alone, redeemed once and only from the\nbrowser holding its binder cookie, and the code is exchanged with the client\nsecret before anything is written, so a callback nobody started from\nStandupless, or one forwarded to another browser, binds nothing.",
         "operationId": "slack_oauth_callback_api_slack_oauth_callback_get",
         "parameters": [
           {
@@ -44188,7 +44188,7 @@
     },
     "/api/workspaces/{workspace_id}/discord/install-url": {
       "get": {
-        "description": "Where to send this admin to add the Discord App, returning to the team they started from.",
+        "description": "Where to send this admin to add the Discord App, returning to the team they started from.\n\nThe state is bound to this browser by a cookie, so a url forwarded to someone\nelse binds nothing.",
         "operationId": "get_discord_install_url_api_workspaces__workspace_id__discord_install_url_get",
         "parameters": [
           {
@@ -44337,7 +44337,7 @@
     },
     "/api/workspaces/{workspace_id}/discord/me/link-url": {
       "get": {
-        "description": "Where to send the caller to link their Discord account through Discord's `identify` consent.",
+        "description": "Where to send the caller to link their Discord account through Discord's `identify` consent.\n\nThe link takes whichever Discord account consents, so its state is bound to\nthis browser by a cookie and a url forwarded to someone else links nothing.",
         "operationId": "get_my_discord_link_url_api_workspaces__workspace_id__discord_me_link_url_get",
         "parameters": [
           {
@@ -47978,7 +47978,7 @@
     },
     "/api/workspaces/{workspace_id}/github/install-url": {
       "get": {
-        "description": "Where to send this admin to install the App on their GitHub account.\n\nThe state is minted per request and expires in minutes, so a url copied out of\na browser history is not a standing grant to bind an installation later.",
+        "description": "Where to send this admin to install the App on their GitHub account.\n\nThe state is minted per request and expires in minutes, so a url copied out of\na browser history is not a standing grant to bind an installation later, and it\nis bound to this browser by a cookie, so a url forwarded to someone else binds\nnothing.",
         "operationId": "get_install_url_api_workspaces__workspace_id__github_install_url_get",
         "parameters": [
           {
@@ -64201,7 +64201,7 @@
     },
     "/api/workspaces/{workspace_id}/slack/install-url": {
       "get": {
-        "description": "Where to send this admin to add the Slack App, returning to the team they started from.",
+        "description": "Where to send this admin to add the Slack App, returning to the team they started from.\n\nThe state is bound to this browser by a cookie, so a url forwarded to someone\nelse binds nothing.",
         "operationId": "get_slack_install_url_api_workspaces__workspace_id__slack_install_url_get",
         "parameters": [
           {
