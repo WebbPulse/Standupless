@@ -60,6 +60,11 @@ vi.mock('../../../hooks/useIssuePrefetch', async (importOriginal) => {
   };
 });
 
+vi.mock('./progressiveRender', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./progressiveRender')>()),
+  FILL_ROWS_STEP: 100_000,
+}));
+
 /** How long to wait for the idle fill, which is slow under a loaded test run. */
 const FILL_WAIT = { timeout: 15_000 };
 
