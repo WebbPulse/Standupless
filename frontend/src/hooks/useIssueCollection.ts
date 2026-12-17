@@ -104,6 +104,11 @@ export interface IssueCollection {
   error: unknown;
   /** True when more rows matched than the view reads. */
   truncated: boolean;
+  /**
+   * True while the first page is shown and the pages after it are still
+   * being read.
+   */
+  loadingMore?: boolean;
   /** The key the rows are read under, for a caller that wants to refresh them. */
   queryKey: readonly string[];
   /**
@@ -123,11 +128,24 @@ export interface IssueCollection {
   archivedOnly?: boolean;
 }
 
-/** Reads every page of a query up to the ceiling. */
+/** Hands over the rows read so far while later pages are still being read. */
+type FirstPageListener = (read: CollectionRead) => void;
+
+/**
+ * Reads every page of a query up to the ceiling.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param query - The list filters and sort.
+ * @param signal - Aborts the read.
+ * @param onFirstPage - Called with the first page when more pages follow, so
+ *   a view can draw those rows before the rest land.
+ * @returns Every row read, and whether the read stopped at the ceiling.
+ */
 const readAll = async (
   workspaceId: string,
   query: IssueListFilters,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFirstPage?: FirstPageListener
 ): Promise<CollectionRead> => {
   const issues: OrderedIssueRead[] = [];
   let cursor: string | null = null;
@@ -144,9 +162,20 @@ const readAll = async (
       signal
     );
     issues.push(...page.issues);
-    if (first) syncedAt = page.synced_at ?? null;
-    first = false;
     cursor = page.next_cursor;
+    if (first) {
+      syncedAt = page.synced_at ?? null;
+      if (cursor !== null && issues.length < COLLECTION_LIMIT) {
+        onFirstPage?.({
+          issues: [...issues],
+          truncated: false,
+          syncedAt,
+          fullAt: Date.now(),
+          etag: undefined,
+        });
+      }
+    }
+    first = false;
   } while (cursor !== null && issues.length < COLLECTION_LIMIT);
   return {
     issues,
@@ -204,12 +233,21 @@ const readDelta = async (
 /**
  * One poll: a delta over the rows held when they are fresh enough and read
  * for the same query, otherwise every page.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param query - The list filters and sort.
+ * @param held - The rows read last for this query, or null.
+ * @param signal - Aborts the read.
+ * @param onFirstPage - Called with the first page of a full read when more
+ *   pages follow.
+ * @returns The rows for this poll.
  */
 const readCollection = async (
   workspaceId: string,
   query: IssueListFilters,
   held: CollectionRead | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFirstPage?: FirstPageListener
 ): Promise<CollectionRead> => {
   const syncedAt = held?.syncedAt ?? null;
   if (
@@ -224,7 +262,7 @@ const readCollection = async (
       if (signal.aborted) throw cause;
     }
   }
-  return readAll(workspaceId, query, signal);
+  return readAll(workspaceId, query, signal, onFirstPage);
 };
 
 /** How {@link useIssueCollection} behaves beyond its query. */
@@ -256,6 +294,7 @@ export const useIssueCollection = (
   );
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const heldRef = useRef<HeldRead | null>(null);
+  const [firstPage, setFirstPage] = useState<HeldRead | null>(null);
   const intervalMs = useRealtimePollMs(POLL_MS);
   useLiveQueryKey(queryKey, enabled && workspaceId !== '');
 
@@ -267,7 +306,12 @@ export const useIssueCollection = (
         workspaceId,
         JSON.parse(queryJson) as IssueListFilters,
         held,
-        signal
+        signal,
+        held === null
+          ? (partial) => {
+              if (!signal.aborted) setFirstPage({ key, read: partial });
+            }
+          : undefined
       );
       heldRef.current = { key, read };
       return read;
@@ -283,7 +327,12 @@ export const useIssueCollection = (
 
   const [last, setLast] = useState<CollectionRead | null | undefined>(data);
   if (data !== undefined && data !== null && data !== last) setLast(data);
-  const shown = data ?? (options.holdRows === true ? last : undefined);
+  const landed = data !== undefined && data !== null;
+  if (landed && firstPage !== null) setFirstPage(null);
+  const early =
+    firstPage?.key === JSON.stringify(queryKey) ? firstPage.read : undefined;
+  const shown = data ?? early ?? (options.holdRows === true ? last : undefined);
+  const loadingMore = !landed && early !== undefined;
   const read = shown?.issues;
   const {
     issues: overlaid,
@@ -428,6 +477,7 @@ export const useIssueCollection = (
     isLoading: isLoading && shown === undefined,
     error,
     truncated: shown?.truncated ?? false,
+    loadingMore,
     queryKey,
     update,
     remove,
