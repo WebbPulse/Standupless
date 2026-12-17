@@ -19,6 +19,11 @@ const saveDraft =
 const deleteDraft =
   vi.fn<(parent: string | null | undefined) => Promise<void>>();
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../api/drafts', () => ({
   listIssueDrafts: () => listIssueDrafts(),
   saveDraft: (_w: string, _i: unknown, parent: string | null, body: string) =>

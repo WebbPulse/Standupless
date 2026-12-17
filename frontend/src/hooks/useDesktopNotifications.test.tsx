@@ -37,6 +37,11 @@ const listInbox =
 
 const auth: { user: Record<string, unknown> | null } = { user: null };
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('./useAuth', () => ({
   useAuth: () => ({ user: auth.user }),
 }));

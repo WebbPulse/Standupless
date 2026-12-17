@@ -63,3 +63,9 @@ def test_a_manifest_points_at_its_own_environment(name: str, host: str, command:
     assert settings["interactivity"] == {"is_enabled": True, "request_url": f"{api}/interactions"}
     assert settings["socket_mode_enabled"] is False
     assert settings["token_rotation_enabled"] is False
+
+
+@pytest.mark.parametrize("name", ["staging", "production"])
+def test_a_manifest_description_fits_slack_limit(name: str) -> None:
+    """Slack's apps.manifest.validate rejects a short description over 140 characters."""
+    assert len(_manifest(name)["display_information"]["description"]) <= 140

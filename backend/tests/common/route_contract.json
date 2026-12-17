@@ -2138,6 +2138,12 @@
   {
     "auth": "workspace:read",
     "domain": "teams",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/teams/config"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "teams",
     "method": "PUT",
     "path": "/api/workspaces/{workspace_id}/teams/order"
   },

@@ -1,57 +1,44 @@
-"""Page-load measurements for the main Standupless pages against a large seeded workspace.
+"""Page-load measurements for the main Standupless pages, recorded for the shared page-budget gate.
 
-Each case signs in through the real login form, opens one page with a cold in-memory
-cache, and records every API call the page makes until it settles. `perf_metrics` turns
-those calls into the structural numbers a budget can gate on (request count, critical-path
-waterfall depth, duplicates, per-entity fan-outs) and the timings that are kept as trend
-data only (time to usable content, time to the last API response, server wait).
+Each case signs in through the real login form and opens one page cold through the
+`page_budget` fixture from `webbpulse.e2e.page_budget`, which throttles the browser to the
+fixed `slow4g` profile, waits for the page's usable-content marker, and appends one JSON line
+per load to `PERF_RESULTS_PATH` with its ready time, LCP, request count and waterfall depth.
+
+The shared e2e workflow holds the medians to `page-budget.json`: only `max_ready_ms` and
+`max_lcp_ms` gate, request count and depth are reported only. The production-scale cases
+carry the gated page names; the small seeded workspace records each page once as
+`seeded_<page>`, which has no entry and so is report-only.
 
 The browser is Playwright's bundled Chrome for Testing in new headless mode (channel
 `chromium`), never the headless shell, so a local run and CI measure the same build of
-the same browser. The exact version goes into every report.
-
-The workspace is seeded once per run through the product's own CSV import and issue
-routes. Its size is set by `PERF_TEAMS`, `PERF_ISSUES_PER_TEAM`, `PERF_LABELS`,
-`PERF_PROJECTS` and `PERF_PROJECT_ISSUES`. `PERF_NETWORK` picks the
-throttling profile (`none` or `fast4g`), and `PERF_RESULTS_PATH`, when set, receives one
-JSON line per page.
+the same browser. The seeded workspace's size is set by `PERF_TEAMS`,
+`PERF_ISSUES_PER_TEAM`, `PERF_LABELS`, `PERF_PROJECTS` and `PERF_PROJECT_ISSUES`.
 """
 
 from __future__ import annotations
 
 import csv
 import io
-import json
 import os
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
-from typing import Any, Final, Literal
-from urllib.parse import urlsplit
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
 
 import pytest
-from perf_metrics import ApiCall, PageLoadReport, summarize, trend_row
+from page_budget_expectation import unrecorded_budget_reason
 from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.identity import login
+from webbpulse.e2e.page_budget import PageBudgetHarness, find_budget_file
 from webbpulse.e2e.xdist import worker_id
 
 pytestmark = [pytest.mark.e2e_writes]
-
-NetworkProfile = Literal["none", "fast4g"]
-
-NETWORK_CONDITIONS: Final[dict[str, dict[str, float | bool]]] = {
-    "fast4g": {
-        "offline": False,
-        "latency": 60.0,
-        "downloadThroughput": 9_000_000 / 8,
-        "uploadThroughput": 1_500_000 / 8,
-    },
-}
-"""Chrome DevTools network conditions per profile; `none` applies no throttling."""
 
 PINNED_BROWSER_VERSION: Final = "153.0.8010.12"
 """The Chrome for Testing build Playwright 1.63.0 bundles, which the budgets were measured on.
@@ -62,14 +49,21 @@ launch the same browser. A Playwright bump fails here until the budgets are re-m
 on the new build and this constant moves with them.
 """
 
-SETTLE_QUIET_MS: Final = 2000.0
-"""How long the page must make no new API call after its content shows to count as settled."""
-
-SETTLE_CAP_MS: Final = 20000.0
-"""The longest a page is watched after its content shows, so a polling page still ends."""
-
 IMPORT_TIMEOUT_S: Final = 600.0
 """How long one CSV import may take before the seed fails."""
+
+
+@pytest.fixture(scope="module", autouse=True)
+def budget_is_recorded() -> None:
+    """Fail every page-load case when a run that enforces the budget would record nothing.
+
+    Raises:
+        pytest.fail.Exception: When `unrecorded_budget_reason` names a missing budget file or
+            results path.
+    """
+    reason = unrecorded_budget_reason(os.environ, find_budget_file(Path(__file__).resolve().parent))
+    if reason is not None:
+        pytest.fail(f"Page-load budget: {reason}.")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -84,24 +78,6 @@ def _env_int(name: str, default: int) -> int:
     """
     raw = os.environ.get(name, "").strip()
     return int(raw) if raw else default
-
-
-def _network_profile() -> NetworkProfile:
-    """The throttling profile `PERF_NETWORK` names, `none` by default.
-
-    Returns:
-        The profile.
-
-    Raises:
-        ValueError: When the variable names a profile that does not exist.
-    """
-    raw = os.environ.get("PERF_NETWORK", "none").strip().lower() or "none"
-    if raw == "none":
-        return "none"
-    if raw == "fast4g":
-        return "fast4g"
-    msg = f"PERF_NETWORK is {raw!r}; use none or fast4g"
-    raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -412,180 +388,49 @@ PAGES: Final = (
 )
 
 
-class _Recorder:
-    """Collects the API calls one page makes, with browser-measured timings."""
-
-    def __init__(self, api_host: str) -> None:
-        """Watch for calls to `api_host` only.
-
-        Args:
-            api_host: The API's hostname.
-        """
-        self._api_host = api_host
-        self.calls: list[ApiCall] = []
-        self.last_seen_ms = 0.0
-
-    def on_finished(self, request: Any) -> None:
-        """Record a finished request when it went to the API host.
-
-        Args:
-            request: The Playwright request.
-        """
-        self._record(request, failed=False)
-
-    def on_failed(self, request: Any) -> None:
-        """Record a failed request when it went to the API host.
-
-        Args:
-            request: The Playwright request.
-        """
-        self._record(request, failed=True)
-
-    def _record(self, request: Any, *, failed: bool) -> None:
-        """Turn a Playwright request into an `ApiCall`.
-
-        Args:
-            request: The Playwright request.
-            failed: Whether the request failed rather than finished.
-        """
-        if urlsplit(request.url).hostname != self._api_host or request.method == "OPTIONS":
-            return
-        timing = request.timing
-        start = float(timing["startTime"])
-        end_offset = float(timing.get("responseEnd", -1))
-        end = start + end_offset if end_offset >= 0 else time.time() * 1000
-        request_start = float(timing.get("requestStart", -1))
-        response_start = float(timing.get("responseStart", -1))
-        wait = response_start - request_start if request_start >= 0 and response_start >= 0 else -1.0
-        status = 0
-        if not failed:
-            response = request.response()
-            status = int(response.status) if response is not None else 0
-        self.calls.append(ApiCall(request.method, request.url, start, end, status, wait))
-        self.last_seen_ms = time.time() * 1000
-
-
-def _browser_label(browser: Any) -> str:
-    """The browser and its exact version, as the report records it.
-
-    Args:
-        browser: The launched browser.
-
-    Returns:
-        A label such as `Chrome for Testing 141.0.7390.37 (Playwright chromium channel)`.
-    """
-    return f"Chrome for Testing {browser.version} (Playwright chromium channel, new headless)"
-
-
-def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_env: Any) -> PageLoadReport:
-    """Open one page cold and report its API calls and timings.
-
-    Args:
-        context: The signed-in browser context.
-        case: The page to open.
-        workspace: The seeded workspace.
-        e2e_env: The run's environment.
-
-    Returns:
-        The page's report.
-    """
-    network = _network_profile()
-    page = context.new_page()
-    recorder = _Recorder(urlsplit(e2e_env.api_base_url).hostname or "")
-    try:
-        if network != "none":
-            session = context.new_cdp_session(page)
-            session.send("Network.enable")
-            session.send("Network.emulateNetworkConditions", NETWORK_CONDITIONS[network])
-        page.on("requestfinished", recorder.on_finished)
-        page.on("requestfailed", recorder.on_failed)
-        started = time.time() * 1000
-        page.goto(case.path(workspace), wait_until="commit")
-        page.get_by_text(case.marker(workspace), exact=True).first.wait_for(state="visible", timeout=60000)
-        usable = time.time() * 1000
-        while True:
-            now = time.time() * 1000
-            quiet_since = max(recorder.last_seen_ms, usable)
-            if now - quiet_since >= SETTLE_QUIET_MS or now - usable >= SETTLE_CAP_MS:
-                break
-            page.wait_for_timeout(250)
-        calls = [call for call in recorder.calls if call.start_ms >= started]
-        return summarize(
-            case.name,
-            calls,
-            navigation_start_ms=started,
-            usable_ms=usable,
-            browser=_browser_label(context.browser),
-            network=network,
-        )
-    finally:
-        page.close()
-
-
-def _write_summary(report: PageLoadReport, heading: str = "Page-load budget (STUP-1009)") -> None:
-    """Append the report as a row of the GitHub job summary, when the run has one.
-
-    Args:
-        report: The page's report.
-        heading: The table's heading, written before the first page's row.
-    """
-    target = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
-    if not target:
-        return
-    with open(target, "a", encoding="utf-8") as handle:
-        if report.page == PAGES[0].name:
-            handle.write(
-                f"\n### {heading}\n\n"
-                "| Page | Requests | Depth | Duplicates | Usable ms | Last API ms | Critical wait ms "
-                "| Network | Browser |\n|---|---|---|---|---|---|---|---|---|\n"
-            )
-        handle.write(trend_row(report) + "\n")
-
-
-def _write_result(report: PageLoadReport, workspace: SeededWorkspace) -> None:
-    """Append the report to `PERF_RESULTS_PATH` as one JSON line, when that is set.
-
-    Args:
-        report: The page's report.
-        workspace: The seeded workspace, for its size.
-    """
-    target = os.environ.get("PERF_RESULTS_PATH", "").strip()
-    if not target:
-        return
-    line = {**asdict(report), "workspace_issue_count": workspace.issue_count, "teams": len(workspace.team_keys)}
-    with open(target, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line) + "\n")
-
-
 @pytest.mark.parametrize("case", PAGES, ids=[case.name for case in PAGES])
 def test_page_load_is_measured(
     case: PageCase,
     signed_in_context: Any,
     seeded_workspace: SeededWorkspace,
-    e2e_env: Any,
+    page_budget: PageBudgetHarness,
 ) -> None:
-    """Each main page reaches usable content, and its load is reported.
+    """Each main page reaches usable content in the seeded workspace, and one load of it is reported.
 
-    The request count, waterfall depth and timings go to the job summary and the results
-    file and never fail the run: page-load budgets gate on what the user waits for, not on
-    how many requests it takes (STUP-1009, 2026-12-16).
+    The load is recorded as `seeded_<page>`, which has no entry in `page-budget.json`, so its
+    timings, request count and depth are trend data and never fail the run.
 
     Args:
         case: The page to open.
         signed_in_context: The signed-in browser context.
         seeded_workspace: The seeded workspace.
-        e2e_env: The run's environment.
+        page_budget: The shared page-load harness.
     """
     version = signed_in_context.browser.version
     assert version == PINNED_BROWSER_VERSION, (
         f"the budget was measured on Chrome for Testing {PINNED_BROWSER_VERSION}, but this run launched "
         f"{version}; re-measure the budgets on the new build and move PINNED_BROWSER_VERSION with them"
     )
-    report = measure_page(signed_in_context, case, seeded_workspace, e2e_env)
-    _write_result(report, seeded_workspace)
-    _write_summary(report)
-    print(trend_row(report))
-    assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
+    page_budget.record(
+        signed_in_context,
+        case.path(seeded_workspace),
+        case.marker(seeded_workspace),
+        name=f"seeded_{case.name}",
+        runs=1,
+        extra=_workspace_size(seeded_workspace),
+    )
+
+
+def _workspace_size(workspace: SeededWorkspace) -> dict[str, object]:
+    """The workspace's size, as extra fields for each result line.
+
+    Args:
+        workspace: The measured workspace.
+
+    Returns:
+        Its issue and team counts.
+    """
+    return {"workspace_issue_count": workspace.issue_count, "teams": len(workspace.team_keys)}
 
 
 PROD_SCALE_PAGES: Final = tuple(case for case in PAGES if case.name != "triage")
@@ -697,21 +542,24 @@ def test_page_load_at_production_scale(
     case: PageCase,
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
-    e2e_env: E2EEnvironment,
+    page_budget: PageBudgetHarness,
 ) -> None:
-    """Each page reaches usable content in the production-scale workspace, and its load is reported.
+    """Each page is loaded cold several times in the production-scale workspace and recorded.
 
-    The request count, waterfall depth and timings go to the job summary and the results
-    file and never fail the run, the same as the small seeded workspace.
+    The harness measures the page `page_budget.runs` times under `slow4g` and writes one
+    result line per load. The shared e2e workflow gate fails the run when the median ready
+    time or LCP is over the page's ceiling in `page-budget.json`.
 
     Args:
         case: The page to open.
         prod_scale_context: The browser context signed in as the durable e2e user.
         prod_scale_workspace: The production-scale workspace.
-        e2e_env: The run's environment.
+        page_budget: The shared page-load harness.
     """
-    report = measure_page(prod_scale_context, case, prod_scale_workspace, e2e_env)
-    _write_result(report, prod_scale_workspace)
-    _write_summary(report, heading="Page loads at production scale (STUP-1009)")
-    print(trend_row(report))
-    assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
+    page_budget.record(
+        prod_scale_context,
+        case.path(prod_scale_workspace),
+        case.marker(prod_scale_workspace),
+        name=case.name,
+        extra=_workspace_size(prod_scale_workspace),
+    )

@@ -20,6 +20,11 @@ import ProjectIssuesView from './ProjectIssuesView';
 
 const queries = vi.hoisted(() => [] as IssueListFilters[]);
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));

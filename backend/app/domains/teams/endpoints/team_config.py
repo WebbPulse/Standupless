@@ -1,0 +1,41 @@
+"""The workspace route that answers every visible team's statuses, labels, members and cycles at once."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request, Response
+from webbpulse.http import conditional_response
+
+from app.common.api.dependencies.authz import AuthzContext, Capability, require
+from app.common.api.dependencies.repositories import Repositories, get_repositories
+from app.common.api.schemas.team_config import TeamConfigListRead
+from app.common.team_configs import list_team_configs
+
+router = APIRouter()
+
+
+@router.get("/{workspace_id}/teams/config", response_model=TeamConfigListRead)
+def list_team_config(
+    request: Request,
+    context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+) -> Response:
+    """Every team the caller finds, with its statuses, labels, members and cycles, in one answer.
+
+    A page over several teams reads this once rather than four routes a team. The
+    reads behind it do not grow with the team count. The answer carries a weak
+    `ETag`, so an unchanged poll gets a 304. The path sits under the teams
+    prefix the gateway already routes to this function, and the router is
+    registered ahead of the one serving `/teams/{team_id}`, which a ULID team id
+    can never read as `config`.
+
+    Args:
+        request: The incoming request, for its `If-None-Match`.
+        context: The caller's resolved authorization.
+        repositories: The request's repository bundle.
+
+    Returns:
+        The `TeamConfigListRead` body, or a 304 when it is unchanged.
+    """
+    return conditional_response(request, list_team_configs(repositories, context))

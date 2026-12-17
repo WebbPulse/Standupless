@@ -10,8 +10,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.common import home as home_module
+from app.common.db.dynamo.activity import Activity, ws_issue
 from app.common.db.dynamo.issues import PullRequestSummary, PullRequestSummaryEntry
 from app.common.db.dynamo.planning import (
     Cycle,
@@ -137,6 +140,44 @@ def test_shipped_counts_issues_completed_in_the_window_and_still_completed(
     assert payload["mine"] == 1
     assert [item["issue"]["id"] for item in payload["items"]] == [shipped["id"]]
     assert payload["items"][0]["completed_by"] == OWNER
+
+
+def test_shipped_keeps_the_newest_status_changes_when_the_feed_passes_its_cap(
+    client: TestClient,
+    issues_client: TestClient,
+    repositories: Any,
+    workspace: str,
+    statuses: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A team whose week of status changes outgrows the read cap still shows what shipped last."""
+    monkeypatch.setattr(home_module, "SHIPPED_FEED_ROWS", 1)
+    sign_in(issues_client, OWNER)
+    completed = statuses["completed"].status_id
+    now = datetime.now(timezone.utc)
+    oldest, newest = (
+        seed_issue(issues_client, workspace, title=title, status_id=completed) for title in ("Oldest", "Newest")
+    )
+    for issue, hours_ago in ((oldest, 48), (newest, 1)):
+        repositories.activity.record(
+            Activity(
+                ws_issue=ws_issue(workspace, issue["id"]),
+                workspace_id=workspace,
+                team_id=TEAM,
+                issue_id=issue["id"],
+                actor_id=OWNER,
+                kind="field_changed",
+                field="status_id",
+                from_value=statuses["started"].status_id,
+                to_value=completed,
+                created_at=now - timedelta(hours=hours_ago),
+            )
+        )
+
+    sign_in(client, OWNER)
+    payload = home(client, workspace)["shipped"]
+
+    assert [item["issue"]["id"] for item in payload["items"]] == [newest["id"]]
 
 
 def test_cycles_list_only_the_active_cycle_of_teams_in_scope(

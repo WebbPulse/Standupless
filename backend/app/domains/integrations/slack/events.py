@@ -21,14 +21,14 @@ from app.common.api.dependencies.repositories import Repositories
 from app.common.core.config import settings
 from app.common.db.dynamo.slack import SlackInstallation
 from app.domains.integrations.slack import install, reactions, threads, unfurls
+from app.domains.integrations.slack.ingress import SLACK_EVENT_JOB, event_job
 
 if TYPE_CHECKING:  # pragma: no cover
     from webbpulse.events import EventEnvelope
 
 _log = logging.getLogger(__name__)
 
-SLACK_EVENT_JOB = "slack.event"
-"""The dispatch job kind that carries one Events API envelope."""
+__all__ = ["SLACK_EVENT_JOB", "handle_event", "queue_event", "run_job", "send_to_dispatch"]
 
 
 def _installation(repositories: Repositories, slack_team_id: str) -> SlackInstallation | None:
@@ -101,18 +101,9 @@ def queue_event(envelope: Mapping[str, Any]) -> bool:
     Returns:
         True once the job is queued, False when there is no dispatch queue to put it on.
     """
-    from webbpulse.events import EventEnvelope
-
     if not settings.WEBHOOK_DISPATCH_QUEUE_URL:
         return False
-    slack_team_id = str(envelope.get("team_id", ""))
-    send_to_dispatch(
-        EventEnvelope(
-            name=SLACK_EVENT_JOB,
-            payload={"kind": SLACK_EVENT_JOB, "envelope": dict(envelope)},
-            scope=slack_team_id or None,
-        )
-    )
+    send_to_dispatch(event_job(envelope))
     return True
 
 

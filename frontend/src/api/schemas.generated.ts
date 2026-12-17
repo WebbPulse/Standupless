@@ -4194,6 +4194,32 @@ export const SubscribersReadSchema = z.looseObject({
   subscribers: z.array(SubscriberReadSchema),
 });
 
+/** One team member, joined with their user row for display. */
+export const TeamMemberReadSchema = z.looseObject({
+  added_at: z.string(),
+  avatar_url: z.string().nullable().default(null),
+  display_name: z.string(),
+  email: z.string(),
+  full_name: z.string().default(''),
+  role: z.enum(['admin', 'member']),
+  user_id: z.string(),
+  user_status: UserStatusReadSchema.nullable().default(null),
+});
+
+/** One team's statuses, labels, members and cycles, each as its own list route answers it. */
+export const TeamConfigReadSchema = z.looseObject({
+  cycles: z.array(CycleReadSchema),
+  labels: z.array(LabelReadSchema),
+  members: z.array(TeamMemberReadSchema),
+  statuses: z.array(StatusReadSchema),
+  team_id: z.string(),
+});
+
+/** The body the workspace team config route answers with, one entry per team the caller finds. */
+export const TeamConfigListReadSchema = z.looseObject({
+  teams: z.array(TeamConfigReadSchema),
+});
+
 /** The display options one team page opens with, each null where the page keeps its built-in default. */
 export const DisplayOptionsBodySchema = z.looseObject({
   completed_window: z
@@ -4455,18 +4481,6 @@ export const TeamReadSchema = z.looseObject({
 /** The body the teams list route answers with. */
 export const TeamListReadSchema = z.looseObject({
   teams: z.array(TeamReadSchema),
-});
-
-/** One team member, joined with their user row for display. */
-export const TeamMemberReadSchema = z.looseObject({
-  added_at: z.string(),
-  avatar_url: z.string().nullable().default(null),
-  display_name: z.string(),
-  email: z.string(),
-  full_name: z.string().default(''),
-  role: z.enum(['admin', 'member']),
-  user_id: z.string(),
-  user_status: UserStatusReadSchema.nullable().default(null),
 });
 
 /** The body the team members list route answers with. */

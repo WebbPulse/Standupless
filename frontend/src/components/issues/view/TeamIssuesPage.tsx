@@ -55,6 +55,7 @@ import RetiredTeamBanner from '../../team/RetiredTeamBanner';
 import { ErrorAlert } from '../../ui/alert';
 import EmptyState from '../../ui/empty-state';
 import FavoriteButton from '../../ui/FavoriteButton';
+import { SkeletonToolbar } from '../../ui/skeleton';
 import Spinner from '../../ui/spinner';
 import SubTeamToggle from '../../workspace/SubTeamToggle';
 import TeamIssueScopeTabs from '../../workspace/TeamIssueScopeTabs';
@@ -190,7 +191,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
 
   if (team === null) {
     return (
-      <WorkspaceShell>
+      <WorkspaceShell toolbar={<SkeletonToolbar label="Loading toolbar" />}>
         {error !== null && (
           <ErrorAlert
             message={errorMessage(error, 'Could not load this team.')}
@@ -230,7 +231,10 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
 
   if (!defaultsReady) {
     return (
-      <WorkspaceShell>
+      <WorkspaceShell
+        title={<TeamTitle name={team.name} keyPrefix={team.key_prefix} />}
+        toolbar={<SkeletonToolbar label="Loading toolbar" />}
+      >
         <Spinner label="Loading team" />
       </WorkspaceShell>
     );

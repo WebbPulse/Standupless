@@ -55,6 +55,7 @@ import {
 } from '../../hooks/useShortcuts';
 import IssuePane from '../../components/issues/IssuePane';
 import IssueDetail from './IssueDetail';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const getIssueByKey = vi.fn<(key?: string) => Promise<IssueRead>>();
 const updateIssue = vi.fn<(id: string, body: unknown) => Promise<IssueRead>>();
@@ -122,6 +123,12 @@ vi.mock('../../api/issues', async () => {
 const createLabel = vi.fn<(body: unknown) => Promise<LabelRead>>();
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['proj-1', 'proj-2'], {
+      statuses: () => listStatuses(),
+      labels: () => listLabels(),
+      members: () => listTeamMembers(),
+    }),
   listTeams: () => listTeams(),
   listStatuses: () => listStatuses(),
   listLabels: () => listLabels(),

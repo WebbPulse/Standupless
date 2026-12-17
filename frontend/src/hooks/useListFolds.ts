@@ -11,8 +11,13 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
+import { ListFoldsReadSchema } from '../api/schemas.generated';
 import { getListFolds, putListFolds } from '../api/views';
 import { errorMessage } from '../lib/errors';
+import { READ_ON_MOUNT } from '../lib/polling';
+import { listFoldsKey } from '../lib/queryKeys';
 import { showErrorToast } from '../lib/toast';
 
 /** Where folds were kept in the browser before they moved to the server. */
@@ -82,6 +87,7 @@ export const useListFolds = (
   const latest = useRef<Held>(current);
   latest.current = current;
   const touched = useRef<string | undefined>(undefined);
+  const legacy = useRef<{ id: string; keys: string[] } | null>(null);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
 
   const save = useCallback(
@@ -102,25 +108,35 @@ export const useListFolds = (
   useEffect(() => {
     if (id === undefined || listKey === undefined) return;
     touched.current = undefined;
-    const legacy = takeLegacyFolds(legacyFoldsKey(workspaceId, listKey));
-    if (legacy.length > 0) setHeld({ id, keys: new Set(legacy) });
-    const controller = new AbortController();
-    getListFolds(workspaceId, listKey, controller.signal)
-      .then((read) => {
-        if (controller.signal.aborted || touched.current === id) return;
-        if (read.collapsed_groups.length > 0) {
-          setHeld({ id, keys: new Set(read.collapsed_groups) });
-          return;
-        }
-        if (legacy.length > 0) save(legacy);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && legacy.length > 0) save(legacy);
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [id, workspaceId, listKey, save]);
+    const keys = takeLegacyFolds(legacyFoldsKey(workspaceId, listKey));
+    legacy.current = { id, keys };
+    if (keys.length > 0) setHeld({ id, keys: new Set(keys) });
+  }, [id, workspaceId, listKey]);
+
+  const auth = useQueryAuth();
+  const { data: read, error: readError } = usePolledQuery(
+    ({ signal }) => getListFolds(workspaceId, listKey ?? '', signal),
+    {
+      ...READ_ON_MOUNT,
+      parse: ListFoldsReadSchema,
+      enabled: id !== undefined,
+      queryKey: listFoldsKey(workspaceId, listKey ?? ''),
+      auth,
+    }
+  );
+
+  useEffect(() => {
+    if (id === undefined || touched.current === id) return;
+    if (read === null && readError === null) return;
+    if (read !== null && read.collapsed_groups.length > 0) {
+      setHeld({ id, keys: new Set(read.collapsed_groups) });
+      return;
+    }
+    const carried = legacy.current;
+    if (carried?.id !== id || carried.keys.length === 0) return;
+    legacy.current = null;
+    save(carried.keys);
+  }, [id, read, readError, save]);
 
   const toggle = useCallback(
     (key: string): void => {

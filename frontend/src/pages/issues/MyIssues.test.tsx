@@ -37,6 +37,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import MyIssues, { ACTIVITY_EMPTY } from './MyIssues';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const listMemberIssues =
   vi.fn<(userId: string) => Promise<MemberActivityListRead>>();
@@ -77,6 +78,10 @@ vi.mock('../../api/issues', async () => {
 });
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['team-1', 'team-2'], {
+      statuses: listStatuses,
+    }),
   listTeams: () => listTeams(),
   listStatuses: (_w: string, teamId: string) => listStatuses(teamId),
   listLabels: () => Promise.resolve([]),

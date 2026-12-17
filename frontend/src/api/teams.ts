@@ -36,6 +36,8 @@ import type {
   OverrideUpdate,
   SlaSettingsRead,
   SlaSettingsUpdate,
+  TeamConfigListRead,
+  TeamConfigRead,
   TeamCreate,
   TeamListRead,
   TeamMemberListRead,
@@ -64,6 +66,7 @@ import {
   SlaSettingsReadSchema,
   StatusListReadSchema,
   StatusReadSchema,
+  TeamConfigListReadSchema,
   TeamDisplayDefaultsReadSchema,
   TeamListReadSchema,
   TeamMemberListReadSchema,
@@ -332,6 +335,36 @@ export const deleteTeam = async (
 ): Promise<void> => {
   await apiClient.delete(teamPath(workspaceId, teamId));
 };
+
+/** The route every team's statuses, labels, members and cycles are read from at once. */
+export const teamConfigPath = (workspaceId: string): string =>
+  `/workspaces/${workspaceId}/teams/config`;
+
+/**
+ * Lists every team the caller finds with its statuses, labels, members and
+ * cycles, in one request however many teams the workspace has. Handed a
+ * polled query's context, the read is conditional on the held ETag.
+ */
+export function listTeamConfigs(
+  workspaceId: string,
+  signal?: AbortSignal
+): Promise<TeamConfigRead[]>;
+export function listTeamConfigs(
+  workspaceId: string,
+  context: PolledQueryContext
+): Promise<PolledResponse<TeamConfigRead[] | undefined>>;
+export function listTeamConfigs(
+  workspaceId: string,
+  context?: ReadContext
+): Promise<TeamConfigRead[] | PolledResponse<TeamConfigRead[] | undefined>> {
+  return conditionalGet<TeamConfigListRead, TeamConfigRead[]>(
+    teamConfigPath(workspaceId),
+    TeamConfigListReadSchema,
+    signalOptions,
+    context,
+    (body) => (Array.isArray(body?.teams) ? body.teams : [])
+  );
+}
 
 /**
  * Lists a team's members. Handed a polled query's context, the read is

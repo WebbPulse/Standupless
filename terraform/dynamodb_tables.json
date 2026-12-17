@@ -372,6 +372,12 @@
         "name": "ws_team-changed_at-index",
         "projection_type": "ALL",
         "range_key": "changed_at"
+      },
+      {
+        "hash_key": "ws_team",
+        "name": "ws_team-updated_at-index",
+        "projection_type": "ALL",
+        "range_key": "updated_at"
       }
     ],
     "hash_key": "workspace_id",
@@ -428,6 +434,14 @@
       {
         "name": "project_order",
         "type": "S"
+      },
+      {
+        "name": "initiative_order",
+        "type": "S"
+      },
+      {
+        "name": "parent_initiative_id",
+        "type": "S"
       }
     ],
     "global_secondary_indexes": [
@@ -442,6 +456,18 @@
         "name": "workspace_id-project_order-index",
         "projection_type": "ALL",
         "range_key": "project_order"
+      },
+      {
+        "hash_key": "workspace_id",
+        "name": "workspace_id-initiative_order-index",
+        "projection_type": "ALL",
+        "range_key": "initiative_order"
+      },
+      {
+        "hash_key": "parent_initiative_id",
+        "name": "parent_initiative_id-workspace_id-index",
+        "projection_type": "ALL",
+        "range_key": "workspace_id"
       }
     ],
     "hash_key": "workspace_id",

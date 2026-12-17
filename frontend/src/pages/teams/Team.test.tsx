@@ -40,6 +40,8 @@ import BoundKeys from '../../test/BoundKeys';
 import { keysBound } from '../../test/shortcuts';
 import Team from './Team';
 import TeamArchive from './TeamArchive';
+import { teamConfigsFrom } from '../../test/teamConfigs';
+import { TOOLBAR_ROW_HEIGHT } from '../../components/ui/skeleton';
 
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const listStatuses = vi.fn<() => Promise<StatusRead[]>>();
@@ -92,6 +94,12 @@ vi.mock('../../api/issues', async () => {
 });
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['team-1'], {
+      statuses: () => listStatuses(),
+      labels: () => listLabels(),
+      members: () => listTeamMembers(),
+    }),
   listTeams: () => listTeams(),
   listStatuses: () => listStatuses(),
   listLabels: () => listLabels(),
@@ -374,6 +382,37 @@ describe('resolving the team', () => {
     expect(
       await screen.findByText('Could not load this team.')
     ).toBeInTheDocument();
+  });
+});
+
+describe('the toolbar', () => {
+  it('holds its final height while the team display is still loading', async () => {
+    let release: (value: TeamDisplayDefaultsRead) => void = () => undefined;
+    getDisplayDefaults.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    renderPage();
+
+    const placeholder = await screen.findByRole('status', {
+      name: 'Loading toolbar',
+    });
+    expect(placeholder.closest('header')).not.toBeNull();
+    expect(placeholder).toHaveAttribute('data-toolbar-row');
+    expect(placeholder).toHaveClass(...TOOLBAR_ROW_HEIGHT.split(' '));
+    expect(listIssues).not.toHaveBeenCalled();
+
+    release(noDefaults);
+
+    const filter = await screen.findByRole('button', { name: /Filter/ });
+    const toolbarRow = filter.closest('[data-toolbar-row]');
+    expect(toolbarRow).not.toBeNull();
+    expect(toolbarRow?.closest('header')).not.toBeNull();
+    expect(toolbarRow).toHaveClass(...TOOLBAR_ROW_HEIGHT.split(' '));
+    expect(
+      screen.queryByRole('status', { name: 'Loading toolbar' })
+    ).not.toBeInTheDocument();
   });
 });
 

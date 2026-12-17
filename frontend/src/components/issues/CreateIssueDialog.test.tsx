@@ -47,6 +47,7 @@ import {
 } from '../../lib/issueDraft';
 import { DEFAULT_PREFERENCES, setPreferences } from '../../lib/preferences';
 import CreateIssueDialog, { type CreateIssuePreset } from './CreateIssueDialog';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 /** How long the lazily loaded editor may take to arrive on a busy runner. */
 const EDITOR_LOAD_MS = 10_000;
@@ -93,6 +94,10 @@ vi.mock('../../api/issues', () => ({
 }));
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['t-1', 't-2'], {
+      statuses: listStatuses,
+    }),
   listTeams: () => listTeams(),
   listStatuses: (_w: string, teamId: string) => listStatuses(teamId),
   listLabels: () => Promise.resolve([]),

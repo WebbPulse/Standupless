@@ -62,7 +62,7 @@ import { ErrorAlert } from '../ui/alert';
 import { Badge } from '../ui/badge';
 import Button, { IconButton } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
-import { Input, Textarea } from '../ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 import Label from '../ui/label';
 import { FormFieldsEditor, formFieldsComplete } from './FormFieldsEditor';
 import {

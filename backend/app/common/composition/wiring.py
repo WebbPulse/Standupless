@@ -25,6 +25,7 @@ from webbpulse import composition
 from webbpulse.composition import OTLP_ENDPOINT_ENV, check_secrets, local_authorizer, resolve_domains, scope_for
 from webbpulse.http import DEFAULT_CORS_ALLOW_HEADERS
 
+from app.common.composition.logs import configure_logging
 from app.common.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -91,19 +92,6 @@ class Domain(composition.Domain):
         from app.common.db.dynamo.registry import tables_for
 
         return tuple(t for t in tables_for(self.read_repositories) if t not in self.tables)
-
-
-def configure_logging(service: "str | None" = None) -> None:
-    """The shared JSON log format on stderr, with the log context filter attached.
-
-    Stderr keeps a command's stdout data clean of log lines. Calling it twice is harmless.
-    """
-    import sys
-
-    from webbpulse.log_context import attach_log_context
-
-    composition.configure_logging(settings, service=service or settings.PROJECT_NAME, stream=sys.stderr)
-    attach_log_context(logging.getLogger())
 
 
 def configure_tracing(domain: "composition.Domain") -> bool:

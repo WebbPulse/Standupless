@@ -16,11 +16,11 @@ racing the consumer cannot restore a count the consumer already moved.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Callable, Literal, Mapping
+from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
-from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid
+from webbpulse.dynamodb import ConditionFailed, Page, Repository, TransactionCanceled, gather_reads, new_ulid
 
 from app.common.bulk_import import IMPORT_BATCH_ATTRIBUTE
 from app.common.change_source import ChangeSource
@@ -39,6 +39,30 @@ MIGRATION_PARTITION = "_migrations"
 
 PROJECT_ORDER_READY_KEY = "project_order_index"
 """The marker the project order backfill writes once every project row carries `project_order`."""
+
+BLOCKED_BY_READY_KEY = "project_blocked_by_rows"
+"""The marker the blocked-by backfill writes once every dependency has its blocked-by row."""
+
+INITIATIVE_ORDER_INDEX = "workspace_id-initiative_order-index"
+
+INITIATIVE_ORDER_ATTRIBUTE = "initiative_order"
+
+INITIATIVE_PARENT_INDEX = "parent_initiative_id-workspace_id-index"
+"""Each sub-initiative under its parent's id, so a page reads the children of its initiatives alone."""
+
+INITIATIVE_ORDER_READY_KEY = "initiative_order_index"
+"""The marker the initiative order backfill writes once every initiative and its project memberships are indexed."""
+
+INITIATIVE_MEMBER = "initiative_project"
+
+INITIATIVE_MEMBER_KEY_PREFIX = "initiative_project#"
+"""Where a project's membership of an initiative is filed, one key-only row per pair.
+
+`begins_with("initiative#")` never matches it, so the initiative listing never
+reads a membership row.
+"""
+
+_Row = TypeVar("_Row")
 
 _DATETIME: TypeAdapter[datetime] = TypeAdapter(datetime)
 
@@ -83,6 +107,18 @@ PROJECT_RELATION_KEY_PREFIX = "project_relation#"
 
 `begins_with("project#")` never matches it, so the project listing never reads a
 relation row.
+"""
+
+PROJECT_BLOCKED_BY = "project_blocked_by"
+
+PROJECT_BLOCKED_BY_KEY_PREFIX = "project_blocked_by#"
+"""Where each dependency is filed a second time, under the blocked project first.
+
+`project_relation#<blocker>#<blocked>` answers a blocker's dependencies by prefix;
+this row, `project_blocked_by#<blocked>#<blocker>`, answers a blocked project's,
+so a page of projects reads its dependencies by key rather than reading every
+dependency of the workspace. Neither `begins_with("project#")` nor
+`begins_with("project_relation#")` matches it.
 """
 
 PROJECT_LABEL = "project_label"
@@ -314,6 +350,62 @@ def project_index_key(item: Mapping[str, Any]) -> dict[str, Any]:
     return {name: item[name] for name in PROJECT_INDEX_KEY_ATTRIBUTES}
 
 
+def initiative_order(initiative: Initiative) -> str:
+    """The range value an initiative sorts by in `workspace_id-initiative_order-index`.
+
+    Dated initiatives come first by target date, undated ones after them, each tie
+    broken by initiative id, which is the initiative list's own order.
+
+    Args:
+        initiative: The initiative to order.
+
+    Returns:
+        `0#<target_date>#<initiative_id>` for a dated initiative, `1#<initiative_id>` otherwise.
+    """
+    if initiative.target_date:
+        return f"0#{initiative.target_date}#{initiative.initiative_id}"
+    return f"1#{initiative.initiative_id}"
+
+
+INITIATIVE_INDEX_KEY_ATTRIBUTES: tuple[str, ...] = ("workspace_id", "planning_key", INITIATIVE_ORDER_ATTRIBUTE)
+"""The attributes of a `workspace_id-initiative_order-index` key: the index's own and the table's."""
+
+
+def initiative_index_key(item: Mapping[str, Any]) -> dict[str, Any]:
+    """The `workspace_id-initiative_order-index` key of one stored initiative row, a page's resume point."""
+    return {name: item[name] for name in INITIATIVE_INDEX_KEY_ATTRIBUTES}
+
+
+def initiative_member_prefix(initiative_id: str) -> str:
+    """The sort key prefix every project membership row of one initiative shares."""
+    return f"{INITIATIVE_MEMBER_KEY_PREFIX}{initiative_id}#"
+
+
+def initiative_member_key(initiative_id: str, project_id: str) -> str:
+    """The sort key of the row recording that one project belongs to one initiative."""
+    return f"{initiative_member_prefix(initiative_id)}{project_id}"
+
+
+def index_start_key(
+    payload: Mapping[str, Any] | None, attributes: tuple[str, ...], workspace_id: str
+) -> dict[str, Any] | None:
+    """A decoded cursor as one workspace's index key, or `None` to start from the first page.
+
+    Args:
+        payload: The cursor's decoded start key, or `None` when it would not decode.
+        attributes: The attributes the index's key is made of.
+        workspace_id: The workspace being listed, which the key must name.
+
+    Returns:
+        The key, when it holds exactly `attributes`, every one a string, and names this workspace.
+    """
+    if payload is None or set(payload) != set(attributes):
+        return None
+    if not all(isinstance(value, str) for value in payload.values()) or payload["workspace_id"] != workspace_id:
+        return None
+    return dict(payload)
+
+
 def milestone_prefix(project_id: str) -> str:
     """The sort key prefix every milestone of one project shares.
 
@@ -358,7 +450,22 @@ def project_relation_key(blocker_id: str, blocked_id: str) -> str:
     One row per pair in one direction, so a link and its inverse can never both
     be stored and a repeat link lands on the key that is already there.
     """
-    return f"{PROJECT_RELATION_KEY_PREFIX}{blocker_id}#{blocked_id}"
+    return f"{project_relation_prefix(blocker_id)}{blocked_id}"
+
+
+def project_relation_prefix(blocker_id: str) -> str:
+    """The sort key prefix of every dependency in which `blocker_id` blocks another project."""
+    return f"{PROJECT_RELATION_KEY_PREFIX}{blocker_id}#"
+
+
+def blocked_by_key(blocker_id: str, blocked_id: str) -> str:
+    """The sort key of one dependency's blocked-by row, filed under the blocked project."""
+    return f"{blocked_by_prefix(blocked_id)}{blocker_id}"
+
+
+def blocked_by_prefix(blocked_id: str) -> str:
+    """The sort key prefix of every blocked-by row of one blocked project."""
+    return f"{PROJECT_BLOCKED_BY_KEY_PREFIX}{blocked_id}#"
 
 
 def project_label_key(label_id: str) -> str:
@@ -1285,8 +1392,13 @@ def as_project_update(item: Mapping[str, Any]) -> ProjectUpdateRow:
 
 
 def as_initiative_item(initiative: Initiative) -> dict[str, Any]:
-    """One initiative as the stored item, null optional fields dropped."""
+    """One initiative as the stored item, null optional fields dropped.
+
+    Its `initiative_order` is written on every save, so the initiative list index
+    follows a changed target date.
+    """
     item = initiative.model_dump(mode="json")
+    item[INITIATIVE_ORDER_ATTRIBUTE] = initiative_order(initiative)
     for name in INITIATIVE_OPTIONAL_FIELDS:
         if item.get(name) is None:
             item.pop(name, None)
@@ -1294,8 +1406,8 @@ def as_initiative_item(initiative: Initiative) -> dict[str, Any]:
 
 
 def as_initiative(item: Mapping[str, Any]) -> Initiative:
-    """One stored item as an `Initiative`."""
-    return Initiative.model_validate(dict(item))
+    """One stored item as an `Initiative`, ignoring the index composites."""
+    return Initiative.model_validate({key: value for key, value in item.items() if key not in INDEX_ATTRIBUTE_NAMES})
 
 
 def is_initiative(item: Mapping[str, Any]) -> bool:
@@ -1344,7 +1456,7 @@ def is_project_update(item: Mapping[str, Any]) -> bool:
     return str(item.get("kind", "")) == PROJECT_UPDATE
 
 
-INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = ("ws_team", PROJECT_ORDER_ATTRIBUTE)
+INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = ("ws_team", PROJECT_ORDER_ATTRIBUTE, INITIATIVE_ORDER_ATTRIBUTE)
 """The denormalised composites a read strips back off a stored row.
 
 `target_date` is not stripped: it is a project's own field, and for a cycle it is
@@ -1419,6 +1531,26 @@ def is_project_relation(item: Mapping[str, Any]) -> bool:
 def as_project_relation(item: Mapping[str, Any]) -> ProjectRelation:
     """One stored item as a `ProjectRelation`."""
     return ProjectRelation.model_validate(dict(item))
+
+
+def as_blocked_by_item(relation: ProjectRelation) -> dict[str, Any]:
+    """The blocked-by row of one dependency: the dependency's fields under the blocked project's key."""
+    return relation.model_dump(mode="json") | {
+        "planning_key": blocked_by_key(relation.project_id, relation.target_project_id),
+        "kind": PROJECT_BLOCKED_BY,
+    }
+
+
+def is_blocked_by(item: Mapping[str, Any]) -> bool:
+    """Whether one stored row is a dependency's blocked-by row."""
+    return str(item.get("kind", "")) == PROJECT_BLOCKED_BY
+
+
+def relation_of_blocked_by(item: Mapping[str, Any]) -> ProjectRelation:
+    """The dependency one blocked-by row files, keyed as the dependency's own row is."""
+    relation = dict(item) | {"kind": PROJECT_RELATION}
+    relation["planning_key"] = project_relation_key(str(item["project_id"]), str(item["target_project_id"]))
+    return ProjectRelation.model_validate(relation)
 
 
 def is_milestone(item: Mapping[str, Any]) -> bool:
@@ -1545,6 +1677,8 @@ class PlanningRepository:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(PLANNING, repository)
         self._project_order_ready = False
+        self._initiative_order_ready = False
+        self._blocked_by_ready = False
         self.update_threads = UpdateThreadStore(self._repository)
         self.initiative_update_threads = UpdateThreadStore(self._repository, INITIATIVE_THREADS)
 
@@ -1600,11 +1734,7 @@ class PlanningRepository:
         return sorted(rows, key=milestone_order)
 
     def list_workspace_milestones(self, workspace_id: str, *, max_items: int = 10_000) -> list[ProjectMilestone]:
-        """Every milestone of every project in the workspace, in one query under the milestone prefix.
-
-        The project list reads this once to mark milestones on the timeline rather
-        than reading each project's milestones in turn.
-        """
+        """Every milestone of every project in the workspace, in one query under the milestone prefix."""
         if not workspace_id:
             return []
         items = self._repository.iter_query(
@@ -1825,21 +1955,150 @@ class PlanningRepository:
             return None
         return as_project_relation(item)
 
+    def list_relations_of_projects(self, workspace_id: str, project_ids: Iterable[str]) -> list[ProjectRelation]:
+        """Every dependency either end of which is one of `project_ids`, oldest first.
+
+        Two prefix queries per project, run concurrently: its own dependencies under
+        `project_relation#<id>#` and the ones blocking it under its blocked-by rows.
+        The reads grow with the projects asked about, not with the workspace. Until
+        the blocked-by backfill has run, the blocked-by rows may be missing, so this
+        falls back to every dependency of the workspace.
+
+        Args:
+            workspace_id: The workspace the projects belong to.
+            project_ids: The projects whose dependencies are read.
+
+        Returns:
+            The dependencies, each once, ordered by relation id.
+        """
+        wanted = sorted(set(project_ids))
+        if not workspace_id or not wanted:
+            return []
+        if not self.blocked_by_ready():
+            return [row for row in self.list_project_relations(workspace_id) if any(map(row.involves, wanted))]
+        prefixes = [
+            prefix
+            for project_id in wanted
+            for prefix in (project_relation_prefix(project_id), blocked_by_prefix(project_id))
+        ]
+        pages = gather_reads([self._prefix_reader(workspace_id, prefix) for prefix in prefixes])
+        found: dict[str, ProjectRelation] = {}
+        for item in (item for page in pages for item in page):
+            if is_project_relation(item):
+                relation = as_project_relation(item)
+            elif is_blocked_by(item):
+                relation = relation_of_blocked_by(item)
+            else:
+                continue
+            found.setdefault(relation.planning_key, relation)
+        return sorted(found.values(), key=lambda row: row.relation_id)
+
     def create_project_relation(self, relation: ProjectRelation) -> ProjectRelation:
-        """Store a new dependency, raising `ConditionFailed` when the pair is already linked."""
-        self._repository.put(relation.model_dump(mode="json"), condition=Attr("planning_key").not_exists())
+        """Store a new dependency and its blocked-by row together.
+
+        Raises:
+            ConditionFailed: When the pair is already linked.
+        """
+        try:
+            self._repository.transact_write(
+                [
+                    self._repository.put_action(
+                        relation.model_dump(mode="json"), condition=Attr("planning_key").not_exists()
+                    ),
+                    self._repository.put_action(as_blocked_by_item(relation)),
+                ]
+            )
+        except TransactionCanceled as exc:
+            if exc.conditional_check_failed:
+                raise ConditionFailed(PLANNING.suffix, "project relation exists") from exc
+            raise
         return relation
+
+    def delete_project_relation(self, relation: ProjectRelation) -> None:
+        """Remove one dependency and its blocked-by row."""
+        self._repository.delete_many(self._relation_keys(relation))
+
+    def put_blocked_by(self, relation: ProjectRelation) -> None:
+        """Write one dependency's blocked-by row, for the backfill; rewriting it is harmless."""
+        self._repository.put(as_blocked_by_item(relation))
+
+    def blocked_by_ready(self) -> bool:
+        """Whether every dependency has its blocked-by row, so per-project dependency reads are whole.
+
+        Read from the marker the blocked-by backfill writes. A true answer is kept
+        for the life of this repository, since the marker is never removed.
+        """
+        if self._blocked_by_ready:
+            return True
+        self._blocked_by_ready = self._migrated(BLOCKED_BY_READY_KEY)
+        return self._blocked_by_ready
+
+    def mark_blocked_by_ready(self) -> None:
+        """Record that every dependency has its blocked-by row, switching readers onto them."""
+        self._mark_migrated(BLOCKED_BY_READY_KEY)
+        self._blocked_by_ready = True
 
     def delete_project_relations_for(self, workspace_id: str, project_id: str) -> int:
         """Remove every dependency either end of which is one project, returning how many went."""
         if not workspace_id or not project_id:
             return 0
-        keys = [
-            {"workspace_id": workspace_id, "planning_key": row.planning_key}
-            for row in self.list_project_relations(workspace_id)
-            if row.involves(project_id)
+        relations = [row for row in self.list_project_relations(workspace_id) if row.involves(project_id)]
+        keys = [key for row in relations for key in self._relation_keys(row)]
+        if keys:
+            self._repository.delete_many(keys)
+        return len(relations)
+
+    @staticmethod
+    def _relation_keys(relation: ProjectRelation) -> list[dict[str, str]]:
+        """The keys of one dependency's own row and its blocked-by row."""
+        return [
+            {"workspace_id": relation.workspace_id, "planning_key": relation.planning_key},
+            {
+                "workspace_id": relation.workspace_id,
+                "planning_key": blocked_by_key(relation.project_id, relation.target_project_id),
+            },
         ]
-        return self._repository.delete_many(keys) if keys else 0
+
+    def _prefix_reader(self, workspace_id: str, prefix: str) -> Callable[[], list[dict[str, Any]]]:
+        """A read of every row under one sort key prefix, to hand to `gather_reads`.
+
+        Args:
+            workspace_id: The partition read.
+            prefix: The sort key prefix.
+
+        Returns:
+            A callable answering the rows in sort key order.
+        """
+
+        def read() -> list[dict[str, Any]]:
+            return list(
+                self._repository.iter_query(
+                    Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(prefix)
+                )
+            )
+
+        return read
+
+    def list_milestones_of_projects(
+        self, workspace_id: str, project_ids: Iterable[str]
+    ) -> dict[str, list[ProjectMilestone]]:
+        """The milestones of each of `project_ids`, in manual order, one prefix query per project run concurrently.
+
+        Args:
+            workspace_id: The workspace the projects belong to.
+            project_ids: The projects whose milestones are read.
+
+        Returns:
+            Each asked project's milestones, an empty list for a project with none.
+        """
+        wanted = sorted(set(project_ids))
+        if not workspace_id or not wanted:
+            return {}
+        pages = gather_reads([self._prefix_reader(workspace_id, milestone_prefix(project_id)) for project_id in wanted])
+        return {
+            project_id: sorted((as_milestone(item) for item in page if is_milestone(item)), key=milestone_order)
+            for project_id, page in zip(wanted, pages, strict=True)
+        }
 
     def get_project_label(self, workspace_id: str, label_id: str) -> ProjectLabel | None:
         """One project label of the workspace, or `None`."""
@@ -1977,7 +2236,9 @@ class PlanningRepository:
     def list_initiatives(self, workspace_id: str, *, max_items: int = 1000) -> list[Initiative]:
         """Every initiative of the workspace, by target date ascending, undated last.
 
-        A bounded set a workspace plans by hand, read whole as projects are.
+        A bounded set a workspace plans by hand, read whole as projects are. The
+        list route pages `workspace_id-initiative_order-index` through
+        `page_initiatives` instead once the initiative order backfill has run.
         """
         if not workspace_id:
             return []
@@ -1987,6 +2248,159 @@ class PlanningRepository:
         )
         rows = [as_initiative(item) for item in items if is_initiative(item)]
         return sorted(rows, key=lambda row: (row.target_date is None, row.target_date or "", row.initiative_id))
+
+    def page_initiatives(
+        self,
+        workspace_id: str,
+        *,
+        limit: int,
+        start_key: Mapping[str, Any] | None,
+        keep: Callable[[Initiative], bool],
+    ) -> tuple[list[Initiative], dict[str, Any] | None]:
+        """One page of the workspace's initiatives that `keep` accepts, in the initiative list's order.
+
+        Reads `workspace_id-initiative_order-index` the way `page_projects` reads the
+        project index, so the rows read grow with the page and the rows `keep` turns
+        away, never with the workspace. Only valid once `initiative_order_ready`
+        answers true.
+
+        Args:
+            workspace_id: The workspace whose initiatives are read.
+            limit: The most initiatives to answer.
+            start_key: The index key the previous page ended on, or `None` for the first page.
+            keep: Whether one initiative belongs on the page.
+
+        Returns:
+            The page's initiatives and the index key of its last one, or `None` for the key
+            when no accepted initiative follows it.
+        """
+        return self._page_index(
+            workspace_id,
+            INITIATIVE_ORDER_INDEX,
+            limit=limit,
+            start_key=start_key,
+            read=lambda item: as_initiative(item) if is_initiative(item) else None,
+            keep=keep,
+            key_of=initiative_index_key,
+        )
+
+    def get_initiatives(self, workspace_id: str, initiative_ids: Iterable[str]) -> list[Initiative]:
+        """The stored initiatives among `initiative_ids`, read in batches by key, in no particular order.
+
+        Args:
+            workspace_id: The workspace the initiatives belong to.
+            initiative_ids: The ids to read; an id with no initiative is left out.
+
+        Returns:
+            The initiatives found.
+        """
+        wanted = sorted({initiative_id for initiative_id in initiative_ids if initiative_id})
+        if not workspace_id or not wanted:
+            return []
+        items = self._repository.batch_get(
+            [{"workspace_id": workspace_id, "planning_key": initiative_key(initiative_id)} for initiative_id in wanted]
+        )
+        return [as_initiative(item) for item in items if is_initiative(item)]
+
+    def initiative_children(self, workspace_id: str, parent_id: str) -> list[Initiative]:
+        """The initiatives that name `parent_id` as their parent, read off `parent_initiative_id-workspace_id-index`.
+
+        Args:
+            workspace_id: The workspace the parent belongs to.
+            parent_id: The parent initiative.
+
+        Returns:
+            Its direct sub-initiatives, never the parent itself, in no particular order.
+        """
+        if not workspace_id or not parent_id:
+            return []
+        items = self._repository.iter_query(
+            Key("parent_initiative_id").eq(parent_id) & Key("workspace_id").eq(workspace_id),
+            index_name=INITIATIVE_PARENT_INDEX,
+        )
+        return [as_initiative(item) for item in items if is_initiative(item) and item.get("initiative_id") != parent_id]
+
+    def initiative_projects(self, workspace_id: str, initiative_ids: Iterable[str]) -> dict[str, list[Project]]:
+        """The current projects of each initiative, found through its membership rows rather than every project.
+
+        Each initiative's membership rows are read under its own prefix, then the
+        projects they name are read by key once each. A membership row is written
+        before the project it records, and one left behind when a project leaves an
+        initiative or is deleted is never removed, so a project counts only when its
+        own `initiative_ids` still names the initiative. Only complete once
+        `initiative_order_ready` answers true.
+
+        Args:
+            workspace_id: The workspace the initiatives belong to.
+            initiative_ids: The initiatives whose projects are read.
+
+        Returns:
+            Each initiative with at least one project mapped to its projects, by target
+            date ascending, undated last, as `list_projects` orders them.
+        """
+        wanted = list(dict.fromkeys(initiative_id for initiative_id in initiative_ids if initiative_id))
+        if not workspace_id or not wanted:
+            return {}
+        members: dict[str, list[str]] = {}
+        for initiative_id in wanted:
+            prefix = initiative_member_prefix(initiative_id)
+            items = self._repository.iter_query(
+                Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(prefix),
+                projection="planning_key",
+            )
+            members[initiative_id] = [str(item["planning_key"])[len(prefix) :] for item in items]
+        project_ids = sorted({project_id for ids in members.values() for project_id in ids})
+        found: dict[str, Project] = {}
+        if project_ids:
+            items = self._repository.batch_get(
+                [{"workspace_id": workspace_id, "planning_key": project_key(project_id)} for project_id in project_ids]
+            )
+            found = {
+                project.project_id: project
+                for project in (as_project(item) for item in items if is_current_project(item))
+            }
+        grouped: dict[str, list[Project]] = {}
+        for initiative_id, ids in members.items():
+            rows = [
+                found[project_id]
+                for project_id in ids
+                if project_id in found and initiative_id in found[project_id].initiative_ids
+            ]
+            if rows:
+                grouped[initiative_id] = sorted(
+                    rows, key=lambda row: (row.target_date is None, row.target_date or "", row.project_id)
+                )
+        return grouped
+
+    def record_initiative_memberships(self, workspace_id: str, project_id: str, initiative_ids: Iterable[str]) -> int:
+        """Write the membership row of one project in each of `initiative_ids`, an idempotent upsert.
+
+        Called before the project row itself is written, so a reader never finds a
+        project in an initiative that has no row for it; a row for an initiative the
+        project then failed to join is read past.
+
+        Args:
+            workspace_id: The workspace the project belongs to.
+            project_id: The project.
+            initiative_ids: The initiatives it belongs to.
+
+        Returns:
+            How many rows were written.
+        """
+        ids = list(dict.fromkeys(initiative_id for initiative_id in initiative_ids if initiative_id))
+        if not workspace_id or not project_id or not ids:
+            return 0
+        self._repository.put_many(
+            [
+                {
+                    "workspace_id": workspace_id,
+                    "planning_key": initiative_member_key(initiative_id, project_id),
+                    "kind": INITIATIVE_MEMBER,
+                }
+                for initiative_id in ids
+            ]
+        )
+        return len(ids)
 
     def create_initiative(self, initiative: Initiative) -> Initiative:
         """Store a new initiative, raising `ConditionFailed` when the key is taken."""
@@ -2020,6 +2434,7 @@ class PlanningRepository:
         if not workspace_id or not project_id:
             return None
         ids = list(dict.fromkeys(initiative_ids))
+        self.record_initiative_memberships(workspace_id, project_id, ids)
         names = {
             "#initiative": "initiative_id",
             "#initiatives": "initiative_ids",
@@ -2341,7 +2756,11 @@ class PlanningRepository:
         return cycle
 
     def create_project(self, project: Project) -> Project:
-        """Store a new project, raising `ConditionFailed` when the key is taken."""
+        """Store a new project, raising `ConditionFailed` when the key is taken.
+
+        Its initiative membership rows are written first, as `record_initiative_memberships` describes.
+        """
+        self.record_initiative_memberships(project.workspace_id, project.project_id, project.initiative_ids)
         self._repository.put(as_project_item(project), condition=Attr("planning_key").not_exists())
         return project
 
@@ -2367,7 +2786,9 @@ class PlanningRepository:
         the row alone once the text moved on. Raises `ConditionFailed` when the
         row is gone or no longer meets `condition`. The bulk import marker is
         cleared unless `keep_import_batch` says this is the importer's own re-run.
+        Its initiative membership rows are written first, as `record_initiative_memberships` describes.
         """
+        self.record_initiative_memberships(project.workspace_id, project.project_id, project.initiative_ids)
         stored = self._replace_fields(
             _marked(as_project_item(project), keep_import_batch), PROJECT_OPTIONAL_FIELDS, condition=condition
         )
@@ -2816,28 +3237,65 @@ class PlanningRepository:
             The page's projects and the index key of its last one, or `None` for the key
             when no accepted project follows it.
         """
+        return self._page_index(
+            workspace_id,
+            PROJECT_ORDER_INDEX,
+            limit=limit,
+            start_key=start_key,
+            read=lambda item: as_project(item) if is_current_project(item) else None,
+            keep=keep,
+            key_of=project_index_key,
+        )
+
+    def _page_index(
+        self,
+        workspace_id: str,
+        index_name: str,
+        *,
+        limit: int,
+        start_key: Mapping[str, Any] | None,
+        read: Callable[[Mapping[str, Any]], _Row | None],
+        keep: Callable[[_Row], bool],
+        key_of: Callable[[Mapping[str, Any]], dict[str, Any]],
+    ) -> tuple[list[_Row], dict[str, Any] | None]:
+        """One page of the rows of a workspace-hashed index that `keep` accepts, in the index's order.
+
+        Reads the index from `start_key` in pages of `limit + 1` rows until `limit`
+        accepted rows are found and one more accepted row shows the list goes on.
+
+        Args:
+            workspace_id: The workspace whose rows are read.
+            index_name: The index, hashed on `workspace_id`.
+            limit: The most rows to answer.
+            start_key: The index key the previous page ended on, or `None` for the first page.
+            read: One stored item as its row, or `None` for an item that is not one.
+            keep: Whether one row belongs on the page.
+            key_of: The index key of one stored item.
+
+        Returns:
+            The page's rows and the index key of its last one, or `None` for the key when
+            no accepted row follows it.
+        """
         if not workspace_id or limit <= 0:
             return [], None
-        rows: list[Project] = []
+        rows: list[_Row] = []
         last_key: dict[str, Any] | None = None
         resume = dict(start_key) if start_key else None
         while True:
             page = self._repository.query(
                 Key("workspace_id").eq(workspace_id),
-                index_name=PROJECT_ORDER_INDEX,
+                index_name=index_name,
                 limit=limit + 1,
                 start_key=resume,
             )
             for item in page.items:
-                if not is_current_project(item):
-                    continue
-                row = as_project(item)
-                if not keep(row):
+                row = read(item)
+                if row is None or not keep(row):
                     continue
                 if len(rows) == limit:
                     return rows, last_key
                 rows.append(row)
-                last_key = project_index_key(item)
+                last_key = key_of(item)
             if not page.has_more:
                 return rows, None
             resume = page.last_evaluated_key
@@ -2852,15 +3310,49 @@ class PlanningRepository:
         """
         if self._project_order_ready:
             return True
-        self._project_order_ready = self._get(MIGRATION_PARTITION, PROJECT_ORDER_READY_KEY) is not None
+        self._project_order_ready = self._migrated(PROJECT_ORDER_READY_KEY)
         return self._project_order_ready
 
     def mark_project_order_ready(self) -> None:
         """Record that every project row carries `project_order`, switching readers onto the index."""
-        self._repository.put(
-            {"workspace_id": MIGRATION_PARTITION, "planning_key": PROJECT_ORDER_READY_KEY, "kind": "migration"}
-        )
+        self._mark_migrated(PROJECT_ORDER_READY_KEY)
         self._project_order_ready = True
+
+    def initiative_order_ready(self) -> bool:
+        """Whether every initiative carries `initiative_order` and every project membership has its row.
+
+        Read from the marker the initiative backfill writes once both are true and
+        the initiative indexes are active. Until then the initiative list keeps its
+        whole-workspace read. A true answer is kept for the life of this repository.
+        """
+        if self._initiative_order_ready:
+            return True
+        self._initiative_order_ready = self._migrated(INITIATIVE_ORDER_READY_KEY)
+        return self._initiative_order_ready
+
+    def mark_initiative_order_ready(self) -> None:
+        """Record that the initiative indexes and membership rows are whole, switching the list onto them."""
+        self._mark_migrated(INITIATIVE_ORDER_READY_KEY)
+        self._initiative_order_ready = True
+
+    def _migrated(self, marker: str) -> bool:
+        """Whether a data migration's marker row exists.
+
+        Args:
+            marker: The marker's key under `MIGRATION_PARTITION`.
+
+        Returns:
+            True once the migration has written it.
+        """
+        return self._get(MIGRATION_PARTITION, marker) is not None
+
+    def _mark_migrated(self, marker: str) -> None:
+        """Write a data migration's marker row.
+
+        Args:
+            marker: The marker's key under `MIGRATION_PARTITION`.
+        """
+        self._repository.put({"workspace_id": MIGRATION_PARTITION, "planning_key": marker, "kind": "migration"})
 
     def stamp_project_order(self, item: Mapping[str, Any]) -> bool:
         """Write `project_order` onto one stored current project row, for the backfill.
@@ -2874,16 +3366,43 @@ class PlanningRepository:
         """
         if not is_current_project(item):
             return False
-        wanted = project_order(as_project(item))
-        if item.get(PROJECT_ORDER_ATTRIBUTE) == wanted:
+        return self._stamp_order(item, PROJECT_ORDER_ATTRIBUTE, project_order(as_project(item)), PROJECT)
+
+    def stamp_initiative_order(self, item: Mapping[str, Any]) -> bool:
+        """Write `initiative_order` onto one stored initiative row, for the backfill.
+
+        Args:
+            item: The stored row, as a scan read it.
+
+        Returns:
+            Whether the row was written, false when it is not an initiative, already
+            carries the right value, or was deleted since it was read.
+        """
+        if not is_initiative(item):
+            return False
+        return self._stamp_order(item, INITIATIVE_ORDER_ATTRIBUTE, initiative_order(as_initiative(item)), INITIATIVE)
+
+    def _stamp_order(self, item: Mapping[str, Any], attribute: str, wanted: str, kind: str) -> bool:
+        """Set one index range attribute on a stored row unless it already holds `wanted`.
+
+        Args:
+            item: The stored row, as a scan read it.
+            attribute: The range attribute to set.
+            wanted: Its value.
+            kind: The row's kind, which it must still have when written.
+
+        Returns:
+            Whether the row was written, false when it already held the value or is gone.
+        """
+        if item.get(attribute) == wanted:
             return False
         try:
             self._repository.update(
                 {"workspace_id": item["workspace_id"], "planning_key": item["planning_key"]},
                 update_expression="SET #order = :order",
-                expression_names={"#order": PROJECT_ORDER_ATTRIBUTE},
+                expression_names={"#order": attribute},
                 expression_values={":order": wanted},
-                condition=Attr("planning_key").exists() & Attr("kind").eq(PROJECT),
+                condition=Attr("planning_key").exists() & Attr("kind").eq(kind),
             )
         except ConditionFailed:
             return False
@@ -2937,3 +3456,29 @@ class PlanningRepository:
             max_items=max_items,
         )
         return [as_cycle(item) for item in items if is_cycle(item)]
+
+    def list_workspace_cycles(self, workspace_id: str) -> list[Cycle]:
+        """Every cycle of every team in the workspace, from one query whatever the team count.
+
+        Every team's cycles sit under the workspace partition's `team#` prefix, so
+        one query reads them all where `list_for_roadmap` costs one per team. The
+        same prefix holds each team's daily cycle snapshots and calendar feeds,
+        which the `kind` filter leaves behind on the server; the query asks for
+        no page limit, so those rows cost read capacity but not extra round trips
+        until the partition passes a page of them.
+
+        Args:
+            workspace_id: The workspace whose cycles are read.
+
+        Returns:
+            Every cycle, each carrying its `team_id`, by start date ascending.
+        """
+        if not workspace_id:
+            return []
+        items = self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with("team#"),
+            filter_expression=Attr("kind").eq(CYCLE),
+            page_size=None,
+        )
+        rows = [as_cycle(item) for item in items if is_cycle(item)]
+        return sorted(rows, key=lambda row: (row.start_date, row.cycle_id))

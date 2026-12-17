@@ -14,6 +14,11 @@ import {
 } from '../../hooks/useShortcuts';
 import CommentComposer from './CommentComposer';
 
+vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useQueryAuth: () => ({}),
+}));
+
 vi.mock('../../api/drafts', () => ({
   listIssueDrafts: () => Promise.resolve([]),
   saveDraft: () => Promise.resolve({}),

@@ -32,7 +32,7 @@ import Button from '../ui/button';
 import Checkbox from '../ui/checkbox';
 import Field from '../ui/field';
 import IconUploader from '../ui/icon-uploader';
-import { Input, Textarea } from '../ui/input';
+import { Input, Textarea } from '@webbpulse/ui';
 import Label from '../ui/label';
 import { SelectField } from '../ui/select';
 

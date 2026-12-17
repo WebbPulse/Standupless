@@ -10,7 +10,11 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { LuFile, LuFileText, LuGlobe, LuImage, LuX } from 'react-icons/lu';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import { getAttachmentDownload } from '../../api/discussion';
+import { DownloadReadSchema } from '../../api/schemas.generated';
+import { attachmentDownloadKey } from '../../lib/queryKeys';
 import {
   isImageAttachment,
   linkHost,
@@ -146,30 +150,43 @@ export const AttachmentChip: React.FC<ChipProps> = (props) =>
     <FileChip {...props} />
   );
 
-/** Mints a signed URL for an image once, for as long as it is mounted. */
+/**
+ * How long a minted URL is used before the next mount or focus mints another,
+ * inside the 300 seconds it stays valid.
+ */
+const SIGNED_URL_FRESH_MS = 240000;
+
+/** How often a mounted image re-mints while nothing else asks: a backstop only. */
+const SIGNED_URL_POLL_MS = 3600000;
+
+/**
+ * Mints a signed URL for an image. A mount or a return to the page after the
+ * last URL is near its expiry mints a fresh one; a thumbnail left open is not
+ * re-minted, since its bytes are already loaded.
+ *
+ * @param workspaceId - The attachment's workspace.
+ * @param attachment - The image attachment.
+ * @returns The URL once minted, and whether minting failed.
+ */
 const useSignedUrl = (
   workspaceId: string,
   attachment: AttachmentRead
 ): { url: string | null; failed: boolean } => {
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const auth = useQueryAuth();
   const { attachment_id: attachmentId, issue_id: issueId } = attachment;
+  const { data, error } = usePolledQuery(
+    ({ signal }) =>
+      getAttachmentDownload(workspaceId, attachmentId, issueId, signal),
+    {
+      parse: DownloadReadSchema,
+      intervalMs: SIGNED_URL_POLL_MS,
+      staleTimeMs: SIGNED_URL_FRESH_MS,
+      queryKey: attachmentDownloadKey(workspaceId, attachmentId),
+      auth,
+    }
+  );
 
-  useEffect(() => {
-    let live = true;
-    getAttachmentDownload(workspaceId, attachmentId, issueId)
-      .then((link) => {
-        if (live) setUrl(link.url);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [workspaceId, attachmentId, issueId]);
-
-  return { url, failed };
+  return { url: data?.url ?? null, failed: data === null && error !== null };
 };
 
 /** A full-size image over the page, closed by Escape or a click outside it. */

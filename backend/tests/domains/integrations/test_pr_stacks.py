@@ -142,6 +142,29 @@ def test_a_fork_or_another_repository_never_parents_a_stack() -> None:
     assert stack_positions(rows) == {}
 
 
+def test_a_release_pull_request_never_stacks_with_feature_pull_requests_into_staging() -> None:
+    """A release from staging into main and a feature into staging are two rows, not a stack."""
+    rows = [link(1179, "staging", "main"), link(1159, "tw/feature", "staging")]
+
+    assert stack_positions(rows) == {}
+
+
+def test_a_feature_chain_into_staging_still_stacks_beside_a_release() -> None:
+    """Feature branches chain on each other while a release pull request stays out of the stack."""
+    rows = [
+        link(1179, "staging", "main"),
+        link(20, "tw/a", "staging"),
+        link(21, "tw/b", "tw/a"),
+    ]
+
+    positions = stack_positions(rows)
+
+    assert {key: value.position for key, value in positions.items()} == {
+        f"PR_20#{ISSUE_ID}": 1,
+        f"PR_21#{ISSUE_ID}": 2,
+    }
+
+
 def test_a_branch_cycle_is_cut_at_the_lowest_number() -> None:
     """Two pull requests based on each other still answer, with the lower one at the bottom."""
     positions = stack_positions([link(10, "a", "b"), link(11, "b", "a")])

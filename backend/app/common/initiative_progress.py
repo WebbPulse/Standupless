@@ -20,12 +20,7 @@ from app.common.api.schemas.planning import InitiativeProgressPointRead, Initiat
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.estimates import issue_weight
-from app.common.initiative_writes import (
-    initiative_tree,
-    load_initiative,
-    rollup_projects,
-    visible_projects_by_initiative,
-)
+from app.common.initiative_writes import initiative_scope, load_initiative, rollup_projects
 from app.common.planning_rules import visible_team_ids
 
 MAX_GRAPH_DAYS = 366
@@ -95,8 +90,8 @@ def initiative_progress(
 ) -> InitiativeProgressRead:
     """Scope, started and completed work per day for an initiative and every sub-initiative below it."""
     initiative = load_initiative(repositories, context, initiative_id)
-    tree = initiative_tree(repositories, context.workspace_id, initiative)
-    projects = rollup_projects(tree, visible_projects_by_initiative(repositories, context), initiative.initiative_id)
+    tree, grouped = initiative_scope(repositories, context, initiative)
+    projects = rollup_projects(tree, grouped, initiative.initiative_id)
     points = any(project.measure == "points" for project in projects)
     rules = _TeamRules(repositories, context.workspace_id)
     seen: set[str] = set()

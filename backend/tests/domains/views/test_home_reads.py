@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from webbpulse.testing import DynamoDBReads, count_dynamodb_reads
 
 from app.common import issue_keys
+from app.common.db.dynamo.activity import TEAM_FEED_INDEX, Activity, ws_issue
 from app.common.db.dynamo.planning import ProjectUpdateRow, project_update_key
 from tests.domains.helpers import OWNER, add_member, add_team_member, make_team, make_user, sign_in
 from tests.domains.views.conftest import TEAM
@@ -174,3 +175,105 @@ def test_home_read_count_does_not_grow_with_the_workspace(
     assert large_home["shipped"]["count"] > small_home["shipped"]["count"]
     large.assert_no_growth_over(small)
     assert large.total == small.total, (small.snapshot(), large.snapshot())
+
+
+WIDER_SCOPE = [f"01JB000000000000000000WSC{index}" for index in range(3)]
+"""Three more teams the caller joins, doubling the home's scope."""
+
+
+def team_reads(calls: DynamoDBReads, table: str) -> int:
+    """How many of the recorded reads named one table."""
+    return sum(1 for call in calls.calls if any(name.endswith(table) for name in call.tables))
+
+
+def test_statuses_and_cycles_cost_the_same_however_many_teams_are_in_scope(
+    client: TestClient, issues_client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """Doubling the caller's teams adds no read of statuses and no per-team cycle read.
+
+    Every visible team's statuses come from one workspace read of the team
+    configuration and the cycles from one workspace read of planning, so only the
+    sections that are one read a team by design grow with the scope: what shipped
+    reads each team's activity feed, and the releases, which share the planning
+    table, read each team's newest few.
+    """
+    seed_scope(repositories, workspace)
+    grow_workspace(repositories, issues_client, workspace, 1)
+    narrow, narrow_home = measure_home(client, workspace)
+
+    for index, team in enumerate(WIDER_SCOPE):
+        make_team(repositories, workspace, team, f"WS{index}")
+        add_team_member(repositories, workspace, team, OWNER, "member")
+        make_cycle(
+            repositories,
+            workspace,
+            team,
+            f"01JB0000000000000000WCYC{index:02d}",
+            date.today() - timedelta(days=1),
+            date.today() + timedelta(days=6),
+        )
+    wide, wide_home = measure_home(client, workspace)
+
+    assert len(wide_home["team_ids"]) == len(narrow_home["team_ids"]) + len(WIDER_SCOPE)
+    assert len(wide_home["cycles"]) == len(narrow_home["cycles"]) + len(WIDER_SCOPE)
+    assert team_reads(wide, "team_config") == team_reads(narrow, "team_config"), wide.describe()
+    assert team_reads(wide, "activity") - team_reads(narrow, "activity") == len(WIDER_SCOPE), wide.describe()
+    assert team_reads(wide, "planning") - team_reads(narrow, "planning") == len(WIDER_SCOPE), wide.describe()
+    assert wide.total - narrow.total == 2 * len(WIDER_SCOPE), (narrow.describe(), wide.describe())
+    assert not [call for call in wide.calls if call.index == "ws_team-target_date-index"], wide.describe()
+
+
+FEED_TEAMS = [TEAM] + [f"01JB000000000000000000FED{index}" for index in range(7)]
+"""Eight teams in the caller's scope, each with a busy week of activity."""
+
+
+def seed_busy_week(repositories: Any, workspace: str, rows_per_team: int) -> None:
+    """Write `rows_per_team` activity rows into each of the `FEED_TEAMS` over the last week.
+
+    Most are edits that are not status changes, as in a busy production team,
+    and every tenth is a status change, so the feed's filter keeps a few of them.
+    """
+    now = datetime.now(timezone.utc)
+    for team in FEED_TEAMS:
+        rows = [
+            Activity(
+                ws_issue=ws_issue(workspace, f"01JB0000000000{team[-4:]}I{index:05d}"),
+                workspace_id=workspace,
+                team_id=team,
+                issue_id=f"01JB0000000000{team[-4:]}I{index:05d}",
+                actor_id=OWNER,
+                kind="field_changed",
+                field="status_id" if index % 10 == 0 else "title",
+                from_value="before",
+                to_value="after",
+                created_at=now - timedelta(minutes=9 * index + 1),
+            )
+            for index in range(rows_per_team)
+        ]
+        repositories.activity.record_many(rows)
+
+
+def feed_queries(calls: DynamoDBReads) -> int:
+    """How many of the recorded reads were pages of the team feed index."""
+    return sum(1 for call in calls.calls if call.index == TEAM_FEED_INDEX)
+
+
+def test_shipped_feed_reads_one_page_a_team_however_busy_the_week(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """A week of 1,000 activity rows in each of eight teams costs one feed query a team.
+
+    The feed filters for status changes in DynamoDB, and a page `Limit` counts the
+    rows read before that filter, so a small page size would make a busy team's
+    week cost one query per hundred rows of any kind.
+    """
+    for index, team in enumerate(FEED_TEAMS):
+        if team != TEAM:
+            make_team(repositories, workspace, team, f"FD{index}")
+        add_team_member(repositories, workspace, team, OWNER, "member")
+    seed_busy_week(repositories, workspace, 1000)
+
+    calls, payload = measure_home(client, workspace)
+
+    assert payload["team_ids"] == sorted(FEED_TEAMS)
+    assert feed_queries(calls) == len(FEED_TEAMS), calls.describe()

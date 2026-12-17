@@ -378,6 +378,14 @@ const Login: React.FC = () => {
               <PasskeySignInButton
                 email={email}
                 onResult={(result) => void handlePasskeyResult(result)}
+                onError={(failure) =>
+                  setError(
+                    errorMessage(
+                      failure,
+                      'Could not sign in with a passkey. Try again.'
+                    )
+                  )
+                }
                 disabled={isSubmitting}
               />
               <OAuthProviderButtons

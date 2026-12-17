@@ -11,7 +11,6 @@
  */
 
 import type React from 'react';
-import { useEffect, useState } from 'react';
 import {
   LuBell,
   LuBellOff,
@@ -22,13 +21,18 @@ import {
   LuSquareArrowOutUpRight,
   LuTrash2,
 } from 'react-icons/lu';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import { listSubscribers } from '../../api/notifications';
+import { SubscribersReadSchema } from '../../api/schemas.generated';
 import {
   MenuItem,
   MenuSeparator,
   MenuShortcut,
 } from '../../components/ui/menu';
 import { TOGGLE_SUBSCRIPTION_KEYS } from '../../components/issues/view/propertyKeys';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { subscribersKey } from '../../lib/queryKeys';
 import type { InboxGroup } from './groups';
 
 /** The key that toggles read and unread. */
@@ -48,19 +52,18 @@ const useSubscribed = (
   workspaceId: string,
   issueId: string | null
 ): boolean | null => {
-  const [subscribed, setSubscribed] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (issueId === null || workspaceId === '') return;
-    const controller = new AbortController();
-    listSubscribers(workspaceId, issueId, controller.signal)
-      .then((read) => {
-        setSubscribed(read.subscribed);
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [workspaceId, issueId]);
+  const auth = useQueryAuth();
+  const { data } = usePolledQuery(
+    ({ signal }) => listSubscribers(workspaceId, issueId ?? '', signal),
+    {
+      parse: SubscribersReadSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: issueId !== null && workspaceId !== '',
+      queryKey: subscribersKey(workspaceId, issueId ?? ''),
+      auth,
+    }
+  );
+  const subscribed = data?.subscribed ?? null;
   return subscribed;
 };
 

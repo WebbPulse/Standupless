@@ -1006,7 +1006,10 @@ class TestPlanningDomain:
     def test_a_project_round_trips(
         self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]", team: "dict[str, Any]"
     ) -> None:
-        """A project created by this run reads back, lists, updates, holds a milestone, converts one into a project and then deletes."""
+        """A project created by this run reads back, lists, updates, holds a milestone, converts it and deletes.
+
+        The milestone converts into a project of its own before the original project is deleted.
+        """
         path = f"/api/workspaces/{workspace['id']}/projects"
         scope = {"team_id": team["id"]}
         body = {

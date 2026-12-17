@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from webbpulse.dynamodb import new_ulid
 
 from app.common.db.dynamo.planning import PlanningRepository, Project
+from scripts.backfill_initiative_order_index import run as backfill_initiative_order
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, add_member, add_team_member, make_user, sign_in
 from tests.domains.planning.conftest import OTHER_TEAM, WORKSPACE, seed_project
 
@@ -223,6 +224,7 @@ def test_a_row_from_before_the_set_reads_in_its_one_initiative(
         update_expression="SET initiative_id = :one",
         expression_values={":one": one},
     )
+    backfill_initiative_order(repositories.planning, list(repositories.planning._repository.iter_scan()), dry_run=False)
 
     read = client.get(f"/api/workspaces/{workspace}/projects/{project_id}").json()
     assert (read["initiative_id"], read["initiative_ids"]) == (one, [one])

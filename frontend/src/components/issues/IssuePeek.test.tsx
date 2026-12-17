@@ -44,6 +44,7 @@ import {
   ShortcutRegistryContext,
 } from '../../hooks/useShortcuts';
 import IssuePeek from './IssuePeek';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const getIssue = vi.fn<(id: string) => Promise<IssueRead>>();
 const updateIssue = vi.fn<(id: string, body: unknown) => Promise<IssueRead>>();
@@ -117,6 +118,10 @@ const statuses: StatusRead[] = [
 ];
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    teamConfigsFrom(['t-1'], {
+      statuses: () => Promise.resolve(statuses),
+    }),
   listTeams: () => listTeams(),
   listStatuses: () => Promise.resolve(statuses),
   listLabels: () => Promise.resolve([]),

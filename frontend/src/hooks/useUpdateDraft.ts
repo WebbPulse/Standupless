@@ -9,14 +9,19 @@
  */
 
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   type UpdateDraftTarget,
   deleteUpdateDraft,
   getUpdateDraft,
   saveUpdateDraft,
 } from '../api/drafts';
+import { UpdateDraftReadNullableSchema } from '../api/derivedSchemas';
 import type { RichMarkdownHandle } from '../components/editor/RichMarkdownEditor';
 import type { ProjectHealth, UpdateDraftRead } from '../types/Api';
+import { READ_ON_MOUNT } from '../lib/polling';
+import { updateDraftKey } from '../lib/queryKeys';
 import { DRAFT_SAVE_DELAY_MS } from './useCommentDraft';
 
 /** What the update composer wires into its editor and health chooser. */
@@ -113,23 +118,31 @@ export const useUpdateDraft = (
     restoreHandler.current?.(draft);
   }, [editorRef]);
 
+  const auth = useQueryAuth();
+  const { data: draft } = usePolledQuery(
+    ({ signal }) =>
+      target === undefined
+        ? Promise.resolve(null)
+        : getUpdateDraft(target, signal),
+    {
+      ...READ_ON_MOUNT,
+      parse: UpdateDraftReadNullableSchema,
+      enabled: target !== undefined,
+      queryKey: updateDraftKey(key),
+      auth,
+    }
+  );
+
   useEffect(() => {
-    const where = current.current;
-    if (where === undefined) return;
-    const controller = new AbortController();
     restored.current = null;
     applied.current = false;
-    getUpdateDraft(where, controller.signal)
-      .then((draft) => {
-        if (draft === null || draft.body.trim() === '') return;
-        restored.current = draft;
-        restore();
-      })
-      .catch(() => undefined);
-    return () => {
-      controller.abort();
-    };
-  }, [key, restore]);
+  }, [key]);
+
+  useEffect(() => {
+    if (draft === null || draft.body.trim() === '') return;
+    restored.current = draft;
+    restore();
+  }, [draft, restore]);
 
   useEffect(
     () => () => {

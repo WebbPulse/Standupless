@@ -38,13 +38,14 @@ import {
   membersKey,
   pulseCountKey,
   reviewsKey,
+  teamConfigKey,
   teamsKey,
   triageSummaryKey,
   viewsKey,
 } from './queryKeys';
 
 /** The shape version of what is stored. Bump it when a persisted read changes shape. */
-export const PERSISTED_QUERY_VERSION = 1;
+export const PERSISTED_QUERY_VERSION = 2;
 
 /** The largest read stored, in characters of its JSON, which fits a full 500 row list. */
 export const PERSISTED_QUERY_MAX_ENTRY_CHARS = 4_000_000;
@@ -74,7 +75,7 @@ export const persistedNamespace = (
 /**
  * The key prefixes stored for one workspace: the workspace list, the team
  * list, every issue list and board with the statuses, labels and people its
- * rows resolve against, the issues opened, the workspace's members, each
+ * rows resolve against, every team's config in one entry, the issues opened, the workspace's members, each
  * team's statuses and labels, the inbox, and the sidebar's views, favorites
  * and badges. Statuses and labels are keyed by team alone, which the
  * workspace namespace already scopes.
@@ -83,7 +84,7 @@ export const persistedQueryPrefixes = (workspaceId: string): QueryKey[] => [
   WORKSPACES_KEY,
   teamsKey(workspaceId),
   ['issue-collection', workspaceId],
-  ['issue-appearance', workspaceId],
+  teamConfigKey(workspaceId),
   ['issue-context', workspaceId],
   ['issue', workspaceId],
   membersKey(workspaceId),

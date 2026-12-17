@@ -73,6 +73,7 @@ from app.common.issue_rules import (
     unprocessable,
 )
 from app.common.issue_templates import apply_template, blueprint_values, chosen_sub_issues
+from app.common.issue_updated_pages import INDEXED_SORTS, updated_page
 from app.common.labels import replace_group_siblings
 from app.common.mentions import mentioned_user_ids
 from app.common.relation_effects import child_activity
@@ -323,7 +324,11 @@ def list_issues(
     """One page of the issues the caller may see, filtered and sorted, and the next cursor.
 
     Fans out across the visible teams, or the one named, because there is no index
-    spanning a workspace's issues. Each team is walked through every page up to
+    spanning a workspace's issues. The `updated_desc` sort, either way round and
+    without `completed_by_recency`, merges each team's `ws_team-updated_at-index`
+    once that index is marked ready, so a page reads about one page per team; see
+    `updated_page`. Every other sort, and the archive view, walks the teams: each
+    team is walked through every page up to
     `TEAM_SCAN_BUDGET`, so an old issue a filter matches is found; the cursor is a
     position in that walk and is bound to the filter, so a cursor carried to a
     different filter starts over rather than skipping rows.
@@ -369,6 +374,29 @@ def list_issues(
     keyed = keyed_rows(repositories, context, wanted, subscribed, teams)
     if keyed is None and wanted.archived_only:
         keyed = archived_rows(repositories, context.workspace_id, teams, TEAM_SCAN_BUDGET)
+
+    def keep(issue: Issue) -> bool:
+        """Whether the caller may read one issue and the filter admits it."""
+        return readable(issue) and wanted.matches(issue, categories(issue.team_id) if needs_categories else None)
+
+    if (
+        keyed is None
+        and sort in INDEXED_SORTS
+        and not completed_by_recency
+        and repositories.issues.team_updated_ready()
+    ):
+        return updated_page(
+            repositories,
+            context.workspace_id,
+            teams,
+            cursor=cursor,
+            scope=digest_scope(f"indexed:{scope}"),
+            limit=limit,
+            keep=keep,
+            descending=not reverse,
+            max_rows=LIST_FILL_BUDGET.rows,
+            seconds=LIST_FILL_BUDGET.seconds,
+        )
     return walk_page(
         repositories,
         context.workspace_id,
@@ -376,9 +404,7 @@ def list_issues(
         cursor=cursor,
         scope=scope,
         limit=limit,
-        keep=lambda issue: (
-            readable(issue) and wanted.matches(issue, categories(issue.team_id) if needs_categories else None)
-        ),
+        keep=keep,
         key=sort_key(sort, ranks, wanted.customer_index),
         descending=descending(sort) != reverse,
         rows=keyed,

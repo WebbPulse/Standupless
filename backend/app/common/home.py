@@ -158,10 +158,11 @@ def home_for(
     """Every section of the workspace home for the caller, with `today` in their timezone.
 
     The reads run concurrently in two waves, what decides the scope and then every
-    section of it, before what shipped is read in one batch. Each team's statuses
-    are read once and shared, and every per-issue or per-team lookup is a batch
-    read or a row already in hand, so the read count follows the caller's own
-    teams and never the size of the workspace.
+    section of it, before what shipped is read in one batch. The statuses of every
+    visible team are read once, in one workspace read chained onto the teams read,
+    and shared by every section. The cycles are one workspace read too, and every
+    per-issue or per-team lookup is a batch read or a row already in hand, so the
+    read count follows the caller's own teams and never the size of the workspace.
 
     Raises `UnknownTimezone` for a zone name the zone database does not know.
     """
@@ -175,7 +176,7 @@ def home_for(
     since = moment - timedelta(days=SHIPPED_DAYS)
     team_categories = TeamCategories(repositories, workspace_id)
 
-    teams_read = _Read(lambda: repositories.teams.list_for_workspace(workspace_id))
+    teams_read = _Read(lambda: _teams_with_categories(repositories, context, team_categories))
     memberships_read = _Read(
         lambda: repositories.memberships.list_team_memberships_for_user(workspace_id, context.user_id)
     )
@@ -196,11 +197,7 @@ def home_for(
     focus_read = _Read(
         lambda: _focus(repositories, context, today, team_categories) if visible else (_empty_focus(), [])
     )
-    categories = [_Read(functools.partial(team_categories, team_id)) for team_id in scope]
-    roadmaps = {
-        team_id: _Read(functools.partial(repositories.planning.list_for_roadmap, workspace_id, team_id))
-        for team_id in scope
-    }
+    cycles_read = _Read(lambda: repositories.planning.list_workspace_cycles(workspace_id) if scope else [])
     feeds = {
         team_id: _Read(
             functools.partial(
@@ -211,6 +208,7 @@ def home_for(
                 moment,
                 max_items=SHIPPED_FEED_ROWS,
                 field="status_id",
+                newest_first=True,
             )
         )
         for team_id in scope
@@ -224,9 +222,7 @@ def home_for(
         _Read(functools.partial(repositories.planning.latest_project_update, workspace_id, project.project_id))
         for project in pulse_projects
     ]
-    wave: list[Callable[[], None]] = [focus_read, pipelines_read, interval_read]
-    wave.extend(categories)
-    wave.extend(roadmaps.values())
+    wave: list[Callable[[], None]] = [focus_read, cycles_read, pipelines_read, interval_read]
     wave.extend(feeds.values())
     wave.extend(releases.values())
     wave.extend(updates)
@@ -238,7 +234,7 @@ def home_for(
         today=today.isoformat(),
         team_ids=scope,
         focus=focus,
-        cycles=_cycles(teams, {team_id: read.value for team_id, read in roadmaps.items()}, today),
+        cycles=_cycles(teams, scope, cycles_read.value, today),
         projects=[
             ProjectRead.from_row(project, project_teams, default_interval_days=interval_read.value, now=moment)
             for project, project_teams in active_projects[:PROJECT_LIMIT]
@@ -254,6 +250,28 @@ def home_for(
             workspace_id, pipelines_read.value, {team_id: read.value for team_id, read in releases.items()}, since
         ),
     )
+
+
+def _teams_with_categories(
+    repositories: Repositories, context: AuthzContext, team_categories: TeamCategories
+) -> list[Team]:
+    """The workspace's teams, with the statuses of every team the caller can see loaded right after.
+
+    Chained onto the teams read so the one workspace read of the statuses runs
+    in the first wave beside the other scope reads, rather than as one read per
+    team in the second.
+
+    Args:
+        repositories: The request's repositories.
+        context: The caller.
+        team_categories: The request's shared status lookup, loaded in place.
+
+    Returns:
+        Every live team of the workspace.
+    """
+    teams = repositories.teams.list_for_workspace(context.workspace_id)
+    team_categories.preload(team.team_id for team in teams if context.can_see_team(team.team_id))
+    return teams
 
 
 def _team_releases(repositories: Repositories, workspace_id: str, team_id: str) -> list[Release]:
@@ -359,16 +377,28 @@ def _focus(
     return focus, rows
 
 
-def _cycles(teams: Mapping[str, Team], roadmaps: Mapping[str, list[Cycle]], today: date) -> list[CycleRead]:
-    """The active cycle of each team in scope, soonest ending first, from each team's roadmap already read."""
+def _cycles(teams: Mapping[str, Team], scope: list[str], cycles: list[Cycle], today: date) -> list[CycleRead]:
+    """The active cycles of the teams in scope, soonest ending first.
+
+    Picked out of the workspace's cycles, read in one query, so the cost is one
+    read however many teams are in scope.
+
+    Args:
+        teams: The workspace's teams by id.
+        scope: The teams whose cycles the home lists.
+        cycles: Every cycle of the workspace.
+        today: The caller's date.
+
+    Returns:
+        The active cycles of the teams in scope.
+    """
     day = today.isoformat()
-    found: list[CycleRead] = []
-    for team_id, roadmap in roadmaps.items():
-        active = [cycle for cycle in roadmap if cycle.status(day) == "active"]
-        if not active:
-            continue
-        unestimated = team_counts_unestimated(teams.get(team_id))
-        found.extend(CycleRead.from_row(cycle, day, count_unestimated=unestimated) for cycle in active)
+    wanted = set(scope)
+    found = [
+        CycleRead.from_row(cycle, day, count_unestimated=team_counts_unestimated(teams.get(cycle.team_id)))
+        for cycle in cycles
+        if cycle.team_id in wanted and cycle.status(day) == "active"
+    ]
     return sorted(found, key=lambda cycle: (cycle.end_date, cycle.team_id, cycle.cycle_id))
 
 

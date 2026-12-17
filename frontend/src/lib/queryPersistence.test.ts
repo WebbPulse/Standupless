@@ -14,6 +14,7 @@ import {
 import { issueKey, memberDirectoryKey, membersKey } from './queryKeys';
 import {
   PERSISTED_ISSUE_LIMIT,
+  PERSISTED_QUERY_VERSION,
   clearQueryPersistence,
   persistedNamespace,
   persistedQueryExclusions,
@@ -30,7 +31,7 @@ const record = (key: string, fetchedAt = Date.now()) => ({
   data: { ok: true },
   etag: undefined,
   fetchedAt,
-  version: 1,
+  version: PERSISTED_QUERY_VERSION,
 });
 
 /** The stored key of one issue in workspace ws-1. */

@@ -11,14 +11,20 @@
  * offered neither Checkout nor the portal for it.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   createCheckoutSession,
   createPortalSession,
   getBilling,
   getStorageUsage,
 } from '../../api/billing';
+import {
+  BillingReadSchema,
+  StorageUsageReadSchema,
+} from '../../api/schemas.generated';
 import { ConfirmationAlert, ErrorAlert } from '../../components/ui/alert';
 import Badge from '../../components/ui/badge';
 import Button from '../../components/ui/button';
@@ -40,6 +46,8 @@ import {
 import { canManageMembers } from '../../lib/capabilities';
 import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import { billingKey, storageUsageKey } from '../../lib/queryKeys';
 import type {
   BillingInterval,
   BillingRead,
@@ -337,35 +345,36 @@ const Plans: React.FC<{
 const BillingSettings: React.FC = () => {
   const { workspace } = useWorkspace();
   const [params] = useSearchParams();
-  const [billing, setBilling] = useState<BillingRead | null>(null);
-  const [storage, setStorage] = useState<StorageUsageRead | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const workspaceId = workspace?.id ?? null;
   const canManage = canManageMembers(workspace?.role);
   const outcome = checkoutOutcome(params.get('checkout'));
 
-  useEffect(() => {
-    if (workspaceId === null) return;
-    const controller = new AbortController();
-    getBilling(workspaceId, controller.signal)
-      .then((read) => {
-        setBilling(read);
-        setLoadError(null);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setLoadError(error);
-      });
-    getStorageUsage(workspaceId, controller.signal)
-      .then(setStorage)
-      .catch(() => {
-        if (!controller.signal.aborted) setStorage(null);
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [workspaceId]);
+  const auth = useQueryAuth();
+  const billingRead = usePolledQuery(
+    ({ signal }) => getBilling(workspaceId ?? '', signal),
+    {
+      parse: BillingReadSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: workspaceId !== null,
+      queryKey: billingKey(workspaceId ?? ''),
+      auth,
+    }
+  );
+  const storageRead = usePolledQuery(
+    ({ signal }) => getStorageUsage(workspaceId ?? '', signal),
+    {
+      parse: StorageUsageReadSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: workspaceId !== null,
+      queryKey: storageUsageKey(workspaceId ?? ''),
+      auth,
+    }
+  );
+  const billing = billingRead.data;
+  const storage = storageRead.error === null ? storageRead.data : null;
+  const loadError = billing === null ? billingRead.error : null;
 
   const upgrade = useCallback(
     (plan: PaidPlan, interval: BillingInterval) => {

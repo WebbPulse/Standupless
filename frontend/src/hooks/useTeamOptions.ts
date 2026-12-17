@@ -1,33 +1,21 @@
 /**
- * The lists a team's property pickers choose from, read with the same query
- * keys the rest of the application uses, so a write anywhere that invalidates
- * the statuses or labels refreshes these too. The issue surfaces that are not
+ * The lists a team's property pickers choose from. Statuses, labels, people
+ * and cycles come from the shared workspace team config read, which a write
+ * invalidating the team's statuses, labels, members or cycles refreshes too. The issue surfaces that are not
  * handed their lists, the peek pane and the new issue dialog after a team
  * switch, read them through here rather than each repeating six queries.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { listIssues } from '../api/issues';
-import { listCycles, listProjects } from '../api/planning';
-import {
-  createLabel as createTeamLabel,
-  listLabels,
-  listStatuses,
-  listTeamMembers,
-} from '../api/teams';
+import { listProjects } from '../api/planning';
+import { createLabel as createTeamLabel } from '../api/teams';
 import { errorMessage } from '../lib/errors';
 import type { Assignable } from '../lib/issuePeople';
 import { labelColorFor } from '../lib/propertyOptions';
-import {
-  cyclesKey,
-  labelsKey,
-  parentsKey,
-  projectsKey,
-  statusesKey,
-  teamMembersKey,
-} from '../lib/queryKeys';
+import { labelsKey, parentsKey, projectsKey } from '../lib/queryKeys';
 import { showErrorToast } from '../lib/toast';
 import type {
   CycleRead,
@@ -38,15 +26,10 @@ import type {
 } from '../types/Api';
 import { LOOKUP_POLL_MS } from '../lib/polling';
 import {
-  CycleListReadSchema,
   IssueListReadSchema,
   ProjectListReadSchema,
 } from '../api/schemas.generated';
-import {
-  LabelReadArraySchema,
-  StatusReadArraySchema,
-  TeamMemberReadArraySchema,
-} from '../api/derivedSchemas';
+import { useTeamConfig } from './useTeamConfig';
 
 /** How often the lists are re-read. */
 const POLL_MS = 60000;
@@ -87,49 +70,12 @@ export const useTeamOptions = (
   const auth = useQueryAuth();
   const enabled = workspaceId !== '' && teamId !== '';
 
-  const { data: statuses } = usePolledQuery(
-    (context) => listStatuses(workspaceId, teamId, context),
-    {
-      parse: StatusReadArraySchema,
-      intervalMs: LOOKUP_POLL_MS,
-      enabled,
-      queryKey: statusesKey(teamId),
-      auth,
-    }
-  );
-
-  const { data: labels } = usePolledQuery(
-    (context) => listLabels(workspaceId, teamId, context),
-    {
-      parse: LabelReadArraySchema,
-      intervalMs: LOOKUP_POLL_MS,
-      enabled,
-      queryKey: labelsKey(teamId),
-      auth,
-    }
-  );
-
-  const { data: people } = usePolledQuery(
-    (context) => listTeamMembers(workspaceId, teamId, context),
-    {
-      parse: TeamMemberReadArraySchema,
-      intervalMs: LOOKUP_POLL_MS,
-      enabled,
-      queryKey: teamMembersKey(teamId),
-      auth,
-    }
-  );
-
-  const { data: cycles } = usePolledQuery(
-    ({ signal }) => listCycles(workspaceId, { team_id: teamId }, signal),
-    {
-      parse: CycleListReadSchema,
-      intervalMs: POLL_MS,
-      enabled: enabled && needs.planning === true,
-      queryKey: cyclesKey(workspaceId, teamId, ''),
-      auth,
-    }
-  );
+  const teamIds = useMemo(() => (teamId === '' ? [] : [teamId]), [teamId]);
+  const { teams } = useTeamConfig(workspaceId, teamIds, {
+    enabled,
+    intervalMs: LOOKUP_POLL_MS,
+  });
+  const config = teams[0];
 
   const { data: projects } = usePolledQuery(
     ({ signal }) => listProjects(workspaceId, { team_id: teamId }, signal),
@@ -177,10 +123,10 @@ export const useTeamOptions = (
   );
 
   return {
-    statuses: statuses ?? [],
-    labels: labels ?? [],
-    people: people ?? [],
-    cycles: cycles?.cycles ?? [],
+    statuses: config?.statuses ?? [],
+    labels: config?.labels ?? [],
+    people: config?.members ?? [],
+    cycles: needs.planning === true ? (config?.cycles ?? []) : [],
     projects: projects?.projects ?? [],
     parents: parents?.issues ?? [],
     createLabel,

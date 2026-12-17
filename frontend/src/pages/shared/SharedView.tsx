@@ -16,12 +16,18 @@
  */
 
 import type React from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { usePolledQuery } from '@webbpulse/api-client/react';
 import {
   getSharedIssue,
   getSharedTarget,
   listSharedViewIssues,
 } from '../../api/access';
+import {
+  SharedIssueSchema,
+  SharedTargetSchema,
+  SharedViewPageSchema,
+} from '../../api/schemas.generated';
 import { Wordmark } from '../../brand';
 import { LabelChip } from '../../components/ui/badge';
 import Button from '../../components/ui/button';
@@ -32,11 +38,16 @@ import { isStatusCategory } from '../../lib/statusAppearance';
 import { useParams } from 'react-router-dom';
 import { dateLabel } from '../../lib/accessDisplay';
 import { MediaContext } from '../../lib/mediaContext';
+import { LOOKUP_POLL_MS } from '../../lib/polling';
+import {
+  sharedIssueKey,
+  sharedTargetKey,
+  sharedViewKey,
+} from '../../lib/queryKeys';
 import type {
   SharedIssueRead,
   SharedIssueSummaryRead,
   SharedStatusRead,
-  SharedTargetRead,
 } from '../../types/Api';
 
 /** How many rows one page of a shared view asks for. */
@@ -44,6 +55,53 @@ const PAGE_SIZE = 50;
 
 /** What the page is doing, once the first read has settled. */
 type LoadState = 'loading' | 'ready' | 'missing';
+
+/** The rows and cursor the Load more button has added past the first page. */
+interface LaterPages {
+  issues: SharedIssueSummaryRead[];
+  cursor: string | null;
+  paged: boolean;
+}
+
+const NO_LATER_PAGES: LaterPages = { issues: [], cursor: null, paged: false };
+
+/**
+ * Appends rows to a listing, skipping any whose key it already holds.
+ *
+ * @param held - The rows already shown.
+ * @param added - The rows a later read brought back.
+ * @returns The held rows followed by the new ones.
+ */
+const mergeRows = (
+  held: SharedIssueSummaryRead[],
+  added: SharedIssueSummaryRead[]
+): SharedIssueSummaryRead[] => {
+  if (added.length === 0) return held;
+  const seen = new Set(held.map((row) => row.issue_key));
+  return [...held, ...added.filter((row) => !seen.has(row.issue_key))];
+};
+
+/** The part of a query's result the load state is told from. */
+interface Settled {
+  data: unknown;
+  error: unknown;
+}
+
+/**
+ * Tells the page's state from the target read and the read that follows it,
+ * which is the issue for a shared issue and the first page for a shared view.
+ * Any refusal reads as missing, so the page never says why.
+ *
+ * @param target - The share target read.
+ * @param body - The follow-up read.
+ * @returns Whether the page is loading, ready or missing.
+ */
+const loadState = (target: Settled, body: Settled): LoadState => {
+  if (target.data === null)
+    return target.error === null ? 'loading' : 'missing';
+  if (body.data !== null) return 'ready';
+  return body.error === null ? 'loading' : 'missing';
+};
 
 /** The chrome around every shared page: a wordmark bar and a centred column. */
 const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -199,61 +257,56 @@ const SharedViewPanel: React.FC<{
 const SharedView: React.FC = () => {
   const { token = '' } = useParams<{ token: string }>();
   const hasToken = token !== '';
-  const [state, setState] = useState<LoadState>('loading');
-  const [target, setTarget] = useState<SharedTargetRead | null>(null);
-  const [issue, setIssue] = useState<SharedIssueRead | null>(null);
-  const [rows, setRows] = useState<SharedIssueSummaryRead[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  const targetRead = usePolledQuery(
+    ({ signal }) => getSharedTarget(token, signal),
+    {
+      parse: SharedTargetSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: hasToken,
+      queryKey: sharedTargetKey(token),
+    }
+  );
+  const target = targetRead.data;
+  const issueRead = usePolledQuery(
+    ({ signal }) => getSharedIssue(token, signal),
+    {
+      parse: SharedIssueSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: target?.target_type === 'issue',
+      queryKey: sharedIssueKey(token),
+    }
+  );
+  const firstPage = usePolledQuery(
+    ({ signal }) => listSharedViewIssues(token, { limit: PAGE_SIZE }, signal),
+    {
+      parse: SharedViewPageSchema,
+      intervalMs: LOOKUP_POLL_MS,
+      enabled: target !== null && target.target_type !== 'issue',
+      queryKey: sharedViewKey(token),
+    }
+  );
+  const [later, setLater] = useState<LaterPages>(NO_LATER_PAGES);
   const [isPaging, setIsPaging] = useState(false);
-
-  useEffect(() => {
-    if (!hasToken) return;
-
-    const controller = new AbortController();
-
-    getSharedTarget(token, controller.signal)
-      .then(async (resolved) => {
-        if (controller.signal.aborted) return;
-        setTarget(resolved);
-        if (resolved.target_type === 'issue') {
-          const body = await getSharedIssue(token, controller.signal);
-          if (controller.signal.aborted) return;
-          setIssue(body);
-        } else {
-          const page = await listSharedViewIssues(
-            token,
-            { limit: PAGE_SIZE },
-            controller.signal
-          );
-          if (controller.signal.aborted) return;
-          setRows(page.issues);
-          setCursor(page.next_cursor);
-        }
-        setState('ready');
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setState('missing');
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [token, hasToken]);
+  const rows = mergeRows(firstPage.data?.issues ?? [], later.issues);
+  const cursor = later.paged
+    ? later.cursor
+    : (firstPage.data?.next_cursor ?? null);
+  const issue = issueRead.data;
+  const state = loadState(
+    targetRead,
+    target?.target_type === 'issue' ? issueRead : firstPage
+  );
 
   const loadMore = useCallback(() => {
     if (cursor === null || isPaging) return;
     setIsPaging(true);
     listSharedViewIssues(token, { cursor, limit: PAGE_SIZE })
       .then((page) => {
-        setRows((held) => {
-          const seen = new Set(held.map((row) => row.issue_key));
-          return [
-            ...held,
-            ...page.issues.filter((row) => !seen.has(row.issue_key)),
-          ];
-        });
-        setCursor(page.next_cursor);
+        setLater((held) => ({
+          issues: mergeRows(held.issues, page.issues),
+          cursor: page.next_cursor,
+          paged: true,
+        }));
       })
       .catch(() => undefined)
       .finally(() => {

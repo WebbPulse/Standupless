@@ -26,7 +26,7 @@ import { showToast } from '../../lib/toast';
 import type { ScimTokenCreated, ScimTokenRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
-import Input from '../ui/input';
+import { Input } from '@webbpulse/ui';
 import Label from '../ui/label';
 import RelativeTime from '../ui/relative-time';
 import OneTimeSecretNotice from '../ui/one-time-secret';

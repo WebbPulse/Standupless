@@ -63,6 +63,20 @@ expires = 2027-03-08
 
 [[allow]]
 rule = "floor"
+path = "frontend/eslint.config.js"
+contains = "jsdoc/"
+ticket = "STUP-957"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
+path = "frontend/eslint.config.js"
+contains = "@typescript-eslint/consistent-type-assertions"
+ticket = "STUP-957"
+expires = 2027-03-08
+
+[[allow]]
+rule = "floor"
 path = "frontend/package.json"
 contains = "--max-warnings 0"
 ticket = "STUP-792"

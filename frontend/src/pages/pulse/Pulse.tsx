@@ -24,6 +24,7 @@ import EmptyState from '../../components/ui/empty-state';
 import { SkeletonRows } from '../../components/ui/skeleton';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
+import { usePulseCount } from '../../hooks/useSidebarData';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { cn } from '@webbpulse/ui';
@@ -107,7 +108,9 @@ interface PulseFeedProps {
 
 /**
  * One scope's feed: the polled first page, older pages on request, and the
- * read marker moved once there is something unread. The page keys it on the
+ * read marker moved once the first page or the unread count shows something
+ * unread, since the unread entries can sit past a first page filled by the
+ * reader's own. The page keys it on the
  * workspace and scope, so switching starts it afresh.
  */
 const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
@@ -132,10 +135,11 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
     }
   );
   const first = query.data;
+  const unreadCount = usePulseCount(workspaceId) ?? 0;
 
   useEffect(() => {
     if (first === null || workspaceId === '') return;
-    if (!first.items.some((item) => item.unread)) return;
+    if (unreadCount <= 0 && !first.items.some((item) => item.unread)) return;
     const mark = first.items[0]?.event_id ?? '';
     if (markedFor.current === mark) return;
     markedFor.current = mark;
@@ -145,7 +149,7 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
       },
       () => undefined
     );
-  }, [first, workspaceId]);
+  }, [first, unreadCount, workspaceId]);
 
   const nextCursor =
     cursor === undefined ? (first?.next_cursor ?? null) : cursor;

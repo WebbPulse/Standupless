@@ -99,14 +99,13 @@ import {
   TRIAGE_STATUS_ID,
   TRIAGE_STATUS_NAME,
 } from '../../../lib/triageStatus';
-import { cn } from '@webbpulse/ui';
+import { cn, Input } from '@webbpulse/ui';
 import { isApplePlatform } from '../../../lib/platform';
 import type { LinkType } from '../../../types/Api';
 import { estimateChoices } from '../../../lib/validation';
 import Avatar from '../../ui/avatar';
 import Button from '../../ui/button';
 import { Combobox, type ComboboxOption } from '../../ui/combobox';
-import { Input } from '../../ui/input';
 import { PriorityGlyph } from '../../ui/glyphs';
 import { StatusIcon } from '../../ui/StatusIcon';
 import { Popover } from '../../ui/popover';

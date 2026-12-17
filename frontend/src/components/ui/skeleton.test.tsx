@@ -6,7 +6,11 @@
 
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import Skeleton, { SkeletonRows } from './skeleton';
+import Skeleton, {
+  SkeletonRows,
+  SkeletonToolbar,
+  TOOLBAR_ROW_HEIGHT,
+} from './skeleton';
 
 describe('Skeleton', () => {
   it('draws a decorative bar that assistive technology skips', () => {
@@ -56,5 +60,15 @@ describe('SkeletonRows', () => {
     bars.forEach((bar) => {
       expect(bar).toHaveAttribute('aria-hidden', 'true');
     });
+  });
+});
+
+describe('SkeletonToolbar', () => {
+  it('announces the wait and holds the toolbar row height', () => {
+    render(<SkeletonToolbar label="Loading toolbar" />);
+
+    const status = screen.getByRole('status', { name: 'Loading toolbar' });
+    expect(status).toHaveAttribute('aria-busy', 'true');
+    expect(status).toHaveClass(...TOOLBAR_ROW_HEIGHT.split(' '));
   });
 });

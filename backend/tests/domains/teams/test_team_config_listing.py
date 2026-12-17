@@ -1,0 +1,255 @@
+"""The workspace team config route, against real tables in moto.
+
+One request answers every team the caller finds with the statuses, labels,
+members and cycles its own routes would answer, so a page over several teams
+sends one request rather than four a team. It answers only the teams the caller
+may find, and the DynamoDB calls behind it stay the same however many teams the
+workspace holds.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import Counter
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+from botocore.client import BaseClient
+from fastapi.testclient import TestClient
+
+from app.common import team_writes
+from app.common.composition.domains import DOMAINS
+from app.common.composition.wiring import build_domain_app
+from app.common.db.dynamo.planning import Cycle, cycle_key
+from tests.domains.helpers import (
+    ADMIN,
+    GUEST,
+    MEMBER,
+    OWNER,
+    add_member,
+    add_team_member,
+    make_team,
+    make_user,
+    make_workspace,
+    sign_in,
+)
+
+WORKSPACE = "01JB00000000000000000000WS"
+
+PARENT = "01JB000000000000000000PRNT"
+
+CHILD = "01JB000000000000000000CHLD"
+
+VAULT = "01JB000000000000000000VALT"
+
+INSIDER = "01JB000000000000000000INSD"
+
+
+@pytest.fixture
+def client(repositories: Any) -> Iterator[TestClient]:
+    """A client for the teams application, bound to the mocked tables."""
+    from app.common.api.dependencies.repositories import bind_repositories
+
+    app = build_domain_app(DOMAINS["teams"])
+    bind_repositories(app, repositories)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def planning_client(repositories: Any) -> Iterator[TestClient]:
+    """A client for the planning application, whose cycles route the listing must agree with."""
+    from app.common.api.dependencies.repositories import bind_repositories
+
+    app = build_domain_app(DOMAINS["planning"])
+    bind_repositories(app, repositories)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _cycle(team_id: str, cycle_id: str, start: str, end: str) -> Cycle:
+    """One cycle row of a team."""
+    return Cycle(
+        workspace_id=WORKSPACE,
+        planning_key=cycle_key(team_id, cycle_id),
+        cycle_id=cycle_id,
+        team_id=team_id,
+        name=f"Cycle {cycle_id}",
+        start_date=start,
+        end_date=end,
+        created_by=OWNER,
+    )
+
+
+@pytest.fixture
+def workspace(repositories: Any, client: TestClient) -> str:
+    """A Business workspace with a parent team, a sub-team, and a private team only an insider is on.
+
+    The workspace carries its own status and label, the parent hides the label and
+    the sub-team renames the status, so every inheritance path shows in the answer.
+    """
+    make_workspace(repositories, WORKSPACE, "acme", OWNER)
+    repositories.workspaces.set_billing(WORKSPACE, plan="business")
+    for user_id, role in ((ADMIN, "admin"), (MEMBER, "member"), (GUEST, "guest"), (INSIDER, "member")):
+        add_member(repositories, WORKSPACE, user_id, role)
+        make_user(repositories, user_id, f"{user_id.lower()}@example.com", user_id[-4:])
+    make_team(repositories, WORKSPACE, PARENT, "PAR")
+    make_team(repositories, WORKSPACE, CHILD, "CHI")
+    make_team(repositories, WORKSPACE, VAULT, "VLT")
+    team_writes.set_parent(repositories, WORKSPACE, CHILD, PARENT)
+    repositories.memberships.set_team_private(WORKSPACE, VAULT, True)
+    add_team_member(repositories, WORKSPACE, PARENT, MEMBER, "admin")
+    add_team_member(repositories, WORKSPACE, PARENT, GUEST, "member")
+    add_team_member(repositories, WORKSPACE, CHILD, MEMBER, "member")
+    add_team_member(repositories, WORKSPACE, VAULT, INSIDER, "admin")
+    for team_id in (PARENT, CHILD, VAULT):
+        repositories.planning.create_cycle(_cycle(team_id, f"{team_id[-4:]}2", "2026-02-02", "2026-02-15"))
+        repositories.planning.create_cycle(_cycle(team_id, f"{team_id[-4:]}1", "2026-01-05", "2026-01-18"))
+
+    sign_in(client, OWNER)
+    base = f"/api/workspaces/{WORKSPACE}"
+    shared_status = client.post(f"{base}/statuses", json={"name": "Review", "category": "started"}).json()
+    shared_label = client.post(f"{base}/labels", json={"name": "Shared", "color": "#112233"}).json()
+    client.post(f"{base}/labels", json={"name": "Also shared", "color": "#445566"})
+    client.post(f"{base}/teams/{PARENT}/labels", json={"name": "Parent only", "color": "#778899"})
+    client.post(f"{base}/teams/{CHILD}/labels", json={"name": "child only", "color": "#aabbcc"})
+    client.patch(f"{base}/teams/{PARENT}/labels/{shared_label['id']}/override", json={"hidden": True})
+    client.patch(f"{base}/teams/{CHILD}/statuses/{shared_status['id']}/override", json={"name": "Code review"})
+    return WORKSPACE
+
+
+def _listing(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, dict[str, Any]]:
+    """The route's answer keyed by team id."""
+    response = client.get(f"/api/workspaces/{workspace_id}/teams/config")
+    assert response.status_code == 200, response.text
+    return {team["team_id"]: team for team in response.json()["teams"]}
+
+
+def test_each_team_matches_what_its_own_routes_answer(
+    client: TestClient, planning_client: TestClient, workspace: str
+) -> None:
+    """Every list is exactly what the per-team route answers, inheritance, order and cycles included."""
+    sign_in(client, OWNER)
+    sign_in(planning_client, OWNER)
+    listing = _listing(client)
+
+    assert set(listing) == {PARENT, CHILD, VAULT}
+    base = f"/api/workspaces/{workspace}"
+    for team_id in (PARENT, CHILD):
+        entry = listing[team_id]
+        assert entry["statuses"] == client.get(f"{base}/teams/{team_id}/statuses").json()["statuses"]
+        assert entry["labels"] == client.get(f"{base}/teams/{team_id}/labels").json()["labels"]
+        assert entry["members"] == client.get(f"{base}/teams/{team_id}/members").json()["members"]
+        assert entry["cycles"] == planning_client.get(f"{base}/cycles", params={"team_id": team_id}).json()["cycles"]
+
+    child = listing[CHILD]
+    assert "Code review" in [row["name"] for row in child["statuses"]]
+    assert {row["name"] for row in child["labels"]} >= {"Parent only", "child only", "Also shared"}
+    assert "Shared" not in [row["name"] for row in child["labels"]]
+    assert [row["start_date"] for row in child["cycles"]] == ["2026-01-05", "2026-02-02"]
+
+
+def test_a_member_outside_a_private_team_does_not_get_it(client: TestClient, workspace: str) -> None:
+    """A private team is answered only to its members, and to admins without its cycles."""
+    sign_in(client, MEMBER)
+    assert set(_listing(client)) == {PARENT, CHILD}
+
+    sign_in(client, INSIDER)
+    vault = _listing(client)[VAULT]
+    assert len(vault["cycles"]) == 2
+    assert [m["user_id"] for m in vault["members"]] == [INSIDER]
+
+    sign_in(client, ADMIN)
+    vault = _listing(client)[VAULT]
+    assert vault["statuses"]
+    assert vault["cycles"] == []
+
+
+def test_a_guest_gets_only_the_teams_they_are_on(client: TestClient, workspace: str) -> None:
+    """A guest is answered the one team they hold a membership in and nothing else."""
+    sign_in(client, GUEST)
+    assert set(_listing(client)) == {PARENT}
+
+
+def test_an_unchanged_answer_is_a_304(client: TestClient, workspace: str) -> None:
+    """The answer carries an ETag, so an unchanged poll costs no body."""
+    sign_in(client, OWNER)
+    first = client.get(f"/api/workspaces/{workspace}/teams/config")
+    again = client.get(f"/api/workspaces/{workspace}/teams/config", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
+
+
+def test_an_outsider_is_refused(client: TestClient, workspace: str) -> None:
+    """Someone with no membership in the workspace gets nothing."""
+    sign_in(client, "01JB000000000000000000OUTS")
+    assert client.get(f"/api/workspaces/{workspace}/teams/config").status_code in (403, 404)
+
+
+@contextmanager
+def _counting_dynamo_calls() -> Iterator[Counter[str]]:
+    """Count every DynamoDB API call made inside the block, from any thread, by operation."""
+    calls: Counter[str] = Counter()
+    lock = threading.Lock()
+    original = BaseClient._make_api_call  # pyright: ignore[reportPrivateUsage]
+
+    def counting(client: BaseClient, operation_name: str, api_params: Mapping[str, Any]) -> Any:
+        """Record a DynamoDB call, then make it as botocore would have."""
+        if client.meta.service_model.service_name == "dynamodb":
+            with lock:
+                calls[operation_name] += 1
+        return original(client, operation_name, api_params)
+
+    BaseClient._make_api_call = counting  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    try:
+        yield calls
+    finally:
+        BaseClient._make_api_call = original  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+
+
+def _seed_teams(repositories: Any, client: TestClient, workspace_id: str, count: int) -> None:
+    """A workspace of `count` teams, each with its own label, two members and two cycles."""
+    make_workspace(repositories, workspace_id, f"ws{count}", OWNER)
+    add_member(repositories, workspace_id, MEMBER, "member")
+    sign_in(client, OWNER)
+    for index in range(count):
+        team_id = f"{workspace_id[:-4]}T{index:03d}"
+        make_team(repositories, workspace_id, team_id, f"T{index:02d}X")
+        add_team_member(repositories, workspace_id, team_id, OWNER, "admin")
+        add_team_member(repositories, workspace_id, team_id, MEMBER, "member")
+        client.post(f"/api/workspaces/{workspace_id}/teams/{team_id}/labels", json={"name": "L", "color": "#123456"})
+        for number in range(2):
+            repositories.planning.create_cycle(
+                Cycle(
+                    workspace_id=workspace_id,
+                    planning_key=cycle_key(team_id, f"C{number}"),
+                    cycle_id=f"C{number}",
+                    team_id=team_id,
+                    name="Cycle",
+                    start_date=f"2026-0{number + 1}-01",
+                    end_date=f"2026-0{number + 1}-14",
+                    created_by=OWNER,
+                )
+            )
+
+
+def test_the_reads_do_not_grow_with_the_team_count(repositories: Any, client: TestClient) -> None:
+    """Three teams and nine cost the same DynamoDB calls, where per-team routes would cost several a team.
+
+    Both are read once first, so the one-time table lookups a cold client makes stay out of the count.
+    """
+    small, large = "01JB0000000000000000SMALLW", "01JB0000000000000000LARGEW"
+    _seed_teams(repositories, client, small, 3)
+    _seed_teams(repositories, client, large, 9)
+    sign_in(client, OWNER)
+    _listing(client, small)
+    _listing(client, large)
+
+    with _counting_dynamo_calls() as small_calls:
+        assert len(_listing(client, small)) == 3
+    with _counting_dynamo_calls() as large_calls:
+        assert len(_listing(client, large)) == 9
+
+    assert dict(large_calls) == dict(small_calls), (dict(small_calls), dict(large_calls))
+    assert sum(large_calls.values()) <= 16, dict(large_calls)
