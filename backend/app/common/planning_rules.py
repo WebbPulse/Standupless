@@ -119,7 +119,11 @@ def require_team_admin(repositories: Repositories, context: AuthzContext, team_i
 
 def counts_unestimated(repositories: Repositories, workspace_id: str, team_id: str) -> bool:
     """Whether a team's cycle points count each unestimated issue as one point."""
-    team = repositories.teams.get(workspace_id, team_id)
+    return team_counts_unestimated(repositories.teams.get(workspace_id, team_id))
+
+
+def team_counts_unestimated(team: Team | None) -> bool:
+    """Whether a team row already read counts each unestimated issue as one cycle point."""
     if team is None:
         return False
     return team.estimate_count_unestimated and team.estimate_scale != "off"

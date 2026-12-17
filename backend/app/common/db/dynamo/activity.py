@@ -531,14 +531,23 @@ class ActivityRepository:
         return [as_activity(item) for item in items if item.get("team_id") == team_id][:max_items]
 
     def iter_team_feed(
-        self, workspace_id: str, team_id: str, since: datetime, until: datetime, *, max_items: int = 5000
+        self,
+        workspace_id: str,
+        team_id: str,
+        since: datetime,
+        until: datetime,
+        *,
+        max_items: int = 5000,
+        field: str | None = None,
     ) -> list[Activity]:
         """One team's issue activity written in `[since, until)`, oldest first.
 
         A key condition on the team feed index padded by a second on each side,
         because stored stamps drop a zero fraction and so do not sort strictly by
         time; the exact window is then applied to the parsed rows. Team level
-        events carry no issue and are left out.
+        events carry no issue and are left out. Naming `field` keeps only the
+        changes of that one field, filtered in DynamoDB so the other rows are
+        never sent back, and `max_items` then counts those changes alone.
         """
         if not workspace_id or not team_id or since >= until:
             return []
@@ -549,6 +558,7 @@ class ActivityRepository:
             index_name=TEAM_FEED_INDEX,
             ascending=True,
             max_items=max_items,
+            filter_expression=Attr("kind").eq("field_changed") & Attr("field").eq(field) if field else None,
         )
         rows = [as_activity(item) for item in items if item.get("issue_id")]
         return [row for row in rows if since <= row.created_at < until]
