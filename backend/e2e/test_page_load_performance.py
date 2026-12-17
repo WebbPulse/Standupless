@@ -620,9 +620,11 @@ class KnownBreach:
 
     Attributes:
         reason: What breaches and which fix closes it.
-        strict: Whether the breach happens on every load. A strict entry turns red the moment
-            the page fits its budget; a non-strict one is a breach the timing-inferred depth
-            only sometimes shows, which a strict mark would turn into a flaky run.
+        strict: Whether a pass should fail the run. These cases run only in the post-deploy
+            staging suite, so the PR that fixes a page cannot see its own pass; a strict
+            entry would turn `e2e (staging)` red right after that fix merges and block the
+            release. Entries stay non-strict, the pass shows as XPASS in the job, and the
+            entry is removed once a staging run has measured the page under budget.
     """
 
     reason: str
@@ -632,11 +634,11 @@ class KnownBreach:
 PROD_SCALE_KNOWN_BREACHES: Final[dict[str, KnownBreach]] = {
     "home": KnownBreach(
         "STUP-1009 F2/F4: home fetches statuses, labels, members and cycles once per team, 77 requests at 15 teams",
-        strict=True,
+        strict=False,
     ),
     "board": KnownBreach(
         "STUP-1009 F7: the board pages through a large team's issues one cursor at a time, 7 to 8 calls deep",
-        strict=True,
+        strict=False,
     ),
     "issue_list": KnownBreach(
         "STUP-1009 F7: the list pages through a large team's issues one cursor at a time, 4 to 7 calls deep",
