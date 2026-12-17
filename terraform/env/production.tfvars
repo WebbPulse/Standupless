@@ -35,3 +35,5 @@ oauth_apple_team_id    = "PFHGG295DL"
 oauth_apple_key_id     = "6PJ25VD4B3"
 
 desktop_handoff_schemes = ["standupless"]
+
+stripe_billing_managed = true
