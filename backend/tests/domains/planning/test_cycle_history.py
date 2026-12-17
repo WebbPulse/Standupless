@@ -9,9 +9,10 @@ date rather than after its unfinished work was carried out.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.planning import (
@@ -34,11 +35,29 @@ from tests.domains.helpers import MEMBER, OWNER, sign_in
 from tests.domains.planning.conftest import TEAM, WORKSPACE, seed_cycle
 
 ISSUE = "01JB0000000000000000ISSUE1"
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
+MIDNIGHT_MOMENTS = (
+    datetime(2026, 12, 16, 23, 59, 59, tzinfo=timezone.utc),
+    datetime(2026, 12, 17, 0, 0, 1, tzinfo=timezone.utc),
+    datetime(2026, 3, 31, 23, 59, 59, tzinfo=timezone.utc),
+    datetime(2026, 4, 1, 0, 0, 1, tzinfo=timezone.utc),
+)
 
 
-def _day(offset: int) -> str:
-    """The ISO day `offset` days from today."""
-    return (date.today() + timedelta(days=offset)).isoformat()
+def _pin_clock(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    """Make `moment` the current time every team's today is read from."""
+    monkeypatch.setattr("app.common.team_time.utc_now", lambda: moment)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the routes' clock to `NOW`, so no test here reads the real day."""
+    _pin_clock(monkeypatch, NOW)
+
+
+def _day(offset: int, moment: datetime = NOW) -> str:
+    """The ISO day `offset` days from the UTC day of `moment`, the pinned `NOW` by default."""
+    return (moment.date() + timedelta(days=offset)).isoformat()
 
 
 def _epoch(day: str) -> int:
@@ -385,10 +404,14 @@ def test_closed_and_planning_cycles_are_picked_by_status() -> None:
     assert average([]) == 0.0
 
 
-def test_the_history_route_answers_the_series(client: TestClient, repositories: Any, workspace: str) -> None:
-    """One value per day, today reading the live counters."""
+@pytest.mark.parametrize("moment", MIDNIGHT_MOMENTS, ids=lambda moment: moment.isoformat())
+def test_the_history_route_answers_the_series(
+    client: TestClient, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch, moment: datetime
+) -> None:
+    """One value per day, today reading the live counters, either side of a UTC midnight."""
+    _pin_clock(monkeypatch, moment)
     sign_in(client, MEMBER)
-    cycle = seed_cycle(client, workspace, start_date=_day(-2), end_date=_day(3))
+    cycle = seed_cycle(client, workspace, start_date=_day(-2, moment), end_date=_day(3, moment))
     todo = _status_ids(repositories)["unstarted"]
     handle_record(
         repositories,
@@ -402,7 +425,7 @@ def test_the_history_route_answers_the_series(client: TestClient, repositories: 
                 cycle_id=cycle["cycle_id"],
                 estimate="5",
             ),
-            day=_day(-1),
+            day=_day(-1, moment),
         ),
     )
 
@@ -411,7 +434,7 @@ def test_the_history_route_answers_the_series(client: TestClient, repositories: 
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "active"
-    assert [point["date"] for point in body["days"]] == [_day(-2), _day(-1), _day(0)]
+    assert [point["date"] for point in body["days"]] == [_day(-2, moment), _day(-1, moment), _day(0, moment)]
     assert [point["scope"] for point in body["days"]] == [0, 1, 1]
     assert body["days"][-1]["scope_points"] == 5
 
