@@ -243,16 +243,27 @@ ISSUES = TableSpec(
             hash_key=KeyAttribute("ws_team"),
             range_key=KeyAttribute("changed_at"),
         ),
+        IndexSpec(
+            name="ws_team-updated_at-index",
+            hash_key=KeyAttribute("ws_team"),
+            range_key=KeyAttribute("updated_at"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
-"""The six indexes design section 3 fixes, the creator index, the change feed, and the stream the rollup consumer reads.
+"""The six design section 3 indexes, the creator index, the change feed, the list order, and the rollup stream.
 
 `ws_team-changed_at-index` is what list delta polling reads. `changed_at` moves on
 every write, including the archive and rollup writes that leave `updated_at`
 alone, so one key-bounded query per team finds everything a cached list has to
 refresh. Rows written before the index existed carry no `changed_at` and stay out
 of it until their next write, which is exactly when a delta first needs them.
+
+`ws_team-updated_at-index` holds each team's live and archived issues in the
+issue list's default order, so a page of the list reads about one page per team
+rather than walking every team. It keys on two attributes every row already
+carries, so it fills from existing rows with no stamping; the list waits for the
+`team_updated_index` marker only so it never queries the index while it builds.
 
 `created-by-me` is keyed on two attributes every row already carries, so the index
 fills from existing rows with no backfill, and the workspace as the range key keeps
