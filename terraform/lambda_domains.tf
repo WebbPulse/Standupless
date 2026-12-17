@@ -31,7 +31,7 @@ locals {
     views = {
       secrets     = true
       ses         = false
-      memory      = 1769
+      memory      = 512
       tables      = ["views", "inbox", "search_index", "share-tokens", "audit", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "team_config", "issues", "comments", "subscriptions", "planning", "counters", "api-keys", "activity", "relations"]
     }
@@ -220,6 +220,10 @@ locals {
       read_tables = ["workspaces", "memberships", "users", "teams", "github"]
     }
   } : {}
+
+  lambda_domain_memory = {
+    views = 1769
+  }
 
   lambda_domain_timeouts = {
     workspaces-export-consumer   = 900
@@ -666,7 +670,7 @@ module "lambda_domain" {
   package_type = "Image"
 
   architectures = ["arm64"]
-  memory_size   = each.value.memory
+  memory_size   = lookup(local.lambda_domain_memory, each.key, each.value.memory)
 
   timeout = lookup(local.lambda_domain_timeouts, each.key, 29)
 
