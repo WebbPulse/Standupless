@@ -105,6 +105,13 @@ import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import { useCoarsePointer } from '../../../hooks/useCoarsePointer';
 import { useSwipeActions } from '../../../hooks/useSwipeActions';
 import { useLatestCallback } from '../../../hooks/useLatestCallback';
+import {
+  FILL_ROWS_STEP,
+  FIRST_PAINT_ROWS,
+  useFocusBeyondDrawn,
+  useProgressiveLimit,
+  useScrollFocusedIntoView,
+} from './progressiveRender';
 
 /** One group with its sub-groups, when the view is sub-grouped. */
 export interface IssueSection {
@@ -972,9 +979,15 @@ const DropLine: React.FC = () => (
   </li>
 );
 
-/** The rows of a group, as a list, nested under their parents with `nest`. */
+/**
+ * The rows of a group, as a list, nested under their parents with `nest`.
+ * Only the first `limit` rows are drawn; tree guides are worked out over all
+ * of them so a drawn row's guide is the same before and after the rest fill in.
+ */
 const Rows: React.FC<{
   rows: TreeRow<OrderedIssueRead>[];
+  /** How many of the rows to draw. */
+  limit: number;
   label: string;
   nest: boolean;
   collapsed: ReadonlySet<string>;
@@ -986,6 +999,7 @@ const Rows: React.FC<{
   onDrop?: ((event: React.DragEvent) => void) | undefined;
 }> = ({
   rows,
+  limit,
   label,
   nest,
   collapsed,
@@ -998,7 +1012,7 @@ const Rows: React.FC<{
   const guides = nest ? treeGuides(rows) : [];
   return (
     <ul aria-label={label} onDragOver={onDragOver} onDrop={onDrop}>
-      {rows.map((row, index) => (
+      {rows.slice(0, limit).map((row, index) => (
         <React.Fragment key={row.issue.id}>
           {line === index && <DropLine />}
           <MemoIssueListRow
@@ -1069,6 +1083,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
   const order: string[] = [];
   const cellOf = new Map<string, DropCell>();
   const byId = new Map<string, OrderedIssueRead>();
+  const drawnCells: string[] = [];
   for (const { group, subs } of shown) {
     const parts =
       subs === null
@@ -1082,6 +1097,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
       const rows = treeRows(part.issues, nest, isFolded);
       cells.set(cellKey(part.lane, group.key), rows);
       if (collapsed.has(group.key) || part.folded) continue;
+      drawnCells.push(cellKey(part.lane, group.key));
       for (const { issue } of rows) {
         if (byId.has(issue.id)) continue;
         byId.set(issue.id, issue);
@@ -1092,6 +1108,35 @@ export const ListRows: React.FC<ListRowsProps> = ({
   }
   const rowsIn = (lane: string, column: string): TreeRow<OrderedIssueRead>[] =>
     cells.get(cellKey(lane, column)) ?? [];
+
+  const shownRows = drawnCells.reduce(
+    (sum, key) => sum + (cells.get(key)?.length ?? 0),
+    0
+  );
+  const [revealed, setRevealed] = React.useState(false);
+  const { limit: rowLimit } = useProgressiveLimit(
+    shownRows,
+    FIRST_PAINT_ROWS,
+    FILL_ROWS_STEP,
+    drag !== null || revealed
+  );
+  const limits = new Map<string, number>();
+  const drawnIds = new Set<string>();
+  let budget = rowLimit;
+  for (const key of drawnCells) {
+    const rows = cells.get(key) ?? [];
+    const take = Math.min(budget, rows.length);
+    limits.set(key, take);
+    budget -= take;
+    for (const row of rows.slice(0, take)) drawnIds.add(row.issue.id);
+  }
+  const limitIn = (lane: string, column: string): number =>
+    limits.get(cellKey(lane, column)) ?? 0;
+  const focusBeyond = useFocusBeyondDrawn(
+    (id) => !byId.has(id) || drawnIds.has(id)
+  );
+  if (focusBeyond && !revealed) setRevealed(true);
+  useScrollFocusedIntoView(revealed);
 
   const takes = (
     source: DropCell,
@@ -1383,6 +1428,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
               (subs === null ? (
                 <Rows
                   rows={rowsIn(ONE_LANE, group.key)}
+                  limit={limitIn(ONE_LANE, group.key)}
                   label={group.label}
                   nest={nest}
                   collapsed={collapsed}
@@ -1422,6 +1468,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
                       {!subFolded && (
                         <Rows
                           rows={rowsIn(sub.key, group.key)}
+                          limit={limitIn(sub.key, group.key)}
                           label={`${group.label}, ${sub.label}`}
                           nest={nest}
                           collapsed={collapsed}
