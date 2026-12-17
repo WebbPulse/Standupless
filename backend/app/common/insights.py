@@ -2,7 +2,7 @@
 
 Held in `common` because the views route and the MCP tool answer the same body,
 and the integrations image may not import another domain's code. A breakdown is
-computed in the handler from the same per-team index reads the issue list uses,
+computed in the handler from the narrowest existing index the filters allow,
 bounded by `INSIGHTS_ROW_CAP`, so it costs no new index and no precomputed rows.
 Time measures read each issue's own lifecycle stamps, so they cost nothing more.
 Time series need a daily snapshot and are not computed here.
@@ -31,8 +31,8 @@ from app.common.api.schemas.insights import (
 from app.common.api.schemas.views import FILTER_FIELDS
 from app.common.customer_index import require_customer_list_reader
 from app.common.db.dynamo.base import utc_now
-from app.common.db.dynamo.issues import PRIORITY_ORDER, Issue, as_issue
-from app.common.db.dynamo.team_config import STATUS_CATEGORIES, status_order
+from app.common.db.dynamo.issues import PRIORITY_ORDER, Issue
+from app.common.db.dynamo.team_config import STATUS_CATEGORIES, Status, status_order
 from app.common.estimates import estimate_points
 from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.issue_filters import IssueFilter, UnknownStatusCategory, build_issue_filter, subscribed_by_caller
@@ -175,9 +175,12 @@ def insight_rows(repositories: Repositories, context: AuthzContext, scope: Insig
     """The issues a scope selects, at most `INSIGHTS_ROW_CAP` of them, and whether more were left unread.
 
     Read the way the issue list reads: a person index when one filter names one
-    person, each status's archived partition for an archive, otherwise each
-    team's key index. Filtering runs after the read, so the cap bounds what is
-    read rather than what matches.
+    person, each status's archived partition for an archive. Otherwise the
+    narrowest index the filters allow is read, so the cap bounds the rows the
+    filters can match rather than every row of the scope: the project index when
+    they name projects or exclude unattached issues, the admitted board columns
+    when they narrow statuses, and each team's whole key index only when nothing
+    narrows the read.
     """
     teams = scope.team_ids
     if not teams:
@@ -185,43 +188,140 @@ def insight_rows(repositories: Repositories, context: AuthzContext, scope: Insig
     require_customer_list_reader(context, any(item.needs_customers for item in scope.filters), None)
     workspace_id = context.workspace_id
     first = scope.filters[0]
-    archived_only = any(item.archived_only for item in scope.filters)
+    filters = tuple(resolve_issue_filter(repositories, workspace_id, teams, item) for item in scope.filters)
+    archived_only = any(item.archived_only for item in filters)
+    statuses: dict[str, list[Status]] = {}
+    if _narrows_statuses(filters) or any(item.needs_categories for item in filters):
+        statuses = {team: repositories.team_config.list_statuses(workspace_id, team) for team in teams}
 
+    window = INSIGHTS_ROW_CAP + 1
     candidates: list[Issue]
-    truncated = False
     keyed = keyed_rows(repositories, context, first, scope.subscribed, teams)
     if keyed is not None:
         candidates = keyed
     elif archived_only:
-        candidates = archived_rows(repositories, workspace_id, teams, INSIGHTS_ROW_CAP + 1)
+        candidates = archived_rows(repositories, workspace_id, teams, window)
     else:
-        candidates = []
-        for candidate in teams:
-            remaining = INSIGHTS_ROW_CAP + 1 - len(candidates)
-            if remaining <= 0:
-                truncated = True
-                break
-            page = repositories.issues.list_for_team(workspace_id, candidate, limit=remaining)
-            candidates.extend(current_all(repositories.teams, (as_issue(item) for item in page.items)))
-            if page.has_more:
-                truncated = True
+        candidates = current_all(
+            repositories.teams, _narrowest_rows(repositories, workspace_id, teams, filters, statuses, window)
+        )
 
-    if len(candidates) > INSIGHTS_ROW_CAP:
-        candidates = candidates[:INSIGHTS_ROW_CAP]
-        truncated = True
+    truncated = len(candidates) > INSIGHTS_ROW_CAP
+    candidates = candidates[:INSIGHTS_ROW_CAP]
 
-    filters = [resolve_issue_filter(repositories, workspace_id, teams, item) for item in scope.filters]
     categories: dict[str, str] = {}
     if any(item.needs_categories for item in filters):
         for team in teams:
-            categories.update(
-                {row.status_id: row.category for row in repositories.team_config.list_statuses(workspace_id, team)}
-            )
+            categories.update({row.status_id: row.category for row in statuses[team]})
     readable = issue_reader(repositories, context)
     matched = [
         issue for issue in candidates if readable(issue) and all(item.matches(issue, categories) for item in filters)
     ]
     return matched, truncated
+
+
+def _narrowest_rows(
+    repositories: Repositories,
+    workspace_id: str,
+    teams: list[str],
+    filters: tuple[IssueFilter, ...],
+    statuses: Mapping[str, list[Status]],
+    window: int,
+) -> list[Issue]:
+    """Up to `window` candidate rows across the teams, each team read through the narrowest index its filters allow.
+
+    Every row a filter can match is among those read until `window` is spent,
+    so a caller seeing `window` rows knows the read stopped short.
+    """
+    issues = repositories.issues
+    projects = _project_reads(filters)
+    with_archived = all(item.include_archived for item in filters)
+    rows: list[Issue] = []
+    for team in teams:
+        if len(rows) >= window:
+            break
+        if projects is not None:
+            if not projects:
+                rows.extend(issues.iter_with_any_project(workspace_id, team, max_items=window - len(rows)))
+            for project_id in projects:
+                if len(rows) >= window:
+                    break
+                rows.extend(issues.iter_for_project(workspace_id, team, project_id, max_items=window - len(rows)))
+            continue
+        columns = _admitted_columns(filters, statuses.get(team, []))
+        if columns is None:
+            rows.extend(issues.read_team_newest(workspace_id, team, below=None, max_items=window - len(rows)))
+            continue
+        rows.extend(issues.iter_triage(workspace_id, team, max_items=window - len(rows)))
+        for status_id in columns:
+            if len(rows) >= window:
+                break
+            rows.extend(issues.iter_live_for_status(workspace_id, team, status_id, max_items=window - len(rows)))
+            if with_archived and len(rows) < window:
+                rows.extend(
+                    issues.iter_archived_for_status(workspace_id, team, status_id, max_items=window - len(rows))
+                )
+    return rows[:window]
+
+
+def _project_reads(filters: Iterable[IssueFilter]) -> Optional[list[str]]:
+    """The projects whose index partitions hold every issue the filters can match.
+
+    `None` when no filter narrows by project, and an empty list when one only
+    excludes unattached issues, which a filter holds as a `None` value, which every attached issue of a team answers.
+    Only a filter matching all of its conditions can narrow the read.
+    """
+    for item in filters:
+        if item.match != "all":
+            continue
+        if item.project_ids and None not in item.project_ids:
+            return sorted(str(value) for value in item.project_ids)
+        if not item.project_ids and None in item.project_ids_not:
+            return []
+    return None
+
+
+def _narrows_statuses(filters: Iterable[IssueFilter]) -> bool:
+    """Whether any filter matching all of its conditions constrains an issue's status or its category."""
+    return any(
+        item.match == "all"
+        and bool(
+            item.status_ids
+            or item.status_ids_not
+            or item.status_categories
+            or item.status_categories_not
+            or item.completed_after
+            or item.completed_before
+        )
+        for item in filters
+    )
+
+
+def _admitted_columns(filters: Iterable[IssueFilter], statuses: list[Status]) -> Optional[list[str]]:
+    """The board columns of one team that can hold a matching issue, or `None` when every column can.
+
+    A completed date bound admits only completed columns, the way the filter
+    itself counts only completed issues.
+    """
+    if not statuses:
+        return None
+    kept = [row.status_id for row in statuses if all(_admits_status(item, row) for item in filters)]
+    return None if len(kept) == len(statuses) else kept
+
+
+def _admits_status(item: IssueFilter, row: Status) -> bool:
+    """Whether issues in one status can pass one filter's status, category and completed conditions."""
+    if item.match != "all" or None in item.status_ids or None in item.status_categories:
+        return True
+    if item.status_ids and row.status_id not in item.status_ids:
+        return False
+    if row.status_id in item.status_ids_not:
+        return False
+    if item.status_categories and row.category not in item.status_categories:
+        return False
+    if row.category in item.status_categories_not:
+        return False
+    return not ((item.completed_after or item.completed_before) and row.category != "completed")
 
 
 def _values_of(issue: Issue, dimension: str, categories: Mapping[str, str]) -> list[Optional[str]]:

@@ -1175,6 +1175,39 @@ class IssueRepository:
         )
         return [as_issue(item) for item in items]
 
+    def iter_with_any_project(self, workspace_id: str, team_id: str, *, max_items: int) -> list[Issue]:
+        """Up to `max_items` issues of one team attached to any project.
+
+        A key read of the team's whole partition of the sparse project index, which
+        holds only attached issues, so the team's unattached issues cost nothing.
+        """
+        if not workspace_id or not team_id or max_items <= 0:
+            return []
+        items = self._repository.iter_query(
+            Key("ws_team").eq(ws_team(workspace_id, team_id)),
+            index_name=PROJECT_INDEX,
+            max_items=max_items,
+            page_size=min(max_items, TEAM_READ_PAGE),
+        )
+        return [as_issue(item) for item in items]
+
+    def iter_live_for_status(self, workspace_id: str, team_id: str, status_id: str, *, max_items: int) -> list[Issue]:
+        """Up to `max_items` live issues of one board column, newest first by `updated_at`.
+
+        Only the column's own partition is read: the team's triage and archived
+        issues in the same status sit in partitions of their own and cost nothing here.
+        """
+        if not workspace_id or not team_id or not status_id or max_items <= 0:
+            return []
+        items = self._repository.iter_query(
+            Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
+            index_name=STATUS_UPDATED_INDEX,
+            ascending=False,
+            max_items=max_items,
+            page_size=min(max_items, TEAM_READ_PAGE),
+        )
+        return [as_issue(item) for item in items]
+
     def delete(self, workspace_id: str, issue_id: str) -> bool:
         """Hard-delete one issue row, live or in the trash, reporting whether one was there."""
         if self.get(workspace_id, issue_id, include_deleted=True) is None:
