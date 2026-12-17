@@ -525,17 +525,19 @@ class IssueRepository:
         issue = as_issue(item)
         return issue if include_deleted or issue.deleted_at is None else None
 
-    def get_many(self, workspace_id: str, issue_ids: list[str]) -> dict[str, Issue]:
+    def get_many(self, workspace_id: str, issue_ids: list[str], *, consistent: bool = False) -> dict[str, Issue]:
         """The named live issues keyed by id, skipping any that are gone or deleted.
 
         One `BatchGetItem` behind the links list, so rendering a pair's titles costs
-        one call rather than one per link row.
+        one call rather than one per link row. `consistent` reads the table strongly,
+        so a write that just landed is seen, at twice the read cost.
         """
         wanted = [issue_id for issue_id in dict.fromkeys(issue_ids) if issue_id]
         if not workspace_id or not wanted:
             return {}
         items = self._repository.batch_get(
-            [{"workspace_id": workspace_id, "issue_id": issue_id} for issue_id in wanted]
+            [{"workspace_id": workspace_id, "issue_id": issue_id} for issue_id in wanted],
+            consistent=consistent,
         )
         issues = (as_issue(item) for item in items)
         return {issue.issue_id: issue for issue in issues if issue.deleted_at is None}

@@ -14,11 +14,16 @@ moves only the rest, which is what keeps a retry from double counting.
 A project's counts, and its milestones', are recounted instead. A project spans
 teams and an issue can change team, status, project, milestone or archived state
 from any writer, so an incremental count drifts the first time one move is missed.
-The recount reads each team's slice of the sparse project index and overlays the
-record's own new image, because the index is eventually consistent and may not
-yet show the change that triggered it. Every non-archived issue whose `project_id`
-is the project counts, whatever team holds it. Writing the same numbers twice is
-harmless, so this path needs no claim, and any drift heals on the next record.
+The sparse project index is eventually consistent, and a bulk move writes many
+issues at once, so the index can lag a whole batch of records behind (STUP-1027).
+Each project a batch touched is therefore recounted once, after the batch, from
+every issue the index names re-read strongly from the table, overlaid with the
+batch's own latest image of each issue it carries. A row the index still lists
+under a project it has left drops out on the strong read, and an issue the batch
+moved in counts from its image before the index holds it. Every non-archived issue
+whose `project_id` is the project counts, whatever team holds it. Writing the same
+numbers twice is harmless, so this path needs no claim, and any drift heals on the
+next record.
 
 A project recount that moves the project's buckets also writes the day's project
 snapshot, which is the project's progress history.
@@ -38,14 +43,21 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from fastapi import APIRouter
-from webbpulse.events import deserialize_image, register_stream_consumer
+from webbpulse.events import (
+    batch_item_failures,
+    deserialize_image,
+    event_records,
+    record_id,
+    register_stream_consumer,
+)
 
 from app.common import pulse
 from app.common.api.dependencies.repositories import Repositories
 from app.common.composition.consumers import CONSUMERS
+from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import (
     CATEGORY_BUCKETS,
     COUNT_BUCKETS,
@@ -145,38 +157,76 @@ def _counted_issue(image: Mapping[str, Any]) -> dict[str, str]:
     return {name: _text(image, name) for name in PROJECT_FIELDS}
 
 
+def _stored_issue(issue: Issue) -> dict[str, str]:
+    """The attributes a project recount reads off one stored issue, as strings."""
+    return {
+        "team_id": issue.team_id,
+        "status_id": issue.status_id,
+        "project_id": issue.project_id or "",
+        "project_milestone_id": issue.project_milestone_id or "",
+        "archived_at": issue.archived_at.isoformat() if issue.archived_at is not None else "",
+        "estimate": (issue.estimate or "").strip(),
+    }
+
+
+def latest_images(records: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Each issue's last new image across records in stream order, empty for one removed.
+
+    Args:
+        records: Live stream records of one workspace, oldest first.
+
+    Returns:
+        The latest image per issue id; an empty mapping marks an issue the batch removed.
+    """
+    images: dict[str, Mapping[str, Any]] = {}
+    for record in records:
+        new_image = {} if _removed(record) else deserialize_image(record, "NewImage")
+        old_image = deserialize_image(record, "OldImage")
+        issue_id = _text(new_image, "issue_id") or _text(old_image, "issue_id")
+        if issue_id:
+            images[issue_id] = new_image
+    return images
+
+
 def project_issues(
     repositories: Repositories,
     workspace_id: str,
     project_id: str,
-    record: Mapping[str, Any],
+    images: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, dict[str, str]]:
     """Every non-archived issue of one project across the workspace's teams, by issue id.
 
     Every live team is read rather than only the project's own, because an issue
     keeps its project when its team leaves the project and still counts there.
-    The record's own issue is taken from its new image rather than from the index,
-    which may still hold the row from before this change.
+    The index only nominates candidates: each one is re-read strongly from the
+    table, so a row the index has not yet moved out of the project is dropped.
+    An issue in `images` is taken from its image instead, so a batch's own moves
+    count before the index catches up with them.
+
+    Args:
+        repositories: The consumer's repository bundle.
+        workspace_id: The workspace the project belongs to.
+        project_id: The project to collect.
+        images: The latest image of each issue the triggering records carry, by
+            issue id; an empty image means the issue is gone.
+
+    Returns:
+        The counted attributes of each of the project's non-archived issues, by id.
     """
-    found: dict[str, dict[str, str]] = {}
+    indexed: list[str] = []
     for team in repositories.teams.list_for_workspace(workspace_id):
         for issue in repositories.issues.iter_for_project(workspace_id, team.team_id, project_id):
-            found[issue.issue_id] = {
-                "team_id": issue.team_id,
-                "status_id": issue.status_id,
-                "project_id": issue.project_id or "",
-                "project_milestone_id": issue.project_milestone_id or "",
-                "archived_at": issue.archived_at.isoformat() if issue.archived_at is not None else "",
-                "estimate": (issue.estimate or "").strip(),
-            }
+            if issue.issue_id not in images:
+                indexed.append(issue.issue_id)
 
-    new_image = {} if _removed(record) else deserialize_image(record, "NewImage")
-    old_image = deserialize_image(record, "OldImage")
-    issue_id = _text(new_image, "issue_id") or _text(old_image, "issue_id")
-    if issue_id:
-        found.pop(issue_id, None)
-        if new_image and _text(new_image, "project_id") == project_id:
-            found[issue_id] = _counted_issue(new_image)
+    found = {
+        issue_id: _stored_issue(issue)
+        for issue_id, issue in repositories.issues.get_many(workspace_id, indexed, consistent=True).items()
+        if issue.project_id == project_id
+    }
+    for issue_id, image in images.items():
+        if image and _text(image, "project_id") == project_id:
+            found[issue_id] = _counted_issue(image)
 
     return {key: issue for key, issue in found.items() if not issue["archived_at"]}
 
@@ -185,7 +235,7 @@ def recount_project(
     repositories: Repositories,
     workspace_id: str,
     project_id: str,
-    record: Mapping[str, Any],
+    images: Mapping[str, Mapping[str, Any]],
     *,
     write: bool = True,
     day: str | None = None,
@@ -208,12 +258,14 @@ def recount_project(
     day the change happened on, today when the caller names none.
 
     With `write` off nothing is written or posted, and the answer is how many
-    rows would have been.
+    rows would have been. `images` is the latest image of each issue the
+    triggering records carry, as `latest_images` builds it; a repair passes an
+    empty mapping and counts from the table alone.
     """
     project = repositories.planning.get_project(workspace_id, project_id)
     if project is None:
         return 0
-    issues = project_issues(repositories, workspace_id, project_id, record)
+    issues = project_issues(repositories, workspace_id, project_id, images)
     scales = _TeamScales(repositories, workspace_id)
 
     milestones = repositories.planning.list_milestones(workspace_id, project_id)
@@ -641,43 +693,40 @@ def _move_once(
     return True
 
 
-def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None:
-    """Move every counter one stream record made stale, once.
+def _project_days(records: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """Each project the records made stale, with the day of the last record that touched it."""
+    days: dict[str, str] = {}
+    for record in records:
+        for project_id in projects_to_recount(record):
+            days[project_id] = record_day(record)
+    return days
 
-    Raising puts this record alone into `batchItemFailures`, so a transient failure
-    retries the record rather than the whole batch. Each row's move is claimed on
-    the record's `eventID` and that row, and a failed write releases only its own
-    claim, so the redelivery moves the rows that did not move and skips the ones
-    that did. The issue ids of a carry-over are
-    added before the claim, since a string set `ADD` is safe to repeat. The
-    automatic cycles trigger runs the sweep and nothing else. Projects are
-    recounted before the cycle moves, and need no claim because a recount is
-    idempotent. An issue moving into the trash counts as its removal and a
-    restore as its creation.
-    """
-    repositories = _GRANT.narrow(repositories)
-    if is_cycle_schedule(record):
-        sweep(repositories)
-        return
 
-    seen = live_view(record)
-    if seen is None:
-        return
-    record = seen
-    workspace_id = workspace_of(record)
-    if not workspace_id:
-        return
-
-    recounted = 0
-    day = record_day(record)
-    for project_id in sorted(projects_to_recount(record)):
-        recounted += recount_project(repositories, workspace_id, project_id, record, day=day)
+def _log_recounted(workspace_id: str, recounted: int) -> None:
+    """Log how many project and milestone rows a recount wrote, when it wrote any."""
     if recounted:
         _log.info(
             "Recounted project counts.",
             extra={"event": "planning.rollup.projects", "workspace_id": workspace_id, "rows": recounted},
         )
 
+
+def move_cycles(repositories: Repositories, workspace_id: str, record: Mapping[str, Any]) -> None:
+    """Move every cycle counter one live stream record made stale, once per row.
+
+    Each row's move is claimed on the record's `eventID` and that row, and a failed
+    write releases only its own claim, so a redelivery moves the rows that did not
+    move and skips the ones that did. The issue ids of a carry-over are added before
+    the claim, since a string set `ADD` is safe to repeat.
+
+    Args:
+        repositories: The consumer's narrowed repository bundle.
+        workspace_id: The workspace the record belongs to.
+        record: One record as the live issue set saw it.
+
+    Raises:
+        Exception: Whatever a counter write raised, after its claim is released.
+    """
     moves = deltas_for(repositories, workspace_id, record)
     if not moves:
         return
@@ -693,6 +742,7 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     if not isinstance(event_id, str) or not event_id:
         return
 
+    day = record_day(record)
     moved = 0
     for planning_key in sorted(moves):
         if _move_once(repositories, workspace_id, event_id, planning_key, moves[planning_key], day):
@@ -702,6 +752,113 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
         "Moved planning rollup counts.",
         extra={"event": "planning.rollup", "workspace_id": workspace_id, "rows": moved},
     )
+
+
+def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None:
+    """Move every counter one stream record made stale, once.
+
+    The single-record form of `handle_batch`, for callers holding one record. The
+    automatic cycles trigger runs the sweep and nothing else. Projects are
+    recounted before the cycle moves, and need no claim because a recount is
+    idempotent. An issue moving into the trash counts as its removal and a
+    restore as its creation.
+
+    Args:
+        repositories: The consumer's repository bundle, narrowed to its grant here.
+        record: One stream record, or the cycle schedule's synthetic record.
+
+    Raises:
+        Exception: Whatever a recount or a counter write raised.
+    """
+    repositories = _GRANT.narrow(repositories)
+    if is_cycle_schedule(record):
+        sweep(repositories)
+        return
+
+    seen = live_view(record)
+    if seen is None:
+        return
+    workspace_id = workspace_of(seen)
+    if not workspace_id:
+        return
+
+    images = latest_images([seen])
+    recounted = 0
+    for project_id, day in sorted(_project_days([seen]).items()):
+        recounted += recount_project(repositories, workspace_id, project_id, images, day=day)
+    _log_recounted(workspace_id, recounted)
+    move_cycles(repositories, workspace_id, seen)
+
+
+def handle_batch(repositories: Repositories, event: Mapping[str, Any]) -> dict[str, list[dict[str, str]]]:
+    """Handle one stream batch: recount each touched project once, then move each record's cycles.
+
+    A bulk move lands many records in one batch, and recounting per record raced
+    the project index for every sibling the batch moved (STUP-1027). Recounting
+    after the whole batch, with every issue's latest image overlaid, counts each
+    project as the batch left it. A failed project recount fails every record that
+    touched that project, and a failed cycle move fails its own record, so the
+    event source mapping retries only those; both paths are safe to repeat.
+
+    Args:
+        repositories: The consumer's repository bundle, narrowed to its grant here.
+        event: The Lambda event carrying the batch's `Records`.
+
+    Returns:
+        The `ReportBatchItemFailures` envelope naming the records to retry.
+    """
+    repositories = _GRANT.narrow(repositories)
+    records = event_records(event)
+    failed: list[str] = []
+    grouped: dict[str, list[tuple[Mapping[str, Any], Mapping[str, Any]]]] = {}
+    for record in records:
+        if is_cycle_schedule(record):
+            try:
+                sweep(repositories)
+            except Exception:
+                _log.exception(
+                    "The cycle sweep failed; the event source mapping will retry it.",
+                    extra={"event": "planning.rollup.batch.record_failed", "record_id": record_id(record)},
+                )
+                failed.append(record_id(record))
+            continue
+        seen = live_view(record)
+        if seen is None:
+            continue
+        workspace_id = workspace_of(seen)
+        if workspace_id:
+            grouped.setdefault(workspace_id, []).append((record, seen))
+
+    for workspace_id, pairs in grouped.items():
+        live = [seen for _, seen in pairs]
+        images = latest_images(live)
+        recounted = 0
+        for project_id, day in sorted(_project_days(live).items()):
+            try:
+                recounted += recount_project(repositories, workspace_id, project_id, images, day=day)
+            except Exception:
+                _log.exception(
+                    "Recounting a project failed; the event source mapping will retry its records.",
+                    extra={"event": "planning.rollup.projects_failed", "workspace_id": workspace_id},
+                )
+                failed.extend(record_id(record) for record, seen in pairs if project_id in projects_to_recount(seen))
+        _log_recounted(workspace_id, recounted)
+        for record, seen in pairs:
+            try:
+                move_cycles(repositories, workspace_id, seen)
+            except Exception:
+                _log.exception(
+                    "Moving cycle counts failed; the event source mapping will retry the record.",
+                    extra={"event": "planning.rollup.batch.record_failed", "record_id": record_id(record)},
+                )
+                failed.append(record_id(record))
+
+    unique = list(dict.fromkeys(failed))
+    _log.info(
+        "Handled a stream batch.",
+        extra={"event": "planning.rollup.batch", "records": len(records), "failed": len(unique)},
+    )
+    return batch_item_failures(unique)
 
 
 def build_router(repositories: Repositories | None = None) -> APIRouter:
@@ -716,9 +873,9 @@ def build_router(repositories: Repositories | None = None) -> APIRouter:
     bundle = repositories if repositories is not None else _GRANT.bundle()
     router = APIRouter()
 
-    def consume(record: Mapping[str, Any]) -> None:
-        """Handle one record against this domain's bundle."""
-        handle_record(bundle, record)
+    def consume(event: Mapping[str, Any]) -> Mapping[str, list[dict[str, str]]]:
+        """Handle one batch against this domain's bundle."""
+        return handle_batch(bundle, event)
 
-    register_stream_consumer(router, consume, log_event="planning.rollup.batch")
+    register_stream_consumer(router, consume, per_record=False, log_event="planning.rollup.batch")
     return router
