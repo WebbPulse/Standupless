@@ -12,15 +12,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import HTTPException, status
-from webbpulse.dynamodb import ConditionFailed
+from webbpulse.dynamodb import ConditionFailed, Page, encode_start_key
 
 from app.common import audit
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
-from app.common.api.pagination import decode_offset_cursor, encode_offset_cursor
+from app.common.api.pagination import resume_key
 from app.common.api.schemas.issues import (
     LinkCreate,
     TriageAccept,
@@ -34,7 +34,14 @@ from app.common.change_source import EMAIL, SLACK
 from app.common.comment_writes import create_comment
 from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.base import utc_now
-from app.common.db.dynamo.issues import Issue, IssueWriteConflict
+from app.common.db.dynamo.issues import (
+    TRIAGE_SUFFIX,
+    Issue,
+    IssueWriteConflict,
+    as_issue,
+    serialize_datetime,
+    triage_ws_team_status,
+)
 from app.common.db.dynamo.team_config import TriageSettings, default_triage_settings
 from app.common.db.dynamo.teams import Team
 from app.common.issue_keys import current_all
@@ -61,7 +68,10 @@ SNOOZE_MIN = timedelta(minutes=1)
 SNOOZE_MAX = timedelta(days=90)
 
 TRIAGE_READ_CAP = 1000
-"""The most waiting issues one team's inbox reads, far past any inbox worked by hand."""
+"""The most waiting issues one request reads from a team's inbox, far past any inbox worked by hand."""
+
+TRIAGE_KEY_FIELDS: frozenset[str] = frozenset({"workspace_id", "issue_id", "ws_team_status", "updated_at"})
+"""The attributes a start key on the triage partition of the status index carries."""
 
 
 AUDITED_FIELDS: tuple[str, ...] = (
@@ -179,6 +189,77 @@ def requester_filter(
     return RequesterFilter(user_id=member, slack_user_id=slack_user_id or None, source=source or None)
 
 
+def _triage_page(
+    repositories: Repositories,
+    workspace_id: str,
+    team_id: str,
+    *,
+    limit: int,
+    start_key: Optional[dict[str, Any]],
+) -> Page:
+    """One native page of a team's triage partition, newest updated first.
+
+    The triage partition is the status composite `ws_team_status` builds from the
+    triage suffix, so the board's keyed column read pages it without a read of its own.
+
+    Args:
+        repositories: The table repositories.
+        workspace_id: The workspace the team belongs to.
+        team_id: The team whose inbox is read.
+        limit: The most rows the one request reads.
+        start_key: Where the previous request stopped, or `None` for the top.
+
+    Returns:
+        The page DynamoDB answered, with its `LastEvaluatedKey`.
+    """
+    return repositories.issues.list_for_status(workspace_id, team_id, TRIAGE_SUFFIX, limit=limit, start_key=start_key)
+
+
+def _triage_start_key(issue: Issue) -> dict[str, str]:
+    """The triage index position one issue sits at, as a start key for the next page.
+
+    Built from the row rather than taken from `LastEvaluatedKey` because the
+    filters run after the read, so the boundary is the last row the caller was handed.
+
+    Args:
+        issue: The last issue of the page answered.
+
+    Returns:
+        The table key and the triage index key of that issue.
+    """
+    return {
+        "workspace_id": issue.workspace_id,
+        "issue_id": issue.issue_id,
+        "ws_team_status": triage_ws_team_status(issue.workspace_id, issue.team_id),
+        "updated_at": serialize_datetime(issue.updated_at),
+    }
+
+
+def _triage_resume(cursor: Optional[str], scope: str, workspace_id: str, team_id: str) -> Optional[dict[str, Any]]:
+    """A triage cursor back as a start key on this team's partition, or `None` for the first page.
+
+    A cursor that does not name a position in this team's triage partition, such as
+    an offset cursor from before keyed paging, starts over rather than failing.
+
+    Args:
+        cursor: The cursor the caller sent, if any.
+        scope: The scope the cursor must have been minted under.
+        workspace_id: The workspace the team belongs to.
+        team_id: The team whose inbox is read.
+
+    Returns:
+        The start key, or `None` when the cursor will not serve.
+    """
+    key = resume_key(cursor, scope)
+    if key is None or set(key) != TRIAGE_KEY_FIELDS:
+        return None
+    if key.get("workspace_id") != workspace_id or key.get("ws_team_status") != triage_ws_team_status(
+        workspace_id, team_id
+    ):
+        return None
+    return key
+
+
 def list_triage(
     repositories: Repositories,
     context: AuthzContext,
@@ -189,49 +270,112 @@ def list_triage(
     cursor: Optional[str] = None,
     limit: int = 50,
 ) -> tuple[list[Issue], Optional[str]]:
-    """One page of a team's waiting issues, newest filed first, and the next cursor.
+    """One page of a team's waiting issues, newest updated first, and the next cursor.
 
-    Snoozed issues are left out until their time passes, or listed alone with
-    `snoozed`, so a snooze ends on read without any schedule. `requester`
-    narrows the inbox to who asked before it is paged, so every page holds
-    only matching issues.
+    The page is read natively from the triage partition of the status index, so it
+    costs one keyed query however many issues wait. Snoozed issues are left out
+    until their time passes, or listed alone with `snoozed`, so a snooze ends on
+    read without any schedule. `requester` narrows the inbox to who asked before it
+    is paged, so every page holds only matching issues. When the first read leaves
+    the page short, one more read takes up to `TRIAGE_READ_CAP` rows, and a page
+    that still found too few hands back a cursor to carry on from.
+
+    Args:
+        repositories: The table repositories.
+        context: The caller.
+        team_id: The team whose inbox is read.
+        snoozed: List the snoozed issues instead of the ones waiting now.
+        requester: Who asked, when the inbox is narrowed to them.
+        cursor: The cursor of the previous page, if any.
+        limit: The most issues the page holds.
+
+    Returns:
+        The page's issues and the cursor of the next page, `None` at the end.
     """
     require_team_reader(repositories, context, team_id)
+    workspace_id = context.workspace_id
     now = utc_now()
     wanted = requester or RequesterFilter()
     readable = issue_reader(repositories, context)
-    rows = [
-        issue
-        for issue in repositories.issues.iter_triage(context.workspace_id, team_id, max_items=TRIAGE_READ_CAP)
-        if is_snoozed(issue, now) == snoozed and wanted.matches(issue) and readable(issue)
-    ]
-    rows.sort(key=lambda issue: (issue.created_at, issue.issue_id), reverse=True)
-    scope = f"triage:{context.workspace_id}:{team_id}:{snoozed}"
+    scope = f"triage-keyed:{workspace_id}:{team_id}:{snoozed}"
     if not wanted.is_empty():
         scope = f"{scope}:{wanted.scope()}"
-    offset = decode_offset_cursor(cursor, scope)
-    page = rows[offset : offset + limit]
-    next_offset = offset + len(page)
-    next_cursor = encode_offset_cursor(next_offset, scope) if next_offset < len(rows) else None
-    return current_all(repositories.teams, page), next_cursor
+    start_key = _triage_resume(cursor, scope, workspace_id, team_id)
+    kept: list[Issue] = []
+    scanned = 0
+    page_size = limit + 1
+    while True:
+        page = _triage_page(repositories, workspace_id, team_id, limit=page_size, start_key=start_key)
+        rows = [as_issue(item) for item in page.items]
+        scanned += len(rows)
+        kept.extend(
+            issue for issue in rows if is_snoozed(issue, now) == snoozed and wanted.matches(issue) and readable(issue)
+        )
+        start_key = page.last_evaluated_key
+        if len(kept) > limit or start_key is None or scanned >= TRIAGE_READ_CAP:
+            break
+        page_size = TRIAGE_READ_CAP - scanned
+    window = kept[:limit]
+    if len(kept) > limit:
+        next_key: Optional[dict[str, Any]] = _triage_start_key(window[-1])
+    else:
+        next_key = start_key
+    next_cursor = encode_start_key(next_key, scope=scope) if next_key else None
+    return current_all(repositories.teams, window), next_cursor
+
+
+def _waiting_count(
+    repositories: Repositories, workspace_id: str, team_id: str, readable: Callable[[Issue], bool], now: datetime
+) -> int:
+    """How many issues wait in one team's inbox for the caller, snoozed ones aside.
+
+    The partition is read in requests of up to `TRIAGE_READ_CAP` rows rather than
+    the default page size, so an inbox under DynamoDB's 1 MB page costs one read.
+
+    Args:
+        repositories: The table repositories.
+        workspace_id: The workspace the team belongs to.
+        team_id: The team whose inbox is counted.
+        readable: Whether the caller may read one issue.
+        now: The moment snoozes are judged against.
+
+    Returns:
+        The number of waiting issues the caller can see, up to `TRIAGE_READ_CAP`.
+    """
+    count = 0
+    scanned = 0
+    start_key: Optional[dict[str, Any]] = None
+    while scanned < TRIAGE_READ_CAP:
+        page = _triage_page(repositories, workspace_id, team_id, limit=TRIAGE_READ_CAP - scanned, start_key=start_key)
+        rows = [as_issue(item) for item in page.items]
+        scanned += len(rows)
+        count += sum(1 for issue in rows if not is_snoozed(issue, now) and readable(issue))
+        start_key = page.last_evaluated_key
+        if start_key is None:
+            break
+    return count
 
 
 def triage_summary(repositories: Repositories, context: AuthzContext) -> list[TriageTeamCount]:
-    """Each visible team with triage on and how many issues wait in it, snoozed ones aside."""
+    """Each visible team with triage on and how many issues wait in it, snoozed ones aside.
+
+    Args:
+        repositories: The table repositories.
+        context: The caller.
+
+    Returns:
+        One count per visible team with triage on.
+    """
     enabled = set(repositories.team_config.triage_team_ids(context.workspace_id))
     now = utc_now()
-    counts: list[TriageTeamCount] = []
     readable = issue_reader(repositories, context)
-    for team_id in visible_team_ids(repositories, context):
-        if team_id not in enabled:
-            continue
-        waiting = repositories.issues.iter_triage(context.workspace_id, team_id, max_items=TRIAGE_READ_CAP)
-        counts.append(
-            TriageTeamCount(
-                team_id=team_id, count=sum(1 for issue in waiting if not is_snoozed(issue, now) and readable(issue))
-            )
+    return [
+        TriageTeamCount(
+            team_id=team_id, count=_waiting_count(repositories, context.workspace_id, team_id, readable, now)
         )
-    return counts
+        for team_id in visible_team_ids(repositories, context)
+        if team_id in enabled
+    ]
 
 
 def _waiting(repositories: Repositories, context: AuthzContext, issue_id: str) -> Issue:
