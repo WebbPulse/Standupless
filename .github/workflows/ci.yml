@@ -180,6 +180,7 @@ jobs:
       format-check-command: npm run format:check
       typecheck-command: npm run type-check
       test-command: npm run test:run -- --coverage
+      vitest-shards: 3
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
