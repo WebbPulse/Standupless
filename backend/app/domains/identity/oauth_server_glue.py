@@ -25,10 +25,18 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from webbpulse.identity import ConsentStore, IgnoreIdentityEvents
+
 from app.common.db.dynamo.api_keys import API_KEY_SCOPES
 
 if TYPE_CHECKING:  # pragma: no cover
-    from webbpulse.identity import AuthorizationSubject, ConsentRecord, OAuthServerStores, TenantChoice
+    from webbpulse.identity import (
+        AuthorizationSubject,
+        ConsentRecord,
+        OAuthClientStore,
+        OAuthServerStores,
+        TenantChoice,
+    )
 
     from app.common.core.config import Settings
 
@@ -77,43 +85,129 @@ def build_oauth_server_stores(settings: "Settings") -> "OAuthServerStores":
         )
 
     clients = DynamoOAuthClientStore(repository(OAUTH_CLIENTS_TABLE))
-
-    class AuditedConsentStore(DynamoConsentStore):
-        """The package's consent store, recording each first grant in the workspace audit log.
-
-        A re-authorization, a step-up that unions new scopes into the grant among them,
-        replaces the stored consent under the same id and keeps its `granted_at`, so it
-        is not audited as a new authorization. Whether a grant is new is read from the
-        store before the write rather than from its timestamps, which share a second
-        when a client authorizes twice in quick succession.
-        """
-
-        def put(self, record: ConsentRecord) -> None:
-            """Hold an app the workspace must approve, write the grant, then audit it when it is new."""
-            from app.domains.identity.app_approval_gate import gate_consent
-
-            gate_consent(clients, self, record)
-            first_grant = self.get(record.consent_id) is None
-            super().put(record)
-            if record.tenant_id and first_grant:
-                client = clients.get(record.client_id)
-                audit_connected_app(
-                    record.tenant_id,
-                    record.user_id,
-                    record.client_id,
-                    client.client_name if client is not None else record.client_id,
-                    list(record.scopes),
-                )
-
-        def replace_scopes(self, record: ConsentRecord) -> None:
-            """Write a widened grant without auditing it as an authorization; the caller audits it."""
-            super().put(record)
-
+    consents = DynamoConsentStore(repository(OAUTH_CONSENTS_TABLE), events=ConnectedAppAuditSink(clients))
     return OAuthServerStores(
         clients=clients,
         codes=DynamoAuthorizationCodeStore(repository(AUTHORIZATION_CODES_TABLE)),
-        consents=AuditedConsentStore(repository(OAUTH_CONSENTS_TABLE)),
+        consents=GatedConsentStore(consents, clients),
     )
+
+
+class ConnectedAppAuditSink(IgnoreIdentityEvents):
+    """The consent store's event sink, recording each first grant in the workspace audit log.
+
+    A re-authorization, a step-up that unions new scopes into the grant among them,
+    replaces the stored consent under the same id, which the store reports as no first
+    grant, so it is not audited as a new authorization.
+    """
+
+    def __init__(self, clients: "OAuthClientStore") -> None:
+        """Bind the sink.
+
+        Args:
+            clients: The client store a grant's app name is read from.
+        """
+        self._clients = clients
+
+    def on_consent_granted(self, record: "ConsentRecord", *, first_grant: bool) -> None:
+        """Record `connected_app.authorized` for a first grant bound to a workspace.
+
+        Args:
+            record: The grant as it was written.
+            first_grant: Whether no consent existed under this id before the write.
+        """
+        if not record.tenant_id or not first_grant:
+            return
+        client = self._clients.get(record.client_id)
+        audit_connected_app(
+            record.tenant_id,
+            record.user_id,
+            record.client_id,
+            client.client_name if client is not None else record.client_id,
+            list(record.scopes),
+        )
+
+
+class GatedConsentStore(ConsentStore):
+    """A consent store that holds an app the workspace must approve before the grant is written.
+
+    The gate has to refuse before the write, which an event sink, told only after it,
+    cannot do, so it wraps the package's store rather than subclassing it.
+    """
+
+    def __init__(self, inner: ConsentStore, clients: "OAuthClientStore") -> None:
+        """Wrap a consent store.
+
+        Args:
+            inner: The store every read and write goes to.
+            clients: The client store the gate reads an app from.
+        """
+        self._inner = inner
+        self._clients = clients
+
+    def get(self, consent_id: str) -> "ConsentRecord | None":
+        """The consent, or `None`.
+
+        Args:
+            consent_id: The grant's id.
+
+        Returns:
+            The stored grant, or `None` when there is none.
+        """
+        return self._inner.get(consent_id)
+
+    def put(self, record: "ConsentRecord") -> None:
+        """Hold an app the workspace must approve, then write the grant.
+
+        Args:
+            record: The grant to write.
+
+        Raises:
+            HTTPException: A 303 to the approval request page when the app is held.
+        """
+        from app.domains.identity.app_approval_gate import gate_consent
+
+        gate_consent(self._clients, self, record)
+        self._inner.put(record)
+
+    def replace_scopes(self, record: "ConsentRecord") -> None:
+        """Write a widened grant past the gate; the stored grant keeps it from auditing as new.
+
+        Args:
+            record: The grant with its new scopes, under the existing id.
+        """
+        self._inner.put(record)
+
+    def list_for_user(self, user_id: str) -> "list[ConsentRecord]":
+        """Every consent this user has granted.
+
+        Args:
+            user_id: The person whose grants to list.
+
+        Returns:
+            Their grants, possibly stale.
+        """
+        return self._inner.list_for_user(user_id)
+
+    def delete(self, consent_id: str) -> None:
+        """Revoke a consent, idempotently.
+
+        Args:
+            consent_id: The grant's id.
+        """
+        self._inner.delete(consent_id)
+
+    def mark_used(self, consent_id: str, last_used_at: str) -> bool:
+        """Stamp a consent as used through the wrapped store's own conditional update.
+
+        Args:
+            consent_id: The grant's id.
+            last_used_at: The ISO timestamp to stamp.
+
+        Returns:
+            Whether the consent still existed.
+        """
+        return self._inner.mark_used(consent_id, last_used_at)
 
 
 def audit_connected_app(workspace_id: str, user_id: str, client_id: str, client_name: str, scopes: list[str]) -> None:

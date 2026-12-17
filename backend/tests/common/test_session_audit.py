@@ -1,8 +1,8 @@
 """Sign-ins, revoked sessions and failed sign-ins in the workspace audit log.
 
-Drives the package's own session service and attempt records over the audited
-stores, because those are the calls the identity router makes. The rows are read
-back through `audit.list_page`, the function the settings page and the MCP tool
+Drives the package's own session service and attempt records over the stores
+carrying `SessionAuditSink`, because those are the calls the identity router
+makes. The rows are read back through `audit.list_page`, the function the settings page and the MCP tool
 both read, so a row that lands here is a row an admin can see and filter.
 """
 
@@ -12,12 +12,16 @@ from typing import Any, Iterator
 
 import pytest
 from webbpulse.identity import (
+    LOCKOUT_THRESHOLD,
     LOGIN_ATTEMPTS_TABLE,
     REFRESH_TOKENS_TABLE,
+    DynamoRefreshTokenStore,
     IdentitySettings,
+    LoginAttemptStore,
     SessionService,
     email_key,
     ip_key,
+    lockout_state,
     mfa_key,
     new_attempt,
 )
@@ -26,8 +30,6 @@ from app.common import audit
 from app.common.core.config import settings
 from app.common.session_audit import (
     FAILURES_PER_WINDOW,
-    AuditedLoginAttemptStore,
-    AuditedRefreshTokenStore,
     CapturedRequest,
     Revoker,
     _request,
@@ -83,19 +85,19 @@ def workspace(identity_tables: None, repositories: Any) -> str:
 
 
 @pytest.fixture
-def store(identity_tables: None) -> AuditedRefreshTokenStore:
+def store(identity_tables: None) -> DynamoRefreshTokenStore:
     """The audited refresh token store, naming every OAuth client `Claude`."""
     return refresh_token_store(settings, client_names=lambda client_id: "Claude")
 
 
 @pytest.fixture
-def sessions(store: AuditedRefreshTokenStore) -> SessionService:
+def sessions(store: DynamoRefreshTokenStore) -> SessionService:
     """The package's session service over the audited store, as the router builds it."""
     return SessionService(IdentitySettings(), store)  # pyright: ignore[reportCallIssue]
 
 
 @pytest.fixture
-def attempts(identity_tables: None) -> AuditedLoginAttemptStore:
+def attempts(identity_tables: None) -> LoginAttemptStore:
     """The audited login attempt store."""
     return login_attempt_store(settings)
 
@@ -277,7 +279,7 @@ def test_a_directory_revocation_lands_in_a_workspace_the_person_has_left(
 
 
 def test_a_failed_password_for_a_member_is_recorded(
-    workspace: str, attempts: AuditedLoginAttemptStore, repositories: Any
+    workspace: str, attempts: LoginAttemptStore, repositories: Any
 ) -> None:
     """The failure names the account it was against and the address it came from."""
     attempts.record(
@@ -291,9 +293,7 @@ def test_a_failed_password_for_a_member_is_recorded(
     assert events[0].after == {"method": "password", "device": "desktop"}
 
 
-def test_a_failed_second_factor_is_recorded(
-    workspace: str, attempts: AuditedLoginAttemptStore, repositories: Any
-) -> None:
+def test_a_failed_second_factor_is_recorded(workspace: str, attempts: LoginAttemptStore, repositories: Any) -> None:
     """A wrong code after a right password is a failed sign-in too."""
     attempts.record(new_attempt(mfa_key(MEMBER), "failure", user_id=MEMBER, ip="203.0.113.7"))
 
@@ -303,9 +303,7 @@ def test_a_failed_second_factor_is_recorded(
     assert events[0].after["method"] == "second_factor"
 
 
-def test_failures_are_rate_limited_per_account(
-    workspace: str, attempts: AuditedLoginAttemptStore, repositories: Any
-) -> None:
+def test_failures_are_rate_limited_per_account(workspace: str, attempts: LoginAttemptStore, repositories: Any) -> None:
     """A burst of failures writes a few rows, not one per guess."""
     for _ in range(FAILURES_PER_WINDOW + 5):
         attempts.record(new_attempt(email_key("member@example.com"), "failure", user_id=MEMBER, ip="203.0.113.7"))
@@ -313,12 +311,62 @@ def test_failures_are_rate_limited_per_account(
     assert len(rows(repositories, event="auth.sign_in_failed")) == FAILURES_PER_WINDOW
 
 
-def test_an_unknown_address_records_nothing(
-    workspace: str, attempts: AuditedLoginAttemptStore, repositories: Any
-) -> None:
+def test_an_unknown_address_records_nothing(workspace: str, attempts: LoginAttemptStore, repositories: Any) -> None:
     """With no account there is no workspace to tell, and the log never confirms an address."""
     attempts.record(new_attempt(email_key("nobody@example.com"), "failure", ip="203.0.113.7"))
     attempts.record(new_attempt(email_key("member@example.com"), "locked", ip="203.0.113.7"))
     attempts.record(new_attempt(email_key("member@example.com"), "success", user_id=MEMBER, ip="203.0.113.7"))
 
     assert rows(repositories) == []
+
+
+def test_a_failing_audit_never_fails_the_sign_in(
+    workspace: str, sessions: SessionService, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store writes the session even when the audit log cannot be written."""
+    from app.common import session_audit
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit table unavailable")
+
+    monkeypatch.setattr(session_audit, "_write", broken)
+
+    issued = sessions.start_family(MEMBER, device="desktop", ip="203.0.113.7", amr=("pwd",))
+
+    assert issued.family_id
+    assert rows(repositories, event="session.created") == []
+
+
+def test_a_failing_audit_never_fails_the_failed_attempt_row(
+    workspace: str, attempts: LoginAttemptStore, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The attempt row lockout counts is written even when the audit log cannot be."""
+    from app.common import session_audit
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit table unavailable")
+
+    monkeypatch.setattr(session_audit, "_write", broken)
+
+    attempts.record(new_attempt(email_key("member@example.com"), "failure", user_id=MEMBER, ip="203.0.113.7"))
+
+    assert [row.outcome for row in attempts.recent(email_key("member@example.com"))] == ["failure"]
+
+
+def test_the_audit_cap_never_loosens_the_lockout(
+    workspace: str, attempts: LoginAttemptStore, repositories: Any
+) -> None:
+    """Every failure is written for the lockout to count, while only the first few are audited.
+
+    Enforcement is the package's progressive lockout over the attempt rows, which the sink
+    never suppresses, so the account locks at the package threshold however few audit rows
+    the cap lets through.
+    """
+    key = email_key("member@example.com")
+    for count in range(1, LOCKOUT_THRESHOLD + 2):
+        attempts.record(new_attempt(key, "failure", user_id=MEMBER, ip="203.0.113.7"))
+        state = lockout_state(attempts.recent(key))
+        assert state.failures == count
+        assert state.locked is (count >= LOCKOUT_THRESHOLD)
+
+    assert len(rows(repositories, event="auth.sign_in_failed")) == FAILURES_PER_WINDOW

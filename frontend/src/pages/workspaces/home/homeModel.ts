@@ -11,6 +11,7 @@ import type {
   HomePullRequestItem,
   HomeRead,
   IssueRead,
+  TeamRead,
 } from '../../../types/Api';
 
 /** The sections of the home, in the order the keyboard visits them. */
@@ -199,3 +200,24 @@ export const countLabel = (
   singular: string,
   plural = `${singular}s`
 ): string => `${String(count)} ${count === 1 ? singular : plural}`;
+
+/**
+ * The teams the home's issue rows read their statuses, labels and people for,
+ * known from the team list alone so those reads start beside the home read
+ * rather than after it. Mirrors the home's own scope, the caller's active teams
+ * or every active team when they belong to none, and adds any team a focus row
+ * sits on.
+ *
+ * @param teams - The workspace team list.
+ * @param focusTeamIds - The teams of the issues the home read returned.
+ * @returns The team ids, sorted and without repeats.
+ */
+export const contextTeamIds = (
+  teams: readonly TeamRead[],
+  focusTeamIds: readonly string[]
+): string[] => {
+  const active = teams.filter((team) => (team.retired_at ?? null) === null);
+  const mine = active.filter((team) => team.is_member === true);
+  const scope = (mine.length > 0 ? mine : active).map((team) => team.id);
+  return [...new Set([...scope, ...focusTeamIds])].sort();
+};
