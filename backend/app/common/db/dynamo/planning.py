@@ -3475,6 +3475,94 @@ class PlanningRepository:
         )
         return [as_cycle(item) for item in items if is_cycle(item)]
 
+    def page_roadmap_cycles(
+        self, workspace_id: str, team_id: str, *, after: tuple[str, str] | None, limit: int
+    ) -> list[Cycle]:
+        """The first cycles of one team past a roadmap position, by end date then cycle id.
+
+        Reads `ws_team-target_date-index` from the position's date in pages of
+        `limit + 1` rows, the extra row showing whether the last date goes on, and
+        stops once `limit` cycles past the position are read and the last end date
+        among them is complete, so a later page can resume from a position without
+        losing a cycle that shares its date. The rows read grow
+        with the page, never with the team's history.
+
+        Args:
+            workspace_id: The workspace the team is in.
+            team_id: The team whose cycles are read.
+            after: The `(end_date, cycle_id)` position to read past, or `None` for the start.
+            limit: How many cycles past the position to collect before stopping.
+
+        Returns:
+            At least `limit` cycles past the position when the team has that many,
+            by end date then cycle id.
+        """
+        if not workspace_id or not team_id or limit <= 0:
+            return []
+        condition = Key("ws_team").eq(ws_team(workspace_id, team_id))
+        if after is not None:
+            condition = condition & Key("target_date").gte(after[0])
+        rows: list[Cycle] = []
+        for item in self._repository.iter_query(condition, index_name=TARGET_DATE_INDEX, page_size=limit + 1):
+            if not is_cycle(item):
+                continue
+            cycle = as_cycle(item)
+            if after is not None and (cycle.end_date, cycle.cycle_id) <= after:
+                continue
+            if len(rows) >= limit and cycle.end_date != rows[-1].end_date:
+                break
+            rows.append(cycle)
+        return sorted(rows, key=lambda row: (row.end_date, row.cycle_id))
+
+    def page_roadmap_projects(
+        self,
+        workspace_id: str,
+        *,
+        after: str | None,
+        limit: int,
+        keep: Callable[[Project], bool],
+    ) -> list[Project]:
+        """The first projects `keep` accepts past a `project_order` value, in the project list's order.
+
+        Once the project order backfill has run, reads
+        `workspace_id-project_order-index` from past `after` in pages of `limit`
+        rows and stops at `limit` accepted projects, so the rows read grow with the
+        page and the rows `keep` turns away, never with the workspace. Before it,
+        filters the full project list instead.
+
+        Args:
+            workspace_id: The workspace whose projects are read.
+            after: The `project_order` value to read past, or `None` for the start.
+            limit: The most projects to answer.
+            keep: Whether one project belongs on the roadmap.
+
+        Returns:
+            Up to `limit` accepted projects, target date then undated, each tie by project id.
+        """
+        if not workspace_id or limit <= 0:
+            return []
+        if not self.project_order_ready():
+            ordered = [
+                project
+                for project in self.list_projects(workspace_id)
+                if (after is None or project_order(project) > after) and keep(project)
+            ]
+            return ordered[:limit]
+        condition = Key("workspace_id").eq(workspace_id)
+        if after is not None:
+            condition = condition & Key(PROJECT_ORDER_ATTRIBUTE).gt(after)
+        rows: list[Project] = []
+        for item in self._repository.iter_query(condition, index_name=PROJECT_ORDER_INDEX, page_size=limit):
+            if not is_current_project(item):
+                continue
+            project = as_project(item)
+            if not keep(project):
+                continue
+            rows.append(project)
+            if len(rows) == limit:
+                break
+        return rows
+
     def list_workspace_cycles(self, workspace_id: str) -> list[Cycle]:
         """Every cycle of every team in the workspace, from one query whatever the team count.
 

@@ -115,7 +115,7 @@ def test_a_non_member_of_the_workspace_gets_a_404(client: TestClient, workspace:
 
 
 def test_the_cursor_walks_the_whole_roadmap_once(client: TestClient, workspace: str) -> None:
-    """A merged page has no single last evaluated key, so the cursor is an offset.
+    """The keyed cursor resumes past the last entry it answered.
 
     Walking it page by page has to produce each entry exactly once and in the same
     order one unpaged read would.
