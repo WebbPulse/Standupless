@@ -31,8 +31,12 @@ from urllib.parse import urlsplit
 
 import pytest
 from perf_metrics import ApiCall, PageBudget, PageLoadReport, budget_breaches, summarize, trend_row
+from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
+from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
+from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.gate import GateCookies
+from webbpulse.e2e.identity import login
 from webbpulse.e2e.xdist import worker_id
 
 pytestmark = [pytest.mark.e2e_writes]
@@ -534,11 +538,12 @@ def measure_page(context: Any, case: PageCase, workspace: SeededWorkspace, e2e_e
         page.close()
 
 
-def _write_summary(report: PageLoadReport) -> None:
+def _write_summary(report: PageLoadReport, heading: str = "Page-load budget (STUP-1009)") -> None:
     """Append the report as a row of the GitHub job summary, when the run has one.
 
     Args:
         report: The page's report.
+        heading: The table's heading, written before the first page's row.
     """
     target = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if not target:
@@ -546,7 +551,7 @@ def _write_summary(report: PageLoadReport) -> None:
     with open(target, "a", encoding="utf-8") as handle:
         if report.page == PAGES[0].name:
             handle.write(
-                "\n### Page-load budget (STUP-1009)\n\n"
+                f"\n### {heading}\n\n"
                 "| Page | Requests | Depth | Duplicates | Usable ms | Last API ms | Critical wait ms "
                 "| Network | Browser |\n|---|---|---|---|---|---|---|---|---|\n"
             )
@@ -601,5 +606,183 @@ def test_page_load_is_measured(
     assert report.request_count > 0, f"{case.name} made no API call, so the recorder saw nothing"
     if e2e_env.is_local:
         return
+    breaches = budget_breaches(report, BUDGETS[case.name])
+    assert not breaches, "; ".join(breaches)
+
+
+PROD_SCALE_PAGES: Final = tuple(case for case in PAGES if case.name != "triage")
+"""Every budgeted page but triage, which needs a paid plan the staging fixture does not have."""
+
+
+@dataclass(frozen=True)
+class KnownBreach:
+    """A page that breaches its post-fix budget at production scale until a STUP-1009 fix lands.
+
+    Attributes:
+        reason: What breaches and which fix closes it.
+        strict: Whether the breach happens on every load. A strict entry turns red the moment
+            the page fits its budget; a non-strict one is a breach the timing-inferred depth
+            only sometimes shows, which a strict mark would turn into a flaky run.
+    """
+
+    reason: str
+    strict: bool
+
+
+PROD_SCALE_KNOWN_BREACHES: Final[dict[str, KnownBreach]] = {
+    "home": KnownBreach(
+        "STUP-1009 F2/F4: home fetches statuses, labels, members and cycles once per team, 77 requests at 15 teams",
+        strict=True,
+    ),
+    "board": KnownBreach(
+        "STUP-1009 F7: the board pages through a large team's issues one cursor at a time, 7 to 8 calls deep",
+        strict=True,
+    ),
+    "issue_list": KnownBreach(
+        "STUP-1009 F7: the list pages through a large team's issues one cursor at a time, 4 to 7 calls deep",
+        strict=False,
+    ),
+}
+"""Pages that breach their post-fix budget at production scale today, with the fix that closes each."""
+
+
+def prod_scale_seeded(client: E2EClient, assignee_email: str, *, slug: str = WORKSPACE_SLUG) -> SeededWorkspace:
+    """The production-scale workspace in the shape the page cases read, seeding what is missing.
+
+    Args:
+        client: A client signed in as the workspace's owner.
+        assignee_email: The owner's email, for the started issues.
+        slug: The workspace's slug.
+
+    Returns:
+        The workspace.
+    """
+    seeded = ensure_workspace(client, assignee_email, slug=slug)
+    first_team = seeded.team_keys[0]
+    teams = client.get(f"/api/workspaces/{seeded.workspace_id}/teams").json().get("teams", [])
+    team_id = next(str(team["id"]) for team in teams if team.get("key_prefix") == first_team)
+    listed = client.get(
+        f"/api/workspaces/{seeded.workspace_id}/issues", params={"team_id": team_id, "limit": 1, "sort": "key_asc"}
+    )
+    rows = listed.json().get("issues", []) if listed.status_code == 200 else []
+    if not rows:
+        pytest.fail(f"listing the production-scale issues answered {listed.status_code} with no rows")
+    return SeededWorkspace(
+        workspace_id=seeded.workspace_id,
+        slug=seeded.slug,
+        team_keys=seeded.team_keys,
+        first_titles={key: issue_title(key, 0) for key in seeded.team_keys},
+        detail_key=str(rows[0]["key"]),
+        detail_title=str(rows[0]["title"]),
+        project_id=seeded.project_id,
+        project_name=seeded.project_name,
+        issue_count=seeded.issue_count,
+    )
+
+
+@pytest.fixture(scope="module")
+def prod_scale_credentials(e2e_env: E2EEnvironment) -> Credentials:
+    """The durable e2e user, who owns the production-scale workspace.
+
+    Args:
+        e2e_env: The run's environment.
+
+    Returns:
+        The durable user's credentials.
+    """
+    if e2e_env.is_local or not e2e_env.user_password:
+        pytest.skip("the production-scale workspace belongs to the deployed staging durable e2e user")
+    return Credentials(email=e2e_env.user_email, password=e2e_env.user_password)
+
+
+@pytest.fixture(scope="module")
+def prod_scale_workspace(anon: E2EClient, prod_scale_credentials: Credentials) -> SeededWorkspace:
+    """The production-scale workspace, signed in as its owner through the API.
+
+    Args:
+        anon: The anonymous client, which the login signs in.
+        prod_scale_credentials: The durable e2e user.
+
+    Returns:
+        The workspace.
+    """
+    client = login(anon, prod_scale_credentials.email, prod_scale_credentials.password).client
+    return prod_scale_seeded(client, prod_scale_credentials.email)
+
+
+@pytest.fixture(scope="module")
+def prod_scale_context(
+    cft_browser: Any,
+    e2e_env: E2EEnvironment,
+    gate_cookies: GateCookies | None,
+    login_form: Any,
+    prod_scale_credentials: Credentials,
+    prod_scale_workspace: SeededWorkspace,
+) -> Iterator[Any]:
+    """One browser context signed in as the durable e2e user, shared by the production-scale cases.
+
+    Args:
+        cft_browser: The Chrome for Testing browser.
+        e2e_env: The run's environment.
+        gate_cookies: The staging web gate cookies, or None where there is no gate.
+        login_form: The product's login form locators.
+        prod_scale_credentials: The durable e2e user.
+        prod_scale_workspace: The workspace, requested so it exists before sign-in.
+
+    Yields:
+        The signed-in context.
+    """
+    del prod_scale_workspace
+    context = cft_browser.new_context(base_url=e2e_env.web_base_url, viewport={"width": 1440, "height": 900})
+    if gate_cookies is not None:
+        context.add_cookies(gate_cookies.as_playwright_cookies())
+    page = context.new_page()
+    sign_in(page, login_form, e2e_env, prod_scale_credentials)
+    page.close()
+    try:
+        yield context
+    finally:
+        context.close()
+
+
+def _prod_scale_param(case: PageCase) -> Any:
+    """The case as a pytest parameter, marked as a strict known failure while its fix is pending.
+
+    Args:
+        case: The page.
+
+    Returns:
+        The parameter.
+    """
+    known = PROD_SCALE_KNOWN_BREACHES.get(case.name)
+    marks = [pytest.mark.xfail(reason=known.reason, raises=AssertionError, strict=known.strict)] if known else []
+    return pytest.param(case, id=case.name, marks=marks)
+
+
+@pytest.mark.xdist_group("prod-scale")
+@pytest.mark.parametrize("case", [_prod_scale_param(case) for case in PROD_SCALE_PAGES])
+def test_page_load_at_production_scale(
+    case: PageCase,
+    prod_scale_context: Any,
+    prod_scale_workspace: SeededWorkspace,
+    e2e_env: E2EEnvironment,
+) -> None:
+    """Each page stays within its post-fix budget in the production-scale workspace.
+
+    The budgets are the same ceilings as the small seeded workspace: a page whose request
+    count or waterfall grows with the number of teams or issues is the defect STUP-1009
+    tracks. Pages that breach today are strict known failures, so the run stays green while
+    the fixes are pending and goes red the moment one lands, which is the cue to remove its
+    entry from `PROD_SCALE_KNOWN_BREACHES`. Timings go to the job summary as trend data.
+
+    Args:
+        case: The page to open.
+        prod_scale_context: The browser context signed in as the durable e2e user.
+        prod_scale_workspace: The production-scale workspace.
+        e2e_env: The run's environment.
+    """
+    report = measure_page(prod_scale_context, case, prod_scale_workspace, e2e_env)
+    _write_summary(report, heading="Page-load budget at production scale (STUP-1009)")
+    print(trend_row(report))
     breaches = budget_breaches(report, BUDGETS[case.name])
     assert not breaches, "; ".join(breaches)
