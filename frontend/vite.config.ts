@@ -281,6 +281,11 @@ export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env };
   const watch = devWatch(env);
   return {
+    define: {
+      'import.meta.env.VITE_BUILD_ID': JSON.stringify(
+        buildVariable('VITE_BUILD_ID') ?? buildVariable('GITHUB_SHA') ?? ''
+      ),
+    },
     plugins: [
       react(),
       tailwindcss(),
