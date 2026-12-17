@@ -29,6 +29,7 @@ const listPulse =
   vi.fn<(workspaceId: string, query?: PulseQuery) => Promise<PulseListRead>>();
 const markPulseRead =
   vi.fn<(workspaceId: string) => Promise<PulseReadMarker>>();
+const getPulseCount = vi.fn<(workspaceId: string) => Promise<number>>();
 const getFollow =
   vi.fn<
     (
@@ -51,6 +52,7 @@ vi.mock('../../api/pulse', () => ({
   listPulse: (workspaceId: string, query?: PulseQuery) =>
     listPulse(workspaceId, query),
   markPulseRead: (workspaceId: string) => markPulseRead(workspaceId),
+  getPulseCount: (workspaceId: string) => getPulseCount(workspaceId),
   getFollow: (workspaceId: string, subject: FollowSubject, subjectId: string) =>
     getFollow(workspaceId, subject, subjectId),
   setFollow: (
@@ -204,6 +206,8 @@ beforeEach(() => {
   listPulse.mockReset();
   markPulseRead.mockReset();
   markPulseRead.mockResolvedValue({ read_at: '2026-10-15T08:00:00Z' });
+  getPulseCount.mockReset();
+  getPulseCount.mockResolvedValue(0);
   useWorkspaceMock.mockReset();
   useWorkspaceMock.mockReturnValue(resolved());
   getFollow.mockReset();
@@ -411,6 +415,21 @@ describe('the Pulse page', () => {
     expect(
       within(entries[1]!).queryByRole('img', { name: 'Unread' })
     ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(markPulseRead).toHaveBeenCalledTimes(1);
+    });
+    expect(markPulseRead).toHaveBeenCalledWith('ws-1');
+  });
+
+  it('moves the read marker when the unread entries are past a first page of the reader\'s own', async () => {
+    getPulseCount.mockResolvedValue(3);
+    listPulse.mockResolvedValue(pageOf([entry(), entry({ event_id: 'ev-0' })]));
+    renderPage();
+
+    await screen.findAllByRole('article', {
+      name: 'Launch: Adam Admin posted an update',
+    });
+    expect(screen.queryByRole('img', { name: 'Unread' })).not.toBeInTheDocument();
     await waitFor(() => {
       expect(markPulseRead).toHaveBeenCalledTimes(1);
     });
