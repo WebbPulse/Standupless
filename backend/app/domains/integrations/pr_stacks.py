@@ -5,7 +5,10 @@ branch in the same repository. GitHub retargets the next pull request onto the
 trunk when the bottom one merges and deletes its branch, so a pull request whose
 current base matches nothing falls back to the bases it had before, newest first,
 and a stack keeps its shape after its first merge. A fork's branch names belong to
-another repository, so a fork pull request is never anyone's parent.
+another repository, so a fork pull request is never anyone's parent. A long-lived
+branch such as `staging` or `main` is a trunk, not a pull request's branch, so a
+release pull request from `staging` into `main` never parents the feature pull
+requests that target `staging`.
 
 Stacks are worked out when the links are read, from the branch fields every link
 carries, so there is no stack row to keep in step with deliveries that land in any
@@ -20,6 +23,9 @@ from typing import Protocol, Sequence
 
 ACTIVE_STATES = frozenset({"open", "draft"})
 """Pull request states that still need review and checks to land."""
+
+LONG_LIVED_BRANCHES = frozenset({"main", "master", "staging"})
+"""Trunk branches that pull requests merge into, never a link in a chain."""
 
 
 class StackableLink(Protocol):
@@ -52,7 +58,7 @@ class StackPosition:
 def _parent(link: StackableLink, by_head: dict[tuple[str, str], list[StackableLink]]) -> StackableLink | None:
     """The link this one is stacked on, trying the current base and then earlier ones."""
     for base in [link.base_ref, *reversed(link.previous_base_refs)]:
-        if not base or base == link.head_ref:
+        if not base or base == link.head_ref or base in LONG_LIVED_BRANCHES:
             continue
         candidates = [other for other in by_head.get((link.repository_id, base), []) if other is not link]
         if candidates:
