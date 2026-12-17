@@ -87,7 +87,7 @@ resource "aws_lambda_permission" "realtime" {
 
 module "realtime_certificate" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/acm-certificate"
-  version = "2.78.0"
+  version = "2.83.0"
 
   providers = {
     aws         = aws
