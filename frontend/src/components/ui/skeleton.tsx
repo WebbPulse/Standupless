@@ -69,4 +69,42 @@ export const SkeletonRows: React.FC<SkeletonRowsProps> = ({
   </div>
 );
 
+/**
+ * The height of one row of page toolbar controls: a small button on a mouse,
+ * a touch target under a coarse pointer. A toolbar row and its placeholder
+ * both hold it, so the row keeps its height when the controls arrive.
+ */
+export const TOOLBAR_ROW_HEIGHT = 'min-h-7 pointer-coarse:min-h-11';
+
+/** Props for SkeletonToolbar: what to call the wait. */
+export interface SkeletonToolbarProps {
+  /** What a screen reader says while this stands in for the controls. */
+  label?: string;
+}
+
+/**
+ * A row of placeholder controls at the toolbar row height, standing in for a
+ * page's tabs, filter and display controls until the page can draw them, so
+ * the content under the page header never moves down when they land.
+ */
+export const SkeletonToolbar: React.FC<SkeletonToolbarProps> = ({
+  label = 'Loading',
+}) => (
+  <div
+    role="status"
+    aria-busy="true"
+    aria-label={label}
+    data-toolbar-row=""
+    className={cn('flex w-full items-center gap-2', TOOLBAR_ROW_HEIGHT)}
+  >
+    <Skeleton className="h-5 w-16" />
+    <Skeleton className="h-5 w-14" />
+    <Skeleton className="h-5 w-14" />
+    <span className="flex-1" />
+    <Skeleton className="h-5 w-5" />
+    <Skeleton className="h-5 w-16" />
+    <span className="sr-only">{label}</span>
+  </div>
+);
+
 export default Skeleton;

@@ -104,6 +104,7 @@ import FavoriteButton from '../../ui/FavoriteButton';
 import ViewSubscribeButton from './ViewSubscribeButton';
 import ViewHeaderMenu from '../../views/ViewOwnerActions';
 import Dialog from '../../ui/dialog';
+import { TOOLBAR_ROW_HEIGHT } from '../../ui/skeleton';
 import { Menu, MenuItem, MenuLabel } from '../../ui/menu';
 import { Popover } from '../../ui/popover';
 import { Select } from '../../ui/select';
@@ -971,7 +972,13 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
 
   const toolbar = (
     <div className="flex w-full min-w-0 flex-col gap-2">
-      <div className="phone-scroll-row flex w-full flex-wrap items-center gap-2">
+      <div
+        data-toolbar-row=""
+        className={cn(
+          'phone-scroll-row flex w-full flex-wrap items-center gap-2',
+          TOOLBAR_ROW_HEIGHT
+        )}
+      >
         {tabs}
         <FilterButton
           filters={state.filters}
