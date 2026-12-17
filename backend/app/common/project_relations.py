@@ -171,6 +171,6 @@ def delete_relation(repositories: Repositories, context: AuthzContext, project_i
     require_project_editor(repositories, context, teams)
     for relation in repositories.planning.list_project_relations(context.workspace_id):
         if relation.relation_id == relation_id and relation.involves(project_id):
-            repositories.planning.delete(context.workspace_id, relation.planning_key)
+            repositories.planning.delete_project_relation(relation)
             return relation.target_project_id if relation.project_id == project_id else relation.project_id
     raise not_found()

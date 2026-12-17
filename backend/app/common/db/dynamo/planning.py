@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
-from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid
+from webbpulse.dynamodb import ConditionFailed, Page, Repository, TransactionCanceled, gather_reads, new_ulid
 
 from app.common.bulk_import import IMPORT_BATCH_ATTRIBUTE
 from app.common.change_source import ChangeSource
@@ -39,6 +39,9 @@ MIGRATION_PARTITION = "_migrations"
 
 PROJECT_ORDER_READY_KEY = "project_order_index"
 """The marker the project order backfill writes once every project row carries `project_order`."""
+
+BLOCKED_BY_READY_KEY = "project_blocked_by_rows"
+"""The marker the blocked-by backfill writes once every dependency has its blocked-by row."""
 
 INITIATIVE_ORDER_INDEX = "workspace_id-initiative_order-index"
 
@@ -104,6 +107,18 @@ PROJECT_RELATION_KEY_PREFIX = "project_relation#"
 
 `begins_with("project#")` never matches it, so the project listing never reads a
 relation row.
+"""
+
+PROJECT_BLOCKED_BY = "project_blocked_by"
+
+PROJECT_BLOCKED_BY_KEY_PREFIX = "project_blocked_by#"
+"""Where each dependency is filed a second time, under the blocked project first.
+
+`project_relation#<blocker>#<blocked>` answers a blocker's dependencies by prefix;
+this row, `project_blocked_by#<blocked>#<blocker>`, answers a blocked project's,
+so a page of projects reads its dependencies by key rather than reading every
+dependency of the workspace. Neither `begins_with("project#")` nor
+`begins_with("project_relation#")` matches it.
 """
 
 PROJECT_LABEL = "project_label"
@@ -435,7 +450,22 @@ def project_relation_key(blocker_id: str, blocked_id: str) -> str:
     One row per pair in one direction, so a link and its inverse can never both
     be stored and a repeat link lands on the key that is already there.
     """
-    return f"{PROJECT_RELATION_KEY_PREFIX}{blocker_id}#{blocked_id}"
+    return f"{project_relation_prefix(blocker_id)}{blocked_id}"
+
+
+def project_relation_prefix(blocker_id: str) -> str:
+    """The sort key prefix of every dependency in which `blocker_id` blocks another project."""
+    return f"{PROJECT_RELATION_KEY_PREFIX}{blocker_id}#"
+
+
+def blocked_by_key(blocker_id: str, blocked_id: str) -> str:
+    """The sort key of one dependency's blocked-by row, filed under the blocked project."""
+    return f"{blocked_by_prefix(blocked_id)}{blocker_id}"
+
+
+def blocked_by_prefix(blocked_id: str) -> str:
+    """The sort key prefix of every blocked-by row of one blocked project."""
+    return f"{PROJECT_BLOCKED_BY_KEY_PREFIX}{blocked_id}#"
 
 
 def project_label_key(label_id: str) -> str:
@@ -1503,6 +1533,26 @@ def as_project_relation(item: Mapping[str, Any]) -> ProjectRelation:
     return ProjectRelation.model_validate(dict(item))
 
 
+def as_blocked_by_item(relation: ProjectRelation) -> dict[str, Any]:
+    """The blocked-by row of one dependency: the dependency's fields under the blocked project's key."""
+    return relation.model_dump(mode="json") | {
+        "planning_key": blocked_by_key(relation.project_id, relation.target_project_id),
+        "kind": PROJECT_BLOCKED_BY,
+    }
+
+
+def is_blocked_by(item: Mapping[str, Any]) -> bool:
+    """Whether one stored row is a dependency's blocked-by row."""
+    return str(item.get("kind", "")) == PROJECT_BLOCKED_BY
+
+
+def relation_of_blocked_by(item: Mapping[str, Any]) -> ProjectRelation:
+    """The dependency one blocked-by row files, keyed as the dependency's own row is."""
+    relation = dict(item) | {"kind": PROJECT_RELATION}
+    relation["planning_key"] = project_relation_key(str(item["project_id"]), str(item["target_project_id"]))
+    return ProjectRelation.model_validate(relation)
+
+
 def is_milestone(item: Mapping[str, Any]) -> bool:
     """Whether one stored row is a project milestone."""
     return str(item.get("kind", "")) == MILESTONE
@@ -1628,6 +1678,7 @@ class PlanningRepository:
         self._repository = build_repository(PLANNING, repository)
         self._project_order_ready = False
         self._initiative_order_ready = False
+        self._blocked_by_ready = False
         self.update_threads = UpdateThreadStore(self._repository)
         self.initiative_update_threads = UpdateThreadStore(self._repository, INITIATIVE_THREADS)
 
@@ -1683,11 +1734,7 @@ class PlanningRepository:
         return sorted(rows, key=milestone_order)
 
     def list_workspace_milestones(self, workspace_id: str, *, max_items: int = 10_000) -> list[ProjectMilestone]:
-        """Every milestone of every project in the workspace, in one query under the milestone prefix.
-
-        The project list reads this once to mark milestones on the timeline rather
-        than reading each project's milestones in turn.
-        """
+        """Every milestone of every project in the workspace, in one query under the milestone prefix."""
         if not workspace_id:
             return []
         items = self._repository.iter_query(
@@ -1908,21 +1955,150 @@ class PlanningRepository:
             return None
         return as_project_relation(item)
 
+    def list_relations_of_projects(self, workspace_id: str, project_ids: Iterable[str]) -> list[ProjectRelation]:
+        """Every dependency either end of which is one of `project_ids`, oldest first.
+
+        Two prefix queries per project, run concurrently: its own dependencies under
+        `project_relation#<id>#` and the ones blocking it under its blocked-by rows.
+        The reads grow with the projects asked about, not with the workspace. Until
+        the blocked-by backfill has run, the blocked-by rows may be missing, so this
+        falls back to every dependency of the workspace.
+
+        Args:
+            workspace_id: The workspace the projects belong to.
+            project_ids: The projects whose dependencies are read.
+
+        Returns:
+            The dependencies, each once, ordered by relation id.
+        """
+        wanted = sorted(set(project_ids))
+        if not workspace_id or not wanted:
+            return []
+        if not self.blocked_by_ready():
+            return [row for row in self.list_project_relations(workspace_id) if any(map(row.involves, wanted))]
+        prefixes = [
+            prefix
+            for project_id in wanted
+            for prefix in (project_relation_prefix(project_id), blocked_by_prefix(project_id))
+        ]
+        pages = gather_reads([self._prefix_reader(workspace_id, prefix) for prefix in prefixes])
+        found: dict[str, ProjectRelation] = {}
+        for item in (item for page in pages for item in page):
+            if is_project_relation(item):
+                relation = as_project_relation(item)
+            elif is_blocked_by(item):
+                relation = relation_of_blocked_by(item)
+            else:
+                continue
+            found.setdefault(relation.planning_key, relation)
+        return sorted(found.values(), key=lambda row: row.relation_id)
+
     def create_project_relation(self, relation: ProjectRelation) -> ProjectRelation:
-        """Store a new dependency, raising `ConditionFailed` when the pair is already linked."""
-        self._repository.put(relation.model_dump(mode="json"), condition=Attr("planning_key").not_exists())
+        """Store a new dependency and its blocked-by row together.
+
+        Raises:
+            ConditionFailed: When the pair is already linked.
+        """
+        try:
+            self._repository.transact_write(
+                [
+                    self._repository.put_action(
+                        relation.model_dump(mode="json"), condition=Attr("planning_key").not_exists()
+                    ),
+                    self._repository.put_action(as_blocked_by_item(relation)),
+                ]
+            )
+        except TransactionCanceled as exc:
+            if exc.conditional_check_failed:
+                raise ConditionFailed(PLANNING.suffix, "project relation exists") from exc
+            raise
         return relation
+
+    def delete_project_relation(self, relation: ProjectRelation) -> None:
+        """Remove one dependency and its blocked-by row."""
+        self._repository.delete_many(self._relation_keys(relation))
+
+    def put_blocked_by(self, relation: ProjectRelation) -> None:
+        """Write one dependency's blocked-by row, for the backfill; rewriting it is harmless."""
+        self._repository.put(as_blocked_by_item(relation))
+
+    def blocked_by_ready(self) -> bool:
+        """Whether every dependency has its blocked-by row, so per-project dependency reads are whole.
+
+        Read from the marker the blocked-by backfill writes. A true answer is kept
+        for the life of this repository, since the marker is never removed.
+        """
+        if self._blocked_by_ready:
+            return True
+        self._blocked_by_ready = self._migrated(BLOCKED_BY_READY_KEY)
+        return self._blocked_by_ready
+
+    def mark_blocked_by_ready(self) -> None:
+        """Record that every dependency has its blocked-by row, switching readers onto them."""
+        self._mark_migrated(BLOCKED_BY_READY_KEY)
+        self._blocked_by_ready = True
 
     def delete_project_relations_for(self, workspace_id: str, project_id: str) -> int:
         """Remove every dependency either end of which is one project, returning how many went."""
         if not workspace_id or not project_id:
             return 0
-        keys = [
-            {"workspace_id": workspace_id, "planning_key": row.planning_key}
-            for row in self.list_project_relations(workspace_id)
-            if row.involves(project_id)
+        relations = [row for row in self.list_project_relations(workspace_id) if row.involves(project_id)]
+        keys = [key for row in relations for key in self._relation_keys(row)]
+        if keys:
+            self._repository.delete_many(keys)
+        return len(relations)
+
+    @staticmethod
+    def _relation_keys(relation: ProjectRelation) -> list[dict[str, str]]:
+        """The keys of one dependency's own row and its blocked-by row."""
+        return [
+            {"workspace_id": relation.workspace_id, "planning_key": relation.planning_key},
+            {
+                "workspace_id": relation.workspace_id,
+                "planning_key": blocked_by_key(relation.project_id, relation.target_project_id),
+            },
         ]
-        return self._repository.delete_many(keys) if keys else 0
+
+    def _prefix_reader(self, workspace_id: str, prefix: str) -> Callable[[], list[dict[str, Any]]]:
+        """A read of every row under one sort key prefix, to hand to `gather_reads`.
+
+        Args:
+            workspace_id: The partition read.
+            prefix: The sort key prefix.
+
+        Returns:
+            A callable answering the rows in sort key order.
+        """
+
+        def read() -> list[dict[str, Any]]:
+            return list(
+                self._repository.iter_query(
+                    Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(prefix)
+                )
+            )
+
+        return read
+
+    def list_milestones_of_projects(
+        self, workspace_id: str, project_ids: Iterable[str]
+    ) -> dict[str, list[ProjectMilestone]]:
+        """The milestones of each of `project_ids`, in manual order, one prefix query per project run concurrently.
+
+        Args:
+            workspace_id: The workspace the projects belong to.
+            project_ids: The projects whose milestones are read.
+
+        Returns:
+            Each asked project's milestones, an empty list for a project with none.
+        """
+        wanted = sorted(set(project_ids))
+        if not workspace_id or not wanted:
+            return {}
+        pages = gather_reads([self._prefix_reader(workspace_id, milestone_prefix(project_id)) for project_id in wanted])
+        return {
+            project_id: sorted((as_milestone(item) for item in page if is_milestone(item)), key=milestone_order)
+            for project_id, page in zip(wanted, pages, strict=True)
+        }
 
     def get_project_label(self, workspace_id: str, label_id: str) -> ProjectLabel | None:
         """One project label of the workspace, or `None`."""

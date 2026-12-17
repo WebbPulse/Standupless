@@ -123,19 +123,16 @@ def merged_team_ids(project: Project, visible: list[str], requested: list[str]) 
 def milestone_markers(
     repositories: Repositories, workspace_id: str, project_ids: set[str]
 ) -> dict[str, list[ProjectMilestoneMarkerRead]]:
-    """The dated milestones of each listed project, earliest first, from one workspace query.
+    """The dated milestones of each listed project, earliest first, read under each project's own key.
 
     Undated milestones are left out, since the timeline has nowhere to mark them.
+    The reads grow with the listed projects, not with the workspace.
     """
-    if not project_ids:
-        return {}
     markers: dict[str, list[ProjectMilestoneMarkerRead]] = {}
-    for milestone in repositories.planning.list_workspace_milestones(workspace_id):
-        if milestone.project_id not in project_ids or not milestone.target_date:
-            continue
-        markers.setdefault(milestone.project_id, []).append(ProjectMilestoneMarkerRead.from_row(milestone))
-    for rows in markers.values():
-        rows.sort(key=lambda marker: (marker.target_date, marker.milestone_id))
+    for project_id, milestones in repositories.planning.list_milestones_of_projects(workspace_id, project_ids).items():
+        rows = [ProjectMilestoneMarkerRead.from_row(milestone) for milestone in milestones if milestone.target_date]
+        if rows:
+            markers[project_id] = sorted(rows, key=lambda marker: (marker.target_date, marker.milestone_id))
     return markers
 
 
@@ -448,11 +445,7 @@ def _page_dependencies(
     """
     if not window_ids:
         return {}
-    relations = [
-        relation
-        for relation in repositories.planning.list_project_relations(workspace_id)
-        if relation.project_id in window_ids or relation.target_project_id in window_ids
-    ]
+    relations = repositories.planning.list_relations_of_projects(workspace_id, window_ids)
     readable = set(window_ids)
     others = {end for relation in relations for end in (relation.project_id, relation.target_project_id)}
     for project_id in sorted(others - window_ids):

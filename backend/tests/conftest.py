@@ -82,6 +82,7 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     planning = PlanningRepository()
     planning.mark_project_order_ready()
     planning.mark_initiative_order_ready()
+    planning.mark_blocked_by_ready()
     yield
     reset_clients()
     clear_issue_keys()

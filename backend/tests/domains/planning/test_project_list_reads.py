@@ -5,15 +5,18 @@ repository's query, get and batch get, and its read units are estimated the way
 DynamoDB bills an eventually consistent query: half a unit per 4 KB read, per
 request. The workspace is seeded at two sizes with stranded `project#<id>#cycle#`
 rows beside every project, which is the shape that made each call cost hundreds
-of units in production.
+of units in production, and with milestones on every project and a chain of
+dependencies through them, so the page's milestone and dependency reads are
+measured too.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,17 +25,28 @@ from fastapi.testclient import TestClient
 from webbpulse.dynamodb import Page, Repository, new_ulid
 
 from app.common.db.dynamo.planning import (
+    BLOCKED_BY_READY_KEY,
     MIGRATION_PARTITION,
+    PROJECT_BLOCKED_BY,
     PROJECT_ORDER_ATTRIBUTE,
     PROJECT_ORDER_READY_KEY,
+    ProjectMilestone,
+    ProjectRelation,
+    as_milestone_item,
     as_project_item,
+    blocked_by_key,
+    milestone_key,
     project_key,
+    project_relation_key,
 )
+from scripts.backfill_project_blocked_by import run as run_blocked_by
 from scripts.backfill_project_order_index import run
 from tests.domains.helpers import MEMBER, sign_in
 from tests.domains.planning.conftest import OTHER_TEAM, WORKSPACE, seed_project
 
 STRANDED_PER_PROJECT = 10
+
+MILESTONES_PER_PROJECT = 4
 
 PAGE = 5
 
@@ -52,6 +66,7 @@ class PlanningReads:
     calls: int = 0
     items: int = 0
     units: float = 0.0
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def record(self, items: list[dict[str, Any]], scanned: int) -> None:
         """Count one read request.
@@ -61,9 +76,10 @@ class PlanningReads:
             scanned: How many items DynamoDB read to answer it.
         """
         size = sum(len(json.dumps(item, default=str)) for item in items)
-        self.calls += 1
-        self.items += scanned
-        self.units += max(1, math.ceil(size / 4096)) * 0.5
+        with self.lock:
+            self.calls += 1
+            self.items += scanned
+            self.units += max(1, math.ceil(size / 4096)) * 0.5
 
 
 @pytest.fixture
@@ -138,10 +154,70 @@ def _seed(repositories: Any, template_id: str, count: int, **fields: Any) -> lis
     return ids
 
 
+def _seed_plans(repositories: Any, project_ids: list[str]) -> None:
+    """Give every project dated milestones and chain the projects by dependencies, each blocking the next.
+
+    Args:
+        repositories: The mocked repositories the rows are written through.
+        project_ids: The projects, in the order the chain runs.
+    """
+    milestones: list[dict[str, Any]] = []
+    for project_id in project_ids:
+        for index in range(MILESTONES_PER_PROJECT):
+            milestone_id = new_ulid()
+            milestones.append(
+                as_milestone_item(
+                    ProjectMilestone(
+                        workspace_id=WORKSPACE,
+                        planning_key=milestone_key(project_id, milestone_id),
+                        milestone_id=milestone_id,
+                        project_id=project_id,
+                        name=f"M{index}",
+                        description="x" * 400,
+                        target_date=f"2026-0{index + 1}-01",
+                        sort_order=f"a{index}",
+                        created_by=MEMBER,
+                    )
+                )
+            )
+    repositories.planning._repository.put_many(milestones)
+    for blocker, blocked in zip(project_ids, project_ids[1:], strict=False):
+        repositories.planning.create_project_relation(
+            ProjectRelation(
+                workspace_id=WORKSPACE,
+                planning_key=project_relation_key(blocker, blocked),
+                project_id=blocker,
+                target_project_id=blocked,
+                created_by=MEMBER,
+            )
+        )
+
+
+def _measure(client: TestClient, workspace: str, reads: PlanningReads) -> PlanningReads:
+    """Measure one first page of the list.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace listed.
+        reads: The running planning read count.
+
+    Returns:
+        The planning reads the one list call made.
+    """
+    reads.calls, reads.items, reads.units = 0, 0, 0.0
+    response = client.get(f"/api/workspaces/{workspace}/projects", params={"limit": PAGE})
+    assert response.status_code == 200, response.text
+    page = response.json()["projects"]
+    assert len(page) == PAGE
+    assert all(len(row["milestone_markers"]) == MILESTONES_PER_PROJECT for row in page)
+    assert sum(len(row["blocking_project_ids"]) for row in page) >= PAGE - 1
+    return PlanningReads(reads.calls, reads.items, reads.units)
+
+
 def _reads_for_one_page(
     client: TestClient, workspace: str, repositories: Any, reads: PlanningReads, projects: int
 ) -> PlanningReads:
-    """Seed a workspace of `projects` projects and measure one first page of the list.
+    """Seed a workspace of `projects` projects with milestones and dependencies and measure one first page.
 
     Args:
         client: The planning client, signed in.
@@ -154,26 +230,41 @@ def _reads_for_one_page(
         The planning reads the one list call made.
     """
     template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
-    _seed(repositories, template, projects - 1, target_date="2027-01-01")
-    reads.calls, reads.items, reads.units = 0, 0, 0.0
-    response = client.get(f"/api/workspaces/{workspace}/projects", params={"limit": PAGE})
-    assert response.status_code == 200, response.text
-    assert len(response.json()["projects"]) == PAGE
-    return PlanningReads(reads.calls, reads.items, reads.units)
+    ids = [template, *_seed(repositories, template, projects - 1, target_date="2027-01-01")]
+    _seed_plans(repositories, ids)
+    return _measure(client, workspace, reads)
 
 
-@pytest.mark.parametrize("projects", [5, 50])
 def test_a_page_reads_the_same_whatever_the_workspace_holds(
-    client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads, projects: int
+    client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
 ) -> None:
-    """A page of five reads at most a page and a peek of project rows, at 5 projects as at 50."""
+    """A page of five makes the same reads at 5 projects as at 50, milestones and dependencies included.
+
+    The workspace grows behind the first page: the 45 projects added sort after
+    it and carry their own milestones and a chain of dependencies, so every read
+    that grew with the workspace rather than the page would show as a difference.
+    The one row allowed between them is the peek past the page, which only the
+    larger workspace has to read. The blocked-by marker is read first, as a warm
+    function holds it, so the one marker read a cold function makes is not
+    counted against the smaller size.
+    """
     sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
+    small = [template, *_seed(repositories, template, PAGE - 1, target_date="2027-01-01")]
+    _seed_plans(repositories, small)
+    assert repositories.planning.blocked_by_ready()
+    at_small = _measure(client, workspace, planning_reads)
 
-    measured = _reads_for_one_page(client, workspace, repositories, planning_reads, projects)
+    large = _seed(repositories, template, 50 - len(small), target_date="2028-01-01")
+    _seed_plans(repositories, large)
+    at_large = _measure(client, workspace, planning_reads)
 
-    print(f"projects={projects} calls={measured.calls} items={measured.items} units={measured.units}")
-    assert measured.items <= PAGE + 1 + 2
-    assert measured.units <= 3.0
+    for size, measured in ((len(small), at_small), (len(small) + len(large), at_large)):
+        print(f"projects={size} calls={measured.calls} items={measured.items} units={measured.units}")
+    assert at_large.calls == at_small.calls
+    assert 0 <= at_large.items - at_small.items <= 1
+    assert 0 <= at_large.units - at_small.units <= 0.5
+    assert at_large.items <= PAGE + 1 + 2 + PAGE * MILESTONES_PER_PROJECT + 2 * PAGE
 
 
 def test_the_prefix_read_before_the_backfill_grows_with_the_workspace(
@@ -296,3 +387,65 @@ def test_the_backfill_stamps_old_rows_and_switches_the_list_onto_the_index(
     assert (dry.stamped, tally.stamped, again.stamped) == (5, 5, 0)
     assert tally.skipped == 4 * STRANDED_PER_PROJECT
     assert listed == sorted(ids[1:]) + [template]
+
+
+def test_the_blocked_by_backfill_writes_missing_rows_and_switches_the_page_onto_them(
+    client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
+) -> None:
+    """Dependencies saved before blocked-by rows still show, and the backfill restores the per-project reads."""
+    planning = repositories.planning
+    planning._repository.delete({"workspace_id": MIGRATION_PARTITION, "planning_key": BLOCKED_BY_READY_KEY})
+    planning._blocked_by_ready = False
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
+    ids = [template, *_seed(repositories, template, 9, target_date="2027-01-01")]
+    _seed_plans(repositories, ids)
+    for blocker, blocked in zip(ids, ids[1:], strict=False):
+        planning._repository.delete({"workspace_id": WORKSPACE, "planning_key": blocked_by_key(blocker, blocked)})
+    orphan = blocked_by_key(ids[-1], ids[0])
+    planning._repository.put(
+        {
+            "workspace_id": WORKSPACE,
+            "planning_key": orphan,
+            "kind": PROJECT_BLOCKED_BY,
+            "relation_id": new_ulid(),
+            "project_id": ids[-1],
+            "target_project_id": ids[0],
+            "created_by": MEMBER,
+            "created_at": EPOCH.isoformat(),
+        }
+    )
+
+    _measure(client, workspace, planning_reads)
+    stored = list(planning._repository.iter_scan())
+    dry = run_blocked_by(planning, stored, dry_run=True)
+    tally = run_blocked_by(planning, stored, dry_run=False)
+    again = run_blocked_by(planning, list(planning._repository.iter_scan()), dry_run=False)
+    planning.mark_blocked_by_ready()
+    page = client.get(f"/api/workspaces/{workspace}/projects", params={"limit": PAGE}).json()["projects"]
+
+    assert (dry.written, dry.removed, tally.written, tally.removed) == (9, 1, 9, 1)
+    assert (again.written, again.skipped, again.removed) == (0, 9, 0)
+    assert planning._get(WORKSPACE, orphan) is None
+    assert page[0]["blocked_by_project_ids"] == []
+    assert [row["blocked_by_project_ids"] for row in page[1:]] == [[project_id] for project_id in ids[: PAGE - 1]]
+
+
+def test_deleting_a_dependency_removes_its_blocked_by_row(client: TestClient, workspace: str) -> None:
+    """A dependency deleted through the route no longer shows on the blocked project's page entry."""
+    sign_in(client, MEMBER)
+    first = seed_project(client, workspace, name="First", target_date="2026-01-01")["project_id"]
+    later = seed_project(client, workspace, name="Later", target_date="2026-12-01")["project_id"]
+    linked = client.post(
+        f"/api/workspaces/{workspace}/projects/{later}/relations",
+        json={"type": "blocks", "target_project_id": first},
+    )
+    assert linked.status_code in (200, 201), linked.text
+    relation_id = linked.json()["relation_id"]
+
+    removed = client.delete(f"/api/workspaces/{workspace}/projects/{first}/relations/{relation_id}")
+    page = client.get(f"/api/workspaces/{workspace}/projects", params={"limit": 2}).json()["projects"]
+
+    assert removed.status_code in (200, 204), removed.text
+    assert [row["blocked_by_project_ids"] for row in page] == [[], []]
+    assert [row["blocking_project_ids"] for row in page] == [[], []]
