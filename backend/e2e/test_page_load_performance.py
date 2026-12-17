@@ -24,16 +24,18 @@ import os
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from page_budget_expectation import unrecorded_budget_reason
 from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.identity import login
-from webbpulse.e2e.page_budget import PageBudgetHarness
+from webbpulse.e2e.page_budget import PageBudgetHarness, find_budget_file
 from webbpulse.e2e.xdist import worker_id
 
 pytestmark = [pytest.mark.e2e_writes]
@@ -49,6 +51,19 @@ on the new build and this constant moves with them.
 
 IMPORT_TIMEOUT_S: Final = 600.0
 """How long one CSV import may take before the seed fails."""
+
+
+@pytest.fixture(scope="module", autouse=True)
+def budget_is_recorded() -> None:
+    """Fail every page-load case when a run that enforces the budget would record nothing.
+
+    Raises:
+        pytest.fail.Exception: When `unrecorded_budget_reason` names a missing budget file or
+            results path.
+    """
+    reason = unrecorded_budget_reason(os.environ, find_budget_file(Path(__file__).resolve().parent))
+    if reason is not None:
+        pytest.fail(f"Page-load budget: {reason}.")
 
 
 def _env_int(name: str, default: int) -> int:
