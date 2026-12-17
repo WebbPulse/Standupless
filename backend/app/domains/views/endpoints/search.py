@@ -64,7 +64,7 @@ from app.common.db.dynamo.search_index import (
     truncate_body,
 )
 from app.common.db.dynamo.team_config import Status
-from app.common.documents import readable_parents, search_documents
+from app.common.documents import Parent, readable_parents, search_documents
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_privacy import can_see_issue
@@ -508,13 +508,15 @@ def _document_comment_hits(
     Answered on the same terms as document hits: a workspace-wide search by a
     caller who may read projects. Each hit's document is checked against the
     parents the caller reads, so a posting on a document out of sight or gone is
-    skipped and replaced rather than shrinking the page.
+    skipped and replaced rather than shrinking the page. Those parents cost a
+    read of every team, project and initiative, so they are read only once a
+    posting matches, and a search no document comment answers never pays for them.
     """
     if team_id or not _reads_projects(context):
         return []
     clauses = [[comment_term(term) for term in clause] for clause in query.clauses()]
     matches = _matching_ids(repositories, workspace_id, [DOCUMENT_COMMENTS], clauses)
-    parents = readable_parents(repositories, context)
+    parents: dict[tuple[str, str], Parent] | None = None
     hits: list[SearchCommentRead] = []
     while len(hits) < limit:
         batch = [split_comment_doc(doc) for _, doc in zip(range(limit - len(hits)), matches)]
@@ -523,6 +525,8 @@ def _document_comment_hits(
         for pair in batch:
             if pair is None:
                 continue
+            if parents is None:
+                parents = readable_parents(repositories, context)
             comment_id, document_id = pair
             found = repositories.documents.get(workspace_id, document_id)
             if found is None or (found[0].parent_kind, found[0].parent_id) not in parents:
