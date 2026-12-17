@@ -94,6 +94,6 @@ jobs:
       terraform-workspaces: Standupless
       live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       terraform-timeout-minutes: 45
-      page-budget-config: ""
+      enforce-page-budget: false
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
