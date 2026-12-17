@@ -139,7 +139,6 @@ const answer = (url: URL): unknown => {
     return {
       generated_at: '2026-09-17T12:00:00Z',
       today: '2026-09-17',
-      team_ids: teams.map((team) => team.id),
       focus: {
         open_count: mine.length,
         truncated: false,
@@ -150,19 +149,8 @@ const answer = (url: URL): unknown => {
         in_progress: [],
         up_next: mine,
       },
-      cycles: [],
-      projects: [],
-      projects_total: 0,
-      shipped: {
-        since: '2026-09-10T12:00:00Z',
-        count: 0,
-        mine: 0,
-        items: [],
-      },
-      pulse: [],
       inbox: { unread_count: 0, items: [] },
       pull_requests: [],
-      releases: [],
     };
   }
   if (/\/issues\/?$/.test(path)) {

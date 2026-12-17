@@ -11,19 +11,13 @@ import type {
   HomePullRequestItem,
   HomeRead,
   IssueRead,
+  ReviewItemRead,
+  ReviewsRead,
   TeamRead,
 } from '../../../types/Api';
 
 /** The sections of the home, in the order the keyboard visits them. */
-export type HomeSectionId =
-  | 'focus'
-  | 'pull_requests'
-  | 'shipped'
-  | 'releases'
-  | 'cycles'
-  | 'projects'
-  | 'pulse'
-  | 'inbox';
+export type HomeSectionId = 'focus' | 'pull_requests' | 'reviews' | 'inbox';
 
 /** One row the keyboard can land on, and the section it belongs to. */
 export interface HomeNavItem {
@@ -116,10 +110,24 @@ export const focusGroups = (focus: HomeRead['focus']): FocusGroup[] => {
 export const pullRequestId = (item: HomePullRequestItem): string =>
   `${item.pull_request.repository_full_name}#${String(item.pull_request.number)}`;
 
+/** The most review requests the home lists; the Reviews page holds the rest. */
+export const REVIEW_LIMIT = 5;
+
+/** The open pull requests waiting on the caller's review, newest first, at most `REVIEW_LIMIT`. */
+export const reviewRequests = (reviews: ReviewsRead | null): ReviewItemRead[] =>
+  (reviews?.items ?? [])
+    .filter((item) => item.group === 'needs_review')
+    .slice(0, REVIEW_LIMIT);
+
+/** A review request's stable id on the home: its repository and number. */
+export const reviewId = (item: ReviewItemRead): string =>
+  `${item.repository_full_name}#${String(item.number)}`;
+
 /** Every row the keyboard walks, in the order the page draws them. */
 export const navItems = (
   home: HomeRead,
-  groups: FocusGroup[]
+  groups: FocusGroup[],
+  reviews: readonly ReviewItemRead[]
 ): HomeNavItem[] => [
   ...groups.flatMap((group) =>
     group.issues.map((issue) => ({ section: 'focus' as const, id: issue.id }))
@@ -128,25 +136,9 @@ export const navItems = (
     section: 'pull_requests' as const,
     id: pullRequestId(item),
   })),
-  ...home.shipped.items.map((item) => ({
-    section: 'shipped' as const,
-    id: item.issue.id,
-  })),
-  ...home.releases.map((release) => ({
-    section: 'releases' as const,
-    id: release.release_id,
-  })),
-  ...home.cycles.map((cycle) => ({
-    section: 'cycles' as const,
-    id: cycle.cycle_id,
-  })),
-  ...home.projects.map((project) => ({
-    section: 'projects' as const,
-    id: project.project_id,
-  })),
-  ...home.pulse.map((item) => ({
-    section: 'pulse' as const,
-    id: item.update.update_id,
+  ...reviews.map((item) => ({
+    section: 'reviews' as const,
+    id: reviewId(item),
   })),
   ...home.inbox.items.map((item) => ({
     section: 'inbox' as const,
