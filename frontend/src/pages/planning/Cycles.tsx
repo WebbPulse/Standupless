@@ -74,7 +74,6 @@ import {
   deleteCycle,
   endCycleToday,
   getVelocity,
-  listCycles,
   startCycleToday,
   updateCycle,
 } from '../../api/planning';
@@ -113,7 +112,13 @@ import { useWritable } from '../../hooks/useOffline';
 import { cn } from '@webbpulse/ui';
 import { endTodayMessage, startTodayMessage } from '../../lib/cycleActions';
 import { cycleTitle } from '../../lib/cycleBreakdown';
-import { readRolledUpCycles, rollUpCycles } from '../../lib/cycleRollUp';
+import {
+  byStartDate,
+  mergeCyclePages,
+  readCyclePage,
+  rollUpCycles,
+} from '../../lib/cycleRollUp';
+import { useCursorPages, type CursorPage } from '../../hooks/useCursorPages';
 import { errorMessage } from '../../lib/errors';
 import {
   CYCLE_STATUS_LABELS,
@@ -135,14 +140,9 @@ import { cycleSettingsKey, cyclesKey } from '../../lib/queryKeys';
 import { showErrorToast, showToast } from '../../lib/toast';
 import { TIMELINE_ZOOMS, type TimelineZoom } from '../../lib/timeline';
 import { validateCycleDates } from '../../lib/validation';
-import type {
-  CycleListRead,
-  CycleRead,
-  CycleStatus,
-  VelocityRead,
-} from '../../types/Api';
+import type { CycleRead, CycleStatus, VelocityRead } from '../../types/Api';
 import {
-  CycleListReadSchema,
+  CycleReadSchema,
   CycleSettingsReadSchema,
   VelocityReadSchema,
 } from '../../api/schemas.generated';
@@ -631,23 +631,39 @@ export const Cycles: React.FC = () => {
   const queryKey = cyclesKey(workspaceId, teamId, rollUp ? 'sub-teams' : '');
 
   const read = useCallback(
-    async ({ signal }: { signal?: AbortSignal }): Promise<CycleListRead> => {
-      if (!rollUp) return listCycles(workspaceId, { team_id: teamId }, signal);
-      const rows = await readRolledUpCycles(workspaceId, teamId, signal);
+    async (
+      cursor: string | undefined,
+      signal?: AbortSignal
+    ): Promise<CursorPage<CycleRead>> => {
+      const page = await readCyclePage(
+        workspaceId,
+        teamId,
+        rollUp,
+        cursor,
+        signal
+      );
       return {
-        cycles: rollUpCycles(teamId, rows, subTeamIds),
-        next_cursor: null,
+        rows: rollUp
+          ? rollUpCycles(teamId, page.cycles, subTeamIds)
+          : page.cycles,
+        nextCursor: page.next_cursor,
       };
     },
     [workspaceId, teamId, rollUp, subTeamIds]
   );
 
-  const { data, error, isLoading } = usePolledQuery(read, {
-    parse: CycleListReadSchema,
+  const {
+    rows: loaded,
+    error,
+    isLoading,
+    isPaging,
+    hasMore,
+    loadMore,
+  } = useCursorPages(read, mergeCyclePages, {
+    row: CycleReadSchema,
     intervalMs: POLL_MS,
     enabled: teamId !== '',
     queryKey,
-    auth,
   });
 
   const readVelocity = useCallback(
@@ -671,7 +687,7 @@ export const Cycles: React.FC = () => {
   const { data: cycleSettings } = usePolledQuery(readCycleSettings, {
     parse: CycleSettingsReadSchema,
     intervalMs: POLL_MS,
-    enabled: teamId !== '' && !isLoading && (data?.cycles.length ?? 0) === 0,
+    enabled: teamId !== '' && !isLoading && loaded.length === 0,
     queryKey: cycleSettingsKey(workspaceId, teamId),
     auth,
   });
@@ -834,11 +850,11 @@ export const Cycles: React.FC = () => {
 
   const cycles = useMemo(
     () =>
-      (data?.cycles ?? []).map((row) => {
+      byStartDate(loaded).map((row) => {
         const fields = overlay[row.cycle_id];
         return fields === undefined ? row : { ...row, ...fields };
       }),
-    [data, overlay]
+    [loaded, overlay]
   );
   const { active, upcoming, past } = useMemo(
     () => ({
@@ -1128,6 +1144,18 @@ export const Cycles: React.FC = () => {
               onCancel={onCancel}
               onDelete={onDelete}
             />
+            {hasMore && (isPastOpen || past.length === 0) && (
+              <div className="flex justify-center">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isPaging}
+                  onClick={loadMore}
+                >
+                  {isPaging ? 'Loading' : 'Load older cycles'}
+                </Button>
+              </div>
+            )}
           </>
         )}
       </div>

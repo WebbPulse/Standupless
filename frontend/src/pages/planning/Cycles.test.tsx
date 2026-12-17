@@ -357,8 +357,52 @@ describe('reading the list', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(listCycles).toHaveBeenCalledWith({ team_id: 'proj-1' });
+      expect(listCycles).toHaveBeenCalledWith({
+        team_id: 'proj-1',
+        order: 'desc',
+        limit: 100,
+      });
     });
+  });
+
+  it('paints the newest page after one read and loads older cycles on demand', async () => {
+    const user = userEvent.setup();
+    const older: CycleRead = {
+      ...cycle,
+      cycle_id: 'cyc-old',
+      name: 'Old sprint',
+      number: 0,
+      status: 'completed',
+      start_date: '2026-08-01',
+      end_date: '2026-08-14',
+    };
+    listCycles.mockImplementation((query) =>
+      Promise.resolve(
+        (query as { cursor?: string }).cursor === 'older'
+          ? { cycles: [older], next_cursor: null }
+          : { cycles: [cycle], next_cursor: 'older' }
+      )
+    );
+    renderPage();
+
+    await screen.findByRole('region', { name: 'Current cycle' });
+    expect(listCycles).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByText('Old sprint')).toHaveLength(0);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Load older cycles' })
+    );
+    await user.click(await screen.findByRole('button', { name: /Past/ }));
+
+    expect((await screen.findAllByText('Old sprint')).length).toBeGreaterThan(
+      0
+    );
+    expect(listCycles).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: 'older', order: 'desc' })
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Load older cycles' })
+    ).toBeNull();
   });
 
   it('leads with the running cycle, in full rather than as a row', async () => {
@@ -878,7 +922,11 @@ describe('rolling up sub-teams', () => {
       await screen.findByRole('region', { name: 'Current cycle' })
     );
     expect(await card.findByText(/4 issues/)).toBeInTheDocument();
-    expect(listCycles).toHaveBeenLastCalledWith({ team_id: 'proj-1' });
+    expect(listCycles).toHaveBeenLastCalledWith({
+      team_id: 'proj-1',
+      order: 'desc',
+      limit: 100,
+    });
     expect(
       screen.getByRole('button', { name: 'This team only' })
     ).toHaveAttribute('aria-pressed', 'false');
