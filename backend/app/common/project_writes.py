@@ -7,6 +7,7 @@ date rules a person's does.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional, get_args
@@ -41,11 +42,13 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import (
     PROJECT_INDEX_KEY_ATTRIBUTES,
+    PROJECT_ORDER_ATTRIBUTE,
     Project,
     ProjectStatusRow,
     new_planning_id,
     normalise_project_status,
     project_key,
+    project_order,
 )
 from app.common.db.dynamo.workspaces import WorkspaceFeature
 from app.common.description_editor_writes import stamp_editor
@@ -181,7 +184,7 @@ def list_projects(
 
     A project is listed when the caller can see at least one of its teams, and
     `team_id` narrows to the projects that team is on and `initiative_id` to the
-    ones in that initiative, which a guest may not filter by. The rows are read whole
+    ones in that initiative, which a guest may not filter by. The rows are filtered
     and paged over the filtered order, so a page is never left short by projects
     the caller cannot see. `include_sub_teams` widens `team_id` to the team and
     its sub-teams the caller may read, as the issue list does. `is_blocked` keeps
@@ -204,6 +207,13 @@ def list_projects(
     every status in it, the legacy `done` included. `properties` holds the
     health, priority, member, date and update age filters, update age measured
     back from now.
+
+    Once the project order index is whole, a page reads only what it answers: the
+    order index for the default list, and with a customer or dependency filter the
+    workspace's requests or dependencies plus the projects they name, or the order
+    index with those filters applied row by row. A customer sort orders the whole
+    list by request counts, and before the index backfill there is no index to
+    page, so either reads every project and pages by offset.
     """
     statuses = workspace_project_statuses(repositories, context.workspace_id) if status_filter is not None else []
     wanted_status = None if status_filter is None else status_filter_match(statuses, status_filter)
@@ -251,10 +261,22 @@ def list_projects(
         scope = f"{scope}:archived"
     if is_blocked is not None or is_blocking is not None:
         scope = f"{scope}:{_flag_scope(is_blocked)}{_flag_scope(is_blocking)}"
-    if index is None and is_blocked is None and is_blocking is None and repositories.planning.project_order_ready():
-        return _keyed_project_page(
-            repositories, context, listed, default_days, cursor, limit, digest_scope(f"keyed:{scope}")
+    if sort not in CUSTOMER_SORTS and repositories.planning.project_order_ready():
+        keyed_scope = digest_scope(f"keyed:{scope}")
+        if index is None and is_blocked is None and is_blocking is None:
+            return _keyed_project_page(repositories, context, listed, default_days, cursor, limit, keyed_scope)
+        narrowing = _Narrowing(
+            listed=listed,
+            index=index,
+            wanted_customers=wanted_customers,
+            unwanted_customers=unwanted_customers,
+            is_blocked=is_blocked,
+            is_blocking=is_blocking,
+            dependencies=_dependency_state(repositories, context.workspace_id, listed.visible)
+            if is_blocked is not None or is_blocking is not None
+            else None,
         )
+        return _narrowed_project_page(repositories, context, narrowing, default_days, cursor, limit, keyed_scope)
 
     bodies: list[ProjectRead] = []
     readable: set[str] = set()
@@ -410,6 +432,240 @@ def _keyed_project_page(
         body.milestone_markers = markers.get(row.project_id, [])
         window.append(body)
     return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+
+
+CANDIDATE_READ_LIMIT = 200
+"""The most projects a narrowed list reads by key; a wider candidate set pages the project order index instead."""
+
+
+@dataclass(frozen=True)
+class _DependencyState:
+    """The workspace's dependencies whose both ends the caller can see, and each project's blocked and blocking state.
+
+    Attributes:
+        dependencies: Each visible project's visible blockers and blocked projects.
+        blocked: The visible projects an open visible blocker holds up.
+        blocking: The open visible projects that hold a visible project up.
+        rows: The visible projects at either end of a dependency, by id.
+    """
+
+    dependencies: Dependencies
+    blocked: frozenset[str]
+    blocking: frozenset[str]
+    rows: Mapping[str, Project]
+
+
+def _dependency_state(repositories: Repositories, workspace_id: str, visible: set[str]) -> _DependencyState:
+    """Read the workspace's dependencies and the projects at their ends, never the projects without one.
+
+    Dependencies are a small set people draw by hand, so they are read whole in one
+    query, and the projects they name are read by key in batches. A project no
+    dependency names is neither blocked nor blocking, so it needs no read.
+
+    Args:
+        repositories: The repositories to read from.
+        workspace_id: The workspace being listed.
+        visible: The teams the caller can see.
+
+    Returns:
+        The visible dependencies and the blocked and blocking projects among them.
+    """
+    relations = repositories.planning.list_project_relations(workspace_id)
+    ends = {end for relation in relations for end in (relation.project_id, relation.target_project_id)}
+    rows = {
+        row.project_id: row
+        for row in repositories.planning.get_projects(workspace_id, ends)
+        if visible_project_teams(row, visible)
+    }
+    closed = {project_id for project_id, row in rows.items() if normalise_project_status(row.status) in CLOSED_STATUSES}
+    dependencies = dependency_map(relations, set(rows))
+    blocked = frozenset(
+        project_id
+        for project_id, (blockers, _) in dependencies.items()
+        if any(blocker not in closed for blocker in blockers)
+    )
+    blocking = frozenset(
+        project_id for project_id, (_, held) in dependencies.items() if project_id not in closed and held
+    )
+    return _DependencyState(dependencies=dependencies, blocked=blocked, blocking=blocking, rows=rows)
+
+
+@dataclass(frozen=True)
+class _Narrowing:
+    """The row filters of one project list call that also narrows by customer or by dependency state.
+
+    Attributes:
+        listed: The filters decided by the project row alone.
+        index: The workspace's customer requests, when a customer filter is set.
+        wanted_customers: The customer values a listed project matches one of.
+        unwanted_customers: The customer values a listed project matches none of.
+        is_blocked: Whether a listed project is held up by an open visible blocker, or `None` for either.
+        is_blocking: Whether a listed project holds a visible project up, or `None` for either.
+        dependencies: The visible dependency state, when either dependency filter is set.
+    """
+
+    listed: _ProjectFilter
+    index: Optional[CustomerIndex]
+    wanted_customers: frozenset[Optional[str]]
+    unwanted_customers: frozenset[Optional[str]]
+    is_blocked: Optional[bool]
+    is_blocking: Optional[bool]
+    dependencies: Optional[_DependencyState]
+
+    def accepts(self, row: Project) -> bool:
+        """Whether the caller can see a project and it passes every filter of the call.
+
+        Args:
+            row: The stored project.
+
+        Returns:
+            True when the project belongs in the list.
+        """
+        if not self.listed.accepts(row):
+            return False
+        if self.index is not None and not customer_match(
+            self.wanted_customers,
+            self.unwanted_customers,
+            self.index.customer_ids("project", row.project_id),
+            self.index.important_count("project", row.project_id),
+        ):
+            return False
+        if self.dependencies is None:
+            return True
+        if self.is_blocked is not None and (row.project_id in self.dependencies.blocked) != self.is_blocked:
+            return False
+        return self.is_blocking is None or (row.project_id in self.dependencies.blocking) == self.is_blocking
+
+    def candidates(self) -> Optional[frozenset[str]]:
+        """The only projects that can pass the filters, when a filter names them, or `None` when any project can.
+
+        `is_blocked` and `is_blocking` set to true name the projects the dependency
+        state holds, and a customer filter that asks only for named customers or
+        `important` names the projects those requests are for. Filters that keep
+        projects with no request or no dependency name nothing.
+
+        Returns:
+            The intersection of every named set, or `None` when no filter names one.
+        """
+        named: list[frozenset[str]] = []
+        if self.dependencies is not None and self.is_blocked:
+            named.append(self.dependencies.blocked)
+        if self.dependencies is not None and self.is_blocking:
+            named.append(self.dependencies.blocking)
+        if self.index is not None and self.wanted_customers and None not in self.wanted_customers:
+            named.append(
+                frozenset(
+                    target_id
+                    for (kind, target_id), held in self.index.customers.items()
+                    if kind == "project"
+                    and customer_match(
+                        self.wanted_customers,
+                        self.unwanted_customers,
+                        held,
+                        self.index.important_count(kind, target_id),
+                    )
+                )
+            )
+        if not named:
+            return None
+        return frozenset.intersection(*named)
+
+
+def _narrowed_project_page(
+    repositories: Repositories,
+    context: AuthzContext,
+    narrowing: _Narrowing,
+    default_days: int,
+    cursor: Optional[str],
+    limit: int,
+    scope: str,
+) -> tuple[list[ProjectRead], Optional[str]]:
+    """One page of the default-ordered project list narrowed by customer or dependency state.
+
+    When a filter names the only projects that can pass, and there are at most
+    `CANDIDATE_READ_LIMIT` of them not already read, those are read by key and
+    ordered here; otherwise the project order index is paged with every filter
+    applied to each row, as the unfiltered list is. Both answer the same index key
+    cursor, so a walk may cross from one to the other as the candidates change.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        narrowing: Every filter of this call.
+        default_days: The workspace's project update interval, for each body.
+        cursor: The previous page's cursor, or `None` for the first page.
+        limit: The most projects to answer.
+        scope: The digest a cursor is bound to.
+
+    Returns:
+        The page's projects and the next page's cursor, or `None` at the end.
+    """
+    workspace_id = context.workspace_id
+    start_key = _project_start_key(resume_key(cursor, scope), workspace_id)
+    candidates = narrowing.candidates()
+    known: Mapping[str, Project] = narrowing.dependencies.rows if narrowing.dependencies is not None else {}
+    if candidates is not None and len(candidates - known.keys()) <= CANDIDATE_READ_LIMIT:
+        rows, last_key = _candidate_page(repositories, workspace_id, narrowing, candidates, known, start_key, limit)
+    else:
+        rows, last_key = repositories.planning.page_projects(
+            workspace_id, limit=limit, start_key=start_key, keep=narrowing.accepts
+        )
+    window_ids = {row.project_id for row in rows}
+    if narrowing.dependencies is not None:
+        dependencies = narrowing.dependencies.dependencies
+    else:
+        dependencies = _page_dependencies(repositories, workspace_id, window_ids, narrowing.listed.visible)
+    markers = milestone_markers(repositories, workspace_id, window_ids)
+    window: list[ProjectRead] = []
+    for row in rows:
+        teams = visible_project_teams(row, narrowing.listed.visible)
+        body = with_dependencies(ProjectRead.from_row(row, teams, default_interval_days=default_days), dependencies)
+        body.milestone_markers = markers.get(row.project_id, [])
+        if narrowing.index is not None:
+            body.customer_request_count = narrowing.index.request_count("project", row.project_id)
+            body.customer_important_count = narrowing.index.important_count("project", row.project_id)
+        window.append(body)
+    return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+
+
+def _candidate_page(
+    repositories: Repositories,
+    workspace_id: str,
+    narrowing: _Narrowing,
+    candidates: frozenset[str],
+    known: Mapping[str, Project],
+    start_key: Optional[dict[str, Any]],
+    limit: int,
+) -> tuple[list[Project], Optional[dict[str, Any]]]:
+    """One page of the named candidate projects that pass every filter, in the project order index's order.
+
+    Args:
+        repositories: The repositories to read from.
+        workspace_id: The workspace being listed.
+        narrowing: Every filter of this call.
+        candidates: The only projects that can pass.
+        known: Projects already read, which are not read again.
+        start_key: The index key the previous page ended on, or `None` for the first page.
+        limit: The most projects to answer.
+
+    Returns:
+        The page's projects and the index key of its last one, or `None` for the key
+        when no accepted project follows it.
+    """
+    fetched = repositories.planning.get_projects(workspace_id, candidates - known.keys())
+    found = [known[project_id] for project_id in candidates if project_id in known] + fetched
+    ordered = sorted((row for row in found if narrowing.accepts(row)), key=project_order)
+    after = start_key[PROJECT_ORDER_ATTRIBUTE] if start_key is not None else None
+    rest = [row for row in ordered if after is None or project_order(row) > after]
+    page = rest[: max(limit, 0)]
+    if len(rest) <= len(page) or not page:
+        return page, None
+    last = page[-1]
+    return page, {
+        "workspace_id": workspace_id,
+        "planning_key": project_key(last.project_id),
+        PROJECT_ORDER_ATTRIBUTE: project_order(last),
+    }
 
 
 def _project_start_key(payload: Optional[dict[str, Any]], workspace_id: str) -> Optional[dict[str, Any]]:
