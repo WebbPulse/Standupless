@@ -25,6 +25,7 @@ from app.common.db.dynamo.team_config import TeamWorkflow
 from app.common.db.dynamo.teams import Team
 from app.common.db.dynamo.users import User
 from app.common.member_status import status_for
+from app.common.planning_rules import team_counts_unestimated
 from app.common.team_time import local_date
 
 
@@ -124,6 +125,6 @@ def _labels(workflow: TeamWorkflow | None) -> list[LabelRead]:
 def _cycles(team: Team, chain: list[Cycle]) -> list[CycleRead]:
     """A team's cycles by start date, each with its status as of the team's today and its gap before it."""
     today = local_date(team.timezone).isoformat()
-    counted = team.estimate_count_unestimated and team.estimate_scale != "off"
+    counted = team_counts_unestimated(team)
     ordered = sorted(chain, key=lambda row: (row.start_date, row.cycle_id))
     return with_gaps([CycleRead.from_row(row, today, count_unestimated=counted) for row in ordered], chain)
