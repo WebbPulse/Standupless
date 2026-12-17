@@ -231,6 +231,10 @@ def test_a_delivery_runs_the_sweep(
 ) -> None:
     """Deliveries for the workspace run the sweep, once in a window however many arrive."""
     swept: list[str] = []
+    interval = pr_resync.SWEEP_INTERVAL.total_seconds()
+    now = utc_now()
+    mid_window = now - timedelta(seconds=now.timestamp() % interval) + pr_resync.SWEEP_INTERVAL / 2
+    monkeypatch.setattr(pr_resync, "utc_now", lambda: mid_window)
 
     def record(repositories: Any, workspace_id: str, **_: Any) -> int:
         """Note the sweep instead of running it."""
