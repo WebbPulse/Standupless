@@ -133,7 +133,7 @@ jobs:
            "integrations-email-consumer"],
          "discussion": ["discussion-purge-consumer"],
          "issues": ["issues-purge-consumer"],
-         "teams": ["teams-purge-consumer"],
+         "teams": ["teams-purge-consumer", "teams-escalation-consumer"],
          "workspaces": ["workspaces-purge-consumer", "workspaces-export-consumer",
                         "workspaces-agents-consumer"]}
       extra-full-paths: |
