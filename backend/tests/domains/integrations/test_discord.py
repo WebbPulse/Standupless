@@ -25,7 +25,7 @@ from app.common.db.dynamo.channels import ChannelDestination, channel_key, new_c
 from app.common.db.dynamo.discord import DiscordInstallation
 from app.domains.integrations.discord import api, commands, install, people, signature, transport
 from app.domains.integrations.discord.api import DiscordError
-from app.domains.integrations.install_state import mint_state, read_state
+from app.domains.integrations.install_state import DISCORD_INSTALL_BINDING, mint_state, read_state
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, make_workspace, sign_in
 from tests.domains.integrations.conftest import OTHER_TEAM, OTHER_WORKSPACE, TEAM, WORKSPACE
 
@@ -247,9 +247,22 @@ def test_an_admin_gets_an_install_link_and_a_member_does_not(discord_client: Tes
     assert discord_client.get(f"/api/workspaces/{WORKSPACE}/discord/install-url").status_code == 403
 
 
-def _callback(client: TestClient, **params: str) -> tuple[str, dict[str, list[str]]]:
-    """Follow Discord's redirect into the callback, answering where it sends the browser on to."""
-    response = client.get("/api/discord/oauth/callback", params=params, follow_redirects=False)
+BINDER = "the-starting-browser"
+
+
+def _callback(client: TestClient, *, browser: str = BINDER, **params: str) -> tuple[str, dict[str, list[str]]]:
+    """Follow Discord's redirect into the callback from a browser holding `browser` as its binder cookie.
+
+    Args:
+        client: The test client.
+        browser: The binder cookie the browser presents, `""` for none.
+        **params: The query Discord sends.
+
+    Returns:
+        The path and query the callback redirects to.
+    """
+    headers = {"cookie": f"{DISCORD_INSTALL_BINDING.cookie}={browser}"} if browser else {}
+    response = client.get("/api/discord/oauth/callback", params=params, headers=headers, follow_redirects=False)
     assert response.status_code == 302
     location = urlparse(response.headers["location"])
     return location.path, parse_qs(location.query)
@@ -259,7 +272,7 @@ def test_an_install_binds_the_server_and_registers_the_commands(
     discord_client: TestClient, workspace: str, repositories: Any, discord: FakeDiscord
 ) -> None:
     """The happy path ends on the team's settings page, stores no credential and registers the commands."""
-    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, extra={"team_id": TEAM})
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, extra={"team_id": TEAM}, binder=BINDER)
 
     path, query = _callback(discord_client, code="a-code", state=state)
 
@@ -287,11 +300,45 @@ def test_an_install_binds_the_server_and_registers_the_commands(
     assert "token" not in json.dumps(connection)
 
 
+def test_the_install_url_binds_its_state_to_the_browser_that_asked(
+    discord_client: TestClient, workspace: str, repositories: Any, discord: FakeDiscord
+) -> None:
+    """The install url sets a binder cookie scoped to the callback, and that browser completes the install."""
+    sign_in(discord_client, ADMIN)
+    started = discord_client.get(f"/api/workspaces/{WORKSPACE}/discord/install-url")
+    assert started.status_code == 200
+    state = parse_qs(urlparse(started.json()["url"]).query)["state"][0]
+    cookie = started.headers["set-cookie"]
+    for attribute in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/discord/oauth/callback"):
+        assert attribute in cookie
+    binder = cookie.split(";", 1)[0].removeprefix(f"{DISCORD_INSTALL_BINDING.cookie}=")
+
+    _, query = _callback(discord_client, browser=binder, code="a-code", state=state)
+
+    assert query["discord"] == ["installed"]
+    assert repositories.github.discord.get(WORKSPACE) is not None
+
+
+@pytest.mark.parametrize("browser", ["", "another-browser"])
+def test_a_state_forwarded_to_another_browser_binds_nothing(
+    discord_client: TestClient, workspace: str, repositories: Any, discord: FakeDiscord, browser: str
+) -> None:
+    """A valid state from a browser without its binder is refused and stays unspent for its own browser."""
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, binder=BINDER)
+
+    path, query = _callback(discord_client, browser=browser, code="a-code", state=state)
+
+    assert (path, query["discord"]) == ("/w/acme/settings/integrations", ["invalid_state"])
+    assert repositories.github.discord.get(WORKSPACE) is None
+    _, query = _callback(discord_client, code="a-code", state=state)
+    assert query["discord"] == ["installed"]
+
+
 def test_a_denied_or_forged_install_binds_nothing(
     discord_client: TestClient, workspace: str, repositories: Any
 ) -> None:
     """A refusal on Discord's consent screen or a state minted for another flow changes nothing."""
-    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE)
+    state, _ = mint_state(WORKSPACE, ADMIN, audience=install.STATE_AUDIENCE, binder=BINDER)
     path, query = _callback(discord_client, error="access_denied", state=state)
     assert (path, query["discord"]) == ("/w/acme/settings/integrations", ["denied"])
 
@@ -306,7 +353,7 @@ def test_a_server_bound_elsewhere_is_refused(
 ) -> None:
     """One Discord server serves one workspace, so a second workspace cannot take it over."""
     make_workspace(repositories, OTHER_WORKSPACE, "other", OWNER)
-    state, _ = mint_state(OTHER_WORKSPACE, OWNER, audience=install.STATE_AUDIENCE)
+    state, _ = mint_state(OTHER_WORKSPACE, OWNER, audience=install.STATE_AUDIENCE, binder=BINDER)
     _, query = _callback(discord_client, code="a-code", state=state)
     assert query["discord"] == ["discord_guild_taken"]
     assert repositories.github.discord.get(OTHER_WORKSPACE) is None

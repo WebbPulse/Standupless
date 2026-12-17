@@ -30,7 +30,18 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.core.config import settings
 from app.domains.integrations.chat.returns import return_url
 from app.domains.integrations.discord import api, commands, direct, install, people, signature
-from app.domains.integrations.install_state import StateError, mint_state, redeem_state, state_hint
+from app.domains.integrations.install_state import (
+    DISCORD_INSTALL_BINDING,
+    DISCORD_LINK_BINDING,
+    StateError,
+    bind_browser,
+    browser_binder,
+    mint_state,
+    new_binder,
+    redeem_state,
+    release_browser,
+    state_hint,
+)
 from app.domains.integrations.outbound.payloads import Links
 from app.domains.integrations.schemas.discord import (
     DiscordConnectionRead,
@@ -99,9 +110,14 @@ def get_discord_connection(context: WorkspaceReader, repositories: Bundle) -> Di
 def get_discord_install_url(
     context: WorkspaceAdmin,
     repositories: Bundle,
+    response: Response,
     team_id: Annotated[str, Query(max_length=64)] = "",
 ) -> DiscordInstallUrlRead:
-    """Where to send this admin to add the Discord App, returning to the team they started from."""
+    """Where to send this admin to add the Discord App, returning to the team they started from.
+
+    The state is bound to this browser by a cookie, so a url forwarded to someone
+    else binds nothing.
+    """
     if not settings.discord_configured:
         raise not_configured("Discord App")
     extra: dict[str, str] = {}
@@ -109,7 +125,11 @@ def get_discord_install_url(
         if repositories.teams.get(context.workspace_id, team_id) is None or not context.can_find_team(team_id):
             raise not_found()
         extra["team_id"] = team_id
-    state, expires_at = mint_state(context.workspace_id, context.user_id, audience=install.STATE_AUDIENCE, extra=extra)
+    binder = new_binder()
+    state, expires_at = mint_state(
+        context.workspace_id, context.user_id, audience=install.STATE_AUDIENCE, extra=extra, binder=binder
+    )
+    bind_browser(response, DISCORD_INSTALL_BINDING, binder)
     return DiscordInstallUrlRead(url=api.install_url(state), expires_at=expires_at)
 
 
@@ -158,14 +178,20 @@ def get_my_discord_link(context: WorkspaceReader, repositories: Bundle) -> Disco
 
 
 @router.get("/{workspace_id}/discord/me/link-url", response_model=DiscordLinkUrlRead)
-def get_my_discord_link_url(context: WorkspaceReader, repositories: Bundle) -> DiscordLinkUrlRead:
-    """Where to send the caller to link their Discord account through Discord's `identify` consent."""
+def get_my_discord_link_url(context: WorkspaceReader, repositories: Bundle, response: Response) -> DiscordLinkUrlRead:
+    """Where to send the caller to link their Discord account through Discord's `identify` consent.
+
+    The link takes whichever Discord account consents, so its state is bound to
+    this browser by a cookie and a url forwarded to someone else links nothing.
+    """
     if not settings.discord_configured:
         raise not_configured("Discord App")
     installation = repositories.github.discord.get(context.workspace_id)
     if installation is None:
         raise not_found()
-    url, expires_at = people.settings_link_url(installation, context.user_id)
+    binder = new_binder()
+    url, expires_at = people.settings_link_url(installation, context.user_id, binder)
+    bind_browser(response, DISCORD_LINK_BINDING, binder)
     return DiscordLinkUrlRead(url=url, expires_at=expires_at)
 
 
@@ -232,22 +258,31 @@ def _settings_page(repositories: Repositories, claims: Mapping[str, Any], outcom
     return RedirectResponse(target, status_code=status.HTTP_302_FOUND, headers={"Cache-Control": "no-store"})
 
 
-def _complete_link(repositories: Repositories, state: str, code: str, error: str) -> Response:
+def _complete_link(repositories: Repositories, state: str, code: str, error: str, binder: str) -> Response:
     """Finish one person linking their Discord account, answering where they land to see how it went.
 
     A link started from a Discord command lands on a small page, and one started
-    from notification settings returns there with the outcome in the query.
+    from notification settings returns there with the outcome in the query. A
+    settings link takes whichever Discord account consents, so it is redeemed only
+    from the browser holding its binder cookie; a command link names its Discord
+    account and is checked against it instead.
     """
     hint = state_hint(state, audience=people.LINK_AUDIENCE)
+    from_settings = hint.get("origin") == people.SETTINGS_ORIGIN
 
     def finish(outcome: str) -> Response:
-        if hint.get("origin") == people.SETTINGS_ORIGIN:
+        if from_settings:
             return _settings_page(repositories, hint, outcome)
         return _link_page(outcome)
 
     try:
         claims = redeem_state(
-            state, repositories.idempotency, audience=people.LINK_AUDIENCE, nonce_scope=people.LINK_NONCE_SCOPE
+            state,
+            repositories.idempotency,
+            binder=binder,
+            audience=people.LINK_AUDIENCE,
+            nonce_scope=people.LINK_NONCE_SCOPE,
+            bound=from_settings,
         )
     except StateError:
         return finish("invalid_state")
@@ -282,11 +317,15 @@ def _start_link(repositories: Repositories, ticket: str) -> Response:
     return RedirectResponse(consent, status_code=status.HTTP_302_FOUND, headers={"Cache-Control": "no-store"})
 
 
-def _complete_install(repositories: Repositories, state: str, code: str, error: str) -> RedirectResponse:
-    """Bind a finished server install to the workspace whose admin started it."""
+def _complete_install(repositories: Repositories, state: str, code: str, error: str, binder: str) -> RedirectResponse:
+    """Bind a finished server install to the workspace whose admin started it, from the browser that started it."""
     try:
         claims = redeem_state(
-            state, repositories.idempotency, audience=install.STATE_AUDIENCE, nonce_scope=install.NONCE_SCOPE
+            state,
+            repositories.idempotency,
+            binder=binder,
+            audience=install.STATE_AUDIENCE,
+            nonce_scope=install.NONCE_SCOPE,
         )
     except StateError:
         _log.warning(
@@ -334,6 +373,7 @@ def _complete_install(repositories: Repositories, state: str, code: str, error: 
     responses=CALLBACK_RESPONSES,
 )
 def discord_oauth_callback(
+    request: Request,
     repositories: Bundle,
     state: str = "",
     code: str = "",
@@ -351,8 +391,12 @@ def discord_oauth_callback(
     if link and not state:
         return _start_link(repositories, link)
     if state_hint(state, audience=people.LINK_AUDIENCE):
-        return _complete_link(repositories, state, code, error)
-    return _complete_install(repositories, state, code, error)
+        response = _complete_link(repositories, state, code, error, browser_binder(request, DISCORD_LINK_BINDING))
+        release_browser(response, DISCORD_LINK_BINDING)
+        return response
+    answer = _complete_install(repositories, state, code, error, browser_binder(request, DISCORD_INSTALL_BINDING))
+    release_browser(answer, DISCORD_INSTALL_BINDING)
+    return answer
 
 
 def _rejected() -> JSONResponse:

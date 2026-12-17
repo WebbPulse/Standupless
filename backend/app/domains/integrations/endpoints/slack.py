@@ -25,7 +25,17 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.core.config import settings
 from app.common.db.dynamo.slack import SlackInstallation
 from app.domains.integrations.chat.returns import return_url
-from app.domains.integrations.install_state import StateError, mint_state, redeem_state, state_hint
+from app.domains.integrations.install_state import (
+    SLACK_BINDING,
+    StateError,
+    bind_browser,
+    browser_binder,
+    mint_state,
+    new_binder,
+    redeem_state,
+    release_browser,
+    state_hint,
+)
 from app.domains.integrations.schemas.slack import SlackConnectionRead, SlackInstallUrlRead, SlackLinkRead
 from app.domains.integrations.service import not_configured, not_found
 from app.domains.integrations.slack import api, commands, direct, install, reactions, signature, threads, unfurls
@@ -76,9 +86,14 @@ def get_slack_connection(context: WorkspaceReader, repositories: Bundle) -> Slac
 def get_slack_install_url(
     context: WorkspaceAdmin,
     repositories: Bundle,
+    response: Response,
     team_id: Annotated[str, Query(max_length=64)] = "",
 ) -> SlackInstallUrlRead:
-    """Where to send this admin to add the Slack App, returning to the team they started from."""
+    """Where to send this admin to add the Slack App, returning to the team they started from.
+
+    The state is bound to this browser by a cookie, so a url forwarded to someone
+    else binds nothing.
+    """
     if not settings.slack_configured:
         raise not_configured("Slack App")
     extra: dict[str, str] = {}
@@ -86,7 +101,11 @@ def get_slack_install_url(
         if repositories.teams.get(context.workspace_id, team_id) is None or not context.can_find_team(team_id):
             raise not_found()
         extra["team_id"] = team_id
-    state, expires_at = mint_state(context.workspace_id, context.user_id, audience=install.STATE_AUDIENCE, extra=extra)
+    binder = new_binder()
+    state, expires_at = mint_state(
+        context.workspace_id, context.user_id, audience=install.STATE_AUDIENCE, extra=extra, binder=binder
+    )
+    bind_browser(response, SLACK_BINDING, binder)
     return SlackInstallUrlRead(url=api.authorize_url(state), expires_at=expires_at)
 
 
@@ -210,6 +229,7 @@ def _back(repositories: Repositories, claims: Mapping[str, Any], outcome: str) -
     responses=NOT_CONFIGURED_RESPONSE,
 )
 def slack_oauth_callback(
+    request: Request,
     repositories: Bundle,
     state: str = "",
     code: str = "",
@@ -217,14 +237,37 @@ def slack_oauth_callback(
 ) -> Response:
     """Bind a finished Slack install to the workspace whose admin started it.
 
-    The workspace comes from the signed state alone, redeemed once, and the code is
-    exchanged with the client secret before anything is written, so a callback
-    nobody started from Standupless binds nothing.
+    The workspace comes from the signed state alone, redeemed once and only from the
+    browser holding its binder cookie, and the code is exchanged with the client
+    secret before anything is written, so a callback nobody started from
+    Standupless, or one forwarded to another browser, binds nothing.
     """
     _require_configured()
+    response = _finish_install(repositories, state, code, error, browser_binder(request, SLACK_BINDING))
+    release_browser(response, SLACK_BINDING)
+    return response
+
+
+def _finish_install(repositories: Repositories, state: str, code: str, error: str, binder: str) -> Response:
+    """The redirect one Slack install callback answers with, after binding whatever it proves.
+
+    Args:
+        repositories: The repository bundle.
+        state: The signed state Slack handed back.
+        code: The OAuth code to exchange.
+        error: The error Slack reported, if any.
+        binder: The binder cookie the browser presented.
+
+    Returns:
+        A redirect to the settings page carrying the outcome.
+    """
     try:
         claims = redeem_state(
-            state, repositories.idempotency, audience=install.STATE_AUDIENCE, nonce_scope=install.NONCE_SCOPE
+            state,
+            repositories.idempotency,
+            binder=binder,
+            audience=install.STATE_AUDIENCE,
+            nonce_scope=install.NONCE_SCOPE,
         )
     except StateError:
         _log.warning(
