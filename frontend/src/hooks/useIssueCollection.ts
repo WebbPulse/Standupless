@@ -23,9 +23,19 @@
  * values over the rows the same way until the re-read catches up.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
-import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
+import {
+  invalidateQueries,
+  prefetchPolledQuery,
+  usePolledQuery,
+} from '@webbpulse/api-client/react';
 import {
   BULK_MAX_ISSUES,
   bulkUpdateIssues,
@@ -265,6 +275,119 @@ const readCollection = async (
   return readAll(workspaceId, query, signal, onFirstPage);
 };
 
+/**
+ * The key an issue collection is read under, shared by the hook and
+ * {@link prefetchIssueCollection} so a prefetch lands where the hook reads.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param scope - What the rows belong to, such as a team.
+ * @param query - The list filters and sort.
+ * @returns The query key.
+ */
+export const issueCollectionKey = (
+  workspaceId: string,
+  scope: string,
+  query: IssueListFilters
+): readonly ['issue-collection', string, string, string] => [
+  'issue-collection',
+  workspaceId,
+  scope,
+  JSON.stringify(query),
+];
+
+/** How many finished prefetched reads are held for a hook's first delta. */
+const PREFETCHED_READS_HELD = 8;
+
+/** First pages of prefetches still reading their later pages, by serialized key. */
+const prefetchedFirstPages = new Map<string, CollectionRead>();
+
+/** Finished prefetched reads not yet taken over by a hook, by serialized key. */
+const prefetchedReads = new Map<string, CollectionRead>();
+
+/** Hooks waiting on a prefetched first page. */
+const firstPageListeners = new Set<() => void>();
+
+/** Tells every waiting hook that a prefetched first page came or went. */
+const notifyFirstPages = (): void => {
+  for (const listener of firstPageListeners) listener();
+};
+
+/**
+ * Subscribes to prefetched first pages.
+ *
+ * @param listener - Called when one arrives or is dropped.
+ * @returns The unsubscribe call.
+ */
+const subscribeFirstPages = (listener: () => void): (() => void) => {
+  firstPageListeners.add(listener);
+  return () => {
+    firstPageListeners.delete(listener);
+  };
+};
+
+/**
+ * Holds a finished prefetched read for the hook that mounts on its key, so the
+ * hook's next poll asks for a delta instead of every page again.
+ */
+const holdPrefetchedRead = (key: string, read: CollectionRead): void => {
+  prefetchedReads.delete(key);
+  prefetchedReads.set(key, read);
+  while (prefetchedReads.size > PREFETCHED_READS_HELD) {
+    const oldest = prefetchedReads.keys().next().value;
+    if (oldest === undefined) break;
+    prefetchedReads.delete(oldest);
+  }
+};
+
+/**
+ * Hands over the prefetched read held for a key, once.
+ *
+ * @param key - The serialized query key.
+ * @returns The read, or null when none is held.
+ */
+const takePrefetchedRead = (key: string): CollectionRead | null => {
+  const read = prefetchedReads.get(key) ?? null;
+  prefetchedReads.delete(key);
+  return read;
+};
+
+/**
+ * Starts the read {@link useIssueCollection} makes for the same arguments,
+ * under the same key, before the hook mounts. A hook that mounts while it
+ * runs joins it rather than reading again, draws its first page as soon as
+ * that lands, and polls for deltas from it afterwards. A cached read fresher
+ * than the poll interval is left alone. Never rejects.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param scope - What the rows belong to, such as a team.
+ * @param query - The list filters and sort.
+ * @returns A promise that settles once the read has.
+ */
+export const prefetchIssueCollection = (
+  workspaceId: string,
+  scope: string,
+  query: IssueListFilters
+): Promise<void> => {
+  if (workspaceId === '') return Promise.resolve();
+  const queryKey = issueCollectionKey(workspaceId, scope, query);
+  const key = JSON.stringify(queryKey);
+  return prefetchPolledQuery(
+    queryKey,
+    async ({ signal }) => {
+      const read = await readAll(workspaceId, query, signal, (partial) => {
+        if (signal.aborted) return;
+        prefetchedFirstPages.set(key, partial);
+        notifyFirstPages();
+      });
+      holdPrefetchedRead(key, read);
+      return read;
+    },
+    { staleTimeMs: POLL_MS }
+  ).finally(() => {
+    if (prefetchedFirstPages.delete(key)) notifyFirstPages();
+  });
+};
+
 /** How {@link useIssueCollection} behaves beyond its query. */
 export interface IssueCollectionOptions {
   /**
@@ -292,6 +415,10 @@ export const useIssueCollection = (
     () => ['issue-collection', workspaceId, scope, queryJson] as const,
     [workspaceId, scope, queryJson]
   );
+  const serializedKey = JSON.stringify(queryKey);
+  const prefetchedFirstPage = useSyncExternalStore(subscribeFirstPages, () =>
+    prefetchedFirstPages.get(serializedKey)
+  );
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const heldRef = useRef<HeldRead | null>(null);
   const [firstPage, setFirstPage] = useState<HeldRead | null>(null);
@@ -301,7 +428,10 @@ export const useIssueCollection = (
   const { data, isLoading, error } = usePolledQuery(
     async ({ signal }) => {
       const key = JSON.stringify(queryKey);
-      const held = heldRef.current?.key === key ? heldRef.current.read : null;
+      const held =
+        heldRef.current?.key === key
+          ? heldRef.current.read
+          : takePrefetchedRead(key);
       const read = await readCollection(
         workspaceId,
         JSON.parse(queryJson) as IssueListFilters,
@@ -330,7 +460,7 @@ export const useIssueCollection = (
   const landed = data !== undefined && data !== null;
   if (landed && firstPage !== null) setFirstPage(null);
   const early =
-    firstPage?.key === JSON.stringify(queryKey) ? firstPage.read : undefined;
+    firstPage?.key === serializedKey ? firstPage.read : prefetchedFirstPage;
   const shown = data ?? early ?? (options.holdRows === true ? last : undefined);
   const loadingMore = !landed && early !== undefined;
   const read = shown?.issues;
