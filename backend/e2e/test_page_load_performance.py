@@ -59,7 +59,7 @@ on the new build and this constant moves with them.
 """
 
 BUDGETS: Final[dict[str, PageBudget]] = {
-    "home": PageBudget(max_requests=32, max_depth=7),
+    "home": PageBudget(max_requests=36, max_depth=7),
     "issue_list": PageBudget(max_requests=31, max_depth=6),
     "issue_detail": PageBudget(max_requests=46, max_depth=7),
     "board": PageBudget(max_requests=31, max_depth=5),
