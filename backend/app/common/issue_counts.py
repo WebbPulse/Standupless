@@ -27,6 +27,7 @@ from webbpulse.events import deserialize_image
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.counters import (
+    COUNT_PRIVATE_ATTRIBUTE,
     COUNT_TOTAL_ATTRIBUTE,
     COUNT_TRIAGE_ATTRIBUTE,
     IssueCountScope,
@@ -60,6 +61,7 @@ class CountedIssue:
     assignee_id: str
     creator_id: str
     project_id: str
+    private: bool = False
 
     def rows(self) -> list[RowKey]:
         """Every count row this issue adds to: its team's, then each slice it falls in."""
@@ -78,6 +80,8 @@ class CountedIssue:
         """The attributes this issue adds one to in each of its rows."""
         if self.bucket == COUNT_TRIAGE_ATTRIBUTE:
             return [COUNT_TRIAGE_ATTRIBUTE]
+        if self.private:
+            return [COUNT_TOTAL_ATTRIBUTE, self.bucket, COUNT_PRIVATE_ATTRIBUTE]
         return [COUNT_TOTAL_ATTRIBUTE, self.bucket]
 
 
@@ -108,6 +112,7 @@ def counted_issue(image: Mapping[str, Any]) -> CountedIssue | None:
         assignee_id=_text(image, "assignee_id"),
         creator_id=_text(image, "created_by"),
         project_id=_text(image, "project_id"),
+        private=image.get("private") is True,
     )
 
 

@@ -227,3 +227,15 @@ def test_a_team_purge_removes_its_counts(repositories: Any, seeded: str) -> None
     repositories.counters.delete_for_team(seeded, TEAM)
 
     assert repositories.counters.team_issue_counts(seeded, TEAM) == {}
+
+
+def test_a_private_ask_is_counted_as_private_too(repositories: Any, seeded: str) -> None:
+    """A private ask adds to `private` as well, and making it public takes it back out."""
+    asked = _issue(seeded, private=True)
+    _apply(repositories, _record("e1", None, asked))
+    assert _counts(repositories, seeded, team_count_key(TEAM)).private == 1
+
+    _apply(repositories, _record("e2", asked, _issue(seeded)))
+
+    team = _counts(repositories, seeded, team_count_key(TEAM))
+    assert (team.total, team.private) == (1, 0)

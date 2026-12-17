@@ -16,7 +16,8 @@ one never again.
 Issue counts are one row per team and list scope under `count#<team>#`: the team
 itself, and its slice for one assignee, creator or project. Each row holds `total`
 (live issues: not deleted, not archived, not awaiting triage), `triage`, one
-`status#<status_id>` per status, and a `version` every move steps. The team row's
+`status#<status_id>` per status, `private` (the live private asks among `total`,
+which not every reader may see), and a `version` every move steps. The team row's
 existence is what says the team's counts are kept: until it is seeded a reader
 falls back, and once it is an absent slice row means zero.
 """
@@ -83,6 +84,8 @@ COUNT_TOTAL_ATTRIBUTE = "total"
 
 COUNT_TRIAGE_ATTRIBUTE = "triage"
 
+COUNT_PRIVATE_ATTRIBUTE = "private"
+
 COUNT_STATUS_PREFIX = "status#"
 
 IssueCountScope = Literal["assignee", "creator", "project"]
@@ -113,13 +116,16 @@ class IssueCounts:
     """One issue count row as it reads now.
 
     `statuses` maps each status id to its live issue count, triage excluded.
-    `version` grows on every move, so a recount can be pinned to the row it read.
+    `private` is how many of `total` are private asks, which a reader outside
+    the team's explicit members may see only some of. `version` grows on every
+    move, so a recount can be pinned to the row it read.
     """
 
     total: int
     triage: int
     statuses: Mapping[str, int]
     version: int
+    private: int = 0
 
 
 EMPTY_ISSUE_COUNTS = IssueCounts(total=0, triage=0, statuses={}, version=0)
@@ -138,6 +144,7 @@ def as_issue_counts(item: Mapping[str, Any]) -> IssueCounts:
         triage=max(0, int(item.get(COUNT_TRIAGE_ATTRIBUTE, 0) or 0)),
         statuses=statuses,
         version=int(item.get(VERSION_ATTRIBUTE, 0) or 0),
+        private=max(0, int(item.get(COUNT_PRIVATE_ATTRIBUTE, 0) or 0)),
     )
 
 
@@ -420,6 +427,7 @@ class CounterRepository:
         triage: int,
         statuses: Mapping[str, int],
         seen_version: int | None,
+        private: int = 0,
     ) -> bool:
         """Overwrite one issue count row with a recount, only if no move changed it since it was read.
 
@@ -430,6 +438,7 @@ class CounterRepository:
             triage: The recounted issues awaiting triage.
             statuses: The recounted live issues per status id; zero entries are dropped.
             seen_version: The row's version when it was read, or `None` when it was absent.
+            private: The recounted live private asks.
 
         Returns:
             Whether the write landed; `False` means a move raced the recount.
@@ -442,6 +451,7 @@ class CounterRepository:
             "counter_key": counter_key,
             COUNT_TOTAL_ATTRIBUTE: max(0, total),
             COUNT_TRIAGE_ATTRIBUTE: max(0, triage),
+            COUNT_PRIVATE_ATTRIBUTE: max(0, private),
             VERSION_ATTRIBUTE: (seen_version or 0) + 1,
             CHANGED_AT_ATTRIBUTE: int(time.time()),
         }
