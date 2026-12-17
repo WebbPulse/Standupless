@@ -539,6 +539,7 @@ class ActivityRepository:
         *,
         max_items: int = 5000,
         field: str | None = None,
+        newest_first: bool = False,
     ) -> list[Activity]:
         """One team's issue activity written in `[since, until)`, oldest first.
 
@@ -548,6 +549,20 @@ class ActivityRepository:
         events carry no issue and are left out. Naming `field` keeps only the
         changes of that one field, filtered in DynamoDB so the other rows are
         never sent back, and `max_items` then counts those changes alone.
+        `newest_first` reads the index backwards, so a window holding more than
+        `max_items` rows keeps its newest ones rather than its oldest.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose feed is read.
+            since: The start of the window, inclusive.
+            until: The end of the window, exclusive.
+            max_items: The most rows read from the index.
+            field: Only the changes of this one field, when named.
+            newest_first: Read and return the rows newest first.
+
+        Returns:
+            The team's issue activity in the window, in the order asked for.
         """
         if not workspace_id or not team_id or since >= until:
             return []
@@ -556,7 +571,7 @@ class ActivityRepository:
         items = self._repository.iter_query(
             Key("ws_team").eq(ws_team(workspace_id, team_id)) & Key("created_at").between(lower, upper),
             index_name=TEAM_FEED_INDEX,
-            ascending=True,
+            ascending=not newest_first,
             max_items=max_items,
             filter_expression=Attr("kind").eq("field_changed") & Attr("field").eq(field) if field else None,
         )
