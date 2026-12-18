@@ -28377,7 +28377,7 @@
         "type": "object"
       },
       "TeamRead": {
-        "description": "One team as the API returns it, carrying the caller's team role.\n\n`parent_team_id` names the team this one sits under, `null` for a top-level team.\n`retired_at` is set while the team is retired and read-only, with `retired_by`\nnaming who retired it. `timezone` is the IANA zone the team's cycles\nstart, end and roll over at midnight in.",
+        "description": "One team as the API returns it, carrying the caller's team role.\n\n`parent_team_id` names the team this one sits under, `null` for a top-level team.\n`retired_at` is set while the team is retired and read-only, with `retired_by`\nnaming who retired it. `timezone` is the IANA zone the team's cycles\nstart, end and roll over at midnight in. `required_fields` names the fields\nevery issue outside triage must carry.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -28462,6 +28462,21 @@
             "default": false,
             "title": "Private",
             "type": "boolean"
+          },
+          "required_fields": {
+            "items": {
+              "enum": [
+                "project",
+                "labels",
+                "estimate",
+                "priority",
+                "assignee",
+                "cycle"
+              ],
+              "type": "string"
+            },
+            "title": "Required Fields",
+            "type": "array"
           },
           "retired_at": {
             "anyOf": [
@@ -28663,7 +28678,7 @@
         "type": "object"
       },
       "TeamUpdate": {
-        "description": "The body a team patch takes.\n\nA new `key_prefix` retires the old one as an alias, so issue keys under the\nold prefix keep resolving and no other team can take it. `sync_pr_labels`\nturns off copying this team's issue labels onto linked pull requests.\n`private` hides the team and its issues from everyone who is not a member.\n`estimate_extended` adds the larger values to the scale, `estimate_allow_zero`\nadds 0, and `estimate_count_unestimated` counts an unestimated issue as one\npoint in cycle and project progress instead of skipping it.\n`parent_team_id` puts the team under a top-level parent team, and an explicit\nnull makes it a top-level team again. `timezone` is the IANA zone the team's\ncycles start, end and roll over at midnight in; a sub-team takes its\nparent's, so changing a sub-team's own is a 409.",
+        "description": "The body a team patch takes.\n\nA new `key_prefix` retires the old one as an alias, so issue keys under the\nold prefix keep resolving and no other team can take it. `sync_pr_labels`\nturns off copying this team's issue labels onto linked pull requests.\n`private` hides the team and its issues from everyone who is not a member.\n`estimate_extended` adds the larger values to the scale, `estimate_allow_zero`\nadds 0, and `estimate_count_unestimated` counts an unestimated issue as one\npoint in cycle and project progress instead of skipping it.\n`parent_team_id` puts the team under a top-level parent team, and an explicit\nnull makes it a top-level team again. `timezone` is the IANA zone the team's\ncycles start, end and roll over at midnight in; a sub-team takes its\nparent's, so changing a sub-team's own is a 409. `required_fields` replaces\nthe fields every issue outside triage must carry, empty for none.",
         "properties": {
           "description": {
             "anyOf": [
@@ -28776,6 +28791,28 @@
               }
             ],
             "title": "Private"
+          },
+          "required_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "project",
+                    "labels",
+                    "estimate",
+                    "priority",
+                    "assignee",
+                    "cycle"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Fields"
           },
           "sync_pr_labels": {
             "anyOf": [
@@ -29908,7 +29945,7 @@
         "type": "object"
       },
       "TriageAccept": {
-        "description": "The body an accept takes: the status the issue moves to, or the team's first unstarted one.\n\n`comment` is posted on the issue by the person accepting, in the same request,\nso a note such as why it was taken in lands beside the accept in the thread.\n`priority` is set in the same write, which is how an accept meets a team's\nrule that an issue leaves triage only with a priority.",
+        "description": "The body an accept takes: the status the issue moves to, or the team's first unstarted one.\n\n`comment` is posted on the issue by the person accepting, in the same request,\nso a note such as why it was taken in lands beside the accept in the thread.\n`priority` is set in the same write, which is how an accept meets a team's\nrule that an issue leaves triage only with a priority. `project_id`,\n`label_ids` and `estimate` are set in the same write too, so an accept can\nmeet a team's required fields in one request; left out, the issue keeps its own.",
         "properties": {
           "comment": {
             "anyOf": [
@@ -29920,6 +29957,31 @@
               }
             ],
             "title": "Comment"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "label_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Ids"
           },
           "priority": {
             "anyOf": [
@@ -29938,6 +30000,17 @@
               }
             ],
             "title": "Priority"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "status_id": {
             "anyOf": [

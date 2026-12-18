@@ -4449,6 +4449,11 @@ export const TeamReadSchema = z.looseObject({
   name: z.string(),
   parent_team_id: z.string().nullable().default(null),
   private: z.boolean().default(false),
+  required_fields: z
+    .array(
+      z.enum(['project', 'labels', 'estimate', 'priority', 'assignee', 'cycle'])
+    )
+    .default(() => []),
   retired_at: z.string().nullable().default(null),
   retired_by: z.string().nullable().default(null),
   retired_key_prefixes: z.array(z.string()).default(() => []),
