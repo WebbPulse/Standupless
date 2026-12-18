@@ -42007,7 +42007,7 @@
     },
     "/api/workspaces/{workspace_id}/customers": {
       "get": {
-        "description": "Every customer of the workspace by name, each with its visible request count.",
+        "description": "The workspace's customers, each with its visible request count.\n\nWith no `limit` or `cursor`, every customer by name; with either, one page in\nthe order customers were added and the cursor for the next.",
         "operationId": "list_all_customers_api_workspaces__workspace_id__customers_get",
         "parameters": [
           {
@@ -42018,6 +42018,40 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           }
         ],
@@ -42113,7 +42147,7 @@
     },
     "/api/workspaces/{workspace_id}/customers/requests": {
       "get": {
-        "description": "Every request whose issue or project the caller can see, newest first.\n\nA list grouped by customer reads this once to place each issue under every\ncustomer that asked for it. Declared before `/customers/{customer_id}` so\n`requests` is not swallowed as an id.",
+        "description": "The requests whose issue or project the caller can see.\n\nWith no `limit` or `cursor`, every request newest first, which a list grouped\nby customer reads to place each issue under every customer that asked for it;\nwith either, one page grouped by customer and the cursor for the next.\nDeclared before `/customers/{customer_id}` so `requests` is not swallowed as\nan id.",
         "operationId": "list_all_requests_api_workspaces__workspace_id__customers_requests_get",
         "parameters": [
           {
@@ -42124,6 +42158,40 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           }
         ],
