@@ -243,6 +243,8 @@ export interface PagedWorkspaceProjects extends WorkspaceProjects {
   hasMore: boolean;
   /** Fetches the next page and appends it. */
   loadMore: () => void;
+  /** Why the last later page failed, or null. */
+  pageError: unknown;
 }
 
 /**
@@ -324,7 +326,7 @@ export const usePagedWorkspaceProjects = (
     [listKey, pagesKey]
   );
 
-  const { rows, error, isLoading, isPaging, hasMore, loadMore } =
+  const { rows, error, isLoading, isPaging, hasMore, loadMore, pageError } =
     useCursorPages(read, mergeProjects, {
       row: ProjectReadSchema,
       queryKey: pagesKey,
@@ -345,6 +347,7 @@ export const usePagedWorkspaceProjects = (
     isPaging,
     hasMore,
     loadMore,
+    pageError,
   };
 };
 

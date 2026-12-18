@@ -78,6 +78,12 @@ export interface CursorPagesResult<T> {
   hasMore: boolean;
   /** Fetches the next page and appends it. */
   loadMore: () => void;
+  /**
+   * Why the last later page failed, or null. Cleared when the next attempt
+   * starts or the key changes, so a list end can offer a retry instead of
+   * reading again on its own.
+   */
+  pageError: unknown;
 }
 
 /** The most reads one Load more makes while the pages it reaches come back empty. */
@@ -131,6 +137,10 @@ export const useCursorPages = <T>(
   const auth = useQueryAuth();
   const [later, setLater] = useState<LaterPages<T> | null>(null);
   const [isPaging, setIsPaging] = useState(false);
+  const [failure, setFailure] = useState<{
+    key: string;
+    error: unknown;
+  } | null>(null);
 
   const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => read(undefined, signal),
@@ -172,6 +182,7 @@ export const useCursorPages = <T>(
     if (cursor === null || isPaging) return;
     const startedOn = keyRef.current;
     setIsPaging(true);
+    setFailure(null);
     read(cursor)
       .then((page) => followEmpty(read, page, MAX_EMPTY_FOLLOWS - 1))
       .then((page) => {
@@ -181,7 +192,10 @@ export const useCursorPages = <T>(
           nextCursor: page.nextCursor,
         }));
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (keyRef.current !== startedOn) return;
+        setFailure({ key: startedOn, error });
+      })
       .finally(() => {
         setIsPaging(false);
       });
@@ -208,5 +222,7 @@ export const useCursorPages = <T>(
     isPaging: isPaging || (emptyFirst && followed.current !== data),
     hasMore: cursor !== null,
     loadMore,
+    pageError:
+      failure !== null && failure.key === serialisedKey ? failure.error : null,
   };
 };

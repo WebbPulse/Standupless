@@ -2,7 +2,7 @@
  * Tests for the Pulse page: entries newest first with their unread dot and
  * links, grouped under day headings, moved through with j/k and opened with
  * Enter, the read marker moved on view, the For me, Popular and Recent switch
- * kept in the URL, the empty states and older pages on request, each entry's
+ * kept in the URL, the empty states and older pages at the list end, each entry's
  * menu following or unfollowing what it is about, and the side panel's health
  * and its expanding list of sources.
  */
@@ -24,6 +24,10 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import Pulse from './Pulse';
+import {
+  installFakeIntersectionObserver,
+  scrollListEndIntoReach,
+} from '../../test/intersection';
 import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const listPulse =
@@ -532,8 +536,8 @@ describe('the Pulse page', () => {
     expect(listPulse).toHaveBeenCalledWith('ws-1', { scope: 'for_me' });
   });
 
-  it('shows older entries on request', async () => {
-    const user = userEvent.setup();
+  it('reads older entries as the list end nears view and stops at the last page', async () => {
+    installFakeIntersectionObserver();
     listPulse.mockImplementation((_workspaceId, query) =>
       Promise.resolve(
         query?.cursor === 'older'
@@ -543,7 +547,11 @@ describe('the Pulse page', () => {
     );
     renderPage();
 
-    await user.click(await screen.findByRole('button', { name: 'Show older' }));
+    expect(await screen.findByText('1+ updates')).toBeInTheDocument();
+    expect(listPulse).toHaveBeenCalledTimes(1);
+    act(() => {
+      scrollListEndIntoReach();
+    });
 
     expect(await screen.findByText('Kicked off')).toBeInTheDocument();
     expect(screen.getByText('Slipping a week')).toBeInTheDocument();
@@ -551,9 +559,45 @@ describe('the Pulse page', () => {
       scope: 'for_me',
       cursor: 'older',
     });
-    expect(
-      screen.queryByRole('button', { name: 'Show older' })
-    ).not.toBeInTheDocument();
+    expect(screen.getByText('2 updates')).toBeInTheDocument();
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listPulse).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('offers a retry when older entries fail to load', async () => {
+    installFakeIntersectionObserver();
+    const user = userEvent.setup();
+    let failOlder = true;
+    listPulse.mockImplementation((_workspaceId, query) => {
+      if (query?.cursor !== 'older')
+        return Promise.resolve(pageOf([entry()], 'older'));
+      if (failOlder) {
+        failOlder = false;
+        return Promise.reject(new Error('Offline'));
+      }
+      return Promise.resolve(
+        pageOf([entry({ event_id: 'ev-0', body: 'Kicked off' })])
+      );
+    });
+    renderPage();
+
+    await screen.findByText('1+ updates');
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    await screen.findByRole('button', { name: 'Retry' });
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listPulse).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Kicked off')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('groups entries under a heading for each day', async () => {

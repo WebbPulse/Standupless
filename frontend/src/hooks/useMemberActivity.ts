@@ -70,6 +70,8 @@ export interface MemberActivity {
   isPaging: boolean;
   hasMore: boolean;
   loadMore: () => void;
+  /** Why the last later page failed, or null. */
+  pageError: unknown;
 }
 
 /** Appends a page, dropping a row the held rows already carry. */
@@ -118,6 +120,7 @@ export const useMemberActivity = (
     isPaging: pages.isPaging,
     hasMore: pages.hasMore,
     loadMore: pages.loadMore,
+    pageError: pages.pageError,
   };
 };
 
@@ -179,6 +182,7 @@ export const useTouchedIssues = (
     isPaging: pages.isPaging,
     hasMore: pages.hasMore,
     loadMore: pages.loadMore,
+    pageError: pages.pageError,
   };
 };
 
