@@ -13,8 +13,9 @@
  */
 
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useListEndTrigger } from '@webbpulse/api-client/react';
 import {
   ME,
   type IssueListFilters,
@@ -97,6 +98,9 @@ export const ACTIVITY_EMPTY =
 
 /** The most issues the Activity tab lists, the most ids one list read names. */
 export const ACTIVITY_LIMIT = 100;
+
+/** How far past the viewport the Activity pager reads the next page: only once it is on screen. */
+const ACTIVITY_PAGER_REACH = '0px';
 
 /** An id no issue holds, so an empty id scope reads nothing rather than everything. */
 const UNMATCHED_ISSUE_ID = '-';
@@ -193,26 +197,13 @@ const ActivityPager: React.FC<{ feed: MemberActivity; capped: boolean }> = ({
   feed,
   capped,
 }) => {
-  const sentinel = useRef<HTMLDivElement | null>(null);
   const { hasMore, isPaging, loadMore } = feed;
-  const wanted = hasMore && !capped;
-  useEffect(() => {
-    const node = sentinel.current;
-    if (
-      !wanted ||
-      isPaging ||
-      node === null ||
-      typeof IntersectionObserver === 'undefined'
-    )
-      return undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) loadMore();
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, [wanted, isPaging, loadMore]);
+  const trigger = useListEndTrigger({
+    hasMore: hasMore && !capped,
+    loading: isPaging,
+    onLoadMore: loadMore,
+    rootMargin: ACTIVITY_PAGER_REACH,
+  });
 
   if (capped) {
     return (
@@ -223,7 +214,7 @@ const ActivityPager: React.FC<{ feed: MemberActivity; capped: boolean }> = ({
   }
   if (!hasMore) return null;
   return (
-    <div ref={sentinel} className="flex justify-center px-4 py-3">
+    <div ref={trigger.ref} className="flex justify-center px-4 py-3">
       <Button
         variant="secondary"
         size="sm"

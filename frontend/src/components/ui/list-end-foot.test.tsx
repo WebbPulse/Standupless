@@ -4,10 +4,12 @@
  * after a failure, and counts the loaded rows as "N+" while more remain.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   installFakeIntersectionObserver,
+  reachListEnd,
   scrollListEndIntoReach,
 } from '../../test/intersection';
 import ListEndFoot, { type ListEndFootProps } from './list-end-foot';
@@ -37,33 +39,49 @@ afterEach(() => {
 });
 
 describe('ListEndFoot', () => {
-  it('reads the next page only once the end is in reach', () => {
+  it('reads the next page only once the end is in reach', async () => {
     const onLoadMore = vi.fn();
     render(<ListEndFoot {...props({ onLoadMore })} />);
 
+    await waitForListEndTrigger();
     expect(onLoadMore).not.toHaveBeenCalled();
-    scrollListEndIntoReach();
+    await reachListEnd();
     expect(onLoadMore).toHaveBeenCalledTimes(1);
   });
 
-  it('holds a placeholder and reads nothing while a page is in flight', () => {
+  it('reads at once where the browser has no observer', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const onLoadMore = vi.fn();
+    render(<ListEndFoot {...props({ onLoadMore })} />);
+
+    await waitForListEndTrigger();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a placeholder and reads nothing while a page is in flight', async () => {
     const onLoadMore = vi.fn();
     const { container } = render(
       <ListEndFoot {...props({ onLoadMore, isFetching: true })} />
     );
 
-    scrollListEndIntoReach();
+    await waitForListEndTrigger();
+    act(() => {
+      scrollListEndIntoReach();
+    });
     expect(onLoadMore).not.toHaveBeenCalled();
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
   });
 
-  it('offers a retry after a failure instead of reading again', () => {
+  it('offers a retry after a failure instead of reading again', async () => {
     const onLoadMore = vi.fn();
     render(
       <ListEndFoot {...props({ onLoadMore, error: new Error('Offline') })} />
     );
 
-    scrollListEndIntoReach();
+    await waitForListEndTrigger();
+    act(() => {
+      scrollListEndIntoReach();
+    });
     expect(onLoadMore).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Could not load more notifications.'
@@ -78,13 +96,16 @@ describe('ListEndFoot', () => {
     expect(screen.getByText('50+ notifications')).toBeInTheDocument();
   });
 
-  it('counts exactly and reads nothing once the list has ended', () => {
+  it('counts exactly and reads nothing once the list has ended', async () => {
     const onLoadMore = vi.fn();
     render(
       <ListEndFoot {...props({ onLoadMore, hasMore: false, loadedCount: 7 })} />
     );
 
-    scrollListEndIntoReach();
+    await waitForListEndTrigger();
+    act(() => {
+      scrollListEndIntoReach();
+    });
     expect(onLoadMore).not.toHaveBeenCalled();
     expect(screen.getByText('7 notifications')).toBeInTheDocument();
   });

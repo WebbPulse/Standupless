@@ -3,8 +3,9 @@
  * list end into reach on demand instead of jsdom, which has no observer.
  */
 
-import { act, waitFor } from '@testing-library/react';
-import { expect, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
+import { vi } from 'vitest';
 
 /** What an observer callback reads of each entry. */
 type Watcher = (
@@ -61,9 +62,7 @@ export const scrollListEndIntoReach = (): void => {
  * @returns Once the watched list ends have been reached.
  */
 export const reachListEnd = async (): Promise<void> => {
-  await waitFor(() => {
-    expect(watchers.size).toBeGreaterThan(0);
-  });
+  await waitForListEndTrigger();
   act(() => {
     scrollListEndIntoReach();
   });
