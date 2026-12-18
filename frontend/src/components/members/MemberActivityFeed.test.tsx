@@ -4,12 +4,14 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MemberActivity } from '../../hooks/useMemberActivity';
 import type { ActivityContext } from '../../lib/activityDisplay';
 import {
   installFakeIntersectionObserver,
+  reachListEnd,
   scrollListEndIntoReach,
 } from '../../test/intersection';
 import type { MemberActivityRead } from '../../types/Api';
@@ -89,13 +91,14 @@ afterEach(() => {
 });
 
 describe('MemberActivityFeed', () => {
-  it('reads the next page only once the list end nears view', () => {
+  it('reads the next page only once the list end nears view', async () => {
     const loadMore = vi.fn();
     renderFeed(feedOf({ loadMore }));
 
+    await waitForListEndTrigger();
     expect(loadMore).not.toHaveBeenCalled();
     expect(screen.getByText('2+ entries')).toBeInTheDocument();
-    scrollListEndIntoReach();
+    await reachListEnd();
     expect(loadMore).toHaveBeenCalledTimes(1);
   });
 

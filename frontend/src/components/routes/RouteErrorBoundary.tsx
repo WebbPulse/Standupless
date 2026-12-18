@@ -11,7 +11,8 @@
  * the back button still lead somewhere that works.
  */
 
-import { ErrorBoundary, isChunkLoadError } from '@webbpulse/app-shell';
+import { isChunkLoadError } from '@webbpulse/app-shell';
+import { RouteErrorBoundary as SharedRouteErrorBoundary } from '@webbpulse/app-shell/react-router';
 import type React from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -75,9 +76,15 @@ export const RouteErrorState: React.FC<RouteErrorFallbackProps> = ({
   </div>
 );
 
+/** The cold start screen drawn while a chunk reload is on its way. */
+const ReloadingScreen: React.FC = () => (
+  <BootSplash label="Loading the latest version" />
+);
+
 /**
- * Keys the shared error boundary on the address, so navigating away recovers,
- * and draws the cold start screen while a chunk reload is on its way.
+ * Styles the shared route error boundary for Standupless: the cold start
+ * screen while a chunk reload is on its way, the given fallback otherwise,
+ * and a reset whenever the address changes.
  *
  * @param props - The page, an optional fallback and an optional chunk reload.
  * @returns The page, the reload screen or the fallback.
@@ -89,21 +96,16 @@ export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({
 }) => {
   const { pathname } = useLocation();
   return (
-    <ErrorBoundary
+    <SharedRouteErrorBoundary
       resetKey={pathname}
+      reloadingFallback={<ReloadingScreen />}
       {...(reloadForChunk === undefined
         ? {}
         : { recoverChunk: reloadForChunk })}
-      fallback={({ error, retry, reloading }) =>
-        reloading ? (
-          <BootSplash label="Loading the latest version" />
-        ) : (
-          <Fallback error={error} retry={retry} />
-        )
-      }
+      fallback={({ error, retry }) => <Fallback error={error} retry={retry} />}
     >
       {children}
-    </ErrorBoundary>
+    </SharedRouteErrorBoundary>
   );
 };
 

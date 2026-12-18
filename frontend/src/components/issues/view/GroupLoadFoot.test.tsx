@@ -4,43 +4,16 @@
  * the read fails, and draws nothing once the group has ended.
  */
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+  scrollListEndIntoReach,
+} from '../../../test/intersection';
 import GroupLoadFoot from './GroupLoadFoot';
-
-/** What the foot's observer callback reads of each entry. */
-type Watcher = (
-  entries: readonly Pick<IntersectionObserverEntry, 'isIntersecting'>[]
-) => void;
-
-/** The observer callbacks the foot registered, so a test can scroll it in. */
-const watchers: Watcher[] = [];
-
-/** Stands in for the browser's observer, recording each callback. */
-class FakeObserver {
-  /**
-   * Records the callback.
-   *
-   * @param callback - Told when the foot crosses the reach.
-   */
-  constructor(callback: Watcher) {
-    watchers.push(callback);
-  }
-
-  /** Starts watching; a no-op here. */
-  observe(): void {}
-
-  /** Stops watching; a no-op here. */
-  disconnect(): void {}
-}
-
-/** Scrolls every watched foot into reach. */
-const scrollIn = (): void => {
-  for (const watch of watchers) {
-    watch([{ isIntersecting: true }]);
-  }
-};
 
 /**
  * A group's paging over an unread default.
@@ -61,8 +34,7 @@ const load = (overrides: Partial<StatusGroupLoad>): StatusGroupLoad => ({
 });
 
 beforeEach(() => {
-  watchers.length = 0;
-  vi.stubGlobal('IntersectionObserver', FakeObserver);
+  installFakeIntersectionObserver();
 });
 
 afterEach(() => {
@@ -70,16 +42,17 @@ afterEach(() => {
 });
 
 describe('GroupLoadFoot', () => {
-  it('asks for the next page only once the foot is in reach', () => {
+  it('asks for the next page only once the foot is in reach', async () => {
     const fetchNext = vi.fn();
     render(<GroupLoadFoot load={load({ fetchNext })} label="Done" />);
 
+    await waitForListEndTrigger();
     expect(fetchNext).not.toHaveBeenCalled();
-    scrollIn();
+    await reachListEnd();
     expect(fetchNext).toHaveBeenCalledTimes(1);
   });
 
-  it('holds a placeholder and asks for nothing while a page is read', () => {
+  it('holds a placeholder and asks for nothing while a page is read', async () => {
     const fetchNext = vi.fn();
     const { container } = render(
       <GroupLoadFoot
@@ -89,7 +62,11 @@ describe('GroupLoadFoot', () => {
     );
 
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
-    expect(watchers).toHaveLength(0);
+    await waitForListEndTrigger();
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(fetchNext).not.toHaveBeenCalled();
   });
 
   it('offers a retry when the read fails', () => {
@@ -106,11 +83,12 @@ describe('GroupLoadFoot', () => {
     expect(fetchNext).toHaveBeenCalledTimes(1);
   });
 
-  it('reads at once where the browser has no observer', () => {
+  it('reads at once where the browser has no observer', async () => {
     vi.stubGlobal('IntersectionObserver', undefined);
     const fetchNext = vi.fn();
     render(<GroupLoadFoot load={load({ fetchNext })} label="Done" />);
 
+    await waitForListEndTrigger();
     expect(fetchNext).toHaveBeenCalledTimes(1);
   });
 

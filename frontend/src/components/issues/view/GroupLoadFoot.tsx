@@ -6,15 +6,13 @@
  * and Canceled cost nothing until they are opened or scrolled to.
  */
 
-import { useEffect, useRef } from 'react';
 import type React from 'react';
+import { useListEndTrigger } from '@webbpulse/api-client/react';
 import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import { errorMessage } from '../../../lib/errors';
 import Button from '../../ui/button';
+import { LIST_END_REACH } from '../../ui/list-end-foot';
 import { Skeleton } from '../../ui/skeleton';
-
-/** How far below the viewport the foot starts the next read. */
-const REACH = '400px 0px';
 
 /** Props for {@link GroupLoadFoot}. */
 export interface GroupLoadFootProps {
@@ -32,28 +30,14 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   load,
   label,
 }) => {
-  const sentinel = useRef<HTMLDivElement | null>(null);
-  const { hasMore, isFetching, error, fetchNext, loadedCount } = load;
+  const { hasMore, isFetching, error, fetchNext } = load;
   const failed = error !== null;
-  const wanted = hasMore && !isFetching && !failed;
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!wanted || node === null) return undefined;
-    if (typeof IntersectionObserver === 'undefined') {
-      fetchNext();
-      return undefined;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) fetchNext();
-      },
-      { rootMargin: REACH }
-    );
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, [wanted, fetchNext, loadedCount]);
+  const trigger = useListEndTrigger({
+    hasMore: hasMore && !failed,
+    loading: isFetching,
+    onLoadMore: fetchNext,
+    rootMargin: LIST_END_REACH,
+  });
 
   if (!hasMore) return null;
   if (failed) {
@@ -71,7 +55,7 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   }
   return (
     <div
-      ref={sentinel}
+      ref={trigger.ref}
       data-group-foot=""
       aria-busy={isFetching}
       className="px-4 py-2 lg:px-6"

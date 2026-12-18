@@ -6,9 +6,9 @@
  * failure, so a broken page is not requested in a loop.
  */
 
-import { useEffect, useRef } from 'react';
 import type React from 'react';
 import { formatCount } from '@webbpulse/api-client';
+import { useListEndTrigger } from '@webbpulse/api-client/react';
 import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
 import Button from './button';
@@ -57,33 +57,19 @@ export const ListEndFoot: React.FC<ListEndFootProps> = ({
   nounOne,
   className,
 }) => {
-  const sentinel = useRef<HTMLDivElement | null>(null);
   const failed = error !== null && error !== undefined;
-  const wanted = hasMore && !isFetching && !failed;
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!wanted || node === null) return undefined;
-    if (typeof IntersectionObserver === 'undefined') {
-      onLoadMore();
-      return undefined;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) onLoadMore();
-      },
-      { rootMargin: LIST_END_REACH }
-    );
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, [wanted, onLoadMore, loadedCount]);
+  const trigger = useListEndTrigger({
+    hasMore: hasMore && !failed,
+    loading: isFetching,
+    onLoadMore,
+    rootMargin: LIST_END_REACH,
+  });
 
   const count = formatCount({ total, totalIsLowerBound, loadedCount, hasMore });
   const word = count === '1' ? (nounOne ?? noun.replace(/s$/, '')) : noun;
   return (
     <div
-      ref={sentinel}
+      ref={trigger.ref}
       data-list-end=""
       aria-busy={isFetching}
       className={cn('flex flex-col gap-2 px-4 py-2 lg:px-6', className)}
