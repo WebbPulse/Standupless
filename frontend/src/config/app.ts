@@ -29,6 +29,37 @@ export const loadStanduplessConfig = (env: ImportMetaEnv): AppConfig =>
 export const appConfig: AppConfig = loadStanduplessConfig(import.meta.env);
 
 /**
+ * Reads the base the bearer data client calls. A same-origin path such as
+ * `/api`, served through the site's own CloudFront distribution, or an
+ * `https://` URL is taken with any trailing slash trimmed; anything else,
+ * blank included, answers the fallback.
+ *
+ * @param value - The raw `VITE_DATA_API_URL` value.
+ * @param fallback - The base to use when the value is unset or invalid.
+ * @returns The data API base URL.
+ */
+export const parseDataApiBaseUrl = (
+  value: unknown,
+  fallback: string
+): string => {
+  if (typeof value !== 'string') return fallback;
+  const raw = value.trim().replace(/\/+$/, '');
+  if (/^\/[A-Za-z0-9._~/-]+$/.test(raw) && !raw.startsWith('//')) return raw;
+  if (/^https:\/\/[^\s?#/]+(\/[^\s?#]*)?$/i.test(raw)) return raw;
+  return fallback;
+};
+
+/**
+ * The base the bearer data client calls. Identity calls stay on
+ * `appConfig.apiBaseUrl`, the API host, because the refresh cookie and the
+ * OAuth callback are bound to that host.
+ */
+export const dataApiBaseUrl: string = parseDataApiBaseUrl(
+  import.meta.env['VITE_DATA_API_URL'],
+  appConfig.apiBaseUrl
+);
+
+/**
  * Parses the desktop handoff schemes from a comma separated or JSON array
  * value, dropping blanks. Unset or blank is an empty list, which leaves the
  * browser to desktop sign-in handoff off.
