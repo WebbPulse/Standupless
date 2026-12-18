@@ -69,3 +69,29 @@ def person_can_see_issue(repositories: Repositories, issue: Issue, user_id: str)
     if not issue.private or user_id in private_ask_people(issue):
         return True
     return repositories.memberships.get_team_membership(issue.workspace_id, issue.team_id, user_id) is not None
+
+
+def record_lost_access(repositories: Repositories, actor_id: str, before: Issue, after: Issue) -> None:
+    """Tell the sync feed who can no longer read a private ask after one write.
+
+    An issue that became a private ask is lost to everyone outside its readers;
+    one that already was is lost to the named people the write dropped, such as a
+    reassigned assignee. Team members keep reading it either way, and the feed
+    checks readability again, so naming someone who can still read it is harmless.
+
+    Args:
+        repositories: The request's repositories.
+        actor_id: Who made the write.
+        before: The issue as it was.
+        after: The issue as stored now.
+    """
+    if not after.private:
+        return
+    if not before.private:
+        repositories.activity.record_access_lost(after.workspace_id, after.team_id, after.issue_id, actor_id, None)
+        return
+    lost = private_ask_people(before) - private_ask_people(after)
+    if lost:
+        repositories.activity.record_access_lost(
+            after.workspace_id, after.team_id, after.issue_id, actor_id, sorted(lost)
+        )

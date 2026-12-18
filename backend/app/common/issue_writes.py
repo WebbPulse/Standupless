@@ -50,7 +50,7 @@ from app.common.issue_group_pages import GROUP_SORTS, group_page, group_status
 from app.common.issue_keyed_reads import keyed_rows
 from app.common.issue_keys import current_all
 from app.common.issue_mentions import record_issue_mentions
-from app.common.issue_privacy import issue_reader
+from app.common.issue_privacy import issue_reader, record_lost_access
 from app.common.issue_rules import (
     TRIAGE_STATUS_ID,
     TeamCategories,
@@ -1262,6 +1262,7 @@ def store_patch(
         raise not_found() from exc
 
     subscribe_touched(repositories, stored, issue)
+    record_lost_access(repositories, context.user_id, issue, stored)
 
     if changes:
         repositories.activity.record_many(

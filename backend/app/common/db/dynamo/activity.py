@@ -121,6 +121,9 @@ def index_attributes(row: "Activity") -> dict[str, str]:
 
 TOMBSTONE_KIND = "deleted"
 
+ACCESS_LOST_KIND = "access_lost"
+"""A tombstone saying named people, or everyone outside a private ask, can no longer read an issue that still exists."""
+
 TOMBSTONE_RETENTION = timedelta(days=30)
 """How long a deleted or moved issue's tombstone is kept for delta polling and the sync feed.
 
@@ -467,8 +470,39 @@ class ActivityRepository:
         self._prune_tombstones(workspace_id, row.created_at - TOMBSTONE_RETENTION)
         return row
 
+    def record_access_lost(
+        self, workspace_id: str, team_id: str, issue_id: str, actor_id: str, user_ids: list[str] | None
+    ) -> Activity:
+        """Record that people lost read access to one live private ask, for the sync feed to purge it.
+
+        Kept in the tombstone partition beside deletions so one key read answers both,
+        and pruned on the same retention.
+
+        Args:
+            workspace_id: The issue's workspace.
+            team_id: The team the issue is in.
+            issue_id: The issue they can no longer read.
+            actor_id: Who made the change that took the access away.
+            user_ids: The people who lost access, or `None` when everyone outside the ask's readers did.
+
+        Returns:
+            The stored tombstone.
+        """
+        row = Activity(
+            ws_issue=tombstone_partition(workspace_id),
+            workspace_id=workspace_id,
+            team_id=team_id,
+            issue_id=issue_id,
+            actor_id=actor_id,
+            kind=ACCESS_LOST_KIND,
+            to_value=sorted(user_ids) if user_ids is not None else None,
+        )
+        self._repository.put(as_item(row))
+        self._prune_tombstones(workspace_id, row.created_at - TOMBSTONE_RETENTION)
+        return row
+
     def tombstones_since(self, workspace_id: str, since: datetime, *, max_items: int = 1000) -> list[Activity]:
-        """The deletion tombstones of one workspace minted at or after `since`, oldest first.
+        """The tombstones of one workspace minted at or after `since`, oldest first, access losses included.
 
         A key condition on the ULID sort key, so a poll with no deletions reads
         nothing but an empty page.

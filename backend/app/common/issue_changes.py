@@ -22,7 +22,7 @@ from typing import Optional
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.customer_index import require_customer_list_reader
-from app.common.db.dynamo.activity import TOMBSTONE_RETENTION
+from app.common.db.dynamo.activity import TOMBSTONE_KIND, TOMBSTONE_RETENTION
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
@@ -118,7 +118,9 @@ def list_issue_changes(
 
     allowed = set(teams)
     tombstones = [
-        row for row in repositories.activity.tombstones_since(context.workspace_id, since) if row.team_id in allowed
+        row
+        for row in repositories.activity.tombstones_since(context.workspace_id, since)
+        if row.team_id in allowed and row.kind == TOMBSTONE_KIND
     ]
 
     newest = max([since, *stamps, *(normalize(row.created_at) for row in tombstones)])
