@@ -18,7 +18,7 @@ import {
   type ApiResponse,
   type RequestOptions,
 } from '@webbpulse/api-client';
-import { appConfig } from '../config/app';
+import { dataApiBaseUrl } from '../config/app';
 import { getIdentityClient } from './identityClient';
 import { withEmailNotVerifiedSignal } from '../lib/emailNotVerified';
 
@@ -37,7 +37,7 @@ const sendFetch: typeof globalThis.fetch = (input, init) =>
 
 /** The one client every API call in this application goes through. */
 export const apiClient: ApiClient = createApiClient({
-  baseUrl: appConfig.apiBaseUrl,
+  baseUrl: dataApiBaseUrl,
   credentials: 'include',
   timeoutMs: 30000,
   shareReads: { freshMs: 2000 },

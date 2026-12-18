@@ -26,6 +26,8 @@
 # The attachments bucket is listed in both host forms because presigned URLs
 # use the global s3.amazonaws.com host while regional ones may appear in time.
 locals {
+  frontend_prerendered_paths = ["/contact", "/download", "/pricing", "/privacy", "/refunds", "/terms"]
+
   api_origin      = local.custom_domain ? "https://api.${local.domain_name}" : "https://*.execute-api.${var.aws_region}.amazonaws.com"
   realtime_origin = "wss://*.execute-api.${var.aws_region}.amazonaws.com"
 
@@ -72,7 +74,7 @@ locals {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.89.0"
+  version = "2.93.0"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"
@@ -83,9 +85,14 @@ module "frontend" {
   acm_certificate_arn = module.certificate.certificate_arn
 
   viewer_request_function = {
-    domain         = local.active_domain
-    canonical_host = "apex"
+    domain            = local.active_domain
+    canonical_host    = "apex"
+    prerendered_paths = local.same_origin_api ? local.frontend_prerendered_paths : null
   }
+
+  api_origin = local.same_origin_api ? {
+    domain_name = "api.${local.domain_name}"
+  } : null
 
   origin_request_policy_id = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
 
