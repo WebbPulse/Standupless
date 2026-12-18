@@ -656,7 +656,7 @@ jobs:
       contents: read
     uses: WebbPulse/.github/.github/workflows/terraform-lint.yml@v3
     with:
-      working-directories: terraform
+      working-directories: terraform terraform/stripe
 
   standards:
     name: Standards
