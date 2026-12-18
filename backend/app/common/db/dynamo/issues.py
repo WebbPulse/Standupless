@@ -19,7 +19,8 @@ from typing import Any, Callable, Iterable, Iterator, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
-from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid, read_all_pages
+from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid, page_source
+from webbpulse.pagination import iter_all
 
 from app.common.db.dynamo.base import build_repository, delete_partition, utc_now
 from app.common.db.dynamo.planning import MIGRATION_PARTITION
@@ -1353,22 +1354,35 @@ class IssueRepository:
         Follows `LastEvaluatedKey` across pages, so a large team is read to the
         budget rather than to the first page. `below` of `None` starts at the newest.
         A number rather than a start key is the resume point, so a walk across
-        several teams fits in one cursor.
+        several teams fits in one cursor. The walk stops at `max_items` without
+        reading another page, and a page asks for at most the budget, so a budget
+        within `TEAM_READ_PAGE` is one read.
+
+        Every caller filters the rows it reads by fields no index serves, which is
+        why the walk is a `lookup-without-index` read bounded by the budget.
+
+        Args:
+            workspace_id: The workspace that owns the team.
+            team_id: The team to read.
+            below: Read only issues numbered below this, or `None` from the newest.
+            max_items: The most issues to answer.
+
+        Returns:
+            Up to `max_items` issues, newest number first.
         """
         if not workspace_id or not team_id or max_items <= 0:
             return []
         condition = Key("ws_team").eq(ws_team(workspace_id, team_id))
         if below is not None:
             condition = condition & Key("number").lt(below)
-        items = read_all_pages(
+        source = page_source(
             self._repository.table.query,
-            max_items=max_items,
             KeyConditionExpression=condition,
             IndexName=KEY_NUMBER_INDEX,
             ScanIndexForward=False,
             Limit=min(max_items, TEAM_READ_PAGE),
         )
-        return [as_issue(item) for item in items]
+        return [as_issue(item) for item in iter_all(source, reason="lookup-without-index", max_items=max_items)]
 
     def page_after(self, workspace_id: str, team_id: str, after: int, *, limit: int = 25) -> list[Issue]:
         """Up to `limit` of a team's issues numbered above `after`, lowest first.
