@@ -115,12 +115,13 @@ def list_comments(
 ) -> CursorPage[CommentRead]:
     """One page of an issue's thread, oldest first so it reads in order, or newest first on request.
 
-    Reply counts are computed over the whole thread rather than over the page,
-    because a reply can sit on a later page than its parent and a count of the page
-    alone would be wrong for every parent near a boundary.
+    Reply counts come from the rows on the page, which carry a count every reply
+    write keeps, rather than from counting the page: a reply can sit on a later
+    page than its parent. Only a page holding a row whose count is not yet exact
+    reads the whole thread, once, and records the count on that row.
     """
     rows, next_cursor = comment_page(repositories, context, issue_id, cursor=cursor, limit=limit, order=order)
-    counts = repositories.comments.count_replies(repositories.comments.iter_for_issue(context.workspace_id, issue_id))
+    counts = repositories.comments.reply_counts(context.workspace_id, issue_id, rows)
     return CommentListRead(
         items=_render(repositories, context, rows, reply_counts=counts),
         next_cursor=next_cursor,
@@ -178,7 +179,7 @@ def read_comment(
     be a scan, which the design forbids outside an admin path.
     """
     comment = load_comment(repositories, context, issue_id, comment_id)
-    counts = repositories.comments.count_replies(repositories.comments.iter_for_issue(context.workspace_id, issue_id))
+    counts = repositories.comments.reply_counts(context.workspace_id, issue_id, [comment])
     return _render(repositories, context, [comment], reply_counts=counts)[0]
 
 
@@ -200,9 +201,7 @@ def update_comment(
     """
     updated = update_comment_row(repositories, context, payload.issue_id, comment_id, payload.body)
 
-    counts = repositories.comments.count_replies(
-        repositories.comments.iter_for_issue(context.workspace_id, payload.issue_id)
-    )
+    counts = repositories.comments.reply_counts(context.workspace_id, payload.issue_id, [updated])
     return _render(repositories, context, [updated], reply_counts=counts)[0]
 
 
@@ -238,7 +237,7 @@ def put_thread_resolution(
     thread's comments stay where they are; a reader collapses them.
     """
     comment = resolve_thread(repositories, context, issue_id, comment_id)
-    counts = repositories.comments.count_replies(repositories.comments.iter_for_issue(context.workspace_id, issue_id))
+    counts = repositories.comments.reply_counts(context.workspace_id, issue_id, [comment])
     return _render(repositories, context, [comment], reply_counts=counts)[0]
 
 
@@ -255,5 +254,5 @@ def delete_thread_resolution(
     reopens it the same way, without this call.
     """
     comment = unresolve_thread(repositories, context, issue_id, comment_id)
-    counts = repositories.comments.count_replies(repositories.comments.iter_for_issue(context.workspace_id, issue_id))
+    counts = repositories.comments.reply_counts(context.workspace_id, issue_id, [comment])
     return _render(repositories, context, [comment], reply_counts=counts)[0]

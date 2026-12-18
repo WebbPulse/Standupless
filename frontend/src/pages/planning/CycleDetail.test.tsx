@@ -631,8 +631,20 @@ describe('CycleDetail', () => {
 
       expect(await screen.findByText('67% complete')).toBeInTheDocument();
       expect(listCycles).toHaveBeenCalledWith(
-        expect.objectContaining({ team_id: 'proj-1', include_sub_teams: true })
+        expect.objectContaining({
+          team_id: 'proj-1',
+          include_sub_teams: true,
+          start_date: cycle.start_date,
+          end_date: cycle.end_date,
+        })
       );
+      expect(
+        listCycles.mock.calls.filter(
+          ([query]) =>
+            (query as { include_sub_teams?: boolean }).include_sub_teams ===
+            true
+        )
+      ).toHaveLength(1);
       await waitFor(() => {
         expect(getCycleHistory).toHaveBeenCalledWith('cyc-2', 'proj-2');
       });

@@ -240,7 +240,9 @@ def test_the_frontend_api_modules_were_parsed() -> None:
     assert len(requests) >= 50, f"only {len(requests)} frontend requests parsed, so the parse is broken"
 
     modules = {name for name, _, _ in requests}
-    expected = {name for name in _module_sources() if name not in {"identityClient.ts", "authorizerDenial.ts"}}
+    expected = {
+        name for name in _module_sources() if name not in {"identityClient.ts", "bootSession.ts", "authorizerDenial.ts"}
+    }
     assert modules == expected, f"no requests parsed out of {sorted(expected - modules)}"
 
 
@@ -283,25 +285,30 @@ def test_every_frontend_path_is_a_route_the_backend_serves(module: str, method: 
     )
 
 
-def test_the_profile_route_the_auth_shell_reads_is_served() -> None:
-    """`GET /api/users/me` is served, because the auth shell cannot sign anyone in without it.
+@pytest.mark.parametrize("constant", ["CURRENT_USER_PATH", "BOOT_WORKSPACES_PATH"])
+def test_the_routes_the_auth_shell_boots_from_are_served(constant: str) -> None:
+    """`GET /api/users/me` and `GET /api/workspaces` are served, because the auth shell boots from both.
 
-    The shell loads the profile from this path on every page load, so a backend
-    that does not serve it logs every signed in caller straight back out. It is
-    asserted by name as well as through the parse, because the parse reads the
-    product modules and this path is built inside `identityClient.ts` against the
-    identity origin rather than through a product path helper.
+    The shell loads the profile and seeds the workspace list from these paths on
+    every page load, so a backend that does not serve the profile logs every
+    signed in caller straight back out. They are asserted by name as well as
+    through the parse, because the parse reads the product modules and these
+    paths are built inside `bootSession.ts` against the identity origin rather
+    than through a product path helper.
+
+    Args:
+        constant: The `bootSession.ts` constant that names the path.
     """
-    identity_client = FRONTEND_API / "identityClient.ts"
-    if not identity_client.is_file():
+    boot_session = FRONTEND_API / "bootSession.ts"
+    if not boot_session.is_file():
         pytest.skip("the frontend tree is not present")
 
-    match = re.search(r"CURRENT_USER_PATH\s*(?::\s*string\s*)?=\s*'([^']+)'", identity_client.read_text())
-    assert match is not None, "identityClient.ts no longer declares CURRENT_USER_PATH"
+    match = re.search(rf"{constant}\s*(?::\s*string\s*)?=\s*'([^']+)'", boot_session.read_text())
+    assert match is not None, f"bootSession.ts no longer declares {constant}"
 
     path = match.group(1)
     served = {(method, _shape(served_path)) for method, served_path in _contract_paths()}
     assert ("GET", _shape(path)) in served, (
-        f"the auth shell loads the signed in profile from {path}, which no route in "
+        f"the auth shell boots from {path}, which no route in "
         "route_contract.json serves, so every sign in would fail on it."
     )

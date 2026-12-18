@@ -3076,6 +3076,12 @@ export interface CycleListQuery {
   status?: CycleStatus;
   /** Also list the cycles of the team's sub-teams the caller can see. */
   include_sub_teams?: boolean;
+  /** Oldest first by start date, the default, or newest first. */
+  order?: 'asc' | 'desc';
+  /** Only cycles starting on this day, YYYY-MM-DD. */
+  start_date?: string;
+  /** Only cycles ending on this day, YYYY-MM-DD. */
+  end_date?: string;
   cursor?: string;
   limit?: number;
 }

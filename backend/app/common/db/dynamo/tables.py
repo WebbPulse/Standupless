@@ -258,6 +258,11 @@ ISSUES = TableSpec(
             hash_key=KeyAttribute("ws_team_status"),
             range_key=KeyAttribute("status_priority_order"),
         ),
+        IndexSpec(
+            name="ws_team-status_due-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_due_order"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )

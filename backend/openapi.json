@@ -38489,7 +38489,7 @@
     },
     "/api/workspaces/{workspace_id}/agent-sessions/{session_id}/activities": {
       "get": {
-        "description": "One page of a session's activities, oldest first.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page stopped.\n    limit: The most activities to read.\n\nReturns:\n    The page.",
+        "description": "One page of a session's activities, oldest first unless the newest are asked for.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page of the same order stopped.\n    limit: The most activities to read.\n    order: `oldest` first, the default, or `newest` first.\n\nReturns:\n    The page.",
         "operationId": "list_agent_activities_api_workspaces__workspace_id__agent_sessions__session_id__activities_get",
         "parameters": [
           {
@@ -38538,6 +38538,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
@@ -43206,7 +43220,7 @@
     },
     "/api/workspaces/{workspace_id}/cycles": {
       "get": {
-        "description": "One page of a team's cycles, by start date ascending.\n\nThe team is required rather than optional: a workspace-wide cycle list is\nwhat the roadmap answers, and it answers it in date order across both entities\nrather than as an undated pile of one of them.\n\nThe status filter is applied after the read because status is derived, so no\nindex can carry it. `include_sub_teams` rolls in the cycles of the team's\nsub-teams the caller may read, so a private sub-team stays out for outsiders.",
+        "description": "One page of a team's cycles, by start date ascending.\n\nThe team is required rather than optional: a workspace-wide cycle list is\nwhat the roadmap answers, and it answers it in date order across both entities\nrather than as an undated pile of one of them.\n\nThe status filter is applied after the read because status is derived, so no\nindex can carry it. `include_sub_teams` rolls in the cycles of the team's\nsub-teams the caller may read, so a private sub-team stays out for outsiders.\n`order=desc` lists newest first, and `start_date` and `end_date` keep only the\ncycles covering exactly those days, so a cycle page reads what it shows in\none request rather than following the cursor through the team's history.",
         "operationId": "list_cycles_api_workspaces__workspace_id__cycles_get",
         "parameters": [
           {
@@ -43286,6 +43300,54 @@
               "default": false,
               "title": "Include Sub Teams",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
             }
           }
         ],
@@ -56772,7 +56834,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}/comments": {
       "get": {
-        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
+        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts come from the rows on the page, which carry a count every reply\nwrite keeps, rather than from counting the page: a reply can sit on a later\npage than its parent. Only a page holding a row whose count is not yet exact\nreads the whole thread, once, and records the count on that row.",
         "operationId": "list_comments_api_workspaces__workspace_id__issues__issue_id__comments_get",
         "parameters": [
           {

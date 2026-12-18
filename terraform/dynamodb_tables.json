@@ -330,6 +330,10 @@
       {
         "name": "status_priority_order",
         "type": "S"
+      },
+      {
+        "name": "status_due_order",
+        "type": "S"
       }
     ],
     "global_secondary_indexes": [
@@ -398,6 +402,12 @@
         "name": "ws_team-status_priority-index",
         "projection_type": "ALL",
         "range_key": "status_priority_order"
+      },
+      {
+        "hash_key": "ws_team_status",
+        "name": "ws_team-status_due-index",
+        "projection_type": "ALL",
+        "range_key": "status_due_order"
       }
     ],
     "hash_key": "workspace_id",

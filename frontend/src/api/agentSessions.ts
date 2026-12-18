@@ -83,7 +83,7 @@ export interface AgentActivity {
   created_at: string;
 }
 
-/** One page of a session's activity, oldest first. */
+/** One page of a session's activity, in the order it was read. */
 export interface AgentActivityPage {
   items: AgentActivity[];
   next_cursor: string | null;
@@ -429,19 +429,23 @@ export const listIssueAgentSessions = async (
   );
 };
 
+/** The order a session's activity is read in. */
+export type AgentActivityOrder = 'oldest' | 'newest';
+
 /**
- * Reads one page of a session's activity, oldest first.
+ * Reads one page of a session's activity, oldest first unless the newest are
+ * asked for.
  *
  * @param workspaceId - The workspace.
  * @param sessionId - The session.
- * @param params - The cursor to continue from and the page size.
+ * @param params - The cursor to continue from, the page size and the order.
  * @param signal - Aborts the read.
  * @returns The page.
  */
 export const listAgentActivities = async (
   workspaceId: string,
   sessionId: string,
-  params: { cursor?: string; limit?: number } = {},
+  params: { cursor?: string; limit?: number; order?: AgentActivityOrder } = {},
   signal?: AbortSignal
 ): Promise<AgentActivityPage> => {
   const response = await apiClient.get(
@@ -455,44 +459,35 @@ export const listAgentActivities = async (
   };
 };
 
-/** How many activities one page asks for while reading a session to the end. */
+/** How many activities one page of a session card asks for. */
 export const ACTIVITY_PAGE_SIZE = 100;
 
-/** The most pages one read follows, so a runaway cursor cannot loop forever. */
-export const MAX_ACTIVITY_PAGES = 20;
-
 /**
- * Reads a session's whole activity stream, following the cursor.
+ * Reads one page of a session's activity from the newest back, so a card can
+ * draw its latest activity after one request and walk back on demand.
  *
  * @param workspaceId - The workspace.
  * @param sessionId - The session.
+ * @param cursor - Where the previous newest-first page stopped, or none for the newest page.
  * @param signal - Aborts the read.
- * @returns Every activity, oldest first.
+ * @returns The page, newest first.
  */
-export const listAllAgentActivities = async (
+export const listNewestAgentActivities = (
   workspaceId: string,
   sessionId: string,
+  cursor?: string,
   signal?: AbortSignal
-): Promise<AgentActivity[]> => {
-  const out: AgentActivity[] = [];
-  let cursor: string | undefined;
-  // eslint-disable-next-line webbpulse-perf/no-full-drain -- completeness-critical: a session transcript reads oldest first and is wrong with rows missing, capped at MAX_ACTIVITY_PAGES (PLAT-758)
-  for (let page = 0; page < MAX_ACTIVITY_PAGES; page += 1) {
-    const read = await listAgentActivities(
-      workspaceId,
-      sessionId,
-      {
-        limit: ACTIVITY_PAGE_SIZE,
-        ...(cursor === undefined ? {} : { cursor }),
-      },
-      signal
-    );
-    out.push(...read.items);
-    if (read.next_cursor === null) break;
-    cursor = read.next_cursor;
-  }
-  return out;
-};
+): Promise<AgentActivityPage> =>
+  listAgentActivities(
+    workspaceId,
+    sessionId,
+    {
+      limit: ACTIVITY_PAGE_SIZE,
+      order: 'newest',
+      ...(cursor === undefined ? {} : { cursor }),
+    },
+    signal
+  );
 
 /**
  * Posts a prompt into a session, the only activity a person may write.
