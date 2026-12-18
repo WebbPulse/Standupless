@@ -67,6 +67,9 @@ ENV DOMAIN=${DOMAIN} \
 
 WORKDIR /var/task
 
+ARG DEPLOY_COMMIT_SHA=""
+ENV DEPLOY_COMMIT_SHA=${DEPLOY_COMMIT_SHA}
+
 USER app
 
 CMD ["sh", "-c", "exec python -m \"$(cat /etc/standupless-entrypoint)\""]
