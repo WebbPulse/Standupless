@@ -62,41 +62,9 @@ jobs:
               - 'backend/scripts/check_page_budget_ratchet.py'
               - '.github/workflows/ci.yml'
 
-  affected:
-    name: Resolve the affected domains
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      domains: ${{ steps.affected.outputs.domains }}
-      shared: ${{ steps.affected.outputs.shared }}
-      reason: ${{ steps.affected.outputs.reason }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # ci.yml is deliberately not in extra-full-paths: a change to the CI workflow
-      # cannot change which tests cover which domain, and the changes job already
-      # gates the backend job on it, so a workflow-only pull request runs lint, type
-      # check and security over the whole tree and no test shard.
-      - name: Work out the affected domains
-        id: affected
-        uses: WebbPulse/.github/actions/affected-domains@v3
-        with:
-          working-directory: backend
-          base-from-event: "true"
-          head: ${{ github.sha }}
-          mode: ci
-
   backend:
     name: Backend
-    needs: [changes, affected]
+    needs: changes
     if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
@@ -119,8 +87,8 @@ jobs:
       pytest-workers: auto
       pytest-shards: '{"integrations": 3, "shared": 2}'
       coverage-source: app
-      domains-filter: ${{ needs.affected.outputs.domains }}
-      run-shared: ${{ needs.affected.outputs.shared == 'true' }}
+      affected-domains: true
+      summary-job: false
       test-env-json: |
         {
           "SECRET_KEY": "test-secret-key-for-ci",
@@ -189,6 +157,7 @@ jobs:
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
+      summary-job: false
       codeartifact-domain: webbpulse
       codeartifact-repository: npm
       codeartifact-namespace: "@webbpulse"
@@ -218,6 +187,7 @@ jobs:
         uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements-audit.txt && pip-audit --no-deps -r /tmp/requirements-audit.txt
       pytest-workers: auto
       coverage-source: standupless_cli
+      summary-job: false
 
   desktop:
     name: Desktop
@@ -707,7 +677,6 @@ jobs:
     timeout-minutes: 5
     needs:
       - changes
-      - affected
       - backend
       - lambda-zip
       - frontend
@@ -731,7 +700,6 @@ jobs:
           needs-json: ${{ toJSON(needs) }}
           changes-job: changes
           required-when-changed: |
-            affected: backend
             backend: backend
             lambda-zip: backend
             frontend: frontend
