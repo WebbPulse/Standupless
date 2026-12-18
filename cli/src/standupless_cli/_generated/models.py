@@ -3560,6 +3560,7 @@ class TeamRead(TypedDict):
     name: str
     parent_team_id: NotRequired[str | None]
     private: NotRequired[bool]
+    required_fields: NotRequired[list[Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]]]
     retired_at: NotRequired[str | None]
     retired_by: NotRequired[str | None]
     retired_key_prefixes: NotRequired[list[str]]
@@ -3603,6 +3604,7 @@ class TeamUpdate(TypedDict):
     name: NotRequired[str | None]
     parent_team_id: NotRequired[str | None]
     private: NotRequired[bool | None]
+    required_fields: NotRequired[list[Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]] | None]
     sync_pr_labels: NotRequired[bool | None]
     timezone: NotRequired[str | None]
 
@@ -3669,7 +3671,10 @@ class TransitionUpdate(TypedDict, closed=True):
 
 class TriageAccept(TypedDict):
     comment: NotRequired[str | None]
+    estimate: NotRequired[str | None]
+    label_ids: NotRequired[list[str] | None]
     priority: NotRequired[Literal["none", "urgent", "high", "medium", "low"] | None]
+    project_id: NotRequired[str | None]
     status_id: NotRequired[str | None]
 
 

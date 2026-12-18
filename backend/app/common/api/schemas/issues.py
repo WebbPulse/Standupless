@@ -587,12 +587,17 @@ class TriageAccept(BaseModel):
     `comment` is posted on the issue by the person accepting, in the same request,
     so a note such as why it was taken in lands beside the accept in the thread.
     `priority` is set in the same write, which is how an accept meets a team's
-    rule that an issue leaves triage only with a priority.
+    rule that an issue leaves triage only with a priority. `project_id`,
+    `label_ids` and `estimate` are set in the same write too, so an accept can
+    meet a team's required fields in one request; left out, the issue keeps its own.
     """
 
     status_id: Optional[str] = None
     comment: Optional[str] = None
     priority: Optional[PriorityField] = None
+    project_id: Optional[str] = None
+    label_ids: Optional[list[str]] = None
+    estimate: Optional[str] = None
 
     @field_validator("comment")
     @classmethod

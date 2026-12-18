@@ -16,6 +16,7 @@ from app.common.api.schemas.teams import TriageSettingsRead, TriageSettingsUpdat
 from app.common.db.dynamo.team_config import TriageSettings
 from app.common.issue_rules import match_status
 from app.common.triage_rules import rule_warnings
+from app.domains.integrations.mcp.issue_tools import label_refs
 from app.domains.integrations.mcp.team_tools import TEAM_ARGUMENT, admin_team, boolean, given_arguments
 from app.domains.integrations.mcp.toolkit import (
     INCLUDE_BODY_PROPERTY,
@@ -176,9 +177,13 @@ def _triage_issue(call: ToolCall) -> Any:
     action = call.require("action")
     repositories, context = call.repositories, call.context
     if action == "accept":
-        arguments = given_arguments(call, ("status_id", "comment", "priority"))
+        arguments = given_arguments(call, ("status_id", "comment", "priority", "project_id", "label_ids", "estimate"))
         if arguments.get("status_id") is not None:
             arguments["status_id"] = _accept_status(call, issue.team_id, str(arguments["status_id"]))
+        if arguments.get("project_id") is not None:
+            arguments["project_id"] = project_id_ref(call, arguments["project_id"])
+        if arguments.get("label_ids"):
+            arguments["label_ids"] = label_refs(call, issue.team_id, arguments["label_ids"])
         payload = TriageAccept.model_validate(arguments)
         accepted = issue_triage.accept(repositories, context, issue.issue_id, payload)
         return {**_answer(call, accepted), "hints": priority_hints(accepted)}
@@ -252,8 +257,12 @@ TRIAGE_TOOLS: tuple[Tool, ...] = (
         name="triage_issue",
         description=(
             "Work one issue in triage. accept moves it into the team, in status_id or the first unstarted "
-            "status, setting an optional priority and posting an optional comment as the caller; a team that "
-            "requires a priority refuses an accept that leaves the issue with none, and an accept answer "
+            "status, setting an optional priority, project_id, label_ids and estimate in the same write and "
+            "posting an optional comment as the caller. A team with required fields (get_team's required_fields, "
+            "any of project, labels, estimate, priority, assignee, cycle) refuses an accept that leaves any unset, "
+            "with an error naming each missing argument: pass them on the accept, or set them first with "
+            "update_issue while the issue is still in triage. A team that requires a priority refuses an accept "
+            "that leaves the issue with none, and an accept answer "
             "carries hints, naming a priority still unset so it can be set next. decline moves it to the "
             "cancelled status, keeping an optional reason in its history. "
             "duplicate closes it as a duplicate of duplicate_of_id. snooze hides it until `until` (ISO 8601, "
@@ -267,6 +276,9 @@ TRIAGE_TOOLS: tuple[Tool, ...] = (
                 "status_id": string("accept: the status to accept into, by id or name"),
                 "comment": string("accept: a comment posted on the issue as you, beside the accept"),
                 "priority": enum(PRIORITIES, "accept: the priority the issue takes as it is accepted"),
+                "project_id": string("accept: the project the issue joins as it is accepted, by id or name"),
+                "label_ids": string_list("accept: the full label set the issue takes, by id or name"),
+                "estimate": string("accept: the estimate the issue takes, in the team's scale"),
                 "reason": string("decline: why, kept in the issue's history"),
                 "duplicate_of_id": string("duplicate: the issue this one duplicates, id or key"),
                 "until": nullable("snooze: when the issue returns to the inbox, or null to bring it back now"),
