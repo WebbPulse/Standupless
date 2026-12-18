@@ -14,7 +14,7 @@ from functools import cache
 from typing import Final
 
 from webbpulse.dynamodb import Repository
-from webbpulse.seed import Entity, EntitySpec, EntityWriter, SeedError, SeedItem, SeedJob
+from webbpulse.seed import Entity, EntitySpec, EntityWriter, SeedError, SeedItem, SeedJob, SeedRefused
 from webbpulse.seed import Profile as SeedProfile
 
 from app.common.core.config import settings
@@ -28,6 +28,12 @@ OWNER_EMAIL_VARIABLES: Final = ("SEED_OWNER_EMAIL", "E2E_USER_EMAIL")
 
 MANIFEST_PREFIX: Final = "SEED#"
 """The manifest counter key's prefix, followed by the profile's name."""
+
+PRODUCTION_ACCOUNT_IDS: Final = frozenset({"147741822161"})
+"""The Standupless production account, which the engine's guard refuses to write to."""
+
+PRODUCTION_TABLE_PREFIX: Final = "standupless-production"
+"""The production tables' prefix, which `build_job` refuses whatever the environment says."""
 
 type OwnerResolver = Callable[[], str]
 """Answers the user id that owns the seeded workspace."""
@@ -192,13 +198,20 @@ def build_job(
         endpoint_url: An endpoint override such as DynamoDB Local, or `None`.
 
     Returns:
-        The job.
+        The job, refused by the engine's guard in the production account.
+
+    Raises:
+        SeedRefused: When the prefix names the production tables.
     """
+    if prefix == PRODUCTION_TABLE_PREFIX or prefix.startswith(f"{PRODUCTION_TABLE_PREFIX}-"):
+        msg = f"table prefix {prefix!r} names the production tables; seeding never writes there"
+        raise SeedRefused(msg)
     return SeedJob(
         profile=seed_profile(profile),
         writers=writers(profile, owner),
         manifest_table=COUNTERS.suffix,
         manifest_key={"workspace_id": workspace_id(profile), "counter_key": f"{MANIFEST_PREFIX}{profile.name}"},
+        production_account_ids=PRODUCTION_ACCOUNT_IDS,
         prefix=prefix,
         endpoint_url=endpoint_url,
     )

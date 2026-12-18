@@ -13,7 +13,7 @@ from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.db.dynamo.client import table_name
 from app.common.db.dynamo.tables import COMMENTS, ISSUES, WORKSPACES
 from seed import build
-from seed.job import build_job, owner_from_environment, seed_profile, table_prefix
+from seed.job import PRODUCTION_ACCOUNT_IDS, build_job, owner_from_environment, seed_profile, table_prefix
 from seed.profile import PROFILE, SOURCE_TEAM_ISSUES, Pathologies, Profile, TeamShape, scaled_profile
 
 TINY = Profile(
@@ -203,11 +203,35 @@ def test_seeded_rows_read_back_through_the_app(monkeypatch: pytest.MonkeyPatch) 
     assert issue.issue_id == build.issue_id_for(TINY, TINY.teams[0], 1)
 
 
-def test_production_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without a seedable ENVIRONMENT the engine refuses before any read."""
-    monkeypatch.delenv("ENVIRONMENT", raising=False)
+@pytest.mark.parametrize("environ", [{}, {"ENVIRONMENT": "production"}, {"ENVIRONMENT": "Staging"}])
+def test_production_environment_is_refused(environ: dict[str, str]) -> None:
+    """Without exactly a seedable ENVIRONMENT the engine refuses before any read."""
+    job = build_job(TINY, prefix="standupless-staging", owner=lambda: "owner-1")
     with pytest.raises(SeedRefused):
-        run(build_job(TINY, prefix="standupless-production", owner=lambda: "owner-1"))
+        run(job, environ=environ, account_id=lambda: "212598081999")
+
+
+@pytest.mark.parametrize("prefix", ["standupless-production", "standupless-production-x"])
+def test_production_tables_are_refused(prefix: str) -> None:
+    """A job against the production tables is refused when it is built, even in staging."""
+    with pytest.raises(SeedRefused, match="production tables"):
+        build_job(TINY, prefix=prefix, owner=lambda: "owner-1")
+
+
+def test_production_account_is_refused() -> None:
+    """A staging-marked run whose credentials resolve to the production account is refused."""
+    job = build_job(TINY, prefix="standupless-staging", owner=lambda: "owner-1")
+    assert "147741822161" in job.production_account_ids
+    assert PRODUCTION_ACCOUNT_IDS == frozenset({"147741822161"})
+    with pytest.raises(SeedRefused, match="147741822161"):
+        run(job, environ={"ENVIRONMENT": "staging"}, account_id=lambda: "147741822161")
+
+
+def test_unresolvable_account_is_refused() -> None:
+    """A run that cannot tell its account apart from production is refused."""
+    job = build_job(TINY, prefix="standupless-staging", owner=lambda: "owner-1")
+    with pytest.raises(SeedRefused):
+        run(job, environ={"ENVIRONMENT": "staging"}, account_id=lambda: None)
 
 
 def test_owner_must_be_named() -> None:
