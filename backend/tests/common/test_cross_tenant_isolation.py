@@ -116,12 +116,14 @@ QUERY_SCOPED: Final = {
     ("DELETE", "/api/workspaces/{workspace_id}/projects/{project_id}/updates/{update_id}/reactions"): "emoji",
     ("DELETE", "/api/workspaces/{workspace_id}/initiatives/{initiative_id}/updates/{update_id}/reactions"): "emoji",
 }
-"""Routes that also need a required query parameter, named here, which the kit cannot send (PLAT-813).
+"""Routes that also need a required query parameter, named here, which their cases send (PLAT-813).
 
-With the caller's own workspace in the path they answer 422 before the handler runs, so the
-intruder-workspace probe accepts that, and test_query_scoped_routes_refuse_another_workspaces_resources
-sends them with the owner's query values.
+Each probe sends the owning workspace's value for the parameter, and `emoji` a fixed one, so
+the request passes validation and reaches the row lookup under either workspace in the path.
 """
+
+QUERY_LITERALS: Final = {"emoji": "\U0001f44d"}
+"""Query parameters whose value is fixed rather than a seeded id."""
 
 SWAPPED_BODIES: Final[dict[tuple[str, str], JsonValue]] = {
     ("POST", "/api/workspaces/{workspace_id}/issues/{issue_id}/comments"): {"body": "Isolation probe"},
@@ -627,6 +629,34 @@ def _as_the_caller(tenant: Tenant) -> SeededResource:
     return SeededResource(path_params={"user_id": next(o for o in OWNERS if o != tenant.owner_user_id)})
 
 
+def _query(param: str) -> Callable[[SeededResource], Mapping[str, str]]:
+    """A query builder sending the owning workspace's value for one required query parameter.
+
+    Args:
+        param: The query parameter.
+
+    Returns:
+        The builder.
+    """
+    return lambda resource: {param: QUERY_LITERALS.get(param) or resource.path_params[param]}
+
+
+def _owner_query(template: str, owner_params: Mapping[str, str]) -> Mapping[str, str] | None:
+    """The query a route's case sends for the owning workspace, or None for a route without one.
+
+    Args:
+        template: The route's templated path.
+        owner_params: The owning workspace's seeded ids.
+
+    Returns:
+        The query parameters.
+    """
+    for (_method, path), param in QUERY_SCOPED.items():
+        if path == template:
+            return _query(param)(SeededResource(path_params=owner_params))
+    return None
+
+
 def _fixed_body(value: JsonValue) -> Callable[[SeededResource], JsonValue]:
     """A body builder answering a fixed body.
 
@@ -648,7 +678,7 @@ def isolation_overrides(isolation_app: FastAPI, seeder: _Seeder) -> tuple[Isolat
     and in `tests/domains/integrations/test_gitlab.py`. Favorites and reminders are keyed by
     a kind the hook cannot answer. The intruder-workspace probe passes the caller's own
     workspace check, so some routes need a body that validates, self-only routes name the
-    caller, and query scoped routes accept the 422 they answer there.
+    caller, and query scoped routes send the owner's value for their required query parameter.
     A later case for the same route replaces an earlier one.
 
     Args:
@@ -692,8 +722,8 @@ def isolation_overrides(isolation_app: FastAPI, seeder: _Seeder) -> tuple[Isolat
         for method in ("PUT", "DELETE")
     ]
     cases += [
-        IsolationCase(method=method, path=path, denied=frozenset({403, 404, 422}), seed=_alias_seed(seeder, path))
-        for method, path in QUERY_SCOPED
+        IsolationCase(method=method, path=path, seed=_alias_seed(seeder, path), query=_query(param))
+        for (method, path), param in QUERY_SCOPED.items()
     ]
     return tuple(cases)
 
@@ -790,6 +820,9 @@ def test_no_route_reaches_another_workspaces_resources(
     Each route naming the workspace and a resource is probed under the owner's workspace and
     under the intruder's own (PLAT-806). An idempotent delete under the intruder's own workspace
     answers 204, so afterwards the owner must still read every resource such a delete named.
+    Query scoped routes reach the row lookup with the owner's query values, so even under the
+    intruder's own workspace they must refuse with 403 or 404 (PLAT-813), and the owner must
+    still read what each refused delete among them named.
 
     Args:
         isolation_app: The application under test.
@@ -804,43 +837,18 @@ def test_no_route_reaches_another_workspaces_resources(
     assert_isolated(
         IsolationReport(results=refused, unseeded=isolation_report.unseeded, exemptions=isolation_report.exemptions)
     )
+    query_scoped = tuple(result for result in isolation_report.results if result.case.route in QUERY_SCOPED)
+    assert len(query_scoped) == 4 * len(QUERY_SCOPED)
+    assert all(result.status in {403, 404} for result in query_scoped), [r.describe() for r in query_scoped]
     owners = {tenant.org.org_id: tenant for tenant in isolation_tenants}
     for result in isolation_report.results:
-        if _idempotent_delete(result):
+        if _idempotent_delete(result) or (result.case.method == "DELETE" and result in query_scoped):
+            owner = owners[result.owner_org_id]
             own_path = result.path.replace(result.intruder_org_id, result.owner_org_id)
-            _read_back(isolation_app, owners[result.owner_org_id], result.case.path, own_path)
+            query = _owner_query(result.case.path, seeder.of(owner).params)
+            _read_back(isolation_app, owner, result.case.path, own_path, query)
     for tenant in isolation_tenants:
         _survives(tenant, seeder.of(tenant).params)
-
-
-def test_query_scoped_routes_refuse_another_workspaces_resources(
-    isolation_app: FastAPI, isolation_tenants: tuple[Tenant, ...], seeder: _Seeder
-) -> None:
-    """Routes that need a query parameter refuse the other workspace's ids under either path (PLAT-813).
-
-    Args:
-        isolation_app: The application under test.
-        isolation_tenants: The two workspaces with their owners' clients.
-        seeder: The shared seeder.
-    """
-    owner, intruder = isolation_tenants
-    ids = seeder.of(owner).params
-    seeder.of(intruder)
-    for (method, template), query in QUERY_SCOPED.items():
-        values = {**ids, **{param: ids[key] for param, key in _aliases(template).items()}}
-        params = {query: values.get(query, "\U0001f44d")}
-        own_path = template
-        for name, value in values.items():
-            own_path = own_path.replace(f"{{{name}}}", value)
-        before = _read_back(isolation_app, owner, template, own_path, params) if method == "DELETE" else ""
-        for workspace in (owner.org.org_id, intruder.org.org_id):
-            path = own_path.replace(owner.org.org_id, workspace)
-            response = intruder.requester.request(method, path, params=params)
-            assert response.status_code in {403, 404}, f"{method} {path}: {response.status_code} {response.text}"
-            assert owner.org.name not in response.text
-        if method == "DELETE":
-            assert _read_back(isolation_app, owner, template, own_path, params) == before, own_path
-    _survives(owner, ids)
 
 
 def _bearer(isolation_app: FastAPI, secret: str) -> TestClient:
