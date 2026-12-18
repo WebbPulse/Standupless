@@ -47,7 +47,7 @@
     "@tiptap/starter-kit": "^3.35.2",
     "@webbpulse/api-client": "0.34.0",
     "@webbpulse/app-shell": "0.5.0",
-    "@webbpulse/auth": "0.45.0",
+    "@webbpulse/auth": "0.45.1",
     "@webbpulse/config": "0.14.2",
     "@webbpulse/discovery": "0.14.0",
     "@webbpulse/qrcode": "0.13.1",

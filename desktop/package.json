@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@webbpulse/api-client": "0.34.0",
-    "@webbpulse/auth": "0.44.0",
+    "@webbpulse/auth": "0.45.1",
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
