@@ -9,9 +9,9 @@ reads on demand, plus the revision each row was read at.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.common.api.schemas.issues import IssueRead
 from app.common.api.schemas.planning import CycleRead, MilestoneRead, ProjectRead
@@ -90,7 +90,7 @@ class SyncChangesRequest(BaseModel):
     client to bootstrap. `reference_etag` left out skips the reference check.
     """
 
-    cursors: dict[str, datetime] = Field(
+    cursors: dict[Annotated[str, StringConstraints(min_length=1, max_length=64)], datetime] = Field(
         default_factory=dict, max_length=500, description="The change feed cursor held for each team, by team id."
     )
     reference_etag: Optional[str] = Field(

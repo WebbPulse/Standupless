@@ -27864,6 +27864,10 @@
             },
             "description": "The change feed cursor held for each team, by team id.",
             "maxProperties": 500,
+            "propertyNames": {
+              "maxLength": 64,
+              "minLength": 1
+            },
             "title": "Cursors",
             "type": "object"
           },
@@ -66246,7 +66250,7 @@
     },
     "/api/workspaces/{workspace_id}/sync/changes": {
       "post": {
-        "description": "What changed in each of the caller's teams since the cursors the client holds.\n\nA read sent as a POST because the cursor map does not fit a query string. A\nsuspended or removed member is refused with 403 before anything is read.\n\nArgs:\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n    body: The cursor per team and the reference tag the client holds.\n\nReturns:\n    Each readable team's changes and next cursor, the team set diff, and the reference when it moved.",
+        "description": "What changed in each of the caller's teams since the cursors the client holds.\n\nA read sent as a POST because the cursor map does not fit a query string. A\nsuspended or removed member is refused with 404 before anything is read.\n\nArgs:\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n    body: The cursor per team and the reference tag the client holds.\n\nReturns:\n    Each readable team's changes and next cursor, the team set diff, and the reference when it moved.",
         "operationId": "pull_sync_changes_api_workspaces__workspace_id__sync_changes_post",
         "parameters": [
           {

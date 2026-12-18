@@ -81,7 +81,7 @@ def pull_sync_changes(
     """What changed in each of the caller's teams since the cursors the client holds.
 
     A read sent as a POST because the cursor map does not fit a query string. A
-    suspended or removed member is refused with 403 before anything is read.
+    suspended or removed member is refused with 404 before anything is read.
 
     Args:
         context: The caller, resolved against the workspace in the path.

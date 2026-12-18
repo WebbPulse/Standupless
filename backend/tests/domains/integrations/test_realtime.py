@@ -598,3 +598,43 @@ def test_no_endpoint_means_no_sender(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "REALTIME_ENDPOINT_URL", "")
 
     assert fanout.default_sender() is None
+
+
+def test_a_team_row_under_another_key_shape_names_its_team_and_unknown_rows_are_dropped() -> None:
+    """A triage settings row is told to its own team, never the workspace, and an unknown key shape is dropped."""
+    triage = record(
+        "MODIFY",
+        {"workspace_id": WORKSPACE, "config_key": f"triage#{OTHER_TEAM}", "team_id": OTHER_TEAM},
+        {"workspace_id": WORKSPACE, "config_key": f"triage#{OTHER_TEAM}", "team_id": OTHER_TEAM},
+        table="team_config",
+    )
+    triage_without_team = record(
+        "REMOVE", None, {"workspace_id": WORKSPACE, "config_key": f"triage#{OTHER_TEAM}"}, table="team_config"
+    )
+    unknown = record("INSERT", {"workspace_id": WORKSPACE, "config_key": "something#else"}, table="team_config")
+
+    [notice] = notices_for(triage)
+    assert (notice.kind, notice.team_id) == ("config", OTHER_TEAM)
+    [removed] = notices_for(triage_without_team)
+    assert removed.team_id == OTHER_TEAM
+    assert notices_for(unknown) == []
+
+
+def test_a_private_teams_triage_row_never_reaches_a_guest_or_non_member(repositories: Any, workspace: str) -> None:
+    """A private team's triage settings change reaches its members only, not a guest or a member off the team."""
+    repositories.memberships.set_team_private(WORKSPACE, OTHER_TEAM, True)
+    add_team_member(repositories, WORKSPACE, OTHER_TEAM, ADMIN, "member")
+    connected(repositories, ("c-member", MEMBER), ("c-admin", ADMIN), ("c-guest", GUEST))
+    sender = FakeSender()
+    triage = record(
+        "MODIFY",
+        {"workspace_id": WORKSPACE, "config_key": f"triage#{OTHER_TEAM}", "team_id": OTHER_TEAM},
+        {"workspace_id": WORKSPACE, "config_key": f"triage#{OTHER_TEAM}", "team_id": OTHER_TEAM},
+        table="team_config",
+    )
+
+    fanout.fan_out(repositories, notices_for(triage), sender)
+
+    assert [m["id"] for m in sender.to("c-admin")] == [f"triage#{OTHER_TEAM}"]
+    assert sender.to("c-member") == []
+    assert sender.to("c-guest") == []

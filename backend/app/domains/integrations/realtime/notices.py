@@ -25,7 +25,10 @@ from webbpulse.events import deserialize_image, source_table
 from app.common.bulk_import import from_bulk_import
 from app.common.core.config import settings
 from app.common.db.dynamo.planning import CYCLE, INITIATIVE, PROJECT
-from app.common.db.dynamo.team_config import TEAM_KEY_PREFIX
+from app.common.db.dynamo.team_config import TEAM_KEY_PREFIX, TRIAGE_PREFIX
+
+WORKSPACE_KEY_PREFIX = "workspace#"
+"""The sort key prefix of the `team_config` rows every team in a workspace inherits."""
 
 NoticeKind = Literal["issue", "comment", "cycle", "project", "initiative", "config"]
 
@@ -128,22 +131,40 @@ def _planning_notices(record: Mapping[str, Any], action: str) -> list[Notice]:
     return []
 
 
-def _team_of_config_key(config_key: str) -> str | None:
-    """The team a `team_config` sort key belongs to, or `None` for a workspace row."""
-    if not config_key.startswith(TEAM_KEY_PREFIX):
-        return None
-    team_id = config_key[len(TEAM_KEY_PREFIX) :].split("#", 1)[0]
-    return team_id or None
+def _config_audience(image: Mapping[str, Any], config_key: str) -> tuple[bool, str | None]:
+    """Who a `team_config` row's notice may reach: `(True, team)` for a team row, `(True, None)` for a workspace row.
+
+    The team is read from the row's own `team_id`, falling back to a `team#<id>#...` or `triage#<id>` key, so a
+    team row stored under another key shape is never mistaken for a workspace row. Only the known
+    `workspace#...` shapes are workspace-wide; any other key without a team is dropped.
+
+    Args:
+        image: The row as the stream recorded it.
+        config_key: The row's sort key.
+
+    Returns:
+        Whether the row may be told at all, and the team whose readers alone may hear it.
+    """
+    team_id = _text(image, "team_id")
+    for prefix in (TEAM_KEY_PREFIX, TRIAGE_PREFIX):
+        if not team_id and config_key.startswith(prefix):
+            team_id = config_key[len(prefix) :].split("#", 1)[0]
+    if team_id:
+        return True, team_id
+    return config_key.startswith(WORKSPACE_KEY_PREFIX), None
 
 
 def _config_notices(record: Mapping[str, Any], action: str) -> list[Notice]:
-    """A team config change, told to its team, or to the whole workspace for a workspace row."""
+    """A team config change, told to its team, or to the whole workspace for a known workspace row."""
     new, old = _images(record)
     image = new or old
     workspace_id, config_key = _text(image, "workspace_id"), _text(image, "config_key")
     if not workspace_id or not config_key:
         return []
-    return [Notice("config", config_key, workspace_id, _team_of_config_key(config_key), action)]
+    tellable, team_id = _config_audience(image, config_key)
+    if not tellable:
+        return []
+    return [Notice("config", config_key, workspace_id, team_id, action)]
 
 
 def notices_for(record: Mapping[str, Any]) -> list[Notice]:

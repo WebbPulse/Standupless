@@ -1277,3 +1277,23 @@ def test_an_imported_issue_fans_out_to_no_webhook(
 
     assert queue.jobs == []
     assert repositories.github.list_deliveries(WORKSPACE, endpoint.webhook_id) == []
+
+
+def test_only_real_label_rows_publish_label_webhooks(
+    repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A label row publishes, while a team's label override, a status and a triage row publish nothing."""
+    published: list[str] = []
+    monkeypatch.setattr(stream, "publish", lambda _repos, _kind, rec, *_args: published.append(rec["eventID"]))
+    monkeypatch.setattr(stream, "queue_label_sync", lambda *_args: None)
+    rows = {
+        "label": {"workspace_id": WORKSPACE, "config_key": f"team#{TEAM}#label#lb-1", "label_id": "lb-1"},
+        "override": {"workspace_id": WORKSPACE, "config_key": f"team#{TEAM}#override#label#lb-2", "team_id": TEAM},
+        "status": {"workspace_id": WORKSPACE, "config_key": f"team#{TEAM}#status#st-1", "status_id": "st-1"},
+        "triage": {"workspace_id": WORKSPACE, "config_key": f"triage#{TEAM}", "team_id": TEAM},
+    }
+
+    for name, image in rows.items():
+        stream.handle_record(repositories, record("MODIFY", image, image, table="team_config", event_id=name))
+
+    assert published == ["label"]

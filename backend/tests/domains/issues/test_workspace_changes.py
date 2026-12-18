@@ -266,12 +266,17 @@ def test_another_workspaces_team_is_never_read(
     """A foreign team named in the cursors is reported removed, and the foreign workspace refuses the caller."""
     make_workspace(repositories, OTHER_WORKSPACE, "globex", OUTSIDER)
     make_team(repositories, OTHER_WORKSPACE, FOREIGN_TEAM, "GLX")
-    sign_in(client, MEMBER)
     since = utc_now() - timedelta(days=1)
+    sign_in(client, OUTSIDER)
+    foreign = create_issue(client, OTHER_WORKSPACE, team_id=FOREIGN_TEAM, title="Globex roadmap")
+    sign_in(client, MEMBER)
 
     body = _pull(client, workspace, {TEAM: since, FOREIGN_TEAM: since})
 
     assert body["teams_removed"] == [FOREIGN_TEAM]
+    assert [team["team_id"] for team in body["teams"]] == [TEAM]
+    assert foreign["id"] not in str(body)
+    assert "Globex" not in str(body)
     assert _post(client, OTHER_WORKSPACE, {FOREIGN_TEAM: since}).status_code in (403, 404)
 
 
@@ -331,3 +336,10 @@ def test_the_issue_delta_still_works_beside_the_feed(client: TestClient, workspa
 
     assert response.status_code == 200, response.text
     assert created["id"] in [row["id"] for row in response.json()["issues"]]
+
+
+def test_an_oversized_team_id_in_the_cursors_is_refused(client: TestClient, workspace: str, statuses: Any) -> None:
+    """A cursor keyed by a team id longer than any real one is a validation error, not a read."""
+    sign_in(client, MEMBER)
+
+    assert _post(client, workspace, {"t" * 65: utc_now()}).status_code == 422
