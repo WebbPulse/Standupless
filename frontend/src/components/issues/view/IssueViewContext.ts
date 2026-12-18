@@ -13,6 +13,7 @@ import {
 } from 'react';
 import type { QueryKey } from '@webbpulse/api-client/react';
 import type { OrderedIssueRead } from '../../../api/issues';
+import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import type { IssueWrite } from '../../../hooks/useOptimisticIssues';
 import type { ParentRef } from '../../../lib/issueTree';
 import type {
@@ -117,6 +118,12 @@ export interface IssueViewEnv {
    * action on the issue. Unset shows nothing.
    */
   rowNote?: (issue: OrderedIssueRead) => ReactNode;
+  /**
+   * The paging of one status group, by its group key, for a list read one
+   * status group at a time. Unset, or undefined for a key, where the list is
+   * read whole and a group counts the rows it holds.
+   */
+  groupLoad?: ((groupKey: string) => StatusGroupLoad | undefined) | undefined;
 }
 
 /** The view's shared state. Null outside an issue view. */

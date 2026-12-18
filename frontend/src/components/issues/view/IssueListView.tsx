@@ -37,6 +37,7 @@
  * refetches it.
  */
 
+import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import type React from 'react';
 import {
   useCallback,
@@ -495,13 +496,39 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     [parentIndex]
   );
 
+  const groupLoads = collection.groups;
+  const groupLoad = useMemo(() => {
+    if (groupLoads === undefined) return undefined;
+    const byKey = new Map<string, StatusGroupLoad>();
+    for (const status of context.statuses) {
+      const load = groupLoads.get(status.id);
+      if (load !== undefined) byKey.set(statusGroupKey(status), load);
+    }
+    return (key: string): StatusGroupLoad | undefined => byKey.get(key);
+  }, [groupLoads, context.statuses]);
+  const groupsUnread =
+    groupLoads !== undefined &&
+    [...groupLoads.values()].some(
+      (load) => load.hasMore || (load.total ?? 0) > 0
+    );
+  const pagedAhead =
+    collection.sortedWithinLoaded === true &&
+    groupLoads !== undefined &&
+    [...groupLoads.values()].some((load) => load.requested && load.hasMore);
+
   const sections = useMemo<IssueSection[]>(() => {
     const field =
       state.layout === 'board' && state.groupBy === 'none'
         ? 'status'
         : state.groupBy;
+    const paged = field === 'status' ? groupLoad : undefined;
+    const holds = (group: IssueGroup): boolean => {
+      if (state.showEmpty || group.issues.length > 0) return true;
+      const load = paged?.(group.key);
+      return load !== undefined && (load.hasMore || (load.total ?? 0) > 0);
+    };
     return withinStatusCategories(
-      groupIssues(sorted, field, context, state.showEmpty),
+      groupIssues(sorted, field, context, true).filter(holds),
       field,
       statusCategories
     ).map((group) => ({
@@ -519,6 +546,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     state.subGroupBy,
     state.showEmpty,
     state.layout,
+    groupLoad,
   ]);
 
   const swimlanes = useMemo(
@@ -1572,6 +1600,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
       milestones,
       parentOf,
       ...(rowNote === undefined ? {} : { rowNote }),
+      ...(groupLoad === undefined ? {} : { groupLoad }),
     }),
     [
       slug,
@@ -1602,6 +1631,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
       milestones,
       parentOf,
       rowNote,
+      groupLoad,
     ]
   );
 
@@ -1762,7 +1792,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
         />
       </div>
     );
-  } else if (sorted.length === 0 && state.layout === 'list') {
+  } else if (sorted.length === 0 && state.layout === 'list' && !groupsUnread) {
     const filtered =
       state.filters.length > 0 ||
       state.groups.length > 0 ||
@@ -1869,6 +1899,11 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-20"
       >
         <PullIndicator pull={pullList.pull} refreshing={pullList.refreshing} />
+        {pagedAhead && (
+          <p className="px-4 pt-2 text-xs text-text-faint lg:px-6">
+            Each group is sorted within the issues loaded so far.
+          </p>
+        )}
         <ListRows
           sections={sections}
           collapsed={collapsed}

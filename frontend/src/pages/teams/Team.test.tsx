@@ -734,16 +734,13 @@ describe('the team default display', () => {
 });
 
 describe('the presets', () => {
-  it('narrows the active preset to the unstarted and started categories', async () => {
+  it('reads only the unstarted and started groups for the active preset', async () => {
     renderPage('/w/mine/team/ENG?scope=active');
 
     await waitFor(() => {
-      expect(listIssues).toHaveBeenCalledWith(
-        expect.objectContaining({
-          team_id: 'team-1',
-          status_category: ['unstarted', 'started'],
-        })
-      );
+      expect(
+        new Set(listIssues.mock.calls.map(([query]) => query['status_id']))
+      ).toEqual(new Set(['st-todo', 'st-doing']));
     });
     expect(screen.getByRole('link', { name: 'Active' })).toHaveAttribute(
       'aria-current',
@@ -751,17 +748,16 @@ describe('the presets', () => {
     );
   });
 
-  it('narrows the backlog preset to the backlog category', async () => {
+  it('reads no group for the backlog preset when the team has no backlog status', async () => {
     renderPage('/w/mine/team/ENG?scope=backlog');
 
     await waitFor(() => {
-      expect(listIssues).toHaveBeenCalledWith(
-        expect.objectContaining({
-          team_id: 'team-1',
-          status_category: 'backlog',
-        })
+      expect(screen.getByRole('link', { name: 'Backlog' })).toHaveAttribute(
+        'aria-current',
+        'page'
       );
     });
+    expect(listIssues).not.toHaveBeenCalled();
   });
 
   it('reopens a preset in the display the viewer last left it in', async () => {
