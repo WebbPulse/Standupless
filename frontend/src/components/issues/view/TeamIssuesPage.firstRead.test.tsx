@@ -2,19 +2,34 @@
  * A team list's first issues read starts while the team's display defaults
  * are still being read, under the key the mounted collection reads, so the
  * default display reads once and a team default naming another display reads
- * once more.
+ * once more. A list grouped by status reads each active status group's page
+ * one and leaves the closed groups unread until they are asked for.
  */
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { useMemo } from 'react';
 import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import type React from 'react';
 import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IssueListFilters } from '../../../api/issues';
+import type { IssueListFilters, OrderedIssueRead } from '../../../api/issues';
 import type { TeamDisplayDefaultsRead } from '../../../api/teams';
+import type { TeamConfigRead } from '../../../types/Api';
 import { TeamDisplayDefaultsReadSchema } from '../../../api/schemas.generated';
 import { useIssueCollection } from '../../../hooks/useIssueCollection';
+import { useTeamConfig } from '../../../hooks/useTeamConfig';
 import { parseViewState, viewStateQuery } from '../../../lib/issueView';
+import {
+  pagesByStatusGroup,
+  statusGroupPlan,
+  viewGroupsByStatus,
+} from '../../../lib/statusGroupLoading';
 import { SCOPE_DISPLAY_STORAGE_PREFIX } from '../../../lib/teamIssueScope';
 import type { IssueListRead, TeamRead } from '../../../types/Api';
 import type { IssueViewPageProps } from './IssueViewPage';
@@ -41,6 +56,19 @@ vi.mock('../../../api/issues', async () => {
   };
 });
 
+/** The team's workflow: two open statuses and a closed one. */
+const CONFIG: TeamConfigRead = {
+  team_id: 'team-1',
+  statuses: [
+    { id: 'st-todo', name: 'Todo', category: 'unstarted', position: 1 },
+    { id: 'st-doing', name: 'In Progress', category: 'started', position: 2 },
+    { id: 'st-done', name: 'Done', category: 'completed', position: 3 },
+  ],
+  labels: [],
+  members: [],
+  cycles: [],
+};
+
 vi.mock('../../../api/teams', async () => {
   const actual =
     await vi.importActual<typeof import('../../../api/teams')>(
@@ -50,6 +78,7 @@ vi.mock('../../../api/teams', async () => {
     ...actual,
     getDisplayDefaults: (workspaceId: string, teamId: string) =>
       getDisplayDefaults(workspaceId, teamId),
+    listTeamConfigs: () => Promise.resolve([CONFIG]),
   };
 });
 
@@ -117,17 +146,41 @@ const ReadingView: React.FC<IssueViewPageProps> = ({
   base,
 }) => {
   const [params] = useSearchParams();
+  const state = parseViewState(params, base);
+  const query = viewStateQuery(state, scope);
+  const config = useTeamConfig(workspaceId, [CONFIG.team_id]);
+  const statuses = config.teams[0]?.statuses;
+  const grouped = viewGroupsByStatus(state) && pagesByStatusGroup(query);
+  const queryJson = JSON.stringify(query);
+  const plan = useMemo(
+    () =>
+      grouped && statuses !== undefined
+        ? statusGroupPlan(JSON.parse(queryJson) as IssueListFilters, statuses)
+        : null,
+    [grouped, statuses, queryJson]
+  );
   const collection = useIssueCollection(
     workspaceId,
     scopeKey,
-    viewStateQuery(parseViewState(params, base), scope)
+    query,
+    !grouped || statuses !== undefined,
+    { statusGroups: plan }
   );
+  const done = collection.groups?.get('st-done');
   return (
-    <p>
-      {collection.isLoading
-        ? 'reading'
-        : `rows ${String(collection.issues.length)}`}
-    </p>
+    <>
+      <p>
+        {collection.isLoading
+          ? 'reading'
+          : `rows ${String(collection.issues.length)}`}
+      </p>
+      {collection.loadingMore === true ? <p>reading later pages</p> : null}
+      {done !== undefined && (
+        <button type="button" onClick={done.fetchNext}>
+          open done
+        </button>
+      )}
+    </>
   );
 };
 
@@ -141,6 +194,36 @@ const EMPTY_PAGE: IssueListRead = {
   next_cursor: null,
   synced_at: '2026-12-17T00:00:00Z',
 };
+
+/**
+ * An issue of the team with the given id.
+ *
+ * @param id - The issue id, also its title.
+ * @returns The issue.
+ */
+const issueRow = (id: string): OrderedIssueRead => ({
+  id,
+  workspace_id: 'ws-1',
+  team_id: TEAM.id,
+  key: `ENG-${id}`,
+  number: 1,
+  title: id,
+  body: null,
+  status_id: 'st-todo',
+  priority: 'medium',
+  assignee_id: null,
+  label_ids: [],
+  estimate: null,
+  start_date: null,
+  due_date: null,
+  parent_id: null,
+  cycle_id: null,
+  project_id: null,
+  progress: { total: 0, completed: 0 },
+  created_by: 'user-1',
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+});
 
 /** A read the test settles by hand. */
 interface Pending<T> {
@@ -157,10 +240,14 @@ const pending = <T,>(): Pending<T> => {
   return { promise, resolve };
 };
 
-/** Opens the team's list at `/w/ENG`. */
-const open = (): void => {
+/**
+ * Opens the team's list at `/w/ENG`.
+ *
+ * @param search - The URL's query string, with its leading `?`.
+ */
+const open = (search = ''): void => {
   render(
-    <MemoryRouter initialEntries={['/w/ENG']}>
+    <MemoryRouter initialEntries={[`/w/ENG${search}`]}>
       <Routes>
         <Route
           path="/:slug/:keyPrefix"
@@ -170,6 +257,17 @@ const open = (): void => {
     </MemoryRouter>
   );
 };
+
+/**
+ * The reads of the In Progress group: one per display the list was read for,
+ * whichever other groups were read beside it.
+ *
+ * @returns The queries those reads sent.
+ */
+const startedReads = (): IssueListFilters[] =>
+  listIssues.mock.calls
+    .map(([, query]) => query)
+    .filter((query) => query.status_id === 'st-doing');
 
 beforeEach(() => {
   clearPolledQueryCache();
@@ -190,7 +288,7 @@ describe('TeamIssuesPage first read', () => {
     open();
 
     await waitFor(() => {
-      expect(listIssues).toHaveBeenCalledTimes(1);
+      expect(startedReads()).toHaveLength(1);
     });
     expect(getDisplayDefaults).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/rows/)).toBeNull();
@@ -207,8 +305,69 @@ describe('TeamIssuesPage first read', () => {
     });
 
     expect(await screen.findByText('rows 0')).toBeTruthy();
-    expect(listIssues).toHaveBeenCalledTimes(1);
-    expect(listIssues.mock.calls[0]?.[1]).toMatchObject({ team_id: TEAM.id });
+    expect(startedReads()).toHaveLength(1);
+    expect(startedReads()[0]).toMatchObject({ team_id: TEAM.id });
+  });
+
+  it('reads each open status group once and leaves Done unread', async () => {
+    getDisplayDefaults.mockResolvedValue(
+      TeamDisplayDefaultsReadSchema.parse({
+        team_id: TEAM.id,
+        list_display: null,
+        board_display: null,
+      })
+    );
+    listIssues.mockImplementation((_workspaceId, query) =>
+      Promise.resolve({
+        issues:
+          query.status_id === 'st-doing'
+            ? [issueRow('a')]
+            : query.status_id === 'st-done'
+              ? [issueRow('z'), issueRow('y')]
+              : [],
+        next_cursor: null,
+        synced_at: '2026-12-17T00:00:00Z',
+        total: query.status_id === 'st-done' ? 2 : 1,
+        total_is_lower_bound: false,
+      })
+    );
+    open();
+
+    expect(await screen.findByText('rows 1')).toBeTruthy();
+    const read = listIssues.mock.calls.map(([, query]) => query.status_id);
+    expect(new Set(read)).toEqual(new Set(['st-doing', 'st-todo']));
+    expect(read).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'open done' }));
+
+    expect(await screen.findByText('rows 3')).toBeTruthy();
+    expect(listIssues.mock.calls.at(-1)?.[1]).toMatchObject({
+      team_id: TEAM.id,
+      status_id: 'st-done',
+    });
+    expect(listIssues).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads only page one of an ungrouped list until its foot asks', async () => {
+    getDisplayDefaults.mockResolvedValue(
+      TeamDisplayDefaultsReadSchema.parse({
+        team_id: TEAM.id,
+        list_display: null,
+        board_display: null,
+      })
+    );
+    listIssues.mockResolvedValue({
+      issues: [issueRow('a'), issueRow('b'), issueRow('c')],
+      next_cursor: 'c1',
+      synced_at: '2026-12-17T00:00:00Z',
+    });
+    open('?group=none');
+
+    expect(await screen.findByText('rows 3')).toBeTruthy();
+    expect(screen.queryByText('reading later pages')).toBeNull();
+    expect(
+      listIssues.mock.calls.filter(([, query]) => query.cursor !== undefined)
+    ).toHaveLength(0);
   });
 
   it('reads once more when the team default names another ordering', async () => {
@@ -217,9 +376,9 @@ describe('TeamIssuesPage first read', () => {
     open();
 
     await waitFor(() => {
-      expect(listIssues).toHaveBeenCalledTimes(1);
+      expect(startedReads()).toHaveLength(1);
     });
-    const first = listIssues.mock.calls[0]?.[1];
+    const first = startedReads()[0];
 
     await act(async () => {
       defaults.resolve(
@@ -233,8 +392,8 @@ describe('TeamIssuesPage first read', () => {
     });
 
     expect(await screen.findByText('rows 0')).toBeTruthy();
-    expect(listIssues).toHaveBeenCalledTimes(2);
-    const second = listIssues.mock.calls[1]?.[1];
+    expect(startedReads()).toHaveLength(2);
+    const second = startedReads()[1];
     expect(second?.sort).toBe('created_desc');
     expect(first?.sort).not.toBe('created_desc');
   });
@@ -249,8 +408,8 @@ describe('TeamIssuesPage first read', () => {
     open();
 
     await waitFor(() => {
-      expect(listIssues).toHaveBeenCalledTimes(1);
+      expect(startedReads()).toHaveLength(1);
     });
-    expect(listIssues.mock.calls[0]?.[1].sort).toBe('created_desc');
+    expect(startedReads()[0]?.sort).toBe('created_desc');
   });
 });

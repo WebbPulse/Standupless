@@ -1792,10 +1792,14 @@ export const InboxClearResultSchema = z.looseObject({
 /** The unread badge, counted from the sparse index and capped. */
 export const InboxCountReadSchema = z.looseObject({
   badge: z.number().default(0),
+  badge_is_lower_bound: z.boolean().default(false),
   other_unread: z.number().default(0),
+  other_unread_is_lower_bound: z.boolean().default(false),
   priority_inbox: z.boolean().default(true),
   priority_unread: z.number().default(0),
+  priority_unread_is_lower_bound: z.boolean().default(false),
   unread: z.number().default(0),
+  unread_is_lower_bound: z.boolean().default(false),
 });
 
 /** The `InboxListRead` response shape. */
@@ -2133,7 +2137,7 @@ export const InviteCreatedSchema = z.looseObject({
   expires_at: z.string(),
   invite_id: z.string(),
   invited_by: z.string(),
-  role: z.enum(['admin', 'member', 'guest']),
+  role: z.enum(['admin', 'member', 'guest', 'viewer']),
   token: z.string(),
 });
 
@@ -2167,7 +2171,7 @@ export const InviteReadSchema = z.looseObject({
   expires_at: z.string(),
   invite_id: z.string(),
   invited_by: z.string(),
-  role: z.enum(['admin', 'member', 'guest']),
+  role: z.enum(['admin', 'member', 'guest', 'viewer']),
 });
 
 /** The body the invites list route answers with. */
@@ -2576,7 +2580,10 @@ export const IssueSyncListReadSchema = z.looseObject({
   next_cursor: z.string().nullable().default(null),
   removed_ids: z.array(z.string()).default(() => []),
   resync_required: z.boolean().default(false),
+  status_totals: z.record(z.string(), z.number()).nullable().default(null),
   synced_at: z.string().nullable().default(null),
+  total: z.number().nullable().default(null),
+  total_is_lower_bound: z.boolean().default(false),
 });
 
 /** The GitHub issue one issue is synced with. */
@@ -2812,7 +2819,7 @@ export const MemberReadSchema = z.looseObject({
   joined_at: z.string(),
   last_active_at: z.string().nullable().default(null),
   previous_handles: z.array(z.string()).default(() => []),
-  role: z.enum(['owner', 'admin', 'member', 'guest', 'app']),
+  role: z.enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app']),
   status: z.enum(['active', 'suspended', 'invited']).default('active'),
   suspended_at: z.string().nullable().default(null),
   suspended_by: z.string().nullable().default(null),
@@ -2848,7 +2855,7 @@ export const MemberProfileReadSchema = z.looseObject({
   display_name: z.string(),
   full_name: z.string().default(''),
   joined_at: z.string(),
-  role: z.enum(['owner', 'admin', 'member', 'guest', 'app']),
+  role: z.enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app']),
   team_ids: z.array(z.string()).default(() => []),
   timezone: z.string().nullable().default(null),
   user_id: z.string(),
@@ -3207,7 +3214,10 @@ export const PullRequestSearchReadSchema = z.looseObject({
 });
 
 /** How many of the caller's "for me" Pulse entries are unread, capped at 99. */
-export const PulseCountReadSchema = z.looseObject({ unread: z.number() });
+export const PulseCountReadSchema = z.looseObject({
+  unread: z.number(),
+  unread_is_lower_bound: z.boolean().default(false),
+});
 
 /** Whether the caller follows a project or initiative in Pulse. */
 export const PulseFollowReadSchema = z.looseObject({
@@ -4439,6 +4449,11 @@ export const TeamReadSchema = z.looseObject({
   name: z.string(),
   parent_team_id: z.string().nullable().default(null),
   private: z.boolean().default(false),
+  required_fields: z
+    .array(
+      z.enum(['project', 'labels', 'estimate', 'priority', 'assignee', 'cycle'])
+    )
+    .default(() => []),
   retired_at: z.string().nullable().default(null),
   retired_by: z.string().nullable().default(null),
   retired_key_prefixes: z.array(z.string()).default(() => []),
@@ -5107,7 +5122,7 @@ export const WorkspaceReadSchema = z.looseObject({
   purge_after: z.string().nullable().default(null),
   retired_slugs: z.array(z.string()).default(() => []),
   role: z
-    .enum(['owner', 'admin', 'member', 'guest', 'app'])
+    .enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app'])
     .nullable()
     .default(null),
   slug: z.string(),

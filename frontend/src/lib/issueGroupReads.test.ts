@@ -1,0 +1,257 @@
+/**
+ * Grouped reads page each status group on its own: a run resumes from the
+ * group's cursor, concurrent page ones draw as they land, and a delta folds
+ * in only when the rows held can place every change.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IssueListFilters, OrderedIssueRead } from '../api/issues';
+import type { IssueListRead } from '../types/Api';
+import {
+  foldGroupDelta,
+  readGroupRun,
+  readGroups,
+  withGroupRun,
+  type GroupedRows,
+  type GroupsRead,
+} from './issueGroupReads';
+
+const listIssues =
+  vi.fn<
+    (workspaceId: string, query: IssueListFilters) => Promise<IssueListRead>
+  >();
+
+vi.mock('../api/issues', () => ({
+  listIssues: (workspaceId: string, query: IssueListFilters) =>
+    listIssues(workspaceId, query),
+}));
+
+/**
+ * An issue in the given status.
+ *
+ * @param id - The issue id.
+ * @param statusId - Its status.
+ * @returns The issue.
+ */
+const issue = (id: string, statusId: string): OrderedIssueRead => ({
+  id,
+  workspace_id: 'ws-1',
+  team_id: 'team-1',
+  key: `ENG-${id}`,
+  number: 1,
+  title: id,
+  body: null,
+  status_id: statusId,
+  priority: 'medium',
+  assignee_id: null,
+  label_ids: [],
+  estimate: null,
+  start_date: null,
+  due_date: null,
+  parent_id: null,
+  cycle_id: null,
+  project_id: null,
+  progress: { total: 0, completed: 0 },
+  created_by: 'user-1',
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+});
+
+const QUERY: IssueListFilters = { team_id: 'team-1', sort: 'priority_desc' };
+const signal = new AbortController().signal;
+
+beforeEach(() => {
+  listIssues.mockReset();
+});
+
+describe('readGroupRun', () => {
+  it('reads page one with its count and the delta cursor', async () => {
+    listIssues.mockResolvedValue({
+      issues: [issue('a', 'doing')],
+      next_cursor: 'c1',
+      synced_at: '2026-12-17T00:00:00Z',
+      total: 140,
+      total_is_lower_bound: false,
+    });
+
+    const run = await readGroupRun(
+      'ws-1',
+      { ...QUERY, status_category: 'started' },
+      { statusId: 'doing', from: null, pages: 1, closed: false },
+      100,
+      signal
+    );
+
+    expect(listIssues).toHaveBeenCalledWith('ws-1', {
+      team_id: 'team-1',
+      sort: 'priority_desc',
+      status_id: 'doing',
+      limit: 100,
+    });
+    expect(run).toEqual({
+      statusId: 'doing',
+      issues: [issue('a', 'doing')],
+      group: { cursor: 'c1', pages: 1, total: 140, totalIsLowerBound: false },
+      syncedAt: '2026-12-17T00:00:00Z',
+    });
+  });
+
+  it('resumes from the held cursor and keeps the count page one gave', async () => {
+    listIssues.mockResolvedValue({
+      issues: [issue('b', 'doing')],
+      next_cursor: null,
+    });
+
+    const run = await readGroupRun(
+      'ws-1',
+      QUERY,
+      {
+        statusId: 'doing',
+        from: { cursor: 'c1', pages: 1, total: 140, totalIsLowerBound: false },
+        pages: 1,
+        closed: false,
+      },
+      100,
+      signal
+    );
+
+    expect(listIssues.mock.calls[0]?.[1]).toMatchObject({ cursor: 'c1' });
+    expect(run.group).toEqual({
+      cursor: null,
+      pages: 2,
+      total: 140,
+      totalIsLowerBound: false,
+    });
+    expect(run.syncedAt).toBeNull();
+  });
+
+  it('stops a multi-page run at the group end', async () => {
+    listIssues.mockResolvedValue({ issues: [], next_cursor: null });
+
+    await readGroupRun(
+      'ws-1',
+      QUERY,
+      { statusId: 'doing', from: null, pages: 3, closed: false },
+      100,
+      signal
+    );
+
+    expect(listIssues).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('readGroups', () => {
+  it('sends every page one at once and draws the groups that land first', async () => {
+    const resolvers = new Map<string, (page: IssueListRead) => void>();
+    listIssues.mockImplementation(
+      (_workspaceId, query) =>
+        new Promise((resolve) => {
+          resolvers.set(String(query.status_id), resolve);
+        })
+    );
+    const partials: GroupsRead[] = [];
+    const read = readGroups(
+      'ws-1',
+      QUERY,
+      [
+        { statusId: 'doing', from: null, pages: 1, closed: false },
+        { statusId: 'todo', from: null, pages: 1, closed: false },
+      ],
+      100,
+      signal,
+      (partial) => partials.push(partial)
+    );
+
+    await vi.waitFor(() => {
+      expect(resolvers.size).toBe(2);
+    });
+    expect(listIssues.mock.calls.map(([, query]) => query.status_id)).toEqual([
+      'doing',
+      'todo',
+    ]);
+    resolvers.get('todo')?.({
+      issues: [issue('t', 'todo')],
+      next_cursor: null,
+      synced_at: '2026-12-17T00:00:02Z',
+    });
+    await vi.waitFor(() => {
+      expect(partials).toHaveLength(1);
+    });
+    expect(partials[0]?.issues.map((row) => row.id)).toEqual(['t']);
+    resolvers.get('doing')?.({
+      issues: [issue('d', 'doing')],
+      next_cursor: 'c1',
+      synced_at: '2026-12-17T00:00:01Z',
+    });
+
+    const whole = await read;
+    expect(whole.issues.map((row) => row.id)).toEqual(['d', 't']);
+    expect(whole.syncedAt).toBe('2026-12-17T00:00:01Z');
+    expect(Object.keys(whole.groups)).toEqual(['doing', 'todo']);
+    expect(partials).toHaveLength(1);
+  });
+});
+
+describe('withGroupRun', () => {
+  it('replaces rows read again and appends the new ones', () => {
+    const held: GroupedRows = {
+      issues: [issue('a', 'doing'), issue('t', 'todo')],
+      groups: {},
+    };
+    const next = withGroupRun(held, {
+      statusId: 'doing',
+      issues: [
+        { ...issue('a', 'doing'), title: 'renamed' },
+        issue('b', 'doing'),
+      ],
+      group: { cursor: null, pages: 2, total: 2, totalIsLowerBound: false },
+      syncedAt: null,
+    });
+
+    expect(next.issues.map((row) => [row.id, row.title])).toEqual([
+      ['t', 't'],
+      ['a', 'renamed'],
+      ['b', 'b'],
+    ]);
+    expect(next.groups['doing']?.pages).toBe(2);
+  });
+});
+
+describe('foldGroupDelta', () => {
+  const held: GroupedRows = {
+    issues: [issue('a', 'doing'), issue('b', 'doing'), issue('t', 'todo')],
+    groups: {
+      doing: { cursor: null, pages: 1, total: 2, totalIsLowerBound: false },
+      todo: { cursor: 'c', pages: 1, total: 1000, totalIsLowerBound: true },
+    },
+  };
+
+  it('moves a row and its count between read groups', () => {
+    const folded = foldGroupDelta(held, [issue('a', 'todo')], []);
+
+    expect(folded?.issues.find((row) => row.id === 'a')?.status_id).toBe(
+      'todo'
+    );
+    expect(folded?.groups['doing']?.total).toBe(1);
+    expect(folded?.groups['todo']?.total).toBe(1000);
+  });
+
+  it('drops a row that moves to a group not read', () => {
+    const folded = foldGroupDelta(held, [issue('b', 'done')], []);
+
+    expect(folded?.issues.map((row) => row.id)).toEqual(['a', 't']);
+    expect(folded?.groups['doing']?.total).toBe(1);
+  });
+
+  it('drops a removed row and its count', () => {
+    const folded = foldGroupDelta(held, [], ['a']);
+
+    expect(folded?.issues.map((row) => row.id)).toEqual(['b', 't']);
+    expect(folded?.groups['doing']?.total).toBe(1);
+  });
+
+  it('asks for a read when the delta names a row not held', () => {
+    expect(foldGroupDelta(held, [issue('new', 'doing')], [])).toBeNull();
+    expect(foldGroupDelta(held, [], ['gone'])).toBeNull();
+  });
+});

@@ -416,6 +416,19 @@ export const AgentSessionCard: React.FC<AgentSessionCardProps> = ({
         </button>
       )}
 
+      {activities.hasEarlier && (
+        <button
+          type="button"
+          disabled={activities.isLoadingEarlier}
+          className="inline-flex items-center gap-1 rounded-xs text-xs text-text-faint hover:text-text disabled:opacity-60"
+          onClick={activities.loadEarlier}
+        >
+          {activities.isLoadingEarlier
+            ? 'Loading earlier activity'
+            : 'Show earlier activity'}
+        </button>
+      )}
+
       {drawn.length > 0 && (
         <ol aria-label="Session activity" className="space-y-2">
           {drawn.map((activity) => (

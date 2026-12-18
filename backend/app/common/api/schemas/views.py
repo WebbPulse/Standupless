@@ -939,6 +939,14 @@ class InboxCountRead(BaseModel):
     other_unread: int = 0
     priority_inbox: bool = True
     badge: int = 0
+    unread_is_lower_bound: bool = Field(default=False, description='Whether `unread` hit the cap, shown as "N+".')
+    priority_unread_is_lower_bound: bool = Field(
+        default=False, description='Whether `priority_unread` hit the cap, shown as "N+".'
+    )
+    other_unread_is_lower_bound: bool = Field(
+        default=False, description='Whether `other_unread` hit the cap, shown as "N+".'
+    )
+    badge_is_lower_bound: bool = Field(default=False, description='Whether `badge` hit the cap, shown as "N+".')
 
 
 class InboxReadRequest(BaseModel):

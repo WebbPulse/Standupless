@@ -47,6 +47,7 @@ from typing import Any, Mapping
 from fastapi import APIRouter
 from webbpulse.events import deserialize_image, register_stream_consumer
 
+from app.common import issue_counts
 from app.common.api.dependencies.repositories import Repositories, build_bundle
 from app.common.cycle_schedule import active_cycle
 from app.common.db.dynamo.activity import build_activity
@@ -305,6 +306,7 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     recurring issue sweep, the cycle close sweep, the auto-close sweep, the
     auto-archive sweep, the finished SLA timer repair and then the trash purge, and nothing else.
     An issue moving into the trash reads as its removal and a restore as its creation.
+    Every live record first moves the maintained issue counts, at most once.
     """
     if is_cycle_close(record):
         recurring.sweep(repositories)
@@ -319,6 +321,8 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     if seen is None:
         return
     record = seen
+
+    issue_counts.move_counts(repositories, record)
 
     milestone = removed_milestone(record)
     if milestone is not None:

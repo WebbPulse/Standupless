@@ -19,6 +19,8 @@
         --close-hover: rgba(0, 0, 0, 0.08);
         --divider: rgba(0, 0, 0, 0.1);
         --focus: #5e6ad2;
+        --ready: #23a55a;
+        --ready-hover: #1f9350;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -166,6 +168,38 @@
         background: var(--tab-hover);
         color: var(--text-active);
       }
+      #update {
+        gap: 6px;
+        height: 24px;
+        margin-left: auto;
+        padding: 0 10px 0 8px;
+        border-radius: 12px;
+        white-space: nowrap;
+      }
+      #update[hidden] {
+        display: none;
+      }
+      #update.ready {
+        background: var(--ready);
+        color: #ffffff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #update.ready:hover {
+        background: var(--ready-hover);
+      }
+      #update.info {
+        color: var(--text);
+      }
+      #update.passive {
+        cursor: default;
+      }
+      #update .arrow {
+        font-size: 13px;
+      }
+      #update.info .arrow {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -173,6 +207,10 @@
       <div id="tabs" role="tablist" aria-label="Tabs"></div>
       <button id="new" type="button" title="New tab" aria-label="New tab">
         +
+      </button>
+      <button id="update" type="button" hidden>
+        <span class="arrow" aria-hidden="true">↓</span>
+        <span id="update-label"></span>
       </button>
     </div>
   </body>

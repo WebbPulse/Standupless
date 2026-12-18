@@ -129,6 +129,13 @@ variable "staging_access_gate" {
   default     = false
 }
 
+variable "same_origin_api_enabled" {
+  description = "Serve the API at /api/* on the site's own CloudFront distribution, so the web app's data calls skip the CORS preflight and run over HTTP/2 or HTTP/3. Needs a custom domain. Off by default; production stays off until the API reads the client address behind CloudFront (PLAT-768)."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "staging_access_users" {
   description = "Email addresses allowed through the staging access gate; each becomes an invited Cognito user. WebbPulse-Platform sets this on staging workspaces only; production never receives it."
   type        = list(string)

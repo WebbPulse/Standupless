@@ -36,6 +36,7 @@ import {
   FIRST_PAINT_ROWS,
   useProgressiveLimit,
 } from './progressiveRender';
+import { READY_READ } from '../../../test/readState';
 
 vi.mock(
   '../../../hooks/useProjectStatuses',
@@ -108,6 +109,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -134,7 +136,6 @@ const renderView = (layout: 'list' | 'board') => {
             issues,
             isLoading: false,
             error: null,
-            truncated: false,
             queryKey: ['issues'],
             update,
           }}

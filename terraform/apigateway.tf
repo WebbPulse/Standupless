@@ -22,7 +22,7 @@ locals {
       "/api/workspaces/{workspace_id}/templates",
       "/api/workspaces/{workspace_id}/display-defaults",
     ]
-    issues = ["/api/workspaces/{workspace_id}/issues"]
+    issues = ["/api/workspaces/{workspace_id}/issues", "/api/workspaces/{workspace_id}/sync"]
     views = [
       "/api/workspaces/{workspace_id}/board",
       "/api/workspaces/{workspace_id}/views",

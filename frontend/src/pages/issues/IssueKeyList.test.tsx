@@ -33,6 +33,7 @@ import type {
 } from '../../types/Api';
 import IssueDetail from './IssueDetail';
 import { KEY_LIST_MAX, notFoundNote, parseIssueKeys } from './IssueKeyList';
+import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const listIssues =
   vi.fn<(query: Record<string, unknown>) => Promise<IssueListRead>>();
@@ -72,6 +73,13 @@ vi.mock('../../api/issues', async () => {
 });
 
 vi.mock('../../api/teams', () => ({
+  listTeamConfigs: () =>
+    listTeams().then((all) =>
+      teamConfigsFrom(
+        all.map((team) => team.id),
+        { statuses: (teamId) => listStatuses(teamId) }
+      )
+    ),
   listTeams: () => listTeams(),
   listStatuses: (_w: string, teamId: string) => listStatuses(teamId),
   listLabels: () => Promise.resolve([]),

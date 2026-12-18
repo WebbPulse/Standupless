@@ -490,3 +490,39 @@ def no_jira(monkeypatch: pytest.MonkeyPatch) -> None:
             url=site, email=email, token=token, transport=httpx.MockTransport(refused)
         ),
     )
+
+
+@pytest.fixture
+def planning(repositories: Any, workspace: str) -> dict[str, str]:
+    """The home workspace's planning rows, on the team every role can see."""
+    from tests.domains.integrations.mcp_tool_helpers import seed_planning
+
+    return seed_planning(repositories, workspace, TEAM, "Home")
+
+
+@pytest.fixture
+def foreign(repositories: Any, workspace: str) -> dict[str, str]:
+    """A second workspace the owner also belongs to, with one of everything in it.
+
+    Every row carries `SECRET_WORD` in its name, so an answer that leaked any of
+    them can be caught by text alone. Both workspaces are on Business, so no plan
+    refusal answers a call before its workspace boundary does.
+    """
+    from app.common.db.dynamo.comments import build_comment
+    from tests.domains.integrations.mcp_isolation import AREA_SEEDS
+    from tests.domains.integrations.mcp_tool_helpers import FOREIGN_ISSUE, FOREIGN_TEAM, SECRET_WORD, seed_planning
+
+    repositories.workspaces.set_billing(WORKSPACE, plan="business")
+    make_workspace(repositories, OTHER_WORKSPACE, "other", OWNER)
+    repositories.workspaces.set_billing(OTHER_WORKSPACE, plan="business")
+    add_member(repositories, OTHER_WORKSPACE, OUTSIDER, "member")
+    make_team(repositories, OTHER_WORKSPACE, FOREIGN_TEAM, "OTH")
+    issue = seed_issue(repositories, OTHER_WORKSPACE, FOREIGN_TEAM, FOREIGN_ISSUE, "OTH", 1)
+    repositories.issues.replace(issue.model_copy(update={"title": f"{SECRET_WORD} issue"}))
+    repositories.comments.create(
+        build_comment(OTHER_WORKSPACE, FOREIGN_ISSUE, FOREIGN_TEAM, OWNER, f"{SECRET_WORD} comment")
+    )
+    rows = seed_planning(repositories, OTHER_WORKSPACE, FOREIGN_TEAM, SECRET_WORD)
+    for seed in AREA_SEEDS:
+        rows.update(seed(repositories, OTHER_WORKSPACE, FOREIGN_TEAM))
+    return {"team_id": FOREIGN_TEAM, "issue_id": FOREIGN_ISSUE, **rows}

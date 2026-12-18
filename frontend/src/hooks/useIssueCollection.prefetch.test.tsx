@@ -157,12 +157,11 @@ describe('prefetchIssueCollection', () => {
     expect(listIssues).toHaveBeenCalledTimes(1);
   });
 
-  it('shows its first page while later pages read', async () => {
-    const second = pendingPage();
+  it('prefetches page one alone and leaves the next page to the foot', async () => {
     listIssues
       .mockResolvedValueOnce(page([issue('a', '2026-12-17T01:00:00Z')], 'next'))
-      .mockReturnValueOnce(second.promise);
-    const prefetched = prefetchIssueCollection('ws-1', 'team:team-1', query);
+      .mockResolvedValueOnce(page([issue('b', '2026-12-17T00:00:00Z')]));
+    await prefetchIssueCollection('ws-1', 'team:team-1', query);
     const hook = renderHook(() =>
       useIssueCollection('ws-1', 'team:team-1', query)
     );
@@ -170,21 +169,20 @@ describe('prefetchIssueCollection', () => {
     await waitFor(() => {
       expect(hook.result.current.issues.map((row) => row.id)).toEqual(['a']);
     });
-    expect(hook.result.current.loadingMore).toBe(true);
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.more?.hasMore).toBe(true);
 
-    await act(async () => {
-      second.resolve(page([issue('b', '2026-12-17T00:00:00Z')]));
-      await prefetched;
+    act(() => {
+      hook.result.current.more?.fetchNext();
     });
-
     await waitFor(() => {
       expect(hook.result.current.issues.map((row) => row.id)).toEqual([
         'a',
         'b',
       ]);
     });
-    expect(hook.result.current.loadingMore).toBe(false);
     expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.more?.hasMore).toBe(false);
   });
 
   it('leaves the hook polling for deltas from the prefetched rows', async () => {

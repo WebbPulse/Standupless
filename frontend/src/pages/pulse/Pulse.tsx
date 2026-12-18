@@ -34,6 +34,8 @@ import { dayHeading, localDay } from '../../lib/relativeTime';
 import { showErrorToast, showToast } from '../../lib/toast';
 import type { PulseItemRead, PulseScope } from '../../types/Api';
 import PulseEntry from './PulseEntry';
+import ReadGate from '../../components/ui/read-gate';
+import { useReadState } from '../../hooks/useReadState';
 import PulseEntryMenu, {
   ENTRY_MENU_ATTRIBUTE,
   entrySubject,
@@ -135,6 +137,11 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
     }
   );
   const first = query.data;
+  const pulseRead = useReadState('pulse', {
+    hasData: first !== null,
+    error: query.error,
+    refetch: query.refetch,
+  });
   const unreadCount = usePulseCount(workspaceId) ?? 0;
 
   useEffect(() => {
@@ -293,16 +300,19 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
     );
   };
 
-  if (query.error !== null && first === null) {
+  if (first === null) {
     return (
       <div className="px-4 pt-3 lg:px-6">
-        <ErrorAlert
-          message={errorMessage(query.error, 'Could not load your Pulse.')}
-        />
+        <ReadGate
+          read={pulseRead}
+          placeholder={<SkeletonRows label="Loading Pulse" />}
+          errorMessage={errorMessage(query.error, 'Could not load your Pulse.')}
+        >
+          {null}
+        </ReadGate>
       </div>
     );
   }
-  if (first === null) return <SkeletonRows label="Loading Pulse" />;
   if (items.length === 0) {
     return <EmptyState icon={<LuActivity />} message={EMPTY_MESSAGES[scope]} />;
   }

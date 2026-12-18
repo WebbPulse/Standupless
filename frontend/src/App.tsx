@@ -35,13 +35,21 @@
  * issues. A signed out visitor is sent to sign in with the whole link in
  * `returnTo`, so the prefilled dialog survives the round trip.
  *
+ * Only the shell and the pages a first load lands on are in the entry chunk:
+ * the public and sign in pages, the workspace list and home, and the team
+ * issue list, board, issue and my issues pages. Every other page is a
+ * `lazyPage` that loads its own chunk on first visit, and a few likely next
+ * pages are prefetched once the first view has loaded and gone quiet.
+ *
  * The `p/:keyPrefix` paths were what teams lived under before they were called
  * teams. They stay as redirects rather than being removed, because they are in
  * bookmarks and in links people have already sent each other.
  */
 
 import type React from 'react';
+import { useEffect } from 'react';
 import { Route, Routes } from 'react-router-dom';
+import { lazyPage, prefetchWhenIdle } from './lib/lazyPage';
 import GuestRoute from './components/routes/GuestRoute';
 import ProtectedRoute from './components/routes/ProtectedRoute';
 import LegacyTeamRedirect from './components/routes/LegacyTeamRedirect';
@@ -49,40 +57,14 @@ import {
   ShellGuestGate,
   ShellPublicRoute,
 } from './components/routes/ShellRoutes';
-import SettingsLayout from './components/workspace/SettingsLayout';
 import WorkspaceLayout from './components/workspace/WorkspaceLayout';
 import WorkspaceProvider from './contexts/WorkspaceContext';
-import AcceptInvite from './pages/invites/AcceptInvite';
-import JoinWorkspace from './pages/invites/JoinWorkspace';
 import ForgotPassword from './pages/authentication/ForgotPassword';
 import Login from './pages/authentication/Login';
 import Register from './pages/authentication/Register';
 import ResetPassword from './pages/authentication/ResetPassword';
-import Security from './pages/authentication/Security';
-import AppAccess from './pages/apps/AppAccess';
-import VerifyEmail from './pages/authentication/VerifyEmail';
-import VerifyEmailChange from './pages/authentication/VerifyEmailChange';
-import GithubApp from './pages/admin/GithubApp';
-import GithubAppCreated from './pages/admin/GithubAppCreated';
 import Board from './pages/board/Board';
-import CurrentCycle from './pages/planning/CurrentCycle';
-import CycleDetail from './pages/planning/CycleDetail';
-import Cycles from './pages/planning/Cycles';
-import Standup from './pages/teams/Standup';
-import DocumentDetail from './pages/planning/DocumentDetail';
-import CustomerDetail from './pages/planning/CustomerDetail';
-import Customers from './pages/planning/Customers';
-import InitiativeDetail from './pages/planning/InitiativeDetail';
-import Initiatives from './pages/planning/Initiatives';
-import ProjectDetail from './pages/planning/ProjectDetail';
-import Projects from './pages/planning/Projects';
-import Roadmap from './pages/planning/Roadmap';
-import ReleaseDetail from './pages/releases/ReleaseDetail';
-import Releases from './pages/releases/Releases';
-import Pulse from './pages/pulse/Pulse';
 import FeatureGate from './components/workspace/FeatureGate';
-import Reviews from './pages/reviews/Reviews';
-import Inbox from './pages/inbox/Inbox';
 import Landing from './pages/landing/Landing';
 import Privacy from './pages/legal/Privacy';
 import Refunds from './pages/legal/Refunds';
@@ -94,8 +76,6 @@ import IssueDetail from './pages/issues/IssueDetail';
 import MyIssues from './pages/issues/MyIssues';
 import NewIssue from './pages/issues/NewIssue';
 import NotFound from './pages/NotFound';
-import DesktopHandoff from './pages/desktop/DesktopHandoff';
-import AccountDeleted from './pages/authentication/AccountDeleted';
 import {
   ACCOUNT_DELETED_PATH,
   CONTACT_PATH,
@@ -107,51 +87,156 @@ import {
   TERMS_PATH,
 } from './lib/paths';
 import Team from './pages/teams/Team';
-import TeamArchive from './pages/teams/TeamArchive';
-import TeamTrash from './pages/teams/TeamTrash';
-import TeamDocuments from './pages/teams/TeamDocuments';
-import TeamTriage from './pages/teams/TeamTriage';
-import TeamSettings from './pages/teams/TeamSettings';
-import Search from './pages/search/Search';
-import SharedView from './pages/shared/SharedView';
-import DashboardDetail from './pages/views/DashboardDetail';
-import NewView from './pages/views/NewView';
-import ViewDetail from './pages/views/ViewDetail';
-import Views from './pages/views/Views';
-import CreateWorkspace from './pages/workspaces/CreateWorkspace';
 import WorkspaceHome from './pages/workspaces/WorkspaceHome';
 import Workspaces from './pages/workspaces/Workspaces';
-import WorkspaceSettings from './pages/workspaces/WorkspaceSettings';
-import AgentsSettings from './pages/workspaces/AgentsSettings';
-import ApiKeysSettings from './pages/workspaces/ApiKeysSettings';
-import BillingSettings from './pages/workspaces/BillingSettings';
-import ConnectedAppsSettings from './pages/workspaces/ConnectedAppsSettings';
-import AgentProfilesSettings from './pages/workspaces/AgentProfilesSettings';
-import McpAndCliSettings from './pages/workspaces/McpAndCliSettings';
-import NotificationsSettings from './pages/workspaces/NotificationsSettings';
-import ShareLinksSettings from './pages/workspaces/ShareLinksSettings';
-import ExportSettings from './pages/workspaces/ExportSettings';
-import IntegrationsSettings from './pages/workspaces/IntegrationsSettings';
-import ImportSettings from './pages/workspaces/ImportSettings';
-import SecuritySettings from './pages/workspaces/SecuritySettings';
-import FeaturesSettings from './pages/workspaces/FeaturesSettings';
-import AuditLogSettings from './pages/workspaces/AuditLogSettings';
-import WorkspaceLabelsSettings from './pages/workspaces/WorkspaceLabelsSettings';
-import ProjectLabelsSettings from './pages/workspaces/ProjectLabelsSettings';
-import CustomEmojiSettings from './pages/workspaces/CustomEmojiSettings';
-import ProjectStatusesSettings from './pages/workspaces/ProjectStatusesSettings';
-import CustomersSettings from './pages/workspaces/CustomersSettings';
-import WorkspaceTemplatesSettings from './pages/workspaces/WorkspaceTemplatesSettings';
-import WorkspaceWorkflowSettings from './pages/workspaces/WorkspaceWorkflowSettings';
-import TeamsSettings from './pages/workspaces/TeamsSettings';
-import PreferencesSettings from './pages/workspaces/PreferencesSettings';
-import ProfileSettings from './pages/workspaces/ProfileSettings';
-import AccountSecuritySettings from './pages/workspaces/AccountSecuritySettings';
 import { VERIFY_EMAIL_CHANGE_PATH } from '@webbpulse/auth';
-import MemberDetail from './pages/members/MemberDetail';
 
-/** Maps every path this application serves onto its page. */
-const App: React.FC = () => (
+const SettingsLayout = lazyPage(
+  () => import('./components/workspace/SettingsLayout')
+);
+const AcceptInvite = lazyPage(() => import('./pages/invites/AcceptInvite'));
+const JoinWorkspace = lazyPage(() => import('./pages/invites/JoinWorkspace'));
+const Security = lazyPage(() => import('./pages/authentication/Security'));
+const AppAccess = lazyPage(() => import('./pages/apps/AppAccess'));
+const VerifyEmail = lazyPage(
+  () => import('./pages/authentication/VerifyEmail')
+);
+const VerifyEmailChange = lazyPage(
+  () => import('./pages/authentication/VerifyEmailChange')
+);
+const GithubApp = lazyPage(() => import('./pages/admin/GithubApp'));
+const GithubAppCreated = lazyPage(
+  () => import('./pages/admin/GithubAppCreated')
+);
+const CurrentCycle = lazyPage(() => import('./pages/planning/CurrentCycle'));
+const CycleDetail = lazyPage(() => import('./pages/planning/CycleDetail'));
+const Cycles = lazyPage(() => import('./pages/planning/Cycles'));
+const Standup = lazyPage(() => import('./pages/teams/Standup'));
+const DocumentDetail = lazyPage(
+  () => import('./pages/planning/DocumentDetail')
+);
+const CustomerDetail = lazyPage(
+  () => import('./pages/planning/CustomerDetail')
+);
+const Customers = lazyPage(() => import('./pages/planning/Customers'));
+const InitiativeDetail = lazyPage(
+  () => import('./pages/planning/InitiativeDetail')
+);
+const Initiatives = lazyPage(() => import('./pages/planning/Initiatives'));
+const ProjectDetail = lazyPage(() => import('./pages/planning/ProjectDetail'));
+const Projects = lazyPage(() => import('./pages/planning/Projects'));
+const Roadmap = lazyPage(() => import('./pages/planning/Roadmap'));
+const ReleaseDetail = lazyPage(() => import('./pages/releases/ReleaseDetail'));
+const Releases = lazyPage(() => import('./pages/releases/Releases'));
+const Pulse = lazyPage(() => import('./pages/pulse/Pulse'));
+const Reviews = lazyPage(() => import('./pages/reviews/Reviews'));
+const Inbox = lazyPage(() => import('./pages/inbox/Inbox'));
+const DesktopHandoff = lazyPage(() => import('./pages/desktop/DesktopHandoff'));
+const AccountDeleted = lazyPage(
+  () => import('./pages/authentication/AccountDeleted')
+);
+const TeamArchive = lazyPage(() => import('./pages/teams/TeamArchive'));
+const TeamTrash = lazyPage(() => import('./pages/teams/TeamTrash'));
+const TeamDocuments = lazyPage(() => import('./pages/teams/TeamDocuments'));
+const TeamTriage = lazyPage(() => import('./pages/teams/TeamTriage'));
+const TeamSettings = lazyPage(() => import('./pages/teams/TeamSettings'));
+const Search = lazyPage(() => import('./pages/search/Search'));
+const SharedView = lazyPage(() => import('./pages/shared/SharedView'));
+const DashboardDetail = lazyPage(() => import('./pages/views/DashboardDetail'));
+const NewView = lazyPage(() => import('./pages/views/NewView'));
+const ViewDetail = lazyPage(() => import('./pages/views/ViewDetail'));
+const Views = lazyPage(() => import('./pages/views/Views'));
+const CreateWorkspace = lazyPage(
+  () => import('./pages/workspaces/CreateWorkspace')
+);
+const WorkspaceSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceSettings')
+);
+const AgentsSettings = lazyPage(
+  () => import('./pages/workspaces/AgentsSettings')
+);
+const ApiKeysSettings = lazyPage(
+  () => import('./pages/workspaces/ApiKeysSettings')
+);
+const BillingSettings = lazyPage(
+  () => import('./pages/workspaces/BillingSettings')
+);
+const ConnectedAppsSettings = lazyPage(
+  () => import('./pages/workspaces/ConnectedAppsSettings')
+);
+const AgentProfilesSettings = lazyPage(
+  () => import('./pages/workspaces/AgentProfilesSettings')
+);
+const McpAndCliSettings = lazyPage(
+  () => import('./pages/workspaces/McpAndCliSettings')
+);
+const NotificationsSettings = lazyPage(
+  () => import('./pages/workspaces/NotificationsSettings')
+);
+const ShareLinksSettings = lazyPage(
+  () => import('./pages/workspaces/ShareLinksSettings')
+);
+const ExportSettings = lazyPage(
+  () => import('./pages/workspaces/ExportSettings')
+);
+const IntegrationsSettings = lazyPage(
+  () => import('./pages/workspaces/IntegrationsSettings')
+);
+const ImportSettings = lazyPage(
+  () => import('./pages/workspaces/ImportSettings')
+);
+const SecuritySettings = lazyPage(
+  () => import('./pages/workspaces/SecuritySettings')
+);
+const FeaturesSettings = lazyPage(
+  () => import('./pages/workspaces/FeaturesSettings')
+);
+const AuditLogSettings = lazyPage(
+  () => import('./pages/workspaces/AuditLogSettings')
+);
+const WorkspaceLabelsSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceLabelsSettings')
+);
+const ProjectLabelsSettings = lazyPage(
+  () => import('./pages/workspaces/ProjectLabelsSettings')
+);
+const CustomEmojiSettings = lazyPage(
+  () => import('./pages/workspaces/CustomEmojiSettings')
+);
+const ProjectStatusesSettings = lazyPage(
+  () => import('./pages/workspaces/ProjectStatusesSettings')
+);
+const CustomersSettings = lazyPage(
+  () => import('./pages/workspaces/CustomersSettings')
+);
+const WorkspaceTemplatesSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceTemplatesSettings')
+);
+const WorkspaceWorkflowSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceWorkflowSettings')
+);
+const TeamsSettings = lazyPage(
+  () => import('./pages/workspaces/TeamsSettings')
+);
+const PreferencesSettings = lazyPage(
+  () => import('./pages/workspaces/PreferencesSettings')
+);
+const ProfileSettings = lazyPage(
+  () => import('./pages/workspaces/ProfileSettings')
+);
+const AccountSecuritySettings = lazyPage(
+  () => import('./pages/workspaces/AccountSecuritySettings')
+);
+const MemberDetail = lazyPage(() => import('./pages/members/MemberDetail'));
+
+/**
+ * The pages a person most often opens after their first view, warmed in this
+ * order once the first view has loaded and gone quiet.
+ */
+const LIKELY_NEXT_PAGES = [Inbox, Reviews, Projects, Views, Cycles, TeamTriage];
+
+/** The route table itself. */
+const AppRoutes: React.FC = () => (
   <Routes>
     <Route path="/" element={<Landing />} />
     <Route element={<ShellPublicRoute />}>
@@ -347,5 +432,11 @@ const App: React.FC = () => (
     <Route path="*" element={<NotFound />} />
   </Routes>
 );
+
+/** Maps every path this application serves onto its page. */
+const App: React.FC = () => {
+  useEffect(() => prefetchWhenIdle(LIKELY_NEXT_PAGES), []);
+  return <AppRoutes />;
+};
 
 export default App;

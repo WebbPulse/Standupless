@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 from webbpulse.http import CursorPage
 
 from app.common.agent_sessions import (
+    ActivityOrder,
     activity_page,
     append_activity,
     list_issue_sessions,
@@ -187,20 +188,22 @@ def list_agent_activities(
     repositories: Annotated[Repositories, Depends(get_repositories)],
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+    order: Annotated[ActivityOrder, Query()] = "oldest",
 ) -> CursorPage[AgentActivityRead]:
-    """One page of a session's activities, oldest first.
+    """One page of a session's activities, oldest first unless the newest are asked for.
 
     Args:
         session_id: The session.
         context: The caller.
         repositories: The request's repositories.
-        cursor: Where the previous page stopped.
+        cursor: Where the previous page of the same order stopped.
         limit: The most activities to read.
+        order: `oldest` first, the default, or `newest` first.
 
     Returns:
         The page.
     """
-    rows, next_cursor = activity_page(repositories, context, session_id, cursor=cursor, limit=limit)
+    rows, next_cursor = activity_page(repositories, context, session_id, cursor=cursor, limit=limit, order=order)
     return AgentActivityListRead(items=[AgentActivityRead.from_row(row) for row in rows], next_cursor=next_cursor)
 
 

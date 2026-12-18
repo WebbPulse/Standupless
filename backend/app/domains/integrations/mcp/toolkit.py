@@ -32,6 +32,7 @@ from app.common.issue_rules import not_found as issue_not_found
 from app.common.plan_features import PLAN_FEATURE_UNAVAILABLE
 from app.common.plan_limits import PLAN_LIMIT_REACHED
 from app.common.planning_rules import can_see_initiative, visible_project_teams, visible_team_ids
+from app.common.required_fields import REQUIRED_FIELDS_MISSING
 from app.common.sla import sla_status
 from app.common.sla_clock import calendar_of
 from app.common.team_refs import TEAM_NOT_FOUND_CODE, find_team, team_not_found_message
@@ -307,7 +308,18 @@ def project_id_ref(call: ToolCall, value: Any) -> str:
 
     Only projects on a visible team are matched by name, so a name cannot probe for
     a project outside the caller's reach. An id is passed through for the write or
-    read path to hold to visibility itself.
+    read path to hold to visibility itself, after one point read; a name or short id
+    reads the project list once, and a miss there is authoritative.
+
+    Args:
+        call: The tool call, carrying the repositories and the caller.
+        value: The id, name or short id the agent sent.
+
+    Returns:
+        The project's id.
+
+    Raises:
+        ToolError: When the reference is empty, ambiguous or names no visible project.
     """
     reference = str(value).strip()
     if not reference:
@@ -317,17 +329,12 @@ def project_id_ref(call: ToolCall, value: Any) -> str:
         return reference
     visible = set(visible_team_ids(call.repositories, call.context))
     folded = reference.casefold()
-    named = [
-        row
-        for row in call.repositories.planning.list_projects(workspace_id)
-        if row.name.casefold() == folded and visible_project_teams(row, visible)
+    candidates = [
+        row for row in call.repositories.planning.list_projects(workspace_id) if visible_project_teams(row, visible)
     ]
+    named = [row for row in candidates if row.name.casefold() == folded]
     if not named:
-        named = [
-            row
-            for row in call.repositories.planning.list_projects(workspace_id)
-            if project_slug_id(row.project_id) == folded and visible_project_teams(row, visible)
-        ]
+        named = [row for row in candidates if project_slug_id(row.project_id) == folded]
     if len(named) > 1:
         raise ambiguous("project", reference)
     if not named:
@@ -731,7 +738,8 @@ def http_error_message(exc: HTTPException) -> str:
     team's, whose message already names the reference and nothing more. A plan
     refusal, or a write to an area the workspace turned off, says what is missing
     and carries its code, so a caller with the
-    role is not sent chasing credentials. Any other 403 says the credential may not
+    role is not sent chasing credentials. A team's required-fields refusal
+    carries its code after the message that names every missing argument. Any other 403 says the credential may not
     write there. A stale body save carries the body that is there now and its
     version, so the caller can merge and retry in one more call. Anything else
     carries the route's own message, which is written for a person and reads as
@@ -743,7 +751,7 @@ def http_error_message(exc: HTTPException) -> str:
     text = str(message) if message else "The request was refused"
     if exc.status_code == 404 and code != TEAM_NOT_FOUND_CODE:
         return NOT_VISIBLE
-    if code in PLAN_REFUSAL_CODES:
+    if code in PLAN_REFUSAL_CODES or code == REQUIRED_FIELDS_MISSING:
         return f"{text} ({code})"
     details = detail.get("details") if isinstance(detail, Mapping) else None
     if code == BODY_CHANGED and isinstance(details, Mapping):

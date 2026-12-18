@@ -25,6 +25,7 @@ import {
 import { pullRequestChipStyle } from '../../../lib/pullRequestState';
 import type { PullRequestSummaryEntryRead } from '../../../types/Api';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 /** One linked pull request with the given overrides. */
 const entry = (
@@ -91,6 +92,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -110,7 +112,6 @@ const renderView = (
     issues: [issue],
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update: vi.fn<IssueCollection['update']>(),
   };

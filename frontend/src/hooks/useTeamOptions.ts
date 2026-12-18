@@ -29,6 +29,7 @@ import {
   IssueListReadSchema,
   ProjectListReadSchema,
 } from '../api/schemas.generated';
+import type { ReadState } from '../lib/readState';
 import { useTeamConfig } from './useTeamConfig';
 
 /** How often the lists are re-read. */
@@ -56,6 +57,12 @@ export interface TeamOptions {
   parents: IssueRead[];
   /** Creates a label in the team and refreshes the label list. */
   createLabel: (name: string) => Promise<LabelRead | null>;
+  /**
+   * The state of the team config read behind statuses, labels, people and
+   * cycles. Until it is ready those lists are empty because they are unknown,
+   * not because the team has none.
+   */
+  read: ReadState;
 }
 
 /**
@@ -71,7 +78,7 @@ export const useTeamOptions = (
   const enabled = workspaceId !== '' && teamId !== '';
 
   const teamIds = useMemo(() => (teamId === '' ? [] : [teamId]), [teamId]);
-  const { teams } = useTeamConfig(workspaceId, teamIds, {
+  const { teams, read } = useTeamConfig(workspaceId, teamIds, {
     enabled,
     intervalMs: LOOKUP_POLL_MS,
   });
@@ -130,5 +137,6 @@ export const useTeamOptions = (
     projects: projects?.projects ?? [],
     parents: parents?.issues ?? [],
     createLabel,
+    read,
   };
 };

@@ -29,6 +29,7 @@ from typing import Any
 from webbpulse.ratelimit import RateLimiter
 
 from app.common.api.dependencies.repositories import Repositories
+from app.common.db.dynamo.memberships import is_read_only_role
 from app.common.db.dynamo.realtime_connections import RealtimeConnection
 from app.common.db.dynamo.realtime_presence import PRESENCE_KINDS, Audience, Presence
 from app.domains.integrations.realtime.fanout import ConnectionSender, Visibility, default_sender
@@ -205,6 +206,21 @@ def _connection(repositories: Repositories, connection_id: str) -> RealtimeConne
     return connection
 
 
+def _is_viewer(repositories: Repositories, workspace_id: str, user_id: str) -> bool:
+    """Whether the person on a connection holds the read-only viewer role, who is never shown as editing.
+
+    Args:
+        repositories: The bundle the membership is read from.
+        workspace_id: The connection's workspace.
+        user_id: The person the connection belongs to.
+
+    Returns:
+        True when their membership is a viewer's.
+    """
+    membership = repositories.memberships.get(workspace_id, user_id)
+    return membership is not None and is_read_only_role(membership.role)
+
+
 def presence(
     repositories: Repositories,
     event: Mapping[str, Any],
@@ -224,8 +240,8 @@ def presence(
     if target is None:
         return _status(400)
     kind, entity_id = target
-    editing = message.get("editing") is True
     workspace_id = connection.workspace_id
+    editing = message.get("editing") is True and not _is_viewer(repositories, workspace_id, connection.user_id)
 
     audience = resolve_audience(repositories, workspace_id, kind, entity_id)
     visibility = Visibility(repositories)

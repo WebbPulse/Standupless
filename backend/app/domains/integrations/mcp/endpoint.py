@@ -39,6 +39,7 @@ from webbpulse.identity.api_keys import TENANT_CLAIM
 from webbpulse.identity.scopes import bearer_credential
 
 from app.common.api.dependencies.authz import (
+    READ_ONLY_ROLE_DETAIL,
     AuthzContext,
     bearer_claims_of,
     insufficient_scope_detail,
@@ -59,6 +60,7 @@ from app.domains.integrations.mcp.transport import (
     METHOD_NOT_FOUND,
     PARSE_ERROR,
     PROTOCOL_VERSION,
+    READ_ONLY_ROLE,
     ProtocolError,
     ToolContent,
     ToolError,
@@ -271,6 +273,8 @@ def _call_tool(
 
     The arguments are checked against the tool's schema before its handler runs, so
     an unknown or missing argument is refused here, once, for every tool. A write
+    tool called by a viewer is refused before anything else is read, with the
+    `READ_ONLY_ROLE` code and the REST route's 403 body. A write
     tool naming a retired team in `team_id` is refused here too, and so is a write
     tool in an area of the product the workspace has turned off, answered with the
     same FEATURE_DISABLED message a REST write gets.
@@ -282,6 +286,9 @@ def _call_tool(
     tool = TOOLS_BY_NAME.get(name)
     if tool is None:
         raise ProtocolError(METHOD_NOT_FOUND, f"Unknown tool: {name}")
+
+    if context.is_read_only and not tool.read_only:
+        raise _read_only_role()
 
     missing = _missing_scopes(context, tool.scopes)
     if missing:
@@ -310,6 +317,13 @@ def _call_tool(
         return tool_result(http_error_message(exc), is_error=True)
     except ValidationError as exc:
         return tool_result(validation_message(exc), is_error=True)
+
+
+def _read_only_role() -> ProtocolError:
+    """The refusal for a write tool called by a viewer, with the REST route's 403 body as its data."""
+    detail = dict(READ_ONLY_ROLE_DETAIL)
+    message = str(detail.pop("message"))
+    return ProtocolError(READ_ONLY_ROLE, message, data={**detail, "status": 403})
 
 
 def _insufficient_scope(

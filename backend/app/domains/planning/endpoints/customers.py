@@ -32,6 +32,7 @@ from app.common.api.schemas.customers import (
     CustomerRequestPatch,
     CustomerRequestRead,
 )
+from app.common.api.schemas.planning import MAX_LIMIT
 from app.common.customer_fields import (
     STATUS,
     TIER,
@@ -63,9 +64,16 @@ def list_all_customers(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
     workspace_id: Annotated[str, Path()],
+    cursor: Annotated[Optional[str], Query()] = None,
+    limit: Annotated[Optional[int], Query(ge=1, le=MAX_LIMIT)] = None,
 ) -> Any:
-    """Every customer of the workspace by name, each with its visible request count."""
-    return CustomerListRead(items=list_customers(repositories, context), next_cursor=None)
+    """The workspace's customers, each with its visible request count.
+
+    With no `limit` or `cursor`, every customer by name; with either, one page in
+    the order customers were added and the cursor for the next.
+    """
+    items, next_cursor = list_customers(repositories, context, cursor=cursor, limit=limit)
+    return CustomerListRead(items=items, next_cursor=next_cursor)
 
 
 @router.post("/{workspace_id}/customers", response_model=CustomerRead, status_code=status.HTTP_201_CREATED)
@@ -84,14 +92,19 @@ def list_all_requests(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
     workspace_id: Annotated[str, Path()],
+    cursor: Annotated[Optional[str], Query()] = None,
+    limit: Annotated[Optional[int], Query(ge=1, le=MAX_LIMIT)] = None,
 ) -> Any:
-    """Every request whose issue or project the caller can see, newest first.
+    """The requests whose issue or project the caller can see.
 
-    A list grouped by customer reads this once to place each issue under every
-    customer that asked for it. Declared before `/customers/{customer_id}` so
-    `requests` is not swallowed as an id.
+    With no `limit` or `cursor`, every request newest first, which a list grouped
+    by customer reads to place each issue under every customer that asked for it;
+    with either, one page grouped by customer and the cursor for the next.
+    Declared before `/customers/{customer_id}` so `requests` is not swallowed as
+    an id.
     """
-    return CustomerRequestListRead(items=list_workspace_requests(repositories, context), next_cursor=None)
+    items, next_cursor = list_workspace_requests(repositories, context, cursor=cursor, limit=limit)
+    return CustomerRequestListRead(items=items, next_cursor=next_cursor)
 
 
 @router.get("/{workspace_id}/customers/statuses", response_model=CustomerStatusListRead)

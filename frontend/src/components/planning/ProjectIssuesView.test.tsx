@@ -52,6 +52,7 @@ vi.mock('../../hooks/useIssueContext', () => {
     context,
     forTeam: () => context,
     isLoading: false,
+    read: { status: 'ready', error: null, retry: () => undefined },
     createLabel: () => Promise.resolve(null),
   } as IssueContextState;
   return { useIssueContext: () => state };

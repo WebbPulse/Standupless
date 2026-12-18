@@ -2236,9 +2236,13 @@ PulseListRead = cursor_page(PulseItemRead, "items", model_name="PulseListRead")
 
 
 class PulseCountRead(BaseModel):
-    """How many of the caller's "for me" Pulse entries are unread, capped at 99."""
+    """How many of the caller's "for me" Pulse entries are unread, capped at 99.
+
+    `unread_is_lower_bound` is set when the count reached the cap, shown as "99+".
+    """
 
     unread: int
+    unread_is_lower_bound: bool = False
 
 
 class PulseReadMarker(BaseModel):

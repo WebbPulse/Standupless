@@ -587,12 +587,17 @@ class TriageAccept(BaseModel):
     `comment` is posted on the issue by the person accepting, in the same request,
     so a note such as why it was taken in lands beside the accept in the thread.
     `priority` is set in the same write, which is how an accept meets a team's
-    rule that an issue leaves triage only with a priority.
+    rule that an issue leaves triage only with a priority. `project_id`,
+    `label_ids` and `estimate` are set in the same write too, so an accept can
+    meet a team's required fields in one request; left out, the issue keeps its own.
     """
 
     status_id: Optional[str] = None
     comment: Optional[str] = None
     priority: Optional[PriorityField] = None
+    project_id: Optional[str] = None
+    label_ids: Optional[list[str]] = None
+    estimate: Optional[str] = None
 
     @field_validator("comment")
     @classmethod
@@ -644,11 +649,27 @@ class IssueSyncListRead(IssueListRead):
     list under `removed_ids`, and `resync_required` when the client must read the
     list in full instead. A full read carries `synced_at` alone, so every existing
     caller reads the same body it always did.
+
+    The first page of a full read also carries `total` and `total_is_lower_bound`
+    for the whole list, and `status_totals` when the total is exact and known per
+    status, so group headers show real counts rather than the loaded page's.
     """
 
+    total: Optional[int] = Field(
+        default=None,
+        description="How many items the whole list holds, on the first page only; null when unknown.",
+    )
+    total_is_lower_bound: bool = Field(
+        default=False,
+        description='Whether `total` is a floor, shown as "N+", rather than the exact count.',
+    )
     synced_at: Optional[datetime] = None
     removed_ids: list[str] = Field(default_factory=list)
     resync_required: bool = False
+    status_totals: Optional[dict[str, int]] = Field(
+        default=None,
+        description="The whole list's count per status id, on the first page when known exactly; null otherwise.",
+    )
 
 
 class IssueBulkPatch(BaseModel):

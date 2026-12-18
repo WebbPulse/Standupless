@@ -776,6 +776,44 @@ describe('the pull request labels setting', () => {
   });
 });
 
+describe('the required fields setting', () => {
+  it('starts with nothing required and saves a ticked field in canonical order', async () => {
+    updateTeam.mockResolvedValue({
+      ...team,
+      required_fields: ['project', 'priority'],
+    });
+    listTeams.mockResolvedValue([
+      { ...team, estimate_scale: 'tshirt', required_fields: ['priority'] },
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+
+    const priority = await screen.findByLabelText('Priority', {
+      selector: 'input',
+    });
+    const project = screen.getByLabelText('Project', { selector: 'input' });
+    expect(priority).toBeChecked();
+    expect(project).not.toBeChecked();
+    await user.click(project);
+
+    await waitFor(() => {
+      expect(updateTeam).toHaveBeenCalledWith({
+        required_fields: ['project', 'priority'],
+      });
+    });
+  });
+
+  it('says an estimate is not enforced while estimates are off', async () => {
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /Estimates are not required while estimates are off/
+      )
+    ).toBeInTheDocument();
+  });
+});
+
 describe('the standup section', () => {
   it('saves a weekly schedule with its weekday', async () => {
     updateStandupSettings.mockResolvedValue({

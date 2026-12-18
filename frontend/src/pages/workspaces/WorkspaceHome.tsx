@@ -34,16 +34,17 @@ import {
   type IssueViewEnv,
 } from '../../components/issues/view/IssueViewContext';
 import { IssueListRow } from '../../components/issues/view/ListRows';
-import { ErrorAlert } from '../../components/ui/alert';
 import { Kbd } from '../../components/ui/badge';
 import Button from '../../components/ui/button';
 import EmptyState from '../../components/ui/empty-state';
+import ReadGate from '../../components/ui/read-gate';
 import { SkeletonRows } from '../../components/ui/skeleton';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useAuth } from '../../hooks/useAuth';
 import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useCreateTeam } from '../../hooks/useCreateTeam';
 import { useIssueContext } from '../../hooks/useIssueContext';
+import { useReadState } from '../../hooks/useReadState';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useOptimisticIssues } from '../../hooks/useOptimisticIssues';
 import { useShortcut } from '../../hooks/useShortcuts';
@@ -207,7 +208,13 @@ const WorkspaceHome: React.FC = () => {
     data: teams,
     isLoading: teamsLoading,
     error: teamsError,
+    refetch: refetchTeams,
   } = useTeams();
+  const teamsRead = useReadState('teams', {
+    hasData: teams !== null,
+    error: teamsError,
+    refetch: refetchTeams,
+  });
   const hasTeams = teams !== null && teams.length > 0;
   const enabled = workspaceId !== '';
 
@@ -231,6 +238,11 @@ const WorkspaceHome: React.FC = () => {
     auth,
   });
   const home = homeQuery.data ?? cachedHome(userId, workspaceId);
+  const homeRead = useReadState('home', {
+    hasData: home !== null,
+    error: homeQuery.error,
+    refetch: homeQuery.refetch,
+  });
 
   const members = useWorkspaceMembers(
     workspaceId,
@@ -277,11 +289,12 @@ const WorkspaceHome: React.FC = () => {
     () => contextTeamIds(teams ?? [], issueTeamIds),
     [teams, issueTeamIds]
   );
-  const { context, forTeam, createLabel } = useIssueContext(
-    workspaceId,
-    contextTeams,
-    user?.id
-  );
+  const {
+    context,
+    forTeam,
+    createLabel,
+    read: contextRead,
+  } = useIssueContext(workspaceId, contextTeams, user?.id);
 
   const focusRead = useMemo(
     () => groups.flatMap((group) => group.issues),
@@ -434,13 +447,13 @@ const WorkspaceHome: React.FC = () => {
   if (teamsLoading || teams === null) {
     return (
       <WorkspaceShell title="Home">
-        {teamsError !== null ? (
-          <ErrorAlert
-            message={errorMessage(teamsError, 'Could not load your teams.')}
-          />
-        ) : (
-          <SkeletonRows label="Loading your workspace" />
-        )}
+        <ReadGate
+          read={teamsRead}
+          placeholder={<SkeletonRows label="Loading your workspace" />}
+          errorMessage={errorMessage(teamsError, 'Could not load your teams.')}
+        >
+          {null}
+        </ReadGate>
       </WorkspaceShell>
     );
   }
@@ -706,15 +719,20 @@ const WorkspaceHome: React.FC = () => {
     );
   }
 
+  const bodyRead = homeRead.status === 'ready' ? contextRead : homeRead;
   const body =
-    home === null ? (
-      homeQuery.error !== null ? (
-        <ErrorAlert
-          message={errorMessage(homeQuery.error, 'Could not load your home.')}
-        />
-      ) : (
-        <SkeletonRows count={8} label="Loading your home" />
-      )
+    home === null || bodyRead.status !== 'ready' ? (
+      <ReadGate
+        read={bodyRead}
+        placeholder={<SkeletonRows count={8} label="Loading your home" />}
+        errorMessage={
+          homeRead.status === 'error'
+            ? errorMessage(homeQuery.error, 'Could not load your home.')
+            : "Couldn't load the statuses, labels and members of your teams."
+        }
+      >
+        {null}
+      </ReadGate>
     ) : (
       renderBody(home)
     );

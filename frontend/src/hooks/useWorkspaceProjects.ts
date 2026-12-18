@@ -73,6 +73,7 @@ const drainProjects = async (
 ): Promise<ProjectRead[]> => {
   const projects: ProjectRead[] = [];
   let cursor: string | null = start;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- completeness-critical: the shared workspace project read feeds every project picker (PLAT-756)
   do {
     const page = await listProjects(
       workspaceId,

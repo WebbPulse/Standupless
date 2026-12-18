@@ -35,21 +35,46 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Dispatch this workflow on staging once every deploy of the commit has finished
+      - name: Dispatch this workflow for the staging head once every deploy on the branch has settled
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           DEPLOY_WORKFLOWS: '["Deploy Backend", "Frontend Deploy"]'
         run: |
-          UNSETTLED=$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${HEAD_SHA}&per_page=100" \
-            | jq -r --argjson names "$DEPLOY_WORKFLOWS" \
-              '[.workflow_runs[] | select(.name as $name | $names | index($name))] | group_by(.name) | map(max_by(.id)) | map(select(.status != "completed" or .conclusion != "success")) | map("\(.name) is \(.status) \(.conclusion // "")") | join(", ")')
-          if [ -n "$UNSETTLED" ]; then
-            echo "::notice::Not dispatching for ${HEAD_SHA}: ${UNSETTLED}. The last deploy to succeed dispatches the suite."
+          set -euo pipefail
+          DEPLOYS=$(gh api "repos/${GH_REPO}/actions/runs?branch=staging&per_page=100" \
+            | jq -c --argjson names "$DEPLOY_WORKFLOWS" '[.workflow_runs[] | select(.name as $name | $names | index($name))]')
+          ACTIVE=$(jq -r '[.[] | select(.status != "completed") | "\(.name) run \(.id) on \(.head_sha[0:7])"] | join(", ")' <<<"$DEPLOYS")
+          if [ -n "$ACTIVE" ]; then
+            echo "::notice::Not dispatching for ${HEAD_SHA}: ${ACTIVE} is still deploying to staging. The last deploy to finish dispatches the suite for the branch head."
             exit 0
           fi
-          gh workflow run e2e.yml --ref staging -f sha="$HEAD_SHA"
+          STALE=$(jq -r 'group_by(.name) | map(sort_by(.created_at, .id) | last) | map(select(.conclusion != "success")) | map("\(.name) run \(.id) on \(.head_sha[0:7]) concluded \(.conclusion)") | join(", ")' <<<"$DEPLOYS")
+          if [ -n "$STALE" ]; then
+            echo "::warning::Not dispatching: ${STALE}, the latest run of that deploy on staging, so staging does not hold the branch head."
+            exit 0
+          fi
+          TARGET=$(gh api "repos/${GH_REPO}/branches/staging" --jq '.commit.sha')
+          if [ "$TARGET" != "$HEAD_SHA" ]; then
+            OWN_DEPLOYS=$(jq --arg sha "$TARGET" '[.[] | select(.head_sha == $sha)] | length' <<<"$DEPLOYS")
+            if [ "$OWN_DEPLOYS" -eq 0 ]; then
+              PUSH_RUN=$(gh api "repos/${GH_REPO}/actions/workflows/e2e.yml/runs?event=push&head_sha=${TARGET}&per_page=1" \
+                --jq '.workflow_runs | first | if . == null then "missing" else .status end')
+              if [ "$PUSH_RUN" != "completed" ]; then
+                echo "::notice::Not dispatching: staging moved on to ${TARGET}, which deploys nothing and whose push run is ${PUSH_RUN}, so its push run decides."
+                exit 0
+              fi
+              CHECKS=$(gh api "repos/${GH_REPO}/commits/${TARGET}/check-runs?check_name=e2e%20(staging)" --jq '.total_count')
+              if [ "$CHECKS" -gt 0 ]; then
+                echo "::notice::Not dispatching: ${TARGET} already has an e2e (staging) check run from its push run."
+                exit 0
+              fi
+              echo "${TARGET} deploys nothing, and its finished push run yielded to a deploy that has now settled, so the suite verifies it."
+            fi
+            echo "staging moved on from ${HEAD_SHA} to ${TARGET}, so the suite verifies the branch head and ${HEAD_SHA} gets no check run of its own."
+          fi
+          gh workflow run e2e.yml --ref staging -f sha="$TARGET"
 
   staging:
     name: Suite (staging)
@@ -63,6 +88,7 @@ jobs:
     with:
       sha: ${{ inputs.sha }}
       deploy-workflows: "Deploy Backend, Frontend Deploy"
+      newest-commit-only: true
       working-directory: backend
       install-command: uv sync --locked --group e2e
       browser-channel: chromium
@@ -71,6 +97,7 @@ jobs:
       terraform-workspaces: Standupless-staging
       live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       enforce-page-budget: true
+      seed-profile: seed.job:JOB
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
 

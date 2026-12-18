@@ -245,7 +245,7 @@ describe('WorkspaceSettings access', () => {
     const roles = screen.getByLabelText('Role');
     expect(
       Array.from(roles.querySelectorAll('option')).map((item) => item.value)
-    ).toEqual(['member', 'guest']);
+    ).toEqual(['member', 'guest', 'viewer']);
     expect(listInvites).not.toHaveBeenCalled();
     expect(screen.queryByText('Members')).not.toBeInTheDocument();
 

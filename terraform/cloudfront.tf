@@ -26,6 +26,9 @@
 # The attachments bucket is listed in both host forms because presigned URLs
 # use the global s3.amazonaws.com host while regional ones may appear in time.
 locals {
+  frontend_signed_path_patterns = ["/assets/*", "*.png", "*.svg", "*.ico", "*.webmanifest", "/openapi.json"]
+  frontend_prerendered_paths    = ["/contact", "/download", "/pricing", "/privacy", "/refunds", "/terms"]
+
   api_origin      = local.custom_domain ? "https://api.${local.domain_name}" : "https://*.execute-api.${var.aws_region}.amazonaws.com"
   realtime_origin = "wss://*.execute-api.${var.aws_region}.amazonaws.com"
 
@@ -72,7 +75,7 @@ locals {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.89.0"
+  version = "2.95.2"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"
@@ -83,9 +86,14 @@ module "frontend" {
   acm_certificate_arn = module.certificate.certificate_arn
 
   viewer_request_function = {
-    domain         = local.active_domain
-    canonical_host = "apex"
+    domain            = local.active_domain
+    canonical_host    = "apex"
+    prerendered_paths = local.same_origin_api ? local.frontend_prerendered_paths : null
   }
+
+  api_origin = local.same_origin_api ? {
+    domain_name = "api.${local.domain_name}"
+  } : null
 
   origin_request_policy_id = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
 
@@ -113,14 +121,16 @@ module "frontend" {
     origin_request_policy_id_all_viewer_except_host_header = module.staging_access_gate[0].origin_request_policy_id_all_viewer_except_host_header
 
     login_origin_id = "${local.prefix}-access-gate-login"
+
+    unsigned_document_routes = module.staging_access_gate[0].spa_frontend_access_gate.unsigned_document_routes
+    signed_path_patterns     = local.same_origin_api ? local.frontend_signed_path_patterns : []
   } : null
 
   public_paths = [
     "/robots.txt",
     "/sitemap.xml",
     "/email-logo.png",
-    "/.well-known/apple-app-site-association",
-    "/.well-known/assetlinks.json",
+    "/.well-known/*",
   ]
 
   create_dns_records = local.custom_domain

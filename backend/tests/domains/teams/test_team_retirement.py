@@ -11,6 +11,7 @@ from typing import Any, Iterator
 import pytest
 from fastapi.testclient import TestClient
 from webbpulse.audit import AuditEvent, AuditQuery
+from webbpulse.testing import count_dynamodb_reads
 
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
@@ -199,3 +200,22 @@ def test_a_team_whose_issues_are_all_finished_retires(client: TestClient, worksp
     sign_in(client, ADMIN)
 
     assert client.post(f"{BASE}/teams/{TEAM}/retire").status_code == 200
+
+
+def test_the_open_issue_count_reads_the_same_however_many_issues_are_open(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """The retire check counts each open column in one request whether it holds 2 issues or 150."""
+    for number in range(1, 3):
+        seed_issue(repositories, number, "started")
+    sign_in(client, ADMIN)
+    with count_dynamodb_reads() as few:
+        small = client.post(f"{BASE}/teams/{TEAM}/retire")
+    for number in range(3, 151):
+        seed_issue(repositories, number, "started")
+    with count_dynamodb_reads() as many:
+        large = client.post(f"{BASE}/teams/{TEAM}/retire")
+
+    assert small.json()["details"] == {"open_issue_count": 2}
+    assert large.json()["details"] == {"open_issue_count": 150}
+    assert many.count == few.count, many.describe()

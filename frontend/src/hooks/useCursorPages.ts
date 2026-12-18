@@ -68,6 +68,10 @@ export interface CursorPagesResult<T> {
   rows: T[];
   error: unknown;
   isLoading: boolean;
+  /** Whether the first page has ever loaded, so a failed read can tell "none" from "unknown". */
+  hasData: boolean;
+  /** Reads the first page again. */
+  refetch: () => Promise<void>;
   /** True while a later page is being fetched, or an empty first page is about to load on. */
   isPaging: boolean;
   /** Whether another page exists to load. */
@@ -128,7 +132,7 @@ export const useCursorPages = <T>(
   const [later, setLater] = useState<LaterPages<T> | null>(null);
   const [isPaging, setIsPaging] = useState(false);
 
-  const { data, error, isLoading } = usePolledQuery(
+  const { data, error, isLoading, refetch } = usePolledQuery(
     ({ signal }) => read(undefined, signal),
     {
       parse: cursorPageParser(options.row),
@@ -199,6 +203,8 @@ export const useCursorPages = <T>(
     rows,
     error,
     isLoading,
+    hasData: data !== null,
+    refetch,
     isPaging: isPaging || (emptyFirst && followed.current !== data),
     hasMore: cursor !== null,
     loadMore,

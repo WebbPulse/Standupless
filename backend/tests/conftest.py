@@ -58,7 +58,7 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     both sides. This product memoises a resource of its own, so it is dropped here
     too, on the way in and out, or a repository built in one test would hold a
     resource pointing at another test's mock. The project and initiative order
-    backfills, the team updated index and the document recency backfill are
+    backfills, the team updated index, the status sort backfill and the document recency backfill are
     marked done, as in a migrated environment, so the project, initiative,
     issue and workspace document lists read their indexes.
     """
@@ -86,7 +86,9 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
     planning.mark_project_order_ready()
     planning.mark_initiative_order_ready()
     planning.mark_blocked_by_ready()
-    IssueRepository().mark_team_updated_ready()
+    issues = IssueRepository()
+    issues.mark_team_updated_ready()
+    issues.mark_status_sort_ready()
     DocumentRepository().mark_recency_ready()
     yield
     reset_clients()

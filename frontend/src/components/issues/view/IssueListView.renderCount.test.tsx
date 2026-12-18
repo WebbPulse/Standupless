@@ -31,6 +31,7 @@ import TriageTeamsProvider from '../../../contexts/TriageTeamsProvider';
 import { FIRST_PAINT_ROWS } from './progressiveRender';
 import { EMPTY_FAVORITES } from '../../../lib/favorites';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 const rowRenders = vi.hoisted(() => ({ count: 0, keys: [] as string[] }));
 const cellRenders = vi.hoisted(() => ({ count: 0 }));
@@ -128,6 +129,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -135,7 +137,6 @@ const collection: IssueCollection = {
   issues,
   isLoading: false,
   error: null,
-  truncated: false,
   queryKey: ['issues'],
   update: vi.fn<IssueCollection['update']>(),
 };

@@ -11,6 +11,9 @@ today, so the consumers themselves do not change.
 An invocation through any other qualifier, the worker's plain `alias_name` included, is
 refused with `UnknownWorkerAlias` rather than guessed at, because running a batch through
 the wrong consumer's grant and handler would acknowledge records nothing processed.
+
+The one exception is the deploy's invoke smoke, an HTTP API `GET /health` event, which every
+alias answers with 200 once its consumer, if it has one, has built and started.
 """
 
 from __future__ import annotations
@@ -153,6 +156,31 @@ async def _post_event(app: "FastAPI", event: Any) -> Any:
     return json.loads(payload) if payload else None
 
 
+HEALTH_PATH = "/health"
+"""The path of the deploy's invoke smoke, which the worker answers on every alias."""
+
+
+def is_health_probe(event: Any) -> bool:
+    """Whether an event is the deploy's invoke smoke: an HTTP API payload v2 `GET /health`.
+
+    No trigger of the worker sends this shape. Stream, queue and schedule events carry no
+    `requestContext`, and WebSocket events carry one without an `http` member.
+
+    Args:
+        event: The invocation's event.
+
+    Returns:
+        True for an HTTP API v2 GET event whose path is `/health`.
+    """
+    if not isinstance(event, Mapping) or event.get("version") != "2.0":
+        return False
+    request_context = event.get("requestContext")
+    http = request_context.get("http") if isinstance(request_context, Mapping) else None
+    if not isinstance(http, Mapping):
+        return False
+    return http.get("method") == "GET" and event.get("rawPath") == HEALTH_PATH
+
+
 class Dispatcher:
     """Routes each invocation to its alias's consumer application, built once per process.
 
@@ -197,19 +225,65 @@ class Dispatcher:
     def __call__(self, event: Any, context: LambdaContext) -> Any:
         """Run one invocation through its alias's consumer and return the consumer's reply.
 
+        The deploy's `/health` invoke smoke is answered by `health` instead.
+
         Raises:
             UnknownWorkerAlias: The invocation's qualifier is not a routed alias.
             WorkerInvocationFailed: The consumer answered with a non-2xx status.
         """
+        if is_health_probe(event):
+            return self.health(context)
         module = self.route(context)
         with self._lock:
-            loop = self._event_loop()
-            app = self._apps.get(module)
-            if app is None:
-                app = self._load_app(module)
-                loop.run_until_complete(self._lifespans.enter_async_context(app.router.lifespan_context(app)))
-                self._apps[module] = app
-            return loop.run_until_complete(_post_event(app, event))
+            app = self._started_app(module)
+            return self._event_loop().run_until_complete(_post_event(app, event))
+
+    def health(self, context: LambdaContext) -> Dict[str, Any]:
+        """Answer the deploy's `/health` invoke smoke for the alias it came through.
+
+        A routed alias builds and starts its consumer first, so the smoke fails when that
+        consumer cannot import or its lifespan cannot start. Any other qualifier, the
+        worker's plain alias included, answers once the worker itself has loaded: the probe
+        carries no records, so no consumer can acknowledge anything it did not process.
+
+        Args:
+            context: The invocation's context, whose ARN names the alias.
+
+        Returns:
+            An HTTP API payload v2 response with status 200 and a JSON body naming the alias
+            and the consumer module it is routed to, or null for none.
+        """
+        alias = alias_from_arn(context.invoked_function_arn)
+        module = self._routes.get(alias) if alias is not None else None
+        if module is not None:
+            with self._lock:
+                self._started_app(module)
+        body = {"status": "healthy", "service": WORKER.title, "alias": alias, "consumer": module}
+        return {
+            "statusCode": 200,
+            "headers": {"content-type": "application/json"},
+            "body": json.dumps(body),
+            "isBase64Encoded": False,
+        }
+
+    def _started_app(self, module: str) -> "FastAPI":
+        """The consumer application for `module`, built and started on first use.
+
+        The caller holds the lock.
+
+        Args:
+            module: The entrypoint module serving one alias.
+
+        Returns:
+            The application, its lifespan entered.
+        """
+        loop = self._event_loop()
+        app = self._apps.get(module)
+        if app is None:
+            app = self._load_app(module)
+            loop.run_until_complete(self._lifespans.enter_async_context(app.router.lifespan_context(app)))
+            self._apps[module] = app
+        return app
 
     def _event_loop(self) -> asyncio.AbstractEventLoop:
         """The process's one loop, created with logging and tracing on the first invocation."""

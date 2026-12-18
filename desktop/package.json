@@ -2,7 +2,7 @@
   "name": "standupless-desktop",
   "productName": "Standupless",
   "description": "The Standupless desktop app.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "WebbPulse",
@@ -23,8 +23,8 @@
     "dist": "npm run build && electron-builder --config electron-builder.config.cjs"
   },
   "dependencies": {
-    "@webbpulse/api-client": "0.31.0",
-    "@webbpulse/auth": "0.43.0",
+    "@webbpulse/api-client": "0.34.0",
+    "@webbpulse/auth": "0.45.1",
     "electron-updater": "6.8.11"
   },
   "devDependencies": {

@@ -1314,10 +1314,14 @@ class InboxClearResult(TypedDict):
 
 class InboxCountRead(TypedDict):
     badge: NotRequired[int]
+    badge_is_lower_bound: NotRequired[bool]
     other_unread: NotRequired[int]
+    other_unread_is_lower_bound: NotRequired[bool]
     priority_inbox: NotRequired[bool]
     priority_unread: NotRequired[int]
+    priority_unread_is_lower_bound: NotRequired[bool]
     unread: NotRequired[int]
+    unread_is_lower_bound: NotRequired[bool]
 
 
 class InboxReadRequest(TypedDict):
@@ -1492,7 +1496,7 @@ class InviteAccept(TypedDict):
 
 class InviteCreate(TypedDict):
     email: str
-    role: Literal["admin", "member", "guest"]
+    role: Literal["admin", "member", "guest", "viewer"]
 
 
 class InviteCreated(TypedDict):
@@ -1915,7 +1919,7 @@ class MediaTokensRead(TypedDict):
 
 class MemberBulkUpdate(TypedDict):
     action: Literal["change_role", "suspend", "reactivate", "remove", "add_to_team"]
-    role: NotRequired[Literal["owner", "admin", "member", "guest"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "viewer"] | None]
     team_id: NotRequired[str | None]
     user_ids: list[str]
 
@@ -1927,7 +1931,7 @@ class MemberCommentRead(TypedDict):
 
 
 class MemberUpdate(TypedDict):
-    role: Literal["owner", "admin", "member", "guest"]
+    role: Literal["owner", "admin", "member", "guest", "viewer"]
 
 
 class MilestoneBlueprint(TypedDict):
@@ -2519,6 +2523,7 @@ class PullRequestSummaryRead(TypedDict):
 
 class PulseCountRead(TypedDict):
     unread: int
+    unread_is_lower_bound: NotRequired[bool]
 
 
 class PulseFollowRead(TypedDict):
@@ -3555,6 +3560,7 @@ class TeamRead(TypedDict):
     name: str
     parent_team_id: NotRequired[str | None]
     private: NotRequired[bool]
+    required_fields: NotRequired[list[Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]]]
     retired_at: NotRequired[str | None]
     retired_by: NotRequired[str | None]
     retired_key_prefixes: NotRequired[list[str]]
@@ -3598,6 +3604,7 @@ class TeamUpdate(TypedDict):
     name: NotRequired[str | None]
     parent_team_id: NotRequired[str | None]
     private: NotRequired[bool | None]
+    required_fields: NotRequired[list[Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]] | None]
     sync_pr_labels: NotRequired[bool | None]
     timezone: NotRequired[str | None]
 
@@ -3664,7 +3671,10 @@ class TransitionUpdate(TypedDict, closed=True):
 
 class TriageAccept(TypedDict):
     comment: NotRequired[str | None]
+    estimate: NotRequired[str | None]
+    label_ids: NotRequired[list[str] | None]
     priority: NotRequired[Literal["none", "urgent", "high", "medium", "low"] | None]
+    project_id: NotRequired[str | None]
     status_id: NotRequired[str | None]
 
 
@@ -4457,7 +4467,7 @@ class WorkspaceRead(TypedDict):
     project_update_interval_days: NotRequired[int]
     purge_after: NotRequired[str | None]
     retired_slugs: NotRequired[list[str]]
-    role: NotRequired[Literal["owner", "admin", "member", "guest", "app"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "viewer", "app"] | None]
     slug: str
     team_creation_permission: NotRequired[Literal["admins", "members"]]
     third_party_app_approvals: NotRequired[bool]
@@ -5209,7 +5219,10 @@ class IssueSyncListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     removed_ids: NotRequired[list[str]]
     resync_required: NotRequired[bool]
+    status_totals: NotRequired[dict[str, int] | None]
     synced_at: NotRequired[str | None]
+    total: NotRequired[int | None]
+    total_is_lower_bound: NotRequired[bool]
 
 
 class JiraImportRequest(TypedDict):
@@ -5323,7 +5336,7 @@ class MemberProfileRead(TypedDict):
     display_name: str
     full_name: NotRequired[str]
     joined_at: str
-    role: Literal["owner", "admin", "member", "guest", "app"]
+    role: Literal["owner", "admin", "member", "guest", "viewer", "app"]
     team_ids: NotRequired[list[str]]
     timezone: NotRequired[str | None]
     user_id: str
@@ -5340,7 +5353,7 @@ class MemberRead(TypedDict):
     joined_at: str
     last_active_at: NotRequired[str | None]
     previous_handles: NotRequired[list[str]]
-    role: Literal["owner", "admin", "member", "guest", "app"]
+    role: Literal["owner", "admin", "member", "guest", "viewer", "app"]
     status: NotRequired[Literal["active", "suspended", "invited"]]
     suspended_at: NotRequired[str | None]
     suspended_by: NotRequired[str | None]

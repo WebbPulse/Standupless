@@ -20,6 +20,8 @@ locals {
   staging_gate_enabled = var.environment == "staging" && var.staging_access_gate && local.custom_domain
   staging_gate_count   = local.staging_gate_enabled ? 1 : 0
 
+  same_origin_api = var.same_origin_api_enabled && local.custom_domain
+
   frontend_url = module.frontend.frontend_url
   api_url      = module.api.api_url
 

@@ -22,6 +22,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       mobile: ${{ steps.filter.outputs.mobile }}
       frontend_paths: ${{ steps.filter.outputs.frontend_paths }}
+      page_budget: ${{ steps.filter.outputs.page_budget }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -56,42 +57,14 @@ jobs:
               - 'backend/tests/common/test_frontend_paths.py'
               - 'backend/tests/common/route_contract.json'
               - '.github/workflows/ci.yml'
-
-  affected:
-    name: Resolve the affected domains
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      domains: ${{ steps.affected.outputs.domains }}
-      shared: ${{ steps.affected.outputs.shared }}
-      reason: ${{ steps.affected.outputs.reason }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      # ci.yml is deliberately not in extra-full-paths: a change to the CI workflow
-      # cannot change which tests cover which domain, and the changes job already
-      # gates the backend job on it, so a workflow-only pull request runs lint, type
-      # check and security over the whole tree and no test shard.
-      - name: Work out the affected domains
-        id: affected
-        uses: WebbPulse/.github/actions/affected-domains@v3
-        with:
-          working-directory: backend
-          base-from-event: "true"
-          head: ${{ github.sha }}
-          mode: ci
+            page_budget:
+              - 'backend/page-budget.json'
+              - 'backend/scripts/check_page_budget_ratchet.py'
+              - '.github/workflows/ci.yml'
 
   backend:
     name: Backend
-    needs: [changes, affected]
+    needs: changes
     if: needs.changes.outputs.backend == 'true'
     permissions:
       contents: read
@@ -114,8 +87,8 @@ jobs:
       pytest-workers: auto
       pytest-shards: '{"integrations": 3, "shared": 2}'
       coverage-source: app
-      domains-filter: ${{ needs.affected.outputs.domains }}
-      run-shared: ${{ needs.affected.outputs.shared == 'true' }}
+      affected-domains: true
+      summary-job: false
       test-env-json: |
         {
           "SECRET_KEY": "test-secret-key-for-ci",
@@ -184,6 +157,7 @@ jobs:
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
+      summary-job: false
       codeartifact-domain: webbpulse
       codeartifact-repository: npm
       codeartifact-namespace: "@webbpulse"
@@ -213,6 +187,7 @@ jobs:
         uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements-audit.txt && pip-audit --no-deps -r /tmp/requirements-audit.txt
       pytest-workers: auto
       coverage-source: standupless_cli
+      summary-job: false
 
   desktop:
     name: Desktop
@@ -512,6 +487,38 @@ jobs:
       - name: Check every frontend path against the route contract
         run: uv run --locked --only-group dev python -m pytest tests/common/test_frontend_paths.py --noconftest -p no:cacheprovider -o addopts= -q
 
+  page-budget-ratchet:
+    name: Page budget ceilings only ratchet down
+    needs: changes
+    if: needs.changes.outputs.page_budget == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Read the base branch budget
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git show "${BASE_SHA}:backend/page-budget.json" > "${RUNNER_TEMP}/base-page-budget.json" || rm -f "${RUNNER_TEMP}/base-page-budget.json"
+
+      - name: Fail a ceiling raise without a recorded decision
+        working-directory: backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          PR_BODY="$(gh pr view "${PR_NUMBER}" --repo "${REPOSITORY}" --json body --jq .body)"
+          export PR_BODY
+          python3 -I scripts/check_page_budget_ratchet.py "${RUNNER_TEMP}/base-page-budget.json" page-budget.json
+
   e2e-local:
     name: E2E on a local stack
     needs: changes
@@ -664,13 +671,20 @@ jobs:
       contents: read
     uses: WebbPulse/.github/.github/workflows/standards.yml@v3
 
+  release-freeze:
+    name: Release freeze
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    uses: WebbPulse/.github/.github/workflows/release-freeze.yml@v3
+
   all-checks-passed:
     name: all-checks-passed
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs:
       - changes
-      - affected
       - backend
       - lambda-zip
       - frontend
@@ -680,11 +694,13 @@ jobs:
       - mobile-ios
       - mobile-android
       - frontend-paths
+      - page-budget-ratchet
       - e2e-local
       - workflow-lint
       - dependency-pins
       - terraform-lint
       - standards
+      - release-freeze
     if: always()
     steps:
       - name: Fail unless every upstream job passed
@@ -693,7 +709,6 @@ jobs:
           needs-json: ${{ toJSON(needs) }}
           changes-job: changes
           required-when-changed: |
-            affected: backend
             backend: backend
             lambda-zip: backend
             frontend: frontend

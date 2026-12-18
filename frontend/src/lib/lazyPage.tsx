@@ -1,0 +1,153 @@
+/**
+ * Route-level code splitting. A page built with `lazyPage` lives in a chunk of
+ * its own, so the entry chunk every visit parses holds only the shell and the
+ * pages a first load lands on. The page shows the page-level spinner while its
+ * chunk loads, and `preload` fetches the chunk ahead of a visit.
+ *
+ * `prefetchWhenIdle` warms the chunks a person is likely to open next, one at
+ * a time, only after the page has loaded and a quiet delay has passed, so the
+ * prefetch never competes with the first view's own reads on a slow link.
+ */
+
+import { lazy, Suspense, type ComponentType } from 'react';
+import type React from 'react';
+import Spinner from '../components/ui/spinner';
+
+/** A module whose default export is a page that takes no props. */
+export interface PageModule {
+  default: ComponentType;
+}
+
+/** A page that loads its chunk on first render, or earlier with `preload`. */
+export type LazyPage = React.FC & {
+  /** Starts loading the page's chunk and resolves once it is loaded. */
+  preload: () => Promise<PageModule>;
+};
+
+/**
+ * Builds a page that loads on demand. A load that fails is forgotten, so the
+ * next render or preload tries again instead of repeating the failure.
+ *
+ * @param load - Imports the page's module, as `() => import('./Page')`.
+ * @returns The page, with a `preload` that shares the same load.
+ */
+export const lazyPage = (load: () => Promise<PageModule>): LazyPage => {
+  let pending: Promise<PageModule> | undefined;
+  const preload = (): Promise<PageModule> => {
+    pending ??= load().catch((error: unknown) => {
+      pending = undefined;
+      throw error;
+    });
+    return pending;
+  };
+  const Loaded = lazy(preload);
+  const Page: React.FC = () => (
+    <Suspense fallback={<Spinner />}>
+      <Loaded />
+    </Suspense>
+  );
+  return Object.assign(Page, { preload });
+};
+
+/** How long after the page's load event the prefetch waits before starting. */
+export const PREFETCH_DELAY_MS = 5000;
+
+/** The longest wait for an idle moment before the prefetch starts anyway. */
+export const PREFETCH_IDLE_TIMEOUT_MS = 2000;
+
+/**
+ * Runs a callback when the browser is next idle, or on the next task where
+ * idle callbacks are not supported.
+ *
+ * @param run - What to run.
+ * @returns A call that cancels it.
+ */
+const whenIdle = (run: () => void): (() => void) => {
+  if ('requestIdleCallback' in globalThis) {
+    const handle = globalThis.requestIdleCallback(run, {
+      timeout: PREFETCH_IDLE_TIMEOUT_MS,
+    });
+    return () => {
+      globalThis.cancelIdleCallback(handle);
+    };
+  }
+  const handle = globalThis.setTimeout(run, 0);
+  return () => {
+    globalThis.clearTimeout(handle);
+  };
+};
+
+/**
+ * Runs a callback once the document has loaded.
+ *
+ * @param run - What to run.
+ * @returns A call that cancels it if it has not run yet.
+ */
+const whenLoaded = (run: () => void): (() => void) => {
+  if (document.readyState === 'complete') {
+    run();
+    return () => undefined;
+  }
+  window.addEventListener('load', run, { once: true });
+  return () => {
+    window.removeEventListener('load', run);
+  };
+};
+
+/**
+ * Whether the visitor asked the browser to save data, in which case nothing
+ * is fetched ahead of need.
+ *
+ * @returns True when the connection reports save-data.
+ */
+const savesData = (): boolean => {
+  const connection: unknown = Reflect.get(navigator, 'connection');
+  return (
+    typeof connection === 'object' &&
+    connection !== null &&
+    Reflect.get(connection, 'saveData') === true
+  );
+};
+
+/**
+ * Preloads pages one after another once the document has loaded, the delay
+ * has passed and the browser is idle. A failed preload stops the run, so a
+ * build pruned by a deploy is not fetched chunk by chunk.
+ *
+ * @param pages - The pages to warm, most likely first.
+ * @param delayMs - How long to wait after the load event.
+ * @returns A call that cancels whatever has not started yet.
+ */
+export const prefetchWhenIdle = (
+  pages: readonly LazyPage[],
+  delayMs: number = PREFETCH_DELAY_MS
+): (() => void) => {
+  if (savesData()) return () => undefined;
+  let cancelled = false;
+  let cancelStep: () => void = () => undefined;
+  const run = async (): Promise<void> => {
+    for (const page of pages) {
+      if (cancelled) return;
+      try {
+        await page.preload();
+      } catch {
+        return;
+      }
+    }
+  };
+  const cancelLoad = whenLoaded(() => {
+    const timer = globalThis.setTimeout(() => {
+      cancelStep = whenIdle(() => {
+        if (!cancelled) void run();
+      });
+    }, delayMs);
+    cancelStep = () => {
+      globalThis.clearTimeout(timer);
+    };
+  });
+  return () => {
+    cancelled = true;
+    cancelLoad();
+    cancelStep();
+  };
+};

@@ -32,12 +32,14 @@ jobs:
       - id: pick
         env:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
+          VITE_DATA_API_URL: ${{ vars.VITE_DATA_API_URL }}
           VITE_REALTIME_URL: ${{ vars.VITE_REALTIME_URL }}
           STANDUPLESS_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           STANDUPLESS_ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "${{ github.ref_name }}" = "main" ]; then
+          if [ "$REF_NAME" = "main" ]; then
             echo "environment=production" >> "$GITHUB_OUTPUT"
             export VITE_DESKTOP_HANDOFF_SCHEMES="standupless"
             export STANDUPLESS_MOBILE_APP_ID="dev.standupless.app"
@@ -49,6 +51,7 @@ jobs:
 
           BUILD_ENV=$(python3 -c 'import json, os; print(json.dumps({
               "VITE_API_URL": os.environ["VITE_API_URL"],
+              "VITE_DATA_API_URL": os.environ.get("VITE_DATA_API_URL", ""),
               "VITE_REALTIME_URL": os.environ.get("VITE_REALTIME_URL", ""),
               "VITE_DESKTOP_HANDOFF_SCHEMES": os.environ["VITE_DESKTOP_HANDOFF_SCHEMES"],
               "STANDUPLESS_MOBILE_APP_ID": os.environ["STANDUPLESS_MOBILE_APP_ID"],
@@ -63,8 +66,10 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
     with:
       environment: ${{ needs.resolve-env.outputs.environment }}
+      backend-workflows: Deploy Backend
       node-version: "22"
       working-directory: frontend
       cache-dependency-path: frontend/package-lock.json

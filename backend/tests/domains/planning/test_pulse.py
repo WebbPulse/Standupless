@@ -432,3 +432,23 @@ def test_a_milestone_is_posted_once_when_its_last_issue_closes(
     handle_record(repositories, _record({**image, "status_id": statuses["started"]}, "4"))
     handle_record(repositories, _record({**image, "status_id": statuses["completed"]}, "5"))
     assert _types(_feed(client, workspace)) == ["milestone_completed", "milestone_completed"]
+
+
+def test_an_unread_count_at_the_cap_is_flagged_as_a_floor(
+    client: TestClient, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Below the cap the count is exact; once it reaches the cap it says there may be more."""
+    from app.common import pulse
+
+    sign_in(client, ADMIN)
+    project_id = seed_project(client, workspace, lead_id=MEMBER, member_ids=[ADMIN])["project_id"]
+    _post_update(client, workspace, project_id)
+    _post_update(client, workspace, project_id)
+
+    sign_in(client, MEMBER)
+    exact = client.get(f"/api/workspaces/{workspace}/pulse/count").json()
+    assert exact == {"unread": 2, "unread_is_lower_bound": False}
+
+    monkeypatch.setattr(pulse, "UNREAD_CAP", 2)
+    capped = client.get(f"/api/workspaces/{workspace}/pulse/count").json()
+    assert capped == {"unread": 2, "unread_is_lower_bound": True}

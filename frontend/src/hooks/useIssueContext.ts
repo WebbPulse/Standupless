@@ -30,6 +30,7 @@ import { createLabel as createTeamLabel } from '../api/teams';
 import { errorMessage } from '../lib/errors';
 import type { Assignable } from '../lib/issuePeople';
 import type { IssueContext, ScopedLabel, ScopedStatus } from '../lib/issueView';
+import type { ReadState } from '../lib/readState';
 import { labelColorFor } from '../lib/propertyOptions';
 import { withGroupNames } from '../lib/labelGroups';
 import { labelsKey, teamConfigKey } from '../lib/queryKeys';
@@ -69,6 +70,11 @@ export interface IssueContextState {
   forTeam: (teamId: string) => IssueContext;
   /** True until every team's statuses and labels are known, cached or read. */
   isLoading: boolean;
+  /**
+   * The state of the team config read behind statuses, labels, people and
+   * cycles, so a failed read shows as an error rather than as teams with none.
+   */
+  read: ReadState;
   /** Creates a label in a team and refreshes the lists. */
   createLabel: (teamId: string, name: string) => Promise<LabelRead | null>;
 }
@@ -299,6 +305,7 @@ export const useIssueContext = (
     context,
     forTeam,
     isLoading: config.isLoading,
+    read: config.read,
     createLabel,
   };
 };

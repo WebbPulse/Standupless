@@ -32,6 +32,11 @@ import type {
 } from '../../types/Api';
 import WorkspaceHome from './WorkspaceHome';
 import { clearHomeCache } from './home/homeCache';
+import { READY_READ } from '../../test/readState';
+import type { ReadState } from '../../lib/readState';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
+
+const contextRead = vi.fn<() => ReadState>();
 
 const getHome = vi.fn<() => Promise<HomeRead>>();
 const useTeamsMock = vi.fn<() => UseTeamsResult>();
@@ -160,6 +165,7 @@ vi.mock('../../hooks/useIssueContext', () => ({
         cycles: [],
       }),
       isLoading: false,
+      read: contextRead(),
       createLabel: () => Promise.resolve(null),
     };
   },
@@ -358,6 +364,7 @@ beforeEach(() => {
   membersMock.mockReturnValue([member('user-1'), member('user-2')]);
   reviewsMock.mockReturnValue(null);
   getHome.mockResolvedValue(fullHome());
+  contextRead.mockReturnValue(READY_READ);
   updateIssue.mockReset();
   updateIssue.mockImplementation((_workspaceId, _issueId, patch) =>
     Promise.resolve({
@@ -590,6 +597,74 @@ describe('WorkspaceHome', () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByLabelText('Loading your home')
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('WorkspaceHome while its reads are pending or failed', () => {
+  it('shows a loud error with a retry, not empty sections, when the home read fails', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    getHome.mockRejectedValueOnce(new Error('boom'));
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your home.'
+    );
+    expect(
+      screen.queryByRole('list', { name: 'Your open issues' })
+    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'home', message: 'boom', status: null }
+      );
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByRole('list', { name: 'Your open issues' })
+    ).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it('shows the team config error with a retry instead of rows without statuses', async () => {
+    const retry = vi.fn();
+    contextRead.mockReturnValue({
+      status: 'error',
+      error: new Error('Not Found'),
+      retry,
+    });
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't load the statuses, labels and members of your teams."
+    );
+    expect(
+      screen.queryByRole('list', { name: 'Your open issues' })
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the placeholder while the team config read is pending', async () => {
+    contextRead.mockReturnValue({
+      status: 'pending',
+      error: null,
+      retry: vi.fn(),
+    });
+    renderPage();
+
+    const placeholder = (
+      await screen.findByLabelText('Loading your home')
+    ).closest('[data-pending]');
+    await waitFor(() => {
+      expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    });
+    expect(findPlaceholderText(document.body)).toEqual([]);
+    expect(
+      screen.queryByRole('list', { name: 'Your open issues' })
     ).not.toBeInTheDocument();
   });
 });
