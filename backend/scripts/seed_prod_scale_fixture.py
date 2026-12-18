@@ -91,11 +91,16 @@ USER_IS_AGENT = "user_is_agent"
 WORKSPACE_NOT_FOUND = "workspace_not_found"
 MEMBER_ELSEWHERE = "member_of_another_workspace"
 OTHER_ROLE = "member_with_another_role"
+FOREIGN_WORKSPACE = "workspace_not_the_fixture"
 
 VIEWER_REFUSALS: Final = frozenset(
     {USER_NOT_FOUND, USER_INACTIVE, USER_IS_AGENT, WORKSPACE_NOT_FOUND, MEMBER_ELSEWHERE, OTHER_ROLE}
 )
 """The `--add-viewer` outcomes that changed nothing because the request was refused, which exit non-zero."""
+
+
+class ForeignWorkspace(RuntimeError):
+    """The fixture's slug is held by a workspace this script cannot prove it created, so nothing is touched."""
 
 
 @dataclass(frozen=True)
@@ -338,6 +343,37 @@ def _workspace_step(repositories: Repositories, *, apply: bool) -> tuple[Workspa
         after={"name": created.name, "slug": created.slug},
     )
     return created, StepOutcome("workspace", 0, 1, tables)
+
+
+def fixture_refusal(repositories: Repositories, workspace: Workspace) -> str | None:
+    """Why the workspace on the fixture's slug is not provably the fixture, or `None` when it is.
+
+    It is the fixture only when its members are the seeding agent and viewers alone, and
+    either that agent is its one app member or its `workspace.created` audit row names
+    this script as the actor. Anything else may be a real tenant that took the slug.
+
+    Args:
+        repositories: The stage's repositories.
+        workspace: The workspace holding the fixture's slug.
+
+    Returns:
+        `FOREIGN_WORKSPACE` when it may belong to someone else, `None` when it is the fixture.
+    """
+    from webbpulse.audit import AuditQuery
+
+    from app.common.db.dynamo.memberships import APP_ROLE, VIEWER_ROLE
+
+    members = repositories.memberships.list_members(workspace.id)
+    agent_id = find_agent_id(repositories, workspace.id)
+    if any(row.user_id != agent_id and row.role != VIEWER_ROLE for row in members):
+        return FOREIGN_WORKSPACE
+    app_members = {row.user_id for row in members if row.role == APP_ROLE}
+    if agent_id is not None and app_members == {agent_id}:
+        return None
+    created = repositories.audit.list_events(
+        workspace.id, AuditQuery(action="workspace.created", actor_id=ACTOR_ID), limit=1
+    )
+    return None if created.events else FOREIGN_WORKSPACE
 
 
 def _comp_step(repositories: Repositories, workspace: Workspace | None, *, apply: bool) -> StepOutcome:
@@ -750,8 +786,14 @@ def seed(repositories: Repositories, shape: Shape = PRODUCTION_SHAPE, *, apply: 
 
     Returns:
         Every step's outcome, in order.
+
+    Raises:
+        ForeignWorkspace: When the slug is held by a workspace that is not provably the fixture.
     """
     workspace, workspace_outcome = _workspace_step(repositories, apply=apply)
+    if workspace_outcome.existing and workspace is not None and fixture_refusal(repositories, workspace) is not None:
+        msg = f"refused: the workspace on slug {WORKSPACE_SLUG} is not provably the fixture"
+        raise ForeignWorkspace(msg)
     outcomes = [workspace_outcome, _comp_step(repositories, workspace, apply=apply)]
     agent_id, agent_outcome = _agent_step(repositories, workspace, apply=apply)
     outcomes.append(agent_outcome)
@@ -771,7 +813,8 @@ def add_viewer(repositories: Repositories, email: str, *, apply: bool) -> tuple[
     """Add one existing person to the fixture as a `viewer`, the way accepting a viewer invite does.
 
     Refused for an unknown, disabled, deleted or agent account, a missing fixture, a
-    person in any other workspace, and a fixture member at another role.
+    workspace on the slug that is not provably the fixture, a person in any other
+    workspace, and a fixture member at another role.
 
     Args:
         repositories: The stage's repositories.
@@ -796,6 +839,9 @@ def add_viewer(repositories: Repositories, email: str, *, apply: bool) -> tuple[
     workspace = repositories.workspaces.get_by_slug(WORKSPACE_SLUG)
     if workspace is None:
         return WORKSPACE_NOT_FOUND, user.id
+    refusal = fixture_refusal(repositories, workspace)
+    if refusal is not None:
+        return refusal, user.id
     memberships = repositories.memberships.list_workspaces_for_user(user.id)
     if any(row.workspace_id != workspace.id for row in memberships):
         return MEMBER_ELSEWHERE, user.id
@@ -872,7 +918,8 @@ def main(
         shape: The counts to seed to.
 
     Returns:
-        The exit status: 0 on success, 1 for a refused viewer, 2 for a refused stage or account.
+        The exit status: 0 on success, 1 for a refused viewer, 2 for a refused stage,
+            account or a workspace on the slug that is not provably the fixture.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, choices=get_args(Stage), help="The environment whose tables to write")
@@ -898,8 +945,15 @@ def main(
         outcome, user_id = add_viewer(repositories, arguments.add_viewer, apply=arguments.apply)
         prefix = "" if arguments.apply else "dry-run "
         print(f"{prefix}add-viewer stage={stage} user={user_id or 'unknown'} role=viewer outcome={outcome}")
+        if outcome == FOREIGN_WORKSPACE:
+            return GUARD_REFUSED
         return OUTCOME_REFUSED if outcome in VIEWER_REFUSALS else 0
-    _print_seed(seed(repositories, shape, apply=arguments.apply), stage, apply=arguments.apply)
+    try:
+        outcomes = seed(repositories, shape, apply=arguments.apply)
+    except ForeignWorkspace as refused:
+        print(str(refused), file=sys.stderr)
+        return GUARD_REFUSED
+    _print_seed(outcomes, stage, apply=arguments.apply)
     return 0
 
 

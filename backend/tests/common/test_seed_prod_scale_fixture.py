@@ -6,13 +6,14 @@ from typing import Any
 
 import pytest
 
+import scripts.seed_prod_scale_fixture as fixture
 from app.common import team_writes
 from app.common.db.dynamo.client import get_client, table_name
 from app.common.db.dynamo.memberships import APP_ROLE, VIEWER_ROLE
 from app.common.db.dynamo.tables import TABLES
 from scripts.seed_prod_scale_fixture import (
+    FOREIGN_WORKSPACE,
     MEMBER_ELSEWHERE,
-    OTHER_ROLE,
     PRODUCTION_SHAPE,
     STAGE_ACCOUNTS,
     UNCHANGED,
@@ -215,12 +216,46 @@ def test_a_viewer_in_another_workspace_is_refused(repositories: Any) -> None:
 
 
 def test_a_member_at_another_role_is_refused(repositories: Any) -> None:
-    """A fixture member who is not a viewer is left as they are."""
+    """A person in the fixture who is not a viewer is left as they are."""
     workspace = _seeded(repositories)
     make_user(repositories, PERSON, EMAIL)
     add_member(repositories, workspace.id, PERSON, "member")
-    assert add_viewer(repositories, EMAIL, apply=True) == (OTHER_ROLE, PERSON)
+    assert add_viewer(repositories, EMAIL, apply=True) == (FOREIGN_WORKSPACE, PERSON)
     assert repositories.memberships.get(workspace.id, PERSON).role == "member"
+
+
+def test_a_tenant_holding_the_slug_is_never_touched(repositories: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    """A real workspace on the fixture's slug refuses both modes with exit 2 and writes nothing."""
+    make_user(repositories, OWNER, "owner@example.com")
+    make_workspace(repositories, OTHER_WORKSPACE, WORKSPACE_SLUG, OWNER)
+    make_user(repositories, PERSON, EMAIL)
+    before = _row_counts()
+
+    assert main(["--stage", "staging", "--seed", "--apply"], account_of=_staging, shape=SMALL) == 2
+    assert main(["--stage", "staging", "--seed"], account_of=_staging, shape=SMALL) == 2
+    assert main(["--stage", "staging", "--add-viewer", EMAIL, "--apply"], account_of=_staging) == 2
+    assert _row_counts() == before
+    assert "not provably the fixture" in capsys.readouterr().err
+    assert add_viewer(repositories, EMAIL, apply=True) == (FOREIGN_WORKSPACE, PERSON)
+    assert repositories.memberships.list_members(OTHER_WORKSPACE)[0].user_id == OWNER
+
+
+def test_an_empty_workspace_the_script_created_resumes(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run that stopped before its agent existed is still recognised by its audit row, and resumes."""
+
+    def stop(*_args: object, **_kwargs: object) -> None:
+        """Fail the way an interrupted run would, right after the workspace is written."""
+        raise RuntimeError("interrupted")
+
+    agent_step = fixture._agent_step
+    monkeypatch.setattr(fixture, "_agent_step", stop)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        main(["--stage", "staging", "--seed", "--apply"], account_of=_staging, shape=SMALL)
+    monkeypatch.setattr(fixture, "_agent_step", agent_step)
+    workspace = _workspace(repositories)
+    assert repositories.memberships.list_members(workspace.id) == []
+    assert main(["--stage", "staging", "--seed", "--apply"], account_of=_staging, shape=SMALL) == 0
+    assert fixture.find_agent_id(repositories, workspace.id) is not None
 
 
 def test_unknown_people_and_a_missing_fixture_are_refused(
