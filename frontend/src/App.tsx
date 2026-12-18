@@ -38,6 +38,15 @@
  * The `p/:keyPrefix` paths were what teams lived under before they were called
  * teams. They stay as redirects rather than being removed, because they are in
  * bookmarks and in links people have already sent each other.
+ *
+ * Only the shell, the public and sign in pages, the workspace home and the
+ * issue views (a team's list and board, an issue, my issues and new issue)
+ * are in the entry chunk. Every other page is its own chunk, loaded when its
+ * route first renders, so a cold load parses only what most visits open. The
+ * public pages stay in the entry because the build prerenders them and the
+ * app mounts over that markup without a loading screen in between. Inside a
+ * workspace, the pages most often opened next are fetched while the browser
+ * is idle.
  */
 
 import type React from 'react';
@@ -52,37 +61,12 @@ import {
 import SettingsLayout from './components/workspace/SettingsLayout';
 import WorkspaceLayout from './components/workspace/WorkspaceLayout';
 import WorkspaceProvider from './contexts/WorkspaceContext';
-import AcceptInvite from './pages/invites/AcceptInvite';
-import JoinWorkspace from './pages/invites/JoinWorkspace';
 import ForgotPassword from './pages/authentication/ForgotPassword';
 import Login from './pages/authentication/Login';
 import Register from './pages/authentication/Register';
 import ResetPassword from './pages/authentication/ResetPassword';
-import Security from './pages/authentication/Security';
-import AppAccess from './pages/apps/AppAccess';
-import VerifyEmail from './pages/authentication/VerifyEmail';
-import VerifyEmailChange from './pages/authentication/VerifyEmailChange';
-import GithubApp from './pages/admin/GithubApp';
-import GithubAppCreated from './pages/admin/GithubAppCreated';
 import Board from './pages/board/Board';
-import CurrentCycle from './pages/planning/CurrentCycle';
-import CycleDetail from './pages/planning/CycleDetail';
-import Cycles from './pages/planning/Cycles';
-import Standup from './pages/teams/Standup';
-import DocumentDetail from './pages/planning/DocumentDetail';
-import CustomerDetail from './pages/planning/CustomerDetail';
-import Customers from './pages/planning/Customers';
-import InitiativeDetail from './pages/planning/InitiativeDetail';
-import Initiatives from './pages/planning/Initiatives';
-import ProjectDetail from './pages/planning/ProjectDetail';
-import Projects from './pages/planning/Projects';
-import Roadmap from './pages/planning/Roadmap';
-import ReleaseDetail from './pages/releases/ReleaseDetail';
-import Releases from './pages/releases/Releases';
-import Pulse from './pages/pulse/Pulse';
 import FeatureGate from './components/workspace/FeatureGate';
-import Reviews from './pages/reviews/Reviews';
-import Inbox from './pages/inbox/Inbox';
 import Landing from './pages/landing/Landing';
 import Privacy from './pages/legal/Privacy';
 import Refunds from './pages/legal/Refunds';
@@ -94,8 +78,6 @@ import IssueDetail from './pages/issues/IssueDetail';
 import MyIssues from './pages/issues/MyIssues';
 import NewIssue from './pages/issues/NewIssue';
 import NotFound from './pages/NotFound';
-import DesktopHandoff from './pages/desktop/DesktopHandoff';
-import AccountDeleted from './pages/authentication/AccountDeleted';
 import {
   ACCOUNT_DELETED_PATH,
   CONTACT_PATH,
@@ -107,48 +89,163 @@ import {
   TERMS_PATH,
 } from './lib/paths';
 import Team from './pages/teams/Team';
-import TeamArchive from './pages/teams/TeamArchive';
-import TeamTrash from './pages/teams/TeamTrash';
-import TeamDocuments from './pages/teams/TeamDocuments';
-import TeamTriage from './pages/teams/TeamTriage';
-import TeamSettings from './pages/teams/TeamSettings';
-import Search from './pages/search/Search';
-import SharedView from './pages/shared/SharedView';
-import DashboardDetail from './pages/views/DashboardDetail';
-import NewView from './pages/views/NewView';
-import ViewDetail from './pages/views/ViewDetail';
-import Views from './pages/views/Views';
-import CreateWorkspace from './pages/workspaces/CreateWorkspace';
 import WorkspaceHome from './pages/workspaces/WorkspaceHome';
 import Workspaces from './pages/workspaces/Workspaces';
-import WorkspaceSettings from './pages/workspaces/WorkspaceSettings';
-import AgentsSettings from './pages/workspaces/AgentsSettings';
-import ApiKeysSettings from './pages/workspaces/ApiKeysSettings';
-import BillingSettings from './pages/workspaces/BillingSettings';
-import ConnectedAppsSettings from './pages/workspaces/ConnectedAppsSettings';
-import AgentProfilesSettings from './pages/workspaces/AgentProfilesSettings';
-import McpAndCliSettings from './pages/workspaces/McpAndCliSettings';
-import NotificationsSettings from './pages/workspaces/NotificationsSettings';
-import ShareLinksSettings from './pages/workspaces/ShareLinksSettings';
-import ExportSettings from './pages/workspaces/ExportSettings';
-import IntegrationsSettings from './pages/workspaces/IntegrationsSettings';
-import ImportSettings from './pages/workspaces/ImportSettings';
-import SecuritySettings from './pages/workspaces/SecuritySettings';
-import FeaturesSettings from './pages/workspaces/FeaturesSettings';
-import AuditLogSettings from './pages/workspaces/AuditLogSettings';
-import WorkspaceLabelsSettings from './pages/workspaces/WorkspaceLabelsSettings';
-import ProjectLabelsSettings from './pages/workspaces/ProjectLabelsSettings';
-import CustomEmojiSettings from './pages/workspaces/CustomEmojiSettings';
-import ProjectStatusesSettings from './pages/workspaces/ProjectStatusesSettings';
-import CustomersSettings from './pages/workspaces/CustomersSettings';
-import WorkspaceTemplatesSettings from './pages/workspaces/WorkspaceTemplatesSettings';
-import WorkspaceWorkflowSettings from './pages/workspaces/WorkspaceWorkflowSettings';
-import TeamsSettings from './pages/workspaces/TeamsSettings';
-import PreferencesSettings from './pages/workspaces/PreferencesSettings';
-import ProfileSettings from './pages/workspaces/ProfileSettings';
-import AccountSecuritySettings from './pages/workspaces/AccountSecuritySettings';
 import { VERIFY_EMAIL_CHANGE_PATH } from '@webbpulse/auth';
-import MemberDetail from './pages/members/MemberDetail';
+import LazyRoute, { IdlePrefetch } from './components/routes/LazyRoute';
+import { lazyPage } from './lib/lazyPage';
+
+const AcceptInvite = lazyPage(() => import('./pages/invites/AcceptInvite'));
+const JoinWorkspace = lazyPage(() => import('./pages/invites/JoinWorkspace'));
+const Security = lazyPage(() => import('./pages/authentication/Security'));
+const AppAccess = lazyPage(() => import('./pages/apps/AppAccess'));
+const VerifyEmail = lazyPage(
+  () => import('./pages/authentication/VerifyEmail')
+);
+const VerifyEmailChange = lazyPage(
+  () => import('./pages/authentication/VerifyEmailChange')
+);
+const GithubApp = lazyPage(() => import('./pages/admin/GithubApp'));
+const GithubAppCreated = lazyPage(
+  () => import('./pages/admin/GithubAppCreated')
+);
+const SharedView = lazyPage(() => import('./pages/shared/SharedView'));
+const DesktopHandoff = lazyPage(() => import('./pages/desktop/DesktopHandoff'));
+const AccountDeleted = lazyPage(
+  () => import('./pages/authentication/AccountDeleted')
+);
+const CreateWorkspace = lazyPage(
+  () => import('./pages/workspaces/CreateWorkspace')
+);
+const WorkspaceSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceSettings')
+);
+const TeamsSettings = lazyPage(
+  () => import('./pages/workspaces/TeamsSettings')
+);
+const WorkspaceWorkflowSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceWorkflowSettings')
+);
+const WorkspaceLabelsSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceLabelsSettings')
+);
+const ProjectLabelsSettings = lazyPage(
+  () => import('./pages/workspaces/ProjectLabelsSettings')
+);
+const CustomEmojiSettings = lazyPage(
+  () => import('./pages/workspaces/CustomEmojiSettings')
+);
+const ProjectStatusesSettings = lazyPage(
+  () => import('./pages/workspaces/ProjectStatusesSettings')
+);
+const CustomersSettings = lazyPage(
+  () => import('./pages/workspaces/CustomersSettings')
+);
+const WorkspaceTemplatesSettings = lazyPage(
+  () => import('./pages/workspaces/WorkspaceTemplatesSettings')
+);
+const BillingSettings = lazyPage(
+  () => import('./pages/workspaces/BillingSettings')
+);
+const ApiKeysSettings = lazyPage(
+  () => import('./pages/workspaces/ApiKeysSettings')
+);
+const ConnectedAppsSettings = lazyPage(
+  () => import('./pages/workspaces/ConnectedAppsSettings')
+);
+const McpAndCliSettings = lazyPage(
+  () => import('./pages/workspaces/McpAndCliSettings')
+);
+const AgentsSettings = lazyPage(
+  () => import('./pages/workspaces/AgentsSettings')
+);
+const AgentProfilesSettings = lazyPage(
+  () => import('./pages/workspaces/AgentProfilesSettings')
+);
+const ShareLinksSettings = lazyPage(
+  () => import('./pages/workspaces/ShareLinksSettings')
+);
+const IntegrationsSettings = lazyPage(
+  () => import('./pages/workspaces/IntegrationsSettings')
+);
+const ExportSettings = lazyPage(
+  () => import('./pages/workspaces/ExportSettings')
+);
+const ImportSettings = lazyPage(
+  () => import('./pages/workspaces/ImportSettings')
+);
+const SecuritySettings = lazyPage(
+  () => import('./pages/workspaces/SecuritySettings')
+);
+const FeaturesSettings = lazyPage(
+  () => import('./pages/workspaces/FeaturesSettings')
+);
+const AuditLogSettings = lazyPage(
+  () => import('./pages/workspaces/AuditLogSettings')
+);
+const NotificationsSettings = lazyPage(
+  () => import('./pages/workspaces/NotificationsSettings')
+);
+const ProfileSettings = lazyPage(
+  () => import('./pages/workspaces/ProfileSettings')
+);
+const PreferencesSettings = lazyPage(
+  () => import('./pages/workspaces/PreferencesSettings')
+);
+const AccountSecuritySettings = lazyPage(
+  () => import('./pages/workspaces/AccountSecuritySettings')
+);
+const TeamSettings = lazyPage(() => import('./pages/teams/TeamSettings'));
+const Cycles = lazyPage(() => import('./pages/planning/Cycles'));
+const CurrentCycle = lazyPage(() => import('./pages/planning/CurrentCycle'));
+const CycleDetail = lazyPage(() => import('./pages/planning/CycleDetail'));
+const Releases = lazyPage(() => import('./pages/releases/Releases'));
+const ReleaseDetail = lazyPage(() => import('./pages/releases/ReleaseDetail'));
+const TeamDocuments = lazyPage(() => import('./pages/teams/TeamDocuments'));
+const DocumentDetail = lazyPage(
+  () => import('./pages/planning/DocumentDetail')
+);
+const Standup = lazyPage(() => import('./pages/teams/Standup'));
+const Views = lazyPage(() => import('./pages/views/Views'));
+const Projects = lazyPage(() => import('./pages/planning/Projects'));
+const ProjectDetail = lazyPage(() => import('./pages/planning/ProjectDetail'));
+const Initiatives = lazyPage(() => import('./pages/planning/Initiatives'));
+const InitiativeDetail = lazyPage(
+  () => import('./pages/planning/InitiativeDetail')
+);
+const Customers = lazyPage(() => import('./pages/planning/Customers'));
+const CustomerDetail = lazyPage(
+  () => import('./pages/planning/CustomerDetail')
+);
+const Search = lazyPage(() => import('./pages/search/Search'));
+const Inbox = lazyPage(() => import('./pages/inbox/Inbox'));
+const Reviews = lazyPage(() => import('./pages/reviews/Reviews'));
+const Pulse = lazyPage(() => import('./pages/pulse/Pulse'));
+const Roadmap = lazyPage(() => import('./pages/planning/Roadmap'));
+const NewView = lazyPage(() => import('./pages/views/NewView'));
+const DashboardDetail = lazyPage(() => import('./pages/views/DashboardDetail'));
+const ViewDetail = lazyPage(() => import('./pages/views/ViewDetail'));
+const MemberDetail = lazyPage(() => import('./pages/members/MemberDetail'));
+const TeamArchive = lazyPage(() => import('./pages/teams/TeamArchive'));
+const TeamTrash = lazyPage(() => import('./pages/teams/TeamTrash'));
+const TeamTriage = lazyPage(() => import('./pages/teams/TeamTriage'));
+
+/**
+ * The pages someone is most likely to open next from a workspace, fetched
+ * while the browser is idle so the first visit to each draws at once.
+ */
+const LIKELY_NEXT_PAGES = [
+  Inbox,
+  Reviews,
+  TeamTriage,
+  Cycles,
+  CurrentCycle,
+  Projects,
+  ProjectDetail,
+  Views,
+  ViewDetail,
+  Search,
+] as const;
 
 /** Maps every path this application serves onto its page. */
 const App: React.FC = () => (
@@ -162,8 +259,14 @@ const App: React.FC = () => (
       <Route path={CONTACT_PATH} element={<Contact />} />
       <Route path={DOWNLOAD_PATH} element={<Download />} />
     </Route>
-    <Route path={ACCOUNT_DELETED_PATH} element={<AccountDeleted />} />
-    <Route path={DESKTOP_HANDOFF_PATH} element={<DesktopHandoff />} />
+    <Route
+      path={ACCOUNT_DELETED_PATH}
+      element={<LazyRoute page={AccountDeleted} fallback="splash" />}
+    />
+    <Route
+      path={DESKTOP_HANDOFF_PATH}
+      element={<LazyRoute page={DesktopHandoff} fallback="splash" />}
+    />
 
     <Route element={<GuestRoute />}>
       <Route element={<ShellGuestGate />}>
@@ -174,172 +277,288 @@ const App: React.FC = () => (
       </Route>
     </Route>
 
-    <Route path="/shared/:token" element={<SharedView />} />
+    <Route
+      path="/shared/:token"
+      element={<LazyRoute page={SharedView} fallback="splash" />}
+    />
 
-    <Route path="/verify-email" element={<VerifyEmail />} />
-    <Route path={VERIFY_EMAIL_CHANGE_PATH} element={<VerifyEmailChange />} />
-    <Route path="/invites/accept" element={<AcceptInvite />} />
-    <Route path="/join" element={<JoinWorkspace />} />
+    <Route
+      path="/verify-email"
+      element={<LazyRoute page={VerifyEmail} fallback="splash" />}
+    />
+    <Route
+      path={VERIFY_EMAIL_CHANGE_PATH}
+      element={<LazyRoute page={VerifyEmailChange} fallback="splash" />}
+    />
+    <Route
+      path="/invites/accept"
+      element={<LazyRoute page={AcceptInvite} fallback="splash" />}
+    />
+    <Route
+      path="/join"
+      element={<LazyRoute page={JoinWorkspace} fallback="splash" />}
+    />
 
     <Route element={<ProtectedRoute />}>
       <Route path="/workspaces" element={<Workspaces />} />
-      <Route path="/workspaces/new" element={<CreateWorkspace />} />
-      <Route path="/security" element={<Security />} />
-      <Route path="/app-access" element={<AppAccess />} />
-      <Route path="/admin/github-app" element={<GithubApp />} />
-      <Route path="/admin/github-app/created" element={<GithubAppCreated />} />
+      <Route
+        path="/workspaces/new"
+        element={<LazyRoute page={CreateWorkspace} fallback="splash" />}
+      />
+      <Route
+        path="/security"
+        element={<LazyRoute page={Security} fallback="splash" />}
+      />
+      <Route
+        path="/app-access"
+        element={<LazyRoute page={AppAccess} fallback="splash" />}
+      />
+      <Route
+        path="/admin/github-app"
+        element={<LazyRoute page={GithubApp} fallback="splash" />}
+      />
+      <Route
+        path="/admin/github-app/created"
+        element={<LazyRoute page={GithubAppCreated} fallback="splash" />}
+      />
 
       <Route path="/w/:slug" element={<WorkspaceProvider />}>
-        <Route element={<WorkspaceLayout />}>
-          <Route index element={<WorkspaceHome />} />
+        <Route element={<IdlePrefetch pages={LIKELY_NEXT_PAGES} />}>
+          <Route element={<WorkspaceLayout />}>
+            <Route index element={<WorkspaceHome />} />
 
-          <Route element={<SettingsLayout />}>
-            <Route path="settings" element={<WorkspaceSettings />} />
-            <Route path="settings/teams" element={<TeamsSettings />} />
-            <Route
-              path="settings/workflow"
-              element={<WorkspaceWorkflowSettings />}
-            />
-            <Route
-              path="settings/labels"
-              element={<WorkspaceLabelsSettings />}
-            />
-            <Route
-              path="settings/project-labels"
-              element={<ProjectLabelsSettings />}
-            />
-            <Route path="settings/emoji" element={<CustomEmojiSettings />} />
-            <Route
-              path="settings/project-statuses"
-              element={<ProjectStatusesSettings />}
-            />
-            <Route path="settings/customers" element={<CustomersSettings />} />
-            <Route
-              path="settings/templates"
-              element={<WorkspaceTemplatesSettings />}
-            />
-            <Route path="settings/billing" element={<BillingSettings />} />
-            <Route path="settings/api-keys" element={<ApiKeysSettings />} />
-            <Route
-              path="settings/connected-apps"
-              element={<ConnectedAppsSettings />}
-            />
-            <Route
-              path="settings/mcp-and-cli"
-              element={<McpAndCliSettings />}
-            />
-            <Route path="settings/agents" element={<AgentsSettings />} />
-            <Route
-              path="settings/agent-profiles"
-              element={<AgentProfilesSettings />}
-            />
-            <Route
-              path="settings/share-links"
-              element={<ShareLinksSettings />}
-            />
-            <Route
-              path="settings/integrations"
-              element={<IntegrationsSettings />}
-            />
-            <Route path="settings/export" element={<ExportSettings />} />
-            <Route path="settings/import" element={<ImportSettings />} />
-            <Route path="settings/security" element={<SecuritySettings />} />
-            <Route path="settings/features" element={<FeaturesSettings />} />
-            <Route path="settings/audit-log" element={<AuditLogSettings />} />
-            <Route
-              path="settings/notifications"
-              element={<NotificationsSettings />}
-            />
-            <Route
-              path="settings/account/profile"
-              element={<ProfileSettings />}
-            />
-            <Route
-              path="settings/account/preferences"
-              element={<PreferencesSettings />}
-            />
-            <Route
-              path="settings/account/security"
-              element={<AccountSecuritySettings />}
-            />
-            <Route path="team/:keyPrefix/settings" element={<TeamSettings />} />
-          </Route>
+            <Route element={<SettingsLayout />}>
+              <Route
+                path="settings"
+                element={<LazyRoute page={WorkspaceSettings} />}
+              />
+              <Route
+                path="settings/teams"
+                element={<LazyRoute page={TeamsSettings} />}
+              />
+              <Route
+                path="settings/workflow"
+                element={<LazyRoute page={WorkspaceWorkflowSettings} />}
+              />
+              <Route
+                path="settings/labels"
+                element={<LazyRoute page={WorkspaceLabelsSettings} />}
+              />
+              <Route
+                path="settings/project-labels"
+                element={<LazyRoute page={ProjectLabelsSettings} />}
+              />
+              <Route
+                path="settings/emoji"
+                element={<LazyRoute page={CustomEmojiSettings} />}
+              />
+              <Route
+                path="settings/project-statuses"
+                element={<LazyRoute page={ProjectStatusesSettings} />}
+              />
+              <Route
+                path="settings/customers"
+                element={<LazyRoute page={CustomersSettings} />}
+              />
+              <Route
+                path="settings/templates"
+                element={<LazyRoute page={WorkspaceTemplatesSettings} />}
+              />
+              <Route
+                path="settings/billing"
+                element={<LazyRoute page={BillingSettings} />}
+              />
+              <Route
+                path="settings/api-keys"
+                element={<LazyRoute page={ApiKeysSettings} />}
+              />
+              <Route
+                path="settings/connected-apps"
+                element={<LazyRoute page={ConnectedAppsSettings} />}
+              />
+              <Route
+                path="settings/mcp-and-cli"
+                element={<LazyRoute page={McpAndCliSettings} />}
+              />
+              <Route
+                path="settings/agents"
+                element={<LazyRoute page={AgentsSettings} />}
+              />
+              <Route
+                path="settings/agent-profiles"
+                element={<LazyRoute page={AgentProfilesSettings} />}
+              />
+              <Route
+                path="settings/share-links"
+                element={<LazyRoute page={ShareLinksSettings} />}
+              />
+              <Route
+                path="settings/integrations"
+                element={<LazyRoute page={IntegrationsSettings} />}
+              />
+              <Route
+                path="settings/export"
+                element={<LazyRoute page={ExportSettings} />}
+              />
+              <Route
+                path="settings/import"
+                element={<LazyRoute page={ImportSettings} />}
+              />
+              <Route
+                path="settings/security"
+                element={<LazyRoute page={SecuritySettings} />}
+              />
+              <Route
+                path="settings/features"
+                element={<LazyRoute page={FeaturesSettings} />}
+              />
+              <Route
+                path="settings/audit-log"
+                element={<LazyRoute page={AuditLogSettings} />}
+              />
+              <Route
+                path="settings/notifications"
+                element={<LazyRoute page={NotificationsSettings} />}
+              />
+              <Route
+                path="settings/account/profile"
+                element={<LazyRoute page={ProfileSettings} />}
+              />
+              <Route
+                path="settings/account/preferences"
+                element={<LazyRoute page={PreferencesSettings} />}
+              />
+              <Route
+                path="settings/account/security"
+                element={<LazyRoute page={AccountSecuritySettings} />}
+              />
+              <Route
+                path="team/:keyPrefix/settings"
+                element={<LazyRoute page={TeamSettings} />}
+              />
+            </Route>
 
-          <Route path="new" element={<NewIssue />} />
-          <Route path="team/:keyPrefix/new" element={<NewIssue />} />
-          <Route path="team/:keyPrefix" element={<Team />} />
-          <Route path="team/:keyPrefix/board" element={<Board />} />
-          <Route path="team/:keyPrefix/archive" element={<TeamArchive />} />
-          <Route path="team/:keyPrefix/trash" element={<TeamTrash />} />
-          <Route path="team/:keyPrefix/triage" element={<TeamTriage />} />
-          <Route path="team/:keyPrefix/cycles" element={<Cycles />} />
-          <Route
-            path="team/:keyPrefix/cycles/current"
-            element={<CurrentCycle />}
-          />
-          <Route
-            path="team/:keyPrefix/cycles/:cycleId"
-            element={<CycleDetail />}
-          />
-          <Route element={<FeatureGate feature="releases" />}>
-            <Route path="team/:keyPrefix/releases" element={<Releases />} />
+            <Route path="new" element={<NewIssue />} />
+            <Route path="team/:keyPrefix/new" element={<NewIssue />} />
+            <Route path="team/:keyPrefix" element={<Team />} />
+            <Route path="team/:keyPrefix/board" element={<Board />} />
             <Route
-              path="team/:keyPrefix/releases/:releaseId"
-              element={<ReleaseDetail />}
+              path="team/:keyPrefix/archive"
+              element={<LazyRoute page={TeamArchive} />}
+            />
+            <Route
+              path="team/:keyPrefix/trash"
+              element={<LazyRoute page={TeamTrash} />}
+            />
+            <Route
+              path="team/:keyPrefix/triage"
+              element={<LazyRoute page={TeamTriage} />}
+            />
+            <Route
+              path="team/:keyPrefix/cycles"
+              element={<LazyRoute page={Cycles} />}
+            />
+            <Route
+              path="team/:keyPrefix/cycles/current"
+              element={<LazyRoute page={CurrentCycle} />}
+            />
+            <Route
+              path="team/:keyPrefix/cycles/:cycleId"
+              element={<LazyRoute page={CycleDetail} />}
+            />
+            <Route element={<FeatureGate feature="releases" />}>
+              <Route
+                path="team/:keyPrefix/releases"
+                element={<LazyRoute page={Releases} />}
+              />
+              <Route
+                path="team/:keyPrefix/releases/:releaseId"
+                element={<LazyRoute page={ReleaseDetail} />}
+              />
+            </Route>
+            <Route element={<FeatureGate feature="documents" />}>
+              <Route
+                path="team/:keyPrefix/documents"
+                element={<LazyRoute page={TeamDocuments} />}
+              />
+              <Route
+                path="documents/:documentId"
+                element={<LazyRoute page={DocumentDetail} />}
+              />
+            </Route>
+            <Route
+              path="team/:keyPrefix/standup"
+              element={<LazyRoute page={Standup} />}
+            />
+            <Route
+              path="team/:keyPrefix/views"
+              element={<LazyRoute page={Views} />}
+            />
+
+            <Route path="projects" element={<LazyRoute page={Projects} />} />
+            <Route
+              path="projects/:id"
+              element={<LazyRoute page={ProjectDetail} />}
+            />
+            <Route element={<FeatureGate feature="initiatives" />}>
+              <Route
+                path="initiatives"
+                element={<LazyRoute page={Initiatives} />}
+              />
+              <Route
+                path="initiatives/:id"
+                element={<LazyRoute page={InitiativeDetail} />}
+              />
+            </Route>
+            <Route element={<FeatureGate feature="customers" />}>
+              <Route
+                path="customers"
+                element={<LazyRoute page={Customers} />}
+              />
+              <Route
+                path="customers/:customerId"
+                element={<LazyRoute page={CustomerDetail} />}
+              />
+            </Route>
+
+            <Route path="issues" element={<MyIssues />} />
+            <Route path="issues/:key" element={<IssueDetail />} />
+            <Route path="search" element={<LazyRoute page={Search} />} />
+            <Route path="inbox" element={<LazyRoute page={Inbox} />} />
+            <Route path="reviews" element={<LazyRoute page={Reviews} />} />
+            <Route element={<FeatureGate feature="pulse" />}>
+              <Route path="pulse" element={<LazyRoute page={Pulse} />} />
+            </Route>
+            <Route path="roadmap" element={<LazyRoute page={Roadmap} />} />
+            <Route path="views" element={<LazyRoute page={Views} />} />
+            <Route path="views/new" element={<LazyRoute page={NewView} />} />
+            <Route
+              path="views/dashboards/:dashboardId"
+              element={<LazyRoute page={DashboardDetail} />}
+            />
+            <Route
+              path="views/:viewId"
+              element={<LazyRoute page={ViewDetail} />}
+            />
+            <Route
+              path="members/:userId"
+              element={<LazyRoute page={MemberDetail} />}
+            />
+
+            <Route path="p/:keyPrefix" element={<LegacyTeamRedirect />} />
+            <Route
+              path="p/:keyPrefix/board"
+              element={<LegacyTeamRedirect to="board" />}
+            />
+            <Route
+              path="p/:keyPrefix/cycles"
+              element={<LegacyTeamRedirect to="cycles" />}
+            />
+            <Route
+              path="p/:keyPrefix/milestones"
+              element={<LegacyTeamRedirect to="projects" />}
             />
           </Route>
-          <Route element={<FeatureGate feature="documents" />}>
-            <Route
-              path="team/:keyPrefix/documents"
-              element={<TeamDocuments />}
-            />
-            <Route path="documents/:documentId" element={<DocumentDetail />} />
-          </Route>
-          <Route path="team/:keyPrefix/standup" element={<Standup />} />
-          <Route path="team/:keyPrefix/views" element={<Views />} />
-
-          <Route path="projects" element={<Projects />} />
-          <Route path="projects/:id" element={<ProjectDetail />} />
-          <Route element={<FeatureGate feature="initiatives" />}>
-            <Route path="initiatives" element={<Initiatives />} />
-            <Route path="initiatives/:id" element={<InitiativeDetail />} />
-          </Route>
-          <Route element={<FeatureGate feature="customers" />}>
-            <Route path="customers" element={<Customers />} />
-            <Route path="customers/:customerId" element={<CustomerDetail />} />
-          </Route>
-
-          <Route path="issues" element={<MyIssues />} />
-          <Route path="issues/:key" element={<IssueDetail />} />
-          <Route path="search" element={<Search />} />
-          <Route path="inbox" element={<Inbox />} />
-          <Route path="reviews" element={<Reviews />} />
-          <Route element={<FeatureGate feature="pulse" />}>
-            <Route path="pulse" element={<Pulse />} />
-          </Route>
-          <Route path="roadmap" element={<Roadmap />} />
-          <Route path="views" element={<Views />} />
-          <Route path="views/new" element={<NewView />} />
-          <Route
-            path="views/dashboards/:dashboardId"
-            element={<DashboardDetail />}
-          />
-          <Route path="views/:viewId" element={<ViewDetail />} />
-          <Route path="members/:userId" element={<MemberDetail />} />
-
-          <Route path="p/:keyPrefix" element={<LegacyTeamRedirect />} />
-          <Route
-            path="p/:keyPrefix/board"
-            element={<LegacyTeamRedirect to="board" />}
-          />
-          <Route
-            path="p/:keyPrefix/cycles"
-            element={<LegacyTeamRedirect to="cycles" />}
-          />
-          <Route
-            path="p/:keyPrefix/milestones"
-            element={<LegacyTeamRedirect to="projects" />}
-          />
         </Route>
       </Route>
     </Route>
