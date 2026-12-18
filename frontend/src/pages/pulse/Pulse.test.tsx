@@ -24,6 +24,7 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import Pulse from './Pulse';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const listPulse =
   vi.fn<(workspaceId: string, query?: PulseQuery) => Promise<PulseListRead>>();
@@ -771,6 +772,7 @@ describe('the Pulse page while its feed loads', () => {
     await waitFor(() => {
       expect(placeholder).toHaveAttribute('data-pending', 'shown');
     });
+    expect(findPlaceholderText(document.body)).toEqual([]);
     expect(screen.queryByText(/No updates/)).not.toBeInTheDocument();
   });
 

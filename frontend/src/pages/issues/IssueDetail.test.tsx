@@ -56,6 +56,7 @@ import {
 import IssuePane from '../../components/issues/IssuePane';
 import IssueDetail from './IssueDetail';
 import { teamConfigsFrom } from '../../test/teamConfigs';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const getIssueByKey = vi.fn<(key?: string) => Promise<IssueRead>>();
 const updateIssue = vi.fn<(id: string, body: unknown) => Promise<IssueRead>>();
@@ -1621,6 +1622,12 @@ describe('the properties panel while its lists load', () => {
     await waitFor(() => {
       expect(status).toHaveAttribute('data-pending', 'shown');
     });
+    expect(
+      findPlaceholderText(panel, {
+        pendingText: [/^Unknown$/],
+        extraText: ['Status', 'Add label', 'No assignee'],
+      }).map((match) => match.text)
+    ).toEqual([]);
     expect(
       within(panel).getByRole('status', { name: 'Loading assignee' })
     ).toBeInTheDocument();

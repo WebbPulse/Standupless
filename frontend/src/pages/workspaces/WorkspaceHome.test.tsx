@@ -34,6 +34,7 @@ import WorkspaceHome from './WorkspaceHome';
 import { clearHomeCache } from './home/homeCache';
 import { READY_READ } from '../../test/readState';
 import type { ReadState } from '../../lib/readState';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const contextRead = vi.fn<() => ReadState>();
 
@@ -661,6 +662,7 @@ describe('WorkspaceHome while its reads are pending or failed', () => {
     await waitFor(() => {
       expect(placeholder).toHaveAttribute('data-pending', 'shown');
     });
+    expect(findPlaceholderText(document.body)).toEqual([]);
     expect(
       screen.queryByRole('list', { name: 'Your open issues' })
     ).not.toBeInTheDocument();

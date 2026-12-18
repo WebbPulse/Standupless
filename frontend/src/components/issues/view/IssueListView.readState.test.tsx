@@ -27,6 +27,7 @@ import {
 import IssueListView from './IssueListView';
 import { READY_READ } from '../../../test/readState';
 import type { ReadState } from '../../../lib/readState';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 vi.mock(
   '../../../hooks/useProjectStatuses',
@@ -137,6 +138,7 @@ describe('IssueListView while the team config read is pending', () => {
       vi.advanceTimersByTime(150);
     });
     expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    expect(findPlaceholderText(document.body)).toEqual([]);
     expect(screen.queryByText(/No issues/)).not.toBeInTheDocument();
     expect(screen.queryByText('Issue 1')).not.toBeInTheDocument();
   });

@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { cn } from '@webbpulse/ui';
+import { cn, Skeleton as SkeletonSlot } from '@webbpulse/ui';
 
 /** Props for Skeleton: the shape to hold, through the usual class list. */
 export interface SkeletonProps {
@@ -17,8 +17,7 @@ export interface SkeletonProps {
  * technology and the surrounding container carries the spoken label.
  */
 export const Skeleton: React.FC<SkeletonProps> = ({ className = '' }) => (
-  <span
-    aria-hidden="true"
+  <SkeletonSlot
     className={cn('block animate-pulse rounded-sm bg-raised', className)}
   />
 );
