@@ -1400,6 +1400,13 @@ def _bulk_names(call: ToolCall, patch: dict[str, Any], team_id: str | None) -> N
     A milestone named without a project is resolved by `_bulk_milestone` instead.
     Labels both added and removed are left as sent, for the route to refuse.
     The synthetic triage status resolves in any selection, since every team shares it.
+    A cycle, project or milestone sent by id is confirmed with one point read, and
+    only a value that is not an id falls back to reading the team's rows by name.
+
+    Args:
+        call: The tool call, carrying the repositories and the caller.
+        patch: The bulk patch, rewritten in place.
+        team_id: The selection's single team, or `None` when it spans teams.
     """
     workspace_id = call.context.workspace_id
     triage = bool(patch.get("status_id")) and _is_triage(str(patch["status_id"]))
@@ -1416,15 +1423,24 @@ def _bulk_names(call: ToolCall, patch: dict[str, Any], team_id: str | None) -> N
         if patch.get(name) and not overlap:
             labels = labels or call.repositories.team_config.list_labels(workspace_id, team_id)
             patch[name] = [_label_ref(labels, str(item)) for item in patch[name]]
-    if patch.get("cycle_id") and str(patch["cycle_id"]).strip().casefold() not in RELATIVE_CYCLES:
-        cycles, _ = call.repositories.planning.list_cycles(workspace_id, team_id, limit=500)
-        patch["cycle_id"] = _by_name(cycles, "cycle_id", str(patch["cycle_id"]))
-    if patch.get("project_id"):
-        projects = [row for row in call.repositories.planning.list_projects(workspace_id) if team_id in row.team_ids]
-        patch["project_id"] = _by_name(projects, "project_id", str(patch["project_id"]))
-    if patch.get("project_milestone_id") and patch.get("project_id"):
-        milestones = call.repositories.planning.list_milestones(workspace_id, str(patch["project_id"]))
-        patch["project_milestone_id"] = _by_name(milestones, "milestone_id", str(patch["project_milestone_id"]))
+    planning = call.repositories.planning
+    cycle_ref = str(patch.get("cycle_id") or "")
+    if cycle_ref and cycle_ref.strip().casefold() not in RELATIVE_CYCLES:
+        if planning.get_cycle(workspace_id, team_id, cycle_ref) is None:
+            cycles, _ = planning.list_cycles(workspace_id, team_id, limit=500)
+            patch["cycle_id"] = _by_name(cycles, "cycle_id", cycle_ref)
+    project_ref = str(patch.get("project_id") or "")
+    if project_ref:
+        found = planning.get_project(workspace_id, project_ref)
+        if found is None or team_id not in found.team_ids:
+            projects = [row for row in planning.list_projects(workspace_id) if team_id in row.team_ids]
+            patch["project_id"] = _by_name(projects, "project_id", project_ref)
+    milestone_ref = str(patch.get("project_milestone_id") or "")
+    if milestone_ref and patch.get("project_id"):
+        project_id = str(patch["project_id"])
+        if planning.get_milestone(workspace_id, project_id, milestone_ref) is None:
+            milestones = planning.list_milestones(workspace_id, project_id)
+            patch["project_milestone_id"] = _by_name(milestones, "milestone_id", milestone_ref)
 
 
 def _bulk_update_issues(call: ToolCall) -> Any:

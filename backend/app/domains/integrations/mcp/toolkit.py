@@ -307,7 +307,18 @@ def project_id_ref(call: ToolCall, value: Any) -> str:
 
     Only projects on a visible team are matched by name, so a name cannot probe for
     a project outside the caller's reach. An id is passed through for the write or
-    read path to hold to visibility itself.
+    read path to hold to visibility itself, after one point read; a name or short id
+    reads the project list once, and a miss there is authoritative.
+
+    Args:
+        call: The tool call, carrying the repositories and the caller.
+        value: The id, name or short id the agent sent.
+
+    Returns:
+        The project's id.
+
+    Raises:
+        ToolError: When the reference is empty, ambiguous or names no visible project.
     """
     reference = str(value).strip()
     if not reference:
@@ -317,17 +328,12 @@ def project_id_ref(call: ToolCall, value: Any) -> str:
         return reference
     visible = set(visible_team_ids(call.repositories, call.context))
     folded = reference.casefold()
-    named = [
-        row
-        for row in call.repositories.planning.list_projects(workspace_id)
-        if row.name.casefold() == folded and visible_project_teams(row, visible)
+    candidates = [
+        row for row in call.repositories.planning.list_projects(workspace_id) if visible_project_teams(row, visible)
     ]
+    named = [row for row in candidates if row.name.casefold() == folded]
     if not named:
-        named = [
-            row
-            for row in call.repositories.planning.list_projects(workspace_id)
-            if project_slug_id(row.project_id) == folded and visible_project_teams(row, visible)
-        ]
+        named = [row for row in candidates if project_slug_id(row.project_id) == folded]
     if len(named) > 1:
         raise ambiguous("project", reference)
     if not named:
