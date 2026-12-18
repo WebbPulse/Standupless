@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Check the commit is an ancestor of main
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.ref_type == 'tag'
         env:
           SHA: ${{ github.sha }}
         run: |
