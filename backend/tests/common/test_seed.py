@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from webbpulse.seed import SeedError, SeedRefused, generate, run
@@ -11,9 +13,10 @@ from webbpulse.seed import SeedError, SeedRefused, generate, run
 from app.common.api.schemas.issues import TITLE_MAX
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.db.dynamo.client import table_name
-from app.common.db.dynamo.tables import COMMENTS, ISSUES, WORKSPACES
+from app.common.db.dynamo.tables import COMMENTS, COUNTERS, ISSUES, USERS, WORKSPACES
+from app.common.db.dynamo.users import EMAIL_INDEX
 from seed import build
-from seed.job import PRODUCTION_ACCOUNT_IDS, build_job, owner_from_environment, seed_profile, table_prefix
+from seed.job import JOB, PRODUCTION_ACCOUNT_IDS, build_job, owner_from_environment, seed_profile, table_prefix
 from seed.profile import PROFILE, SOURCE_TEAM_ISSUES, Pathologies, Profile, TeamShape, scaled_profile
 
 TINY = Profile(
@@ -259,3 +262,83 @@ def test_e2e_lookup_constants_match_the_profile(monkeypatch: pytest.MonkeyPatch)
     assert module.HUGE_TEAM_KEY == huge.shape.key_prefix
     assert module.HUGE_PROJECT_NAME == f"{huge.shape.key_prefix} project 000"
     assert module.ISSUE_COUNT == PROFILE.issue_count
+
+
+DEPLOY_ROLE_TERRAFORM = Path(__file__).resolve().parents[3] / "terraform" / "iam_github_actions.tf"
+
+
+def _deploy_role_source() -> str:
+    """The deploy role's Terraform, which the staging e2e job seeds through.
+
+    Returns:
+        The file's text.
+    """
+    if not DEPLOY_ROLE_TERRAFORM.exists():
+        pytest.skip("terraform/iam_github_actions.tf is not present")
+    return DEPLOY_ROLE_TERRAFORM.read_text()
+
+
+def _statement(source: str, sid: str) -> str:
+    """The text of one deploy role policy statement.
+
+    Args:
+        source: The deploy role's Terraform.
+        sid: The statement's sid.
+
+    Returns:
+        The statement's body, from its sid to its closing brace.
+    """
+    match = re.search(rf'sid\s*=\s*"{sid}"(.*?)\n\s*\}}', source, re.DOTALL)
+    assert match, f"deploy role statement {sid} not found"
+    return match.group(1)
+
+
+def _strings(text: str) -> list[str]:
+    """Every double-quoted string in a Terraform fragment.
+
+    Args:
+        text: The fragment.
+
+    Returns:
+        The strings, in order.
+    """
+    return re.findall(r'"([^"]*)"', text)
+
+
+def test_deploy_role_seed_grant_covers_every_table_the_seed_writes() -> None:
+    """The staging e2e seed runs as the deploy role, so it may batch-read and write every seeded table."""
+    source = _deploy_role_source()
+    declared = re.search(r"e2e_seed_tables\s*=\s*\[(.*?)\]", source, re.DOTALL)
+    assert declared, "e2e_seed_tables not declared"
+    tables = set(_strings(declared.group(1)))
+    assert tables == {row.table.suffix for row in _all_rows(TINY)} | {JOB.manifest_table}
+    rows = _statement(source, "E2ESeedWriteRows")
+    assert _strings(rows.split("resources")[0]) == ["dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"]
+    assert "local.e2e_seed_tables" in rows
+    assert "/index/" not in rows
+
+
+def test_deploy_role_seed_grant_reads_and_writes_only_the_manifest_item() -> None:
+    """Single-item reads and writes are granted on the manifest's table alone."""
+    manifest = _statement(_deploy_role_source(), "E2ESeedManifest")
+    assert JOB.manifest_table == COUNTERS.suffix
+    assert _strings(manifest) == ["dynamodb:GetItem", "dynamodb:PutItem", COUNTERS.suffix]
+
+
+def test_deploy_role_seed_grant_queries_only_the_owner_email_index() -> None:
+    """The owner lookup queries the users email index, and nothing else in users."""
+    lookup = _statement(_deploy_role_source(), "E2ESeedOwnerLookup")
+    actions, resources = lookup.split("resources")
+    assert _strings(actions) == ["dynamodb:Query"]
+    assert resources.strip() == f'= ["${{module.dynamodb.table_arns["{USERS.suffix}"]}}/index/{EMAIL_INDEX}"]'
+
+
+def test_deploy_role_seed_grant_is_staging_only_and_attached() -> None:
+    """The seed grant exists only in staging, where the seed's guard lets it run, and reaches the role."""
+    source = _deploy_role_source()
+    block = re.search(r"e2e_seed_policy_statements = \[(.*?)\n  \]", source, re.DOTALL)
+    assert block, "e2e_seed_policy_statements not declared"
+    assert block.group(1).rstrip().endswith('] : statement if var.environment == "staging"')
+    role = re.search(r'module "github_actions_role" \{(.*?)\n\}', source, re.DOTALL)
+    assert role, "github_actions_role module block not found"
+    assert "local.e2e_seed_policy_statements," in role.group(1)

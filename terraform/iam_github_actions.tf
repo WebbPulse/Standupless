@@ -119,6 +119,28 @@ locals {
     ] : statement if var.environment == "staging"
   ]
 
+  e2e_seed_tables = ["activity", "comments", "counters", "issues", "memberships", "planning", "team_config", "teams", "workspaces"]
+
+  e2e_seed_policy_statements = [
+    for statement in [
+      {
+        sid       = "E2ESeedWriteRows"
+        actions   = ["dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"]
+        resources = [for table in local.e2e_seed_tables : module.dynamodb.table_arns[table]]
+      },
+      {
+        sid       = "E2ESeedManifest"
+        actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+        resources = [module.dynamodb.table_arns["counters"]]
+      },
+      {
+        sid       = "E2ESeedOwnerLookup"
+        actions   = ["dynamodb:Query"]
+        resources = ["${module.dynamodb.table_arns["users"]}/index/email_lower-index"]
+      },
+    ] : statement if var.environment == "staging"
+  ]
+
   deploy_artifact_policy_statements = concat(
     local.codeartifact_read_policy_statements,
     local.lambda_artifact_policy_statements,
@@ -137,6 +159,7 @@ module "github_actions_role" {
     module.api.e2e_reader_policy_statements,
     local.gate_policy_statements,
     local.e2e_signing_policy_statements,
+    local.e2e_seed_policy_statements,
     local.slack_config_assume_policy_statements,
   )
 
