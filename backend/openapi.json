@@ -55992,7 +55992,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/releases": {
       "get": {
-        "description": "Every release of the teams the caller can see with the issues each carries, newest first.\n\nWhat an issue list groups and labels its rows by when it shows releases. The\nrouter is mounted before the issue routes so `releases` is not read as an id.",
+        "description": "Every release of the teams the caller can see with the issues each carries, newest first.\n\nWhat an issue list groups and labels its rows by when it shows releases. A\nlist names its teams with repeated `team_id` keys so only those are read;\nwith none every visible team is. The router is mounted before the issue\nroutes so `releases` is not read as an id.",
         "operationId": "list_release_index_api_workspaces__workspace_id__issues_releases_get",
         "parameters": [
           {
@@ -56003,6 +56003,25 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Team Id"
             }
           }
         ],

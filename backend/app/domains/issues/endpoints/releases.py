@@ -6,9 +6,9 @@ while the releases themselves are written by the teams image.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 
 from app.common import releases
 from app.common.api.dependencies.authz import AuthzContext, Capability, require
@@ -22,13 +22,16 @@ router = APIRouter()
 def list_release_index(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
+    team_id: Annotated[Optional[list[str]], Query()] = None,
 ) -> ReleaseIndexRead:
     """Every release of the teams the caller can see with the issues each carries, newest first.
 
-    What an issue list groups and labels its rows by when it shows releases. The
-    router is mounted before the issue routes so `releases` is not read as an id.
+    What an issue list groups and labels its rows by when it shows releases. A
+    list names its teams with repeated `team_id` keys so only those are read;
+    with none every visible team is. The router is mounted before the issue
+    routes so `releases` is not read as an id.
     """
-    return releases.release_index(repositories, context)
+    return releases.release_index(repositories, context, team_id)
 
 
 @router.get("/{workspace_id}/issues/{issue_id}/releases", response_model=IssueReleaseListRead)
