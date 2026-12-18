@@ -64,8 +64,10 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read
     with:
       environment: ${{ needs.resolve-env.outputs.environment }}
+      backend-workflows: Deploy Backend
       node-version: "22"
       working-directory: frontend
       cache-dependency-path: frontend/package-lock.json
