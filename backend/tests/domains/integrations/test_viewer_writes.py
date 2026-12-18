@@ -17,11 +17,19 @@ from app.common.api.dependencies.authz import live_scopes_for
 from app.common.db.dynamo.api_keys import API_KEY_SCOPES
 from app.common.db.dynamo.base import utc_now
 from app.domains.integrations.chat.people import ReadOnlyMember, member_context
+from app.domains.integrations.consumers import events
 from app.domains.integrations.issue_sync import _author_for_github
 from app.domains.integrations.mcp.transport import READ_ONLY_ROLE
 from app.domains.integrations.realtime import websocket
 from tests.domains.helpers import add_member, make_user
 from tests.domains.integrations.conftest import MEMBER, TEAM, WORKSPACE, seed_issue
+from tests.domains.integrations.test_events_consumer import (
+    link_github_account,
+    links_of,
+    pull_request_event,
+    sqs_record,
+    status_ids,
+)
 from tests.domains.integrations.test_mcp import tool
 from tests.domains.integrations.test_mcp_tools import answer, mint_for
 from tests.domains.integrations.test_realtime import FakeSender, connected, verifier, ws_event
@@ -29,6 +37,10 @@ from tests.domains.integrations.test_realtime import FakeSender, connected, veri
 VIEWER = "01JB0000000000000000000VWR"
 
 VIEWER_EMAIL = "viewer@example.com"
+
+VIEWER_GITHUB_ID = 6262
+
+__all__ = ["status_ids"]
 
 GITHUB_USER_ID = "4242"
 
@@ -124,3 +136,35 @@ def test_a_viewer_is_never_shown_editing(repositories: Any, viewer: str) -> None
     )
 
     assert json.loads(response["body"])["viewers"] == [{"user_id": viewer, "editing": False}]
+
+
+def test_a_viewers_fork_pull_request_links_nothing_and_moves_nothing(
+    repositories: Any,
+    installed: str,
+    viewer: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A viewer's linked GitHub account earns no trust: their fork pull request is treated as an outsider's."""
+    link_github_account(repositories, VIEWER_GITHUB_ID, viewer)
+    before = repositories.issues.get(WORKSPACE, issue.issue_id).status_id
+
+    events.handle_record(
+        repositories,
+        sqs_record(
+            pull_request_event(
+                title="Fixes ABC-1",
+                branch="abc-1",
+                author_association="NONE",
+                author_id=VIEWER_GITHUB_ID,
+                head_repository="outsider/standupless",
+            )
+        ),
+    )
+
+    assert links_of(repositories, issue) == []
+    assert repositories.issues.get(WORKSPACE, issue.issue_id).status_id == before
+    assert status_ids["started"] != before
+    assert enqueued == []
