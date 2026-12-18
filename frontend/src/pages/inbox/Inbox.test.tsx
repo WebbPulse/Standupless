@@ -67,6 +67,7 @@ import { boundKeys, keysBound } from '../../test/shortcuts';
 import { swipe } from '../../test/touch';
 import {
   installFakeIntersectionObserver,
+  reachListEnd,
   scrollListEndIntoReach,
 } from '../../test/intersection';
 import Inbox from './Inbox';
@@ -2075,9 +2076,7 @@ describe('split inbox', () => {
     await screen.findByText('Cache the token');
     expect(screen.getByText('1+ notifications')).toBeInTheDocument();
     expect(listInbox).toHaveBeenCalledTimes(1);
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
 
     expect(
       container.querySelector('[data-list-end][aria-busy="true"]')
@@ -2127,9 +2126,7 @@ describe('split inbox', () => {
     renderPage();
 
     await screen.findByText('Cache the token');
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
     await screen.findByRole('button', { name: 'Retry' });
     act(() => {
       scrollListEndIntoReach();

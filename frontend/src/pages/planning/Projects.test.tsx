@@ -66,6 +66,7 @@ import Projects from './Projects';
 import { ROW_STAMPS } from '../../test/apiRows';
 import {
   installFakeIntersectionObserver,
+  reachListEnd,
   scrollListEndIntoReach,
 } from '../../test/intersection';
 
@@ -429,9 +430,7 @@ describe('Projects', () => {
     expect(listProjects).toHaveBeenCalledWith({ limit: PROJECTS_PAGE_LIMIT });
     expect(screen.getByText('2+ projects')).toBeInTheDocument();
 
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
 
     expect(
       await screen.findByRole('link', { name: 'Follow-up' })
@@ -471,9 +470,7 @@ describe('Projects', () => {
     renderPage();
 
     await screen.findByRole('link', { name: 'Launch' });
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
     await screen.findByRole('button', { name: 'Retry' });
     act(() => {
       scrollListEndIntoReach();

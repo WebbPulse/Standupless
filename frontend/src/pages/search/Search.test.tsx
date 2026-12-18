@@ -15,6 +15,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   installFakeIntersectionObserver,
+  reachListEnd,
   scrollListEndIntoReach,
 } from '../../test/intersection';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
@@ -608,9 +609,7 @@ describe('search page', () => {
 
     expect(await screen.findByText('50+ issues')).toBeInTheDocument();
     expect(search).toHaveBeenCalledTimes(1);
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
 
     expect(await screen.findByText('51 issues')).toBeInTheDocument();
     expect(screen.getByText('Cache task 50')).toBeInTheDocument();
@@ -647,9 +646,7 @@ describe('search page', () => {
     renderPage('/w/mine/search?q=cache&type=issues');
 
     await screen.findByText('50+ issues');
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByText('Late match')).toBeInTheDocument();

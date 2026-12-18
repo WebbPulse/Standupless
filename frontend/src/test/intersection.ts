@@ -3,7 +3,8 @@
  * list end into reach on demand instead of jsdom, which has no observer.
  */
 
-import { vi } from 'vitest';
+import { act, waitFor } from '@testing-library/react';
+import { expect, vi } from 'vitest';
 
 /** What an observer callback reads of each entry. */
 type Watcher = (
@@ -48,4 +49,22 @@ export const scrollListEndIntoReach = (): void => {
   for (const watch of [...watchers]) {
     watch([{ isIntersecting: true }]);
   }
+};
+
+/**
+ * Waits until a list end is being watched, then brings it into reach.
+ *
+ * A page renders its rows before React runs the effect that starts the
+ * observer, so firing straight after the rows appear can find nothing to
+ * reach.
+ *
+ * @returns Once the watched list ends have been reached.
+ */
+export const reachListEnd = async (): Promise<void> => {
+  await waitFor(() => {
+    expect(watchers.size).toBeGreaterThan(0);
+  });
+  act(() => {
+    scrollListEndIntoReach();
+  });
 };

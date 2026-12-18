@@ -26,6 +26,7 @@ import type {
 import Pulse from './Pulse';
 import {
   installFakeIntersectionObserver,
+  reachListEnd,
   scrollListEndIntoReach,
 } from '../../test/intersection';
 import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
@@ -549,9 +550,7 @@ describe('the Pulse page', () => {
 
     expect(await screen.findByText('1+ updates')).toBeInTheDocument();
     expect(listPulse).toHaveBeenCalledTimes(1);
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
 
     expect(await screen.findByText('Kicked off')).toBeInTheDocument();
     expect(screen.getByText('Slipping a week')).toBeInTheDocument();
@@ -585,9 +584,7 @@ describe('the Pulse page', () => {
     renderPage();
 
     await screen.findByText('1+ updates');
-    act(() => {
-      scrollListEndIntoReach();
-    });
+    await reachListEnd();
     await screen.findByRole('button', { name: 'Retry' });
     act(() => {
       scrollListEndIntoReach();
