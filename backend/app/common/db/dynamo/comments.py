@@ -16,7 +16,7 @@ from typing import Any, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
-from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid
+from webbpulse.dynamodb import ConditionFailed, Page, Repository, TransactionCanceled, new_ulid
 
 from app.common.db.dynamo.base import as_item, build_repository, utc_now
 from app.common.db.dynamo.tables import COMMENTS
@@ -116,6 +116,11 @@ class Comment(BaseModel):
     `document_id` is set on a comment on a document rather than an issue. Such a
     row is partitioned under the document, carries the document id as its
     `issue_id` so every per-thread read works unchanged, and has no team.
+
+    `reply_count` is a tally every reply write moves on its parent, and
+    `reply_count_exact` says the tally is the true count: a comment written by a
+    person starts exact at zero, while a legacy or imported row starts inexact
+    until `stamp_reply_count` sets it from a read of the whole thread.
     """
 
     ws_issue: str
@@ -137,6 +142,8 @@ class Comment(BaseModel):
     resolution: ThreadResolution | None = None
     anchor: CommentAnchor | None = None
     document_id: str | None = None
+    reply_count: int = 0
+    reply_count_exact: bool = False
 
 
 def build_comment(
@@ -195,7 +202,24 @@ def as_comment_item(comment: Comment) -> dict[str, Any]:
         item.pop("anchor", None)
     if not item.get("document_id"):
         item.pop("document_id", None)
+    if not item.get("reply_count_exact"):
+        item.pop("reply_count_exact", None)
+        if not item.get("reply_count"):
+            item.pop("reply_count", None)
     return item
+
+
+def _key(workspace_id: str, issue_id: str, comment_id: str) -> dict[str, str]:
+    """The primary key of one comment row."""
+    return {"ws_issue": ws_issue(workspace_id, issue_id), "comment_id": comment_id}
+
+
+def _parent_failed(error: TransactionCanceled) -> bool:
+    """Whether a two-action reply transaction was cancelled by its parent's condition alone."""
+    reasons = error.reasons
+    if len(reasons) < 2:
+        return False
+    return reasons[0].get("Code") in (None, "None") and reasons[1].get("Code") == "ConditionalCheckFailed"
 
 
 class CommentRepository:
@@ -217,13 +241,88 @@ class CommentRepository:
         return as_comment(item) if item is not None else None
 
     def create(self, comment: Comment) -> Comment:
-        """Store a new comment, raising `ConditionFailed` when the id is taken.
+        """Store a new comment and count it against its parent, raising `ConditionFailed` when the id is taken.
 
         Conditional on absence rather than unconditional because a redelivered
-        write must never overwrite a comment somebody has since edited.
+        write must never overwrite a comment somebody has since edited. A comment a
+        person writes is stored with an exact count of zero, since nothing can
+        reply to an id that did not exist yet; an imported one is stored inexact,
+        because an import may write a reply before its parent. A reply moves its
+        parent's tally in the same transaction, so the two never drift apart, and
+        is stored alone when the parent row is not there.
+
+        Args:
+            comment: The comment to store.
+
+        Returns:
+            The comment as stored, with its reply count.
+
+        Raises:
+            ConditionFailed: When a comment with this id already exists.
         """
-        self._repository.put(as_comment_item(comment), condition=Attr("comment_id").not_exists())
-        return comment
+        stored = comment.model_copy(update={"reply_count": 0, "reply_count_exact": comment.import_batch_id is None})
+        absent = Attr("comment_id").not_exists()
+        if not stored.parent_comment_id:
+            self._repository.put(as_comment_item(stored), condition=absent)
+            return stored
+        parent = _key(stored.workspace_id, stored.issue_id, stored.parent_comment_id)
+        try:
+            self._repository.transact_write(
+                [
+                    self._repository.put_action(as_comment_item(stored), condition=absent),
+                    self._tally_action(parent, 1),
+                ]
+            )
+        except TransactionCanceled as error:
+            if not _parent_failed(error):
+                if error.conditional_check_failed:
+                    raise ConditionFailed(self._repository.table_name, "comment_id does not exist", None) from error
+                raise
+            self._repository.put(as_comment_item(stored), condition=absent)
+        return stored
+
+    def _tally_action(self, parent: Mapping[str, str], by: int) -> dict[str, Any]:
+        """A transaction action moving a parent's reply tally by `by`, conditioned on the parent existing."""
+        return self._repository.update_action(
+            parent,
+            update_expression="ADD #count :by",
+            expression_names={"#count": "reply_count"},
+            expression_values={":by": by},
+            condition=Attr("comment_id").exists(),
+        )
+
+    def stamp_reply_count(self, workspace_id: str, issue_id: str, comment_id: str, count: int, *, seen: int) -> bool:
+        """Record a comment's true reply count, unless a reply was written or removed since `seen` was read.
+
+        Optimistic rather than unconditional: `seen` is the tally on the row read
+        before the thread was counted, and any reply write in between moves the
+        tally, fails the condition and leaves the row inexact for the next reader
+        to count again.
+
+        Args:
+            workspace_id: The workspace the thread lives in.
+            issue_id: The issue or document the thread hangs off.
+            comment_id: The comment whose replies were counted.
+            count: How many direct replies the thread read found.
+            seen: The tally the row carried before the thread was read.
+
+        Returns:
+            Whether the count was recorded.
+        """
+        unchanged = Attr("reply_count").eq(seen)
+        if seen == 0:
+            unchanged = Attr("reply_count").not_exists() | unchanged
+        try:
+            self._repository.update(
+                _key(workspace_id, issue_id, comment_id),
+                update_expression="SET #count = :count, #exact = :exact",
+                expression_names={"#count": "reply_count", "#exact": "reply_count_exact"},
+                expression_values={":count": count, ":exact": True},
+                condition=Attr("comment_id").exists() & unchanged,
+            )
+        except ConditionFailed:
+            return False
+        return True
 
     def edit(
         self,
@@ -375,20 +474,55 @@ class CommentRepository:
         """Write a re-imported comment over the row an earlier import wrote, raising `ConditionFailed` when it is gone.
 
         Only the importer calls this, and the comment carries the new batch id, so
-        the rewrite stays off the announcing paths as the first write did.
+        the rewrite stays off the announcing paths as the first write did. The
+        rewritten row is inexact, and when the rewrite moves a reply to another
+        parent both parents are marked inexact, so the next read counts them again.
         """
-        self._repository.put(as_comment_item(comment), condition=Attr("comment_id").exists())
-        return comment
+        existing = self.get(comment.workspace_id, comment.issue_id, comment.comment_id)
+        stored = comment.model_copy(update={"reply_count": 0, "reply_count_exact": False})
+        self._repository.put(as_comment_item(stored), condition=Attr("comment_id").exists())
+        before = existing.parent_comment_id if existing is not None else None
+        if before != stored.parent_comment_id:
+            for parent_id in (before, stored.parent_comment_id):
+                if parent_id:
+                    self._mark_inexact(stored.workspace_id, stored.issue_id, parent_id)
+        return stored
+
+    def _mark_inexact(self, workspace_id: str, issue_id: str, comment_id: str) -> None:
+        """Drop the exact mark from one comment's reply count, leaving nothing when the row is gone."""
+        try:
+            self._repository.update(
+                _key(workspace_id, issue_id, comment_id),
+                update_expression="REMOVE #exact",
+                expression_names={"#exact": "reply_count_exact"},
+                condition=Attr("comment_id").exists(),
+            )
+        except ConditionFailed:
+            return
 
     def delete(self, workspace_id: str, issue_id: str, comment_id: str) -> bool:
         """Hard-delete one comment row, reporting whether one was there.
 
         A delete removes the row rather than setting a flag: the contract has no
         `deleted` field, so a tombstone would be a shape nothing renders.
+
+        A reply takes itself off its parent's tally in the same transaction, and is
+        removed alone when the parent row is already gone.
         """
-        if self.get(workspace_id, issue_id, comment_id) is None:
+        existing = self.get(workspace_id, issue_id, comment_id)
+        if existing is None:
             return False
-        self._repository.delete({"ws_issue": ws_issue(workspace_id, issue_id), "comment_id": comment_id})
+        key = _key(workspace_id, issue_id, comment_id)
+        if not existing.parent_comment_id:
+            self._repository.delete(key)
+            return True
+        parent = _key(workspace_id, issue_id, existing.parent_comment_id)
+        try:
+            self._repository.transact_write([self._repository.delete_action(key), self._tally_action(parent, -1)])
+        except TransactionCanceled as error:
+            if not _parent_failed(error):
+                raise
+            self._repository.delete(key)
         return True
 
     def list_for_issue(
@@ -495,6 +629,42 @@ class CommentRepository:
             {"ws_issue": ws_issue(workspace_id, issue_id), "comment_id": comment_id},
             ["parent_comment_id"],
         )
+
+    def reply_counts(
+        self, workspace_id: str, issue_id: str, comments: list[Comment], *, max_items: int = 1000
+    ) -> dict[str, int]:
+        """How many direct replies each of `comments` has, read from the rows themselves when every count is exact.
+
+        A page whose rows all carry an exact count costs no read at all. A row that
+        is inexact, a legacy or imported comment or a reply a delete turned into a
+        root, falls back to counting the whole thread once, and that count is
+        stamped onto each inexact row so the next read of it is free. A thread
+        past `max_items` is counted but not stamped, since the read was cut short.
+
+        Args:
+            workspace_id: The workspace the thread lives in.
+            issue_id: The issue or document the thread hangs off.
+            comments: The rows to answer counts for, all of this thread.
+            max_items: The most comments the fallback reads.
+
+        Returns:
+            Each comment's direct reply count, keyed by its id.
+        """
+        inexact = [comment for comment in comments if not comment.reply_count_exact]
+        if not inexact:
+            return {comment.comment_id: comment.reply_count for comment in comments}
+        thread = self.iter_for_issue(workspace_id, issue_id, max_items=max_items)
+        counts = self.count_replies(thread)
+        if len(thread) < max_items:
+            for comment in inexact:
+                self.stamp_reply_count(
+                    workspace_id,
+                    issue_id,
+                    comment.comment_id,
+                    counts.get(comment.comment_id, 0),
+                    seen=comment.reply_count,
+                )
+        return {comment.comment_id: counts.get(comment.comment_id, 0) for comment in comments}
 
     def count_replies(self, comments: list[Comment]) -> dict[str, int]:
         """How many direct replies each comment in one thread has.

@@ -78,7 +78,9 @@ class IndexReads:
 
 @contextmanager
 def _count_reads(monkeypatch: pytest.MonkeyPatch) -> Iterator[IndexReads]:
-    """Tally the issues table queries made inside the block, at the botocore call every read goes through.
+    """Tally the issues table row queries made inside the block, at the botocore call every read goes through.
+
+    A `Select=COUNT` query reads no rows into the page; it is the first page's total, so it is left out.
 
     Args:
         monkeypatch: The patcher that owns the wrap and undoes it.
@@ -93,7 +95,11 @@ def _count_reads(monkeypatch: pytest.MonkeyPatch) -> Iterator[IndexReads]:
     def counted(self: BaseClient, operation_name: str, api_params: dict[str, Any]) -> Any:
         """Make the call, and tally a query on the issues table."""
         response = original(self, operation_name, api_params)
-        if operation_name == "Query" and api_params.get("TableName") == issues_table:
+        if (
+            operation_name == "Query"
+            and api_params.get("TableName") == issues_table
+            and api_params.get("Select") != "COUNT"
+        ):
             reads.rows += len(response.get("Items", []))
             reads.indexes.append(api_params.get("IndexName"))
         return response
