@@ -144,7 +144,8 @@ module "github_actions_role" {
   } : null
 
   lambda_zip_deploy = local.backend_enabled ? {
-    function_arns = local.lambda_deploy_function_arns
+    function_arns        = local.lambda_deploy_function_arns
+    invoke_function_arns = local.lambda_deploy_function_arns
   } : null
 
   ecr_push = {
