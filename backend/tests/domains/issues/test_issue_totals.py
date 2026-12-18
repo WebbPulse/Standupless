@@ -194,6 +194,20 @@ def test_a_single_page_is_its_own_exact_total(client: TestClient, workspace: str
     assert (body["total"], body["total_is_lower_bound"]) == (3, False)
 
 
+def test_a_single_page_tallies_its_status_totals_without_reading_a_count(
+    client: TestClient, workspace: str, statuses: Any, issues: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scope list that fits on one page answers its per-status totals from that page, uncounted team or not."""
+    started = statuses["started"].status_id
+    with _reads(monkeypatch) as reads:
+        body = _list(client, workspace, team_id=TEAM)
+
+    assert (body["total"], body["total_is_lower_bound"]) == (3, False)
+    assert body["status_totals"][started] == 1
+    assert sum(body["status_totals"].values()) == 3
+    assert reads.issue_counts == 0
+
+
 def test_later_pages_carry_no_total(client: TestClient, workspace: str, counted: Any) -> None:
     """The client already holds the total from the first page, so a later one sends none."""
     first = _list(client, workspace, team_id=TEAM, limit=1)
