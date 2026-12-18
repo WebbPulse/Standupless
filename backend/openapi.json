@@ -56815,7 +56815,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}/comments": {
       "get": {
-        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
+        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts come from the rows on the page, which carry a count every reply\nwrite keeps, rather than from counting the page: a reply can sit on a later\npage than its parent. Only a page holding a row whose count is not yet exact\nreads the whole thread, once, and records the count on that row.",
         "operationId": "list_comments_api_workspaces__workspace_id__issues__issue_id__comments_get",
         "parameters": [
           {
