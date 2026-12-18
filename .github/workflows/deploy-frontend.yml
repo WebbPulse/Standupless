@@ -52,7 +52,11 @@ jobs:
           BUILD_ENV=$(python3 -c 'import json, os; print(json.dumps({
               "VITE_API_URL": os.environ["VITE_API_URL"],
               "VITE_DATA_API_URL": os.environ.get("VITE_DATA_API_URL", ""),
-              "VITE_REALTIME_URL": os.environ.get("VITE_REALTIME_URL", ""),
+              "VITE_REALTIME_URL": (
+                  "wss://realtime." + os.environ["VITE_API_URL"].rstrip("/").removeprefix("https://api.")
+                  if os.environ["VITE_API_URL"].startswith("https://api.")
+                  else os.environ.get("VITE_REALTIME_URL", "")
+              ),
               "VITE_DESKTOP_HANDOFF_SCHEMES": os.environ["VITE_DESKTOP_HANDOFF_SCHEMES"],
               "STANDUPLESS_MOBILE_APP_ID": os.environ["STANDUPLESS_MOBILE_APP_ID"],
               "STANDUPLESS_APPLE_TEAM_ID": os.environ.get("STANDUPLESS_APPLE_TEAM_ID", ""),

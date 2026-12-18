@@ -368,6 +368,11 @@ locals {
         REALTIME_ENDPOINT_URL = local.realtime_enabled ? local.realtime_management_url : ""
       } : {},
 
+      name == "integrations-realtime-consumer" && local.staging_gate_enabled ? {
+        REALTIME_GATE_KEY_PAIR_ID   = module.staging_access_gate[0].signing_key_pair_id
+        REALTIME_GATE_COOKIE_DOMAIN = module.staging_access_gate[0].cookie_domain
+      } : {},
+
       name == "views-notify-consumer" ? {
         WEBHOOK_DISPATCH_QUEUE_URL = local.github_queues_enabled ? module.webhook_dispatch_queue[0].queue_url : ""
         EMAIL_INTAKE_DOMAIN        = local.email_intake_enabled ? local.email_intake_domain : ""
@@ -863,6 +868,14 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Effect   = "Allow"
           Action   = ["execute-api:ManageConnections"]
           Resource = ["${aws_apigatewayv2_api.realtime[0].execution_arn}/${local.realtime_stage}/POST/@connections/*"]
+        },
+      ] : [],
+      each.key == "integrations-realtime-consumer" && local.staging_gate_enabled ? [
+        {
+          Sid      = "ReadTheStagingGatePublicKey"
+          Effect   = "Allow"
+          Action   = ["cloudfront:GetPublicKey"]
+          Resource = ["*"]
         },
       ] : [],
       each.key == "integrations" ? [

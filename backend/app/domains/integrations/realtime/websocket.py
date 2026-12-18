@@ -17,6 +17,10 @@ The token is checked once, at connect. What a connection may hear is decided per
 notice from the member's current rows, so an expired token costs nothing and a
 removed member hears nothing more.
 
+In staging, `$connect` first requires the staging access gate's signed cookies,
+checked by `gate` the way the HTTP API's authorizer checks them, and refuses a
+socket without them with a 403 before the token is looked at.
+
 `presence` and `presence_leave` report which issue or document a page has open,
 and are handled in `presence`.
 """
@@ -34,6 +38,7 @@ from webbpulse.events import register_stream_consumer
 from app.common.api.dependencies.repositories import Repositories
 from app.domains.integrations.realtime import presence as presence_routes
 from app.domains.integrations.realtime.fanout import default_sender
+from app.domains.integrations.realtime.gate import GateCookieCheck, default_gate
 from app.domains.integrations.realtime.presence import SenderFactory
 
 _log = logging.getLogger(__name__)
@@ -86,8 +91,22 @@ def connect(
     event: Mapping[str, Any],
     connection_id: str,
     verifier: TokenVerifier | None,
+    gate: GateCookieCheck | None = None,
 ) -> dict[str, Any]:
-    """Accept a socket for a verified, unsuspended member under their limit, or refuse it."""
+    """Accept a socket for a verified, unsuspended member under their limit, or refuse it.
+
+    Args:
+        repositories: The function's repository bundle.
+        event: The `$connect` event.
+        connection_id: The socket's API Gateway connection id.
+        verifier: Verifies the identity access token, or None where none can be built.
+        gate: The staging access gate check, or None where the environment has no gate.
+
+    Returns:
+        The integration response: 200 accepts, anything else refuses the socket.
+    """
+    if gate is not None and not gate.admits(event):
+        return _status(403)
     token = _token(event)
     if not token or verifier is None:
         return _status(401)
@@ -148,8 +167,20 @@ def handle_event(
     event: Mapping[str, Any],
     verifier: TokenVerifier | None,
     sender_factory: SenderFactory = default_sender,
+    gate: GateCookieCheck | None = None,
 ) -> dict[str, Any]:
-    """Route one WebSocket event by its route key."""
+    """Route one WebSocket event by its route key.
+
+    Args:
+        repositories: The function's repository bundle.
+        event: The API Gateway WebSocket event.
+        verifier: Verifies the identity access token on `$connect`.
+        sender_factory: Builds the sender presence replies go out through.
+        gate: The staging access gate check `$connect` applies, or None for none.
+
+    Returns:
+        The integration response for the route.
+    """
     context = event.get("requestContext")
     if not isinstance(context, Mapping):
         return _status(400)
@@ -158,7 +189,7 @@ def handle_event(
     if not connection_id:
         return _status(400)
     if route == "$connect":
-        return connect(repositories, event, connection_id, verifier)
+        return connect(repositories, event, connection_id, verifier, gate)
     if route == "$disconnect":
         return disconnect(repositories, connection_id, sender_factory)
     if route == HEARTBEAT_ROUTE:
@@ -175,14 +206,31 @@ def build_router(
     verifier: TokenVerifier | None = None,
     *,
     verifier_factory: Callable[[], TokenVerifier | None] = _default_verifier,
+    gate_factory: Callable[[], GateCookieCheck | None] = default_gate,
 ) -> APIRouter:
-    """The pass-through route the WebSocket API's integration posts each event to."""
+    """The pass-through route the WebSocket API's integration posts each event to.
+
+    Args:
+        repositories: The function's repository bundle.
+        verifier: A fixed token verifier, or None to build one per event.
+        verifier_factory: Builds the token verifier when none is fixed.
+        gate_factory: Builds the staging access gate check, once, or None for none.
+
+    Returns:
+        The router serving the pass-through path.
+    """
     router = APIRouter()
+    gate = gate_factory()
 
     def consume(event: Mapping[str, Any]) -> dict[str, Any]:
         """Handle one WebSocket event, refusing rather than raising on any failure."""
         try:
-            return handle_event(repositories, event, verifier if verifier is not None else verifier_factory())
+            return handle_event(
+                repositories,
+                event,
+                verifier if verifier is not None else verifier_factory(),
+                gate=gate,
+            )
         except Exception:
             _log.exception(
                 "A WebSocket event failed.",

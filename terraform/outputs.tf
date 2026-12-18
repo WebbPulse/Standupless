@@ -174,13 +174,8 @@ output "alarm_topic_arn" {
 }
 
 output "realtime_url" {
-  description = "WebSocket URL clients open for change notices (empty before the first image)"
-  value       = local.realtime_enabled ? "${aws_apigatewayv2_api.realtime[0].api_endpoint}/${local.realtime_stage}" : ""
-}
-
-output "realtime_custom_url" {
-  description = "WebSocket URL on the realtime custom host, wss://realtime.<domain>, or empty where the environment has no custom domain or no WebSocket API"
-  value       = local.realtime_custom_domain ? "wss://${local.realtime_host}" : ""
+  description = "WebSocket URL clients open for change notices: wss://realtime.<domain> where the environment has a custom domain, else the execute-api stage URL, and empty without a WebSocket API"
+  value       = !local.realtime_enabled ? "" : local.realtime_custom_domain ? "wss://${local.realtime_host}" : "${aws_apigatewayv2_api.realtime[0].api_endpoint}/${local.realtime_stage}"
 }
 
 output "slack_config_role_arn" {

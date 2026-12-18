@@ -290,8 +290,26 @@ class Settings(BaseServiceSettings):
         default="",
         description=(
             "The WebSocket API's connection management endpoint, "
+            "https://realtime.<domain> where the environment has a custom domain, else "
             "https://<api id>.execute-api.<region>.amazonaws.com/<stage>. Empty means "
             "no change notice is pushed and clients stay on polling."
+        ),
+    )
+
+    REALTIME_GATE_KEY_PAIR_ID: str = Field(
+        default="",
+        description=(
+            "The staging access gate's CloudFront key pair id. With "
+            "REALTIME_GATE_COOKIE_DOMAIN set too, a WebSocket connect is refused "
+            "unless it carries the gate's valid signed cookies. Empty outside staging."
+        ),
+    )
+
+    REALTIME_GATE_COOKIE_DOMAIN: str = Field(
+        default="",
+        description=(
+            "The domain the staging access gate scopes its signed cookies to, such as "
+            "staging.standupless.dev. Empty outside staging."
         ),
     )
 
