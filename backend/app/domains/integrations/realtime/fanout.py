@@ -124,6 +124,8 @@ class Visibility:
             audience = Audience(team_ids=notice.team_ids)
         elif notice.kind == "initiative":
             audience = Audience(team_id=notice.team_id, members_only=True)
+        elif notice.kind == "config" and notice.team_id is None:
+            return self._role(notice.workspace_id, user_id) is not None
         else:
             if notice.team_id is None:
                 return False

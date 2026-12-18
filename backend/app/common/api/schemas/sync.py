@@ -9,9 +9,9 @@ reads on demand, plus the revision each row was read at.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.common.api.schemas.issues import IssueRead
 from app.common.api.schemas.planning import CycleRead, MilestoneRead, ProjectRead
@@ -80,3 +80,51 @@ class SyncReferenceRead(BaseModel):
     cycles: list[CycleRead]
     members: list[MemberRead]
     etag: str = ""
+
+
+class SyncChangesRequest(BaseModel):
+    """What a local store sends to pull changes: its cursor per team and the reference tag it holds.
+
+    A team the caller can no longer read comes back in `teams_removed`, and one
+    readable team missing from `cursors` comes back in `teams_added` for the
+    client to bootstrap. `reference_etag` left out skips the reference check.
+    """
+
+    cursors: dict[Annotated[str, StringConstraints(min_length=1, max_length=64)], datetime] = Field(
+        default_factory=dict, max_length=500, description="The change feed cursor held for each team, by team id."
+    )
+    reference_etag: Optional[str] = Field(
+        default=None, max_length=200, description="The `etag` of the reference body the client holds."
+    )
+
+
+class SyncTeamChangesRead(BaseModel):
+    """What changed in one team since its cursor.
+
+    `issues` are the changed rows the caller may read, without descriptions.
+    `removed_ids` are rows to drop: deleted, trashed, archived, moved to another
+    team or no longer readable. `resync_required` means the cursor is too old or
+    the change too large to carry, and the client bootstraps this team again; the
+    other fields are then empty and `cursor` is the one sent.
+    """
+
+    team_id: str
+    issues: list[SyncIssueRead] = Field(default_factory=list)
+    removed_ids: list[str] = Field(default_factory=list)
+    cursor: datetime
+    resync_required: bool = False
+
+
+class SyncChangesRead(BaseModel):
+    """One pull of the workspace change feed.
+
+    `teams` answers every sent team the caller may still read. `teams_added` are
+    readable teams the client sent no cursor for, `teams_removed` are sent teams it
+    may no longer read, whose local rows it purges. `reference` is the whole
+    reference body when its tag differs from the one sent, and `null` otherwise.
+    """
+
+    teams: list[SyncTeamChangesRead]
+    teams_added: list[str] = Field(default_factory=list)
+    teams_removed: list[str] = Field(default_factory=list)
+    reference: Optional[SyncReferenceRead] = None

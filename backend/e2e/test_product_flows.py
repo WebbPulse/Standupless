@@ -479,6 +479,28 @@ class TestIssuesDomain:
         assert issue["id"] in found
 
     @WRITES
+    def test_the_sync_change_pull_returns_the_runs_own_issue(
+        self, api: Any, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+    ) -> None:
+        """A pull from just before the issue was written answers it, without its body, and a new cursor.
+
+        The pull reads the change feed index and the tombstone partition, so a stage
+        missing either, or the gateway route, fails here rather than in a local store.
+        """
+        written = datetime.fromisoformat(issue["updated_at"]) - timedelta(seconds=1)
+        response = api.post(
+            f"/api/workspaces/{workspace['id']}/sync/changes",
+            json={"cursors": {issue["team_id"]: written.isoformat()}},
+        )
+        assert response.status_code == 200, response.text[:400]
+        [team] = [entry for entry in response.json()["teams"] if entry["team_id"] == issue["team_id"]]
+        if team["resync_required"]:
+            pytest.skip("the shared e2e team changed more than one pull carries since the issue was written")
+        assert all("body" not in row for row in team["issues"])
+        assert issue["id"] in [row["id"] for row in team["issues"]]
+        assert team["cursor"]
+
+    @WRITES
     def test_the_my_issues_filters_find_the_runs_own_issue(
         self, api: Any, workspace: "dict[str, Any]", issue: "dict[str, Any]"
     ) -> None:

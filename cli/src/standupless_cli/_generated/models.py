@@ -3480,6 +3480,11 @@ class SubscribersRead(TypedDict):
     subscribers: list[SubscriberRead]
 
 
+class SyncChangesRequest(TypedDict):
+    cursors: NotRequired[dict[str, str]]
+    reference_etag: NotRequired[str | None]
+
+
 class SyncIssueRead(TypedDict):
     archived_at: NotRequired[str | None]
     assignee_id: NotRequired[str | None]
@@ -3531,6 +3536,14 @@ class SyncIssueRead(TypedDict):
     title: str
     updated_at: str
     workspace_id: str
+
+
+class SyncTeamChangesRead(TypedDict):
+    cursor: str
+    issues: NotRequired[list[SyncIssueRead]]
+    removed_ids: NotRequired[list[str]]
+    resync_required: NotRequired[bool]
+    team_id: str
 
 
 class TargetBody(TypedDict):
@@ -6237,6 +6250,13 @@ class StandupDigest(TypedDict):
     timezone: str
     window_end: str
     window_start: str
+
+
+class SyncChangesRead(TypedDict):
+    reference: NotRequired[SyncReferenceRead | None]
+    teams: list[SyncTeamChangesRead]
+    teams_added: NotRequired[list[str]]
+    teams_removed: NotRequired[list[str]]
 
 
 class TeamConfigRead(TypedDict):
