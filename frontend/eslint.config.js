@@ -5,7 +5,9 @@
  * `webbpulse-perf` rules see every async function `src/api` exports that makes
  * no write as a read request, so a new API wrapper is covered without editing
  * this file, while a wrapper that posts, puts, patches or deletes stays a write
- * the rules never report.
+ * the rules never report. `no-length-as-total` is report-only in the shared
+ * presets; it is on here as a warning, so a list that renders the length of a
+ * paged read as its total shows up in lint output without failing CI.
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -85,6 +87,7 @@ export default [
       'react-x/no-use-context': 'off',
       'react-x/no-context-provider': 'off',
       'react-x/unsupported-syntax': 'off',
+      'webbpulse-perf/no-length-as-total': 'warn',
     },
   }),
   {

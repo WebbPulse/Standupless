@@ -10,7 +10,7 @@ import { clearPolledQueryCache } from '@webbpulse/api-client/react';
 import type React from 'react';
 import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IssueListFilters } from '../../../api/issues';
+import type { IssueListFilters, OrderedIssueRead } from '../../../api/issues';
 import type { TeamDisplayDefaultsRead } from '../../../api/teams';
 import { TeamDisplayDefaultsReadSchema } from '../../../api/schemas.generated';
 import { useIssueCollection } from '../../../hooks/useIssueCollection';
@@ -123,11 +123,14 @@ const ReadingView: React.FC<IssueViewPageProps> = ({
     viewStateQuery(parseViewState(params, base), scope)
   );
   return (
-    <p>
-      {collection.isLoading
-        ? 'reading'
-        : `rows ${String(collection.issues.length)}`}
-    </p>
+    <>
+      <p>
+        {collection.isLoading
+          ? 'reading'
+          : `rows ${String(collection.issues.length)}`}
+      </p>
+      {collection.loadingMore === true ? <p>reading later pages</p> : null}
+    </>
   );
 };
 
@@ -141,6 +144,36 @@ const EMPTY_PAGE: IssueListRead = {
   next_cursor: null,
   synced_at: '2026-12-17T00:00:00Z',
 };
+
+/**
+ * An issue of the team with the given id.
+ *
+ * @param id - The issue id, also its title.
+ * @returns The issue.
+ */
+const issueRow = (id: string): OrderedIssueRead => ({
+  id,
+  workspace_id: 'ws-1',
+  team_id: TEAM.id,
+  key: `ENG-${id}`,
+  number: 1,
+  title: id,
+  body: null,
+  status_id: 'st-todo',
+  priority: 'medium',
+  assignee_id: null,
+  label_ids: [],
+  estimate: null,
+  start_date: null,
+  due_date: null,
+  parent_id: null,
+  cycle_id: null,
+  project_id: null,
+  progress: { total: 0, completed: 0 },
+  created_by: 'user-1',
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+});
 
 /** A read the test settles by hand. */
 interface Pending<T> {
@@ -209,6 +242,43 @@ describe('TeamIssuesPage first read', () => {
     expect(await screen.findByText('rows 0')).toBeTruthy();
     expect(listIssues).toHaveBeenCalledTimes(1);
     expect(listIssues.mock.calls[0]?.[1]).toMatchObject({ team_id: TEAM.id });
+  });
+
+  it('draws the first page while the later pages are still being read', async () => {
+    getDisplayDefaults.mockResolvedValue(
+      TeamDisplayDefaultsReadSchema.parse({
+        team_id: TEAM.id,
+        list_display: null,
+        board_display: null,
+      })
+    );
+    const later = pending<IssueListRead>();
+    listIssues.mockImplementation((_workspaceId, query) =>
+      query.cursor === undefined
+        ? Promise.resolve({
+            issues: [issueRow('a'), issueRow('b'), issueRow('c')],
+            next_cursor: 'c1',
+            synced_at: '2026-12-17T00:00:00Z',
+          })
+        : later.promise
+    );
+    open();
+
+    expect(await screen.findByText('rows 3')).toBeTruthy();
+    expect(screen.getByText('reading later pages')).toBeTruthy();
+    expect(listIssues.mock.calls.at(-1)?.[1]).toMatchObject({ cursor: 'c1' });
+
+    await act(async () => {
+      later.resolve({
+        issues: [issueRow('d')],
+        next_cursor: null,
+        synced_at: '2026-12-17T00:00:00Z',
+      });
+      await later.promise;
+    });
+
+    expect(await screen.findByText('rows 4')).toBeTruthy();
+    expect(screen.queryByText('reading later pages')).toBeNull();
   });
 
   it('reads once more when the team default names another ordering', async () => {

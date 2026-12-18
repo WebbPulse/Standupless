@@ -26,6 +26,7 @@ const findCycle = async (
   signal?: AbortSignal
 ): Promise<CycleRead | null> => {
   let cursor: string | null = null;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- completeness-critical: the search stops at the first cycle in the state, past pages the status filter emptied (PLAT-759)
   do {
     const page: CycleListRead = await listCycles(
       workspaceId,
