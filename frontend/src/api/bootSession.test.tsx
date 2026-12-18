@@ -325,4 +325,23 @@ describe('booting from the token response', () => {
 
     expect(getPolledQueryData(WORKSPACES_KEY)).toBeUndefined();
   });
+
+  it('clears the seeded list when a signed-in password reset ends the session', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () =>
+        embeddedTokenResponse({ workspaces: [WORKSPACE] }),
+      'POST /api/auth/reset/confirm': () => jsonResponse(null, 204),
+    });
+    const client = embeddedClient(api.fetch);
+    await client.initialize();
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeDefined();
+
+    const outcome = await client.confirmPasswordReset({
+      token: 'reset-token',
+      newPassword: 'a new password',
+    });
+
+    expect(outcome).toEqual({ ok: true });
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeUndefined();
+  });
 });
