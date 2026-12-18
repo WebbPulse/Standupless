@@ -31,6 +31,24 @@ export const syncPath = (workspaceId: string): string =>
   `/workspaces/${workspaceId}/sync`;
 
 /**
+ * The route a workspace's reference body is read from.
+ *
+ * @param workspaceId - The workspace to read.
+ * @returns The route.
+ */
+export const syncReferencePath = (workspaceId: string): string =>
+  `${syncPath(workspaceId)}/reference`;
+
+/**
+ * The route a workspace's issue pages are read from.
+ *
+ * @param workspaceId - The workspace to read.
+ * @returns The route.
+ */
+export const syncIssuesPath = (workspaceId: string): string =>
+  `${syncPath(workspaceId)}/issues`;
+
+/**
  * Reads the teams, statuses, labels, projects, milestones, cycles and members
  * the caller may read.
  *
@@ -44,7 +62,7 @@ export const getSyncReference = async (
   signal?: AbortSignal
 ): Promise<SyncReference> => {
   const response = await apiClient.get<SyncReference>(
-    `${syncPath(workspaceId)}/reference`,
+    syncReferencePath(workspaceId),
     {
       parse: SyncReferenceReadSchema,
       ...(signal === undefined ? {} : { signal }),
@@ -72,7 +90,7 @@ export const getSyncIssuePage = async (
   signal?: AbortSignal
 ): Promise<SyncIssuePage> => {
   const response = await apiClient.get<SyncIssuePage>(
-    `${syncPath(workspaceId)}/issues`,
+    syncIssuesPath(workspaceId),
     {
       query: {
         team_id: teamId,
