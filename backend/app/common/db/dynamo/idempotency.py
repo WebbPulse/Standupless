@@ -11,7 +11,10 @@ member. The GitHub delivery ids design section 4 describes arrive with M5.
 
 from __future__ import annotations
 
-from webbpulse.dynamodb import IdempotencyStore, Repository
+from typing import Any
+
+from boto3.dynamodb.conditions import Attr
+from webbpulse.dynamodb import IdempotencyStore, Repository, now_iso, ttl_in
 
 from app.common.db.dynamo.base import build_repository
 from app.common.db.dynamo.tables import IDEMPOTENCY
@@ -47,6 +50,23 @@ class IdempotencyRepository:
         a live claim exists and this call is a duplicate to short-circuit.
         """
         return self._store.claim(scoped_key(workspace_id, scope, key), ttl_seconds)
+
+    def claim_action(
+        self, workspace_id: str, scope: str, key: str, *, ttl_seconds: float = DEFAULT_TTL_SECONDS
+    ) -> dict[str, Any]:
+        """A transaction Put claiming one key, so the claim lands only with the writes it guards.
+
+        The same row `claim` writes, conditional on its absence, so a transaction
+        carrying it is refused whole when the key was already claimed.
+        """
+        return self._repository.put_action(
+            {
+                "scope_key": scoped_key(workspace_id, scope, key),
+                "expires_at": ttl_in(ttl_seconds),
+                "claimed_at": now_iso(),
+            },
+            condition=Attr("scope_key").not_exists(),
+        )
 
     def release(self, workspace_id: str, scope: str, key: str) -> None:
         """Drop a claim, so a caller that failed can be retried before the TTL."""
