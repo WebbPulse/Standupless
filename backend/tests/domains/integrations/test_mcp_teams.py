@@ -805,3 +805,16 @@ def test_display_defaults_set_and_clear_insights(client: TestClient, repositorie
     assert "segment_by" in invalid
     assert cleared["insights_display"] is None
     assert cleared["list_display"]["group_by"] == "assignee"
+
+
+def test_update_team_sets_the_required_fields(client: TestClient, repositories: Any, workspace: str) -> None:
+    """The rule reads back from the tool and get_team, and lands on the team row."""
+    secret = mint_for(repositories, ADMIN, ("teams:read", "teams:write", "admin"))
+
+    updated = answer(tool(client, secret, "update_team", {"team_id": "ABC", "required_fields": ["labels", "project"]}))
+    read = answer(tool(client, secret, "get_team", {"team_id": "ABC"}))
+
+    assert updated["required_fields"] == ["project", "labels"]
+    assert read["required_fields"] == ["project", "labels"]
+    assert repositories.teams.get(WORKSPACE, TEAM).required_fields == ["project", "labels"]
+    assert "required_fields" in TOOLS_BY_NAME["update_team"].descriptor()["inputSchema"]["properties"]

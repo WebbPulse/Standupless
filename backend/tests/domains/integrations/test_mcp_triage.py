@@ -388,3 +388,39 @@ def test_the_inbox_names_the_parent_of_a_sub_issue_waiting_there(
     assert [(row["issue_id"], row["parent_key"], row["parent_title"]) for row in listed["issues"]] == [
         (child["issue_id"], parent["issue_key"], "The parent")
     ]
+
+
+def test_triage_accept_names_the_missing_arguments_then_takes_them(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """An agent's bare accept is told which arguments to send, and one accept carrying them all goes through."""
+    add_team_member(repositories, WORKSPACE, TEAM, OWNER, "admin")
+    owner = mint_for(repositories, OWNER, (*SCOPES, "projects:read", "projects:write"))
+    answer(tool(client, owner, "update_team_triage_settings", {"team_id": "ABC", "enabled": True}))
+    answer(tool(client, owner, "update_team", {"team_id": "ABC", "required_fields": ["project", "labels", "priority"]}))
+    project = answer(tool(client, owner, "create_project", {"name": "Launch", "team_ids": [TEAM]}))["project_id"]
+    answer(tool(client, owner, "create_label", {"team_id": "ABC", "name": "Bug", "color": "#5e6ad2"}))
+    waiting = _file(client, owner, "Waiting")
+
+    bare = refusal(tool(client, owner, "triage_issue", {"issue_id": waiting["issue_key"], "action": "accept"}))
+    accepted = answer(
+        tool(
+            client,
+            owner,
+            "triage_issue",
+            {
+                "issue_id": waiting["issue_key"],
+                "action": "accept",
+                "project_id": project,
+                "label_ids": ["Bug"],
+                "priority": "high",
+            },
+        )
+    )
+    descriptor = TOOLS_BY_NAME["triage_issue"].descriptor()
+
+    assert f"{waiting['issue_key']} needs project_id, label_ids, priority" in bare
+    assert bare.endswith("(REQUIRED_FIELDS_MISSING)")
+    assert accepted["in_triage"] is False and accepted["project_id"] == project
+    assert {"project_id", "label_ids", "estimate"} <= set(descriptor["inputSchema"]["properties"])
+    assert "required_fields" in TOOLS_BY_NAME["create_issue"].descriptor()["description"]
