@@ -22,6 +22,7 @@ import {
   type ViewState,
 } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 /**
  * An open issue with the given number and title, created earlier the higher
@@ -77,6 +78,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 

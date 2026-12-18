@@ -25,6 +25,7 @@ import {
 import { defaultViewState, type IssueContext } from '../../../lib/issueView';
 import type { CycleRead } from '../../../types/Api';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 /** An open issue of team-1 numbered as given, overridden. */
 const makeIssue = (
@@ -95,6 +96,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 

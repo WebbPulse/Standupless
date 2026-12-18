@@ -26,6 +26,7 @@ import {
   type ViewState,
 } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 /** One issue in a status at a priority, so the order is known. */
 const make = (
@@ -91,6 +92,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 

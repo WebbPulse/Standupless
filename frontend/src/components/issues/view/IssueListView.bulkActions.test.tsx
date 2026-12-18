@@ -24,6 +24,7 @@ import { defaultViewState, type IssueContext } from '../../../lib/issueView';
 import { clearToasts, currentToasts } from '../../../lib/toast';
 import type { SubscribersRead, WorkspaceRead } from '../../../types/Api';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 const subscribe =
   vi.fn<(workspaceId: string, issueId: string) => Promise<SubscribersRead>>();
@@ -128,6 +129,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 

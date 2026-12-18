@@ -156,7 +156,10 @@ import {
 import { ErrorAlert } from '../../ui/alert';
 import { Button } from '../../ui/button';
 import EmptyState, { EmptyStateButton } from '../../ui/empty-state';
+import { cn } from '@webbpulse/ui';
 import { SkeletonRows } from '../../ui/skeleton';
+import LoadError from '../../ui/load-error';
+import { useDelayedPending } from '../../../hooks/useDelayedPending';
 import ConfirmDeleteIssuesDialog from '../ConfirmDeleteIssuesDialog';
 import ConfirmRemoveCustomerRequestDialog from '../ConfirmRemoveCustomerRequestDialog';
 import BoardLayout from './BoardLayout';
@@ -1718,14 +1721,29 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     ],
   ];
 
+  const listsFailed = lists.read.status === 'error';
   const loading =
-    lists.isLoading || (collection.isLoading && loaded.length === 0);
+    !listsFailed &&
+    (lists.isLoading || (collection.isLoading && loaded.length === 0));
+  const placeholderShown = useDelayedPending(loading);
   const estimates = targets.some((issue) => scaleFor(issue.team_id) !== 'off');
 
   let body: React.ReactNode;
-  if (loading) {
+  if (listsFailed) {
     body = (
-      <div className="px-4 py-3 lg:px-6">
+      <div className="px-4 py-4 lg:px-6">
+        <LoadError
+          message="Couldn't load the statuses, labels and members of these teams."
+          onRetry={lists.read.retry}
+        />
+      </div>
+    );
+  } else if (loading) {
+    body = (
+      <div
+        className={cn('px-4 py-3 lg:px-6', !placeholderShown && 'invisible')}
+        data-pending={placeholderShown ? 'shown' : 'held'}
+      >
         <SkeletonRows count={8} label="Loading issues" />
       </div>
     );
