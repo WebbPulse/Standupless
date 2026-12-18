@@ -64,7 +64,7 @@ from app.common.db.dynamo.search_index import (
     truncate_body,
 )
 from app.common.db.dynamo.team_config import Status
-from app.common.documents import Parent, readable_parents, search_documents
+from app.common.documents import Parent, WorkspaceRows, readable_parents, search_documents
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_privacy import can_see_issue
@@ -347,7 +347,12 @@ def _reads_projects(context: AuthzContext) -> bool:
 
 
 def _document_hits(
-    repositories: Repositories, context: AuthzContext, team_id: Optional[str], query: SearchQuery, limit: int
+    repositories: Repositories,
+    context: AuthzContext,
+    team_id: Optional[str],
+    query: SearchQuery,
+    limit: int,
+    rows: WorkspaceRows,
 ) -> list[DocumentSummaryRead]:
     """Documents matching the query, for a workspace-wide search by a caller who may read projects.
 
@@ -357,7 +362,7 @@ def _document_hits(
     """
     if team_id or not _reads_projects(context):
         return []
-    return search_documents(repositories, context, query, limit)
+    return search_documents(repositories, context, query, limit, rows)
 
 
 def _name_first(name: str, query: SearchQuery) -> bool:
@@ -371,13 +376,14 @@ def _project_hits(
     teams: list[str],
     query: SearchQuery,
     limit: int,
+    rows: WorkspaceRows,
 ) -> list[SearchProjectRead]:
     """Projects on a team the caller sees whose name or description matches the query, name matches first."""
     if not _reads_projects(context):
         return []
     visible = set(teams)
     hits: list[tuple[SearchProjectRead, bool]] = []
-    for project in repositories.planning.list_projects(context.workspace_id):
+    for project in rows.projects():
         shown = visible_project_teams(project, visible)
         if not shown or not query.matches_text(project.name, project.description):
             continue
@@ -405,7 +411,12 @@ def _project_hits(
 
 
 def _initiative_hits(
-    repositories: Repositories, context: AuthzContext, team_id: Optional[str], query: SearchQuery, limit: int
+    repositories: Repositories,
+    context: AuthzContext,
+    team_id: Optional[str],
+    query: SearchQuery,
+    limit: int,
+    rows: WorkspaceRows,
 ) -> list[SearchInitiativeRead]:
     """Initiatives the caller sees whose name or description matches the query, for a workspace-wide search.
 
@@ -429,7 +440,7 @@ def _initiative_hits(
             ),
             _name_first(initiative.name, query),
         )
-        for initiative in repositories.planning.list_initiatives(context.workspace_id)
+        for initiative in rows.initiatives()
         if can_see_initiative(context, initiative) and query.matches_text(initiative.name, initiative.description)
     ]
     hits.sort(key=lambda hit: (not hit[1], -hit[0].updated_at.timestamp()))
@@ -502,6 +513,7 @@ def _document_comment_hits(
     team_id: Optional[str],
     query: SearchQuery,
     limit: int,
+    rows: WorkspaceRows,
 ) -> list[SearchCommentRead]:
     """Comments on documents the caller reads that match the query, newest first.
 
@@ -526,7 +538,7 @@ def _document_comment_hits(
             if pair is None:
                 continue
             if parents is None:
-                parents = readable_parents(repositories, context)
+                parents = readable_parents(repositories, context, rows)
             comment_id, document_id = pair
             found = repositories.documents.get(workspace_id, document_id)
             if found is None or (found[0].parent_kind, found[0].parent_id) not in parents:
@@ -559,11 +571,12 @@ def _comments(
     team_id: Optional[str],
     query: SearchQuery,
     limit: int,
+    rows: WorkspaceRows,
 ) -> list[SearchCommentRead]:
     """Issue and document comment hits together, newest first, capped at `limit`."""
     merged = [
         *_comment_hits(repositories, context, workspace_id, teams, query, limit),
-        *_document_comment_hits(repositories, context, workspace_id, team_id, query, limit),
+        *_document_comment_hits(repositories, context, workspace_id, team_id, query, limit, rows),
     ]
     merged.sort(key=lambda hit: hit.created_at, reverse=True)
     return merged[:limit]
@@ -612,14 +625,17 @@ def search(
             return SearchRead(results=_issue_reads(repositories, book, referenced, 1))
         raise query_too_short()
 
-    documents = _document_hits(repositories, context, team_id, query, limit) if "documents" in kinds else []
-    initiatives = _initiative_hits(repositories, context, team_id, query, limit) if "initiatives" in kinds else []
+    rows = WorkspaceRows(repositories, workspace_id)
+    documents = _document_hits(repositories, context, team_id, query, limit, rows) if "documents" in kinds else []
+    initiatives = _initiative_hits(repositories, context, team_id, query, limit, rows) if "initiatives" in kinds else []
     if not teams:
         return SearchRead(results=[], documents=documents, initiatives=initiatives)
 
-    projects = _project_hits(repositories, context, teams, query, limit) if "projects" in kinds else []
+    projects = _project_hits(repositories, context, teams, query, limit, rows) if "projects" in kinds else []
     comments = (
-        _comments(repositories, context, workspace_id, teams, team_id, query, limit) if "comments" in kinds else []
+        _comments(repositories, context, workspace_id, teams, team_id, query, limit, rows)
+        if "comments" in kinds
+        else []
     )
     results: list[SearchResultRead] = []
     if "issues" in kinds:

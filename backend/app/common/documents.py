@@ -56,7 +56,9 @@ from app.common.db.dynamo.documents import (
     new_document_id,
     summary_keys,
 )
+from app.common.db.dynamo.planning import Initiative, Project
 from app.common.db.dynamo.search_index import SearchQuery, ranked_terms
+from app.common.db.dynamo.teams import Team
 from app.common.initiative_writes import load_initiative
 from app.common.issue_privacy import can_see_issue
 from app.common.planning_rules import (
@@ -151,27 +153,90 @@ def load_parent(repositories: Repositories, context: AuthzContext, parent_kind: 
     raise not_found()
 
 
-def readable_parents(repositories: Repositories, context: AuthzContext) -> dict[tuple[str, str], Parent]:
+@dataclass
+class WorkspaceRows:
+    """The workspace's teams, projects and initiatives, each listed at most once and only when first asked for.
+
+    One request that needs the same lists for several purposes, such as a search
+    matching projects, initiatives and documents, shares one of these so each
+    list costs a single read however many callers use it.
+
+    Attributes:
+        repositories: The repositories to read from.
+        workspace_id: The workspace whose rows are listed.
+    """
+
+    repositories: Repositories
+    workspace_id: str
+    _teams: Optional[list[Team]] = field(default=None, init=False)
+    _projects: Optional[list[Project]] = field(default=None, init=False)
+    _initiatives: Optional[list[Initiative]] = field(default=None, init=False)
+
+    def teams(self) -> list[Team]:
+        """Every live team of the workspace, read on first use.
+
+        Returns:
+            The teams, oldest first.
+        """
+        listed = self._teams
+        if listed is None:
+            listed = self.repositories.teams.list_for_workspace(self.workspace_id)
+            self._teams = listed
+        return listed
+
+    def projects(self) -> list[Project]:
+        """Every project of the workspace, read on first use.
+
+        Returns:
+            The projects, in the repository's order.
+        """
+        listed = self._projects
+        if listed is None:
+            listed = self.repositories.planning.list_projects(self.workspace_id)
+            self._projects = listed
+        return listed
+
+    def initiatives(self) -> list[Initiative]:
+        """Every initiative of the workspace, read on first use.
+
+        Returns:
+            The initiatives, in the repository's order.
+        """
+        listed = self._initiatives
+        if listed is None:
+            listed = self.repositories.planning.list_initiatives(self.workspace_id)
+            self._initiatives = listed
+        return listed
+
+
+def readable_parents(
+    repositories: Repositories, context: AuthzContext, rows: Optional[WorkspaceRows] = None
+) -> dict[tuple[str, str], Parent]:
     """Every parent the caller may read, keyed by kind and id.
 
     One read each of the projects, the initiatives and the teams, so a workspace listing
     or a search decides every document's visibility without a read per document.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        rows: Lists already read in this request, shared rather than read again.
+
+    Returns:
+        The readable parents by kind and id.
     """
-    teams = [
-        team
-        for team in repositories.teams.list_for_workspace(context.workspace_id)
-        if context.can_see_team(team.team_id)
-    ]
+    source = rows if rows is not None else WorkspaceRows(repositories, context.workspace_id)
+    teams = [team for team in source.teams() if context.can_see_team(team.team_id)]
     visible = {team.team_id for team in teams}
     parents: dict[tuple[str, str], Parent] = {}
-    for project in repositories.planning.list_projects(context.workspace_id):
+    for project in source.projects():
         project_teams = visible_project_teams(project, visible)
         if project_teams:
             parents[("project", project.project_id)] = Parent(
                 kind="project", parent_id=project.project_id, name=project.name, teams=project_teams
             )
     if not context.is_guest:
-        for initiative in repositories.planning.list_initiatives(context.workspace_id):
+        for initiative in source.initiatives():
             if not can_see_initiative(context, initiative):
                 continue
             parents[("initiative", initiative.initiative_id)] = Parent(
@@ -470,17 +535,31 @@ def document_terms(title: str, body: str) -> list[str]:
 
 
 def search_documents(
-    repositories: Repositories, context: AuthzContext, query: SearchQuery, limit: int
+    repositories: Repositories,
+    context: AuthzContext,
+    query: SearchQuery,
+    limit: int,
+    rows: Optional[WorkspaceRows] = None,
 ) -> list[DocumentSummaryRead]:
     """Readable documents whose own terms, or those terms with their parent's name, match the query.
 
     Documents matching on their own terms come first, then those that need the
     parent's name, each group most recently edited first. Parent names are
     tokenized at query time, so a renamed parent matches straight away.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        query: The parsed search.
+        limit: The most documents to answer.
+        rows: Lists already read in this request, shared rather than read again.
+
+    Returns:
+        The matching documents, at most `limit`.
     """
     if not query:
         return []
-    parents = readable_parents(repositories, context)
+    parents = readable_parents(repositories, context, rows)
     rights = Rights(repositories, context)
     parent_terms: dict[tuple[str, str], set[str]] = {}
     own: list[Document] = []
