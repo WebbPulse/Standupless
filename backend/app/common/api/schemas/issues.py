@@ -16,7 +16,6 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field, StrictBool, StrictStr, field_validator, model_validator
 from webbpulse.http import cursor_page
 
-from app.common.api.listing import ListTotalFields
 from app.common.api.schemas.planning import ProjectRead
 from app.common.body_versions import body_version
 from app.common.change_source import ChangeSource
@@ -637,7 +636,7 @@ class TriageSummaryRead(BaseModel):
     teams: list[TriageTeamCount] = Field(default_factory=list)
 
 
-class IssueSyncListRead(IssueListRead, ListTotalFields):
+class IssueSyncListRead(IssueListRead):
     """The issue list route's body: a page, plus the cursor a polling client resumes from.
 
     `synced_at` is the cursor to send back as `updated_since`. A delta read answers
@@ -651,6 +650,14 @@ class IssueSyncListRead(IssueListRead, ListTotalFields):
     status, so group headers show real counts rather than the loaded page's.
     """
 
+    total: Optional[int] = Field(
+        default=None,
+        description="How many items the whole list holds, on the first page only; null when unknown.",
+    )
+    total_is_lower_bound: bool = Field(
+        default=False,
+        description='Whether `total` is a floor, shown as "N+", rather than the exact count.',
+    )
     synced_at: Optional[datetime] = None
     removed_ids: list[str] = Field(default_factory=list)
     resync_required: bool = False

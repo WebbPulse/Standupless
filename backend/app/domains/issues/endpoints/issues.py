@@ -370,7 +370,8 @@ def list_issues(
             loaded=len(rows),
             has_more=next_cursor is not None,
         )
-        body.with_total(counted.total)
+        body.total = counted.total.count
+        body.total_is_lower_bound = counted.total.is_lower_bound
         body.status_totals = counted.status_totals
     return body
 

@@ -22,9 +22,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Optional
 
+from webbpulse.listing import ListTotal
+
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
-from app.common.api.listing import ListTotal, page_total
 from app.common.db.dynamo.counters import IssueCounts, IssueCountScope, scope_count_key, team_count_key
 from app.common.issue_filters import IssueFilter, build_issue_filter
 from app.common.issue_rules import TRIAGE_STATUS_ID
@@ -193,7 +194,7 @@ def _counted_total(
             per_status[TRIAGE_STATUS_ID] += counts.triage
             total += counts.triage
     status_totals = None if lower_bound else {status_id: n for status_id, n in per_status.items() if n}
-    return IssueListTotal(total=ListTotal(total=total, lower_bound=lower_bound), status_totals=status_totals)
+    return IssueListTotal(total=ListTotal(count=total, is_lower_bound=lower_bound), status_totals=status_totals)
 
 
 def _status_count_total(
@@ -225,7 +226,7 @@ def _status_count_total(
     for team_id in teams:
         left = COUNT_BUDGET - total
         if left <= 0:
-            return ListTotal(total=COUNT_BUDGET, lower_bound=True)
+            return ListTotal.at_least(COUNT_BUDGET)
         found = repositories.issues.count_in_statuses(workspace_id, team_id, statuses, up_to=left)
         if found >= left:
             lower_bound = True
@@ -237,7 +238,7 @@ def _status_count_total(
                 found -= hidden
                 lower_bound = True
         total += max(0, found)
-    return ListTotal(total=min(total, COUNT_BUDGET), lower_bound=lower_bound)
+    return ListTotal(count=min(total, COUNT_BUDGET), is_lower_bound=lower_bound)
 
 
 def issue_list_total(
@@ -266,7 +267,7 @@ def issue_list_total(
     Returns:
         The total, and the per-status counts when they are exact.
     """
-    fallback = IssueListTotal(total=page_total(loaded, has_more))
+    fallback = IssueListTotal(total=ListTotal.from_loaded(loaded, has_more=has_more))
     if not has_more:
         return fallback
     scope = None if subscribed or include_sub_teams else _scope_of(wanted, context.user_id)
