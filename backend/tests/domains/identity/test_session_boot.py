@@ -135,6 +135,31 @@ def test_the_payload_is_off_without_boot_repositories(repositories: Any) -> None
     assert hooks.session_payload(_row(repositories, MEMBER)) is None
 
 
+class _FailingRepositories:
+    """A bundle whose every repository read fails, as a store outage would."""
+
+    def __getattr__(self, name: str) -> Any:
+        """Refuses every repository.
+
+        Args:
+            name: The repository asked for.
+
+        Raises:
+            RuntimeError: Always.
+        """
+        raise RuntimeError(f"store unavailable: {name}")
+
+
+@pytest.mark.usefixtures("estate")
+def test_a_store_failure_answers_no_payload_rather_than_failing_the_sign_in(
+    repositories: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A read error while building the payload costs the boot shortcut, never the token response."""
+    hooks = StanduplessIdentityHooks(users=repositories.users, boot_repositories=_FailingRepositories)
+    assert hooks.session_payload(_row(repositories, MEMBER)) is None
+    assert "session payload unavailable" in caplog.text
+
+
 @pytest.mark.usefixtures("estate")
 def test_a_deleted_account_gets_no_payload(boot_hooks: StanduplessIdentityHooks, repositories: Any) -> None:
     """A row marked for deletion describes nobody who may sign in, so nothing is embedded."""

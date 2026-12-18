@@ -7,6 +7,7 @@ and OAuth links are the package's own tables, so none of them appear here.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
     from webbpulse.identity import SessionPayload
 
     from app.common.api.dependencies.repositories import Repositories
+
+_log = logging.getLogger(__name__)
 
 REFUSAL_MESSAGE = "This account may not sign in."
 
@@ -201,13 +204,20 @@ class StanduplessIdentityHooks:
 
         Built from the row the flow already loaded and the caller's own memberships,
         so it can only describe the signed-in person. See `session_boot`.
+
+        A failure to read the payload is logged and answers `None`, so a store
+        error costs the client its boot shortcut, never the sign-in or refresh.
         """
         if self._boot_repositories is None:
             return None
         from app.domains.identity.session_boot import build_session_payload
 
         user_id = str(user.get("id", "") or "")
-        return build_session_payload(user, self._boot_repositories(), two_factor=self.has_two_factor(user_id))
+        try:
+            return build_session_payload(user, self._boot_repositories(), two_factor=self.has_two_factor(user_id))
+        except Exception:
+            _log.exception("session payload unavailable; answering the token without it")
+            return None
 
     def user_repository(self) -> object:
         """Standupless's users repository. Typed `object`, as the protocol has it."""
