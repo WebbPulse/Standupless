@@ -31,6 +31,7 @@ export const readRolledUpCycles = async (
 ): Promise<CycleRead[]> => {
   const rows: CycleRead[] = [];
   let cursor: string | null = null;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- client-side-aggregate: the roll-up matches every team's cycles by date (PLAT-759)
   do {
     const page: CycleListRead = await listCycles(
       workspaceId,

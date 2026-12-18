@@ -111,6 +111,7 @@ const readTeamCycles = async (
 ): Promise<CycleRead[]> => {
   const rows: CycleRead[] = [];
   let cursor: string | null = null;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- completeness-critical: the switcher offers every cycle of the team (PLAT-756)
   do {
     const page: CycleListRead = await listCycles(
       workspaceId,

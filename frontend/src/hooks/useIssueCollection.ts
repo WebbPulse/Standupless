@@ -161,6 +161,7 @@ const readAll = async (
   let cursor: string | null = null;
   let syncedAt: string | null = null;
   let first = true;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- client-side-aggregate: grouped views count and place every row up to COLLECTION_LIMIT, and page one draws first through onFirstPage (PLAT-756)
   do {
     const page = await listIssues(
       workspaceId,

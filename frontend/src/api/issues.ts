@@ -823,6 +823,7 @@ export const exportIssuesCsv = async (
   }
   const pages: string[] = [];
   let cursor: string | null | undefined = null;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- export: the CSV holds every issue the filters select (PLAT-759)
   for (;;) {
     const page: Record<string, QueryValue> = cursor
       ? { ...query, cursor }

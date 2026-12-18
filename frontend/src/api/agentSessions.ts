@@ -476,6 +476,7 @@ export const listAllAgentActivities = async (
 ): Promise<AgentActivity[]> => {
   const out: AgentActivity[] = [];
   let cursor: string | undefined;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- completeness-critical: a session transcript reads oldest first and is wrong with rows missing, capped at MAX_ACTIVITY_PAGES (PLAT-758)
   for (let page = 0; page < MAX_ACTIVITY_PAGES; page += 1) {
     const read = await listAgentActivities(
       workspaceId,
