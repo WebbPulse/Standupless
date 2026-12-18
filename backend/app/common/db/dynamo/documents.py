@@ -14,19 +14,23 @@ A document lives in the workspace partition beside its parent, in four row shape
   so an issue's documents are one query.
 
 Only the summary passes the planning stream filters, which the integrations
-stream consumer reads to send document webhooks.
+stream consumer reads to send document webhooks. Only the summary carries
+`document_recency`, so `workspace_id-document_recency-index` holds each
+workspace's documents alone, most recently edited last, and a page of the
+workspace listing reads only the rows it answers.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Iterable, Literal
+from datetime import UTC, datetime
+from typing import Any, Callable, Iterable, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
 from webbpulse.dynamodb import ConditionFailed, Repository, new_ulid
 
 from app.common.db.dynamo.base import build_repository, utc_now
+from app.common.db.dynamo.planning import MIGRATION_PARTITION
 from app.common.db.dynamo.tables import PLANNING
 
 DOCUMENT = "document"
@@ -48,6 +52,16 @@ VERSIONS_KEPT = 20
 
 LIST_MAX = 1000
 """The most documents one parent or one workspace listing reads."""
+
+DOCUMENT_RECENCY_INDEX = "workspace_id-document_recency-index"
+
+DOCUMENT_RECENCY_ATTRIBUTE = "document_recency"
+
+DOCUMENT_RECENCY_READY_KEY = "document_recency_index"
+"""The marker the document recency backfill writes once every summary row carries `document_recency`."""
+
+DOCUMENT_INDEX_KEY_ATTRIBUTES: tuple[str, ...] = ("workspace_id", "planning_key", DOCUMENT_RECENCY_ATTRIBUTE)
+"""The attributes of a `workspace_id-document_recency-index` key: the index's own and the table's."""
 
 
 def document_prefix(parent_kind: str, parent_id: str) -> str:
@@ -83,6 +97,18 @@ def document_mention_prefix(issue_id: str) -> str:
 def document_mention_key(issue_id: str, document_id: str) -> str:
     """The sort key of one backlink row."""
     return f"{document_mention_prefix(issue_id)}{document_id}"
+
+
+def document_index_key(item: Mapping[str, Any]) -> dict[str, Any]:
+    """The `workspace_id-document_recency-index` key of one stored summary row, a page's resume point.
+
+    Args:
+        item: The stored summary row.
+
+    Returns:
+        The row's index key.
+    """
+    return {name: item[name] for name in DOCUMENT_INDEX_KEY_ATTRIBUTES}
 
 
 def new_document_id() -> str:
@@ -122,6 +148,36 @@ class Document(BaseModel):
         """Derive the sort key from the parent and id when none was given."""
         if not self.planning_key:
             self.planning_key = document_key(self.parent_kind, self.parent_id, self.document_id)
+
+
+def document_recency(document: Document) -> str:
+    """The range value a document sorts by in `workspace_id-document_recency-index`.
+
+    The last edit as a fixed width UTC timestamp, so the string order is the time
+    order, then the document id to break a tie.
+
+    Args:
+        document: The document to order.
+
+    Returns:
+        `<updated_at>#<document_id>`, such as `2026-12-16T09:30:00.000000Z#01J...`.
+    """
+    edited = document.updated_at if document.updated_at.tzinfo else document.updated_at.replace(tzinfo=UTC)
+    return f"{edited.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')}#{document.document_id}"
+
+
+def as_document_item(document: Document) -> dict[str, Any]:
+    """One document's summary as the stored item, carrying its recency index value.
+
+    Args:
+        document: The summary to store.
+
+    Returns:
+        The item to write.
+    """
+    item = document.model_dump(mode="json")
+    item[DOCUMENT_RECENCY_ATTRIBUTE] = document_recency(document)
+    return item
 
 
 class DocumentBody(BaseModel):
@@ -195,6 +251,7 @@ class DocumentRepository:
     def __init__(self, repository: Repository | None = None) -> None:
         """Take an injected package repository, or build the planning table's own."""
         self._repository = build_repository(PLANNING, repository)
+        self._recency_ready = False
 
     def get_body(self, workspace_id: str, document_id: str) -> DocumentBody | None:
         """One document's body row, or `None`."""
@@ -255,10 +312,111 @@ class DocumentRepository:
         )
         return [Document.model_validate(dict(item)) for item in items if item.get("kind") == DOCUMENT]
 
+    def page_for_workspace(
+        self,
+        workspace_id: str,
+        *,
+        limit: int,
+        start_key: Mapping[str, Any] | None,
+        keep: Callable[[Document], bool],
+    ) -> tuple[list[Document], dict[str, Any] | None]:
+        """One page of the workspace's documents that `keep` accepts, most recently edited first.
+
+        Reads `workspace_id-document_recency-index` backwards from `start_key` in
+        pages of `limit + 1` rows until `limit` accepted documents are found and one
+        more accepted document shows the list goes on, so the rows read grow with the
+        page and the rows `keep` turns away, never with the workspace. Only valid once
+        `recency_ready` answers true.
+
+        Args:
+            workspace_id: The workspace whose documents are read.
+            limit: The most documents to answer.
+            start_key: The index key the previous page ended on, or `None` for the first page.
+            keep: Whether one document belongs on the page.
+
+        Returns:
+            The page's documents and the index key of its last one, or `None` for the key
+            when no accepted document follows it.
+        """
+        if not workspace_id or limit <= 0:
+            return [], None
+        rows: list[Document] = []
+        last_key: dict[str, Any] | None = None
+        resume = dict(start_key) if start_key else None
+        while True:
+            page = self._repository.query(
+                Key("workspace_id").eq(workspace_id),
+                index_name=DOCUMENT_RECENCY_INDEX,
+                limit=limit + 1,
+                start_key=resume,
+                ascending=False,
+            )
+            for item in page.items:
+                if item.get("kind") != DOCUMENT:
+                    continue
+                row = Document.model_validate(dict(item))
+                if not keep(row):
+                    continue
+                if len(rows) == limit:
+                    return rows, last_key
+                rows.append(row)
+                last_key = document_index_key(item)
+            if not page.has_more:
+                return rows, None
+            resume = page.last_evaluated_key
+
+    def recency_ready(self) -> bool:
+        """Whether every summary row carries `document_recency`, so the workspace listing index is whole.
+
+        Read from the marker the backfill writes once it has stamped every row and
+        the index is active. Until then the index may be missing rows or still
+        building, and the listing falls back to the document prefix. A true answer is
+        kept for the life of this repository, since the marker is never removed.
+        """
+        if self._recency_ready:
+            return True
+        marker = self._repository.get(_key(MIGRATION_PARTITION, DOCUMENT_RECENCY_READY_KEY))
+        self._recency_ready = marker is not None
+        return self._recency_ready
+
+    def mark_recency_ready(self) -> None:
+        """Record that every summary row carries `document_recency`, switching the listing onto the index."""
+        self._repository.put(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": DOCUMENT_RECENCY_READY_KEY, "kind": "migration"}
+        )
+        self._recency_ready = True
+
+    def stamp_recency(self, item: Mapping[str, Any]) -> bool:
+        """Write `document_recency` onto one stored summary row, for the backfill.
+
+        Args:
+            item: The stored row, as a scan read it.
+
+        Returns:
+            Whether the row was written, false when it is not a summary, already carries
+            the right value, or was deleted since it was read.
+        """
+        if item.get("kind") != DOCUMENT:
+            return False
+        wanted = document_recency(Document.model_validate(dict(item)))
+        if item.get(DOCUMENT_RECENCY_ATTRIBUTE) == wanted:
+            return False
+        try:
+            self._repository.update(
+                _key(str(item["workspace_id"]), str(item["planning_key"])),
+                update_expression="SET #recency = :recency",
+                expression_names={"#recency": DOCUMENT_RECENCY_ATTRIBUTE},
+                expression_values={":recency": wanted},
+                condition=Attr("planning_key").exists() & Attr("kind").eq(DOCUMENT),
+            )
+        except ConditionFailed:
+            return False
+        return True
+
     def create(self, document: Document, body: DocumentBody) -> Document:
         """Store a new document's body and summary, raising `ConditionFailed` when the id is taken."""
         self._repository.put(body.model_dump(mode="json"), condition=Attr("planning_key").not_exists())
-        self._repository.put(document.model_dump(mode="json"), condition=Attr("planning_key").not_exists())
+        self._repository.put(as_document_item(document), condition=Attr("planning_key").not_exists())
         self._write_links(document, added=[mention.issue_id for mention in document.mentions], removed=[])
         return document
 
@@ -271,7 +429,7 @@ class DocumentRepository:
         edit or the stored body no longer meets `condition`.
         """
         self._repository.put(body.model_dump(mode="json"), condition=_guarded(condition))
-        self._repository.put(document.model_dump(mode="json"), condition=Attr("planning_key").exists())
+        self._repository.put(as_document_item(document), condition=Attr("planning_key").exists())
         before = {mention.issue_id for mention in previous.mentions}
         after = {mention.issue_id for mention in document.mentions}
         self._write_links(document, added=sorted(after - before), removed=sorted(before - after))
@@ -300,7 +458,7 @@ class DocumentRepository:
         meets `condition`.
         """
         self._repository.put(body.model_dump(mode="json"), condition=_guarded(condition))
-        self._repository.put(document.model_dump(mode="json"), condition=Attr("planning_key").not_exists())
+        self._repository.put(as_document_item(document), condition=Attr("planning_key").not_exists())
         self._repository.delete_many([_key(previous.workspace_id, previous.planning_key)])
         before = {mention.issue_id for mention in previous.mentions}
         after = {mention.issue_id for mention in document.mentions}

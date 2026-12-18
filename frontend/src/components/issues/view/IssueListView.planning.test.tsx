@@ -23,6 +23,7 @@ import {
 } from '../../../lib/issueView';
 import type { CycleRead, ProjectRead } from '../../../types/Api';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 vi.mock(
   '../../../hooks/useProjectStatuses',
@@ -129,6 +130,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -142,7 +144,6 @@ const renderView = (withRemove = true) => {
     issues: [issue],
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
     ...(withRemove ? { remove } : {}),

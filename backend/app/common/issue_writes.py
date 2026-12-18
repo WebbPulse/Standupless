@@ -46,6 +46,7 @@ from app.common.filter_resolution import resolve_issue_filter, resolve_team_filt
 from app.common.issue_archive import archive_issue, unarchive_issue
 from app.common.issue_descriptions import get_description_version, record_description_version, seal_latest_version
 from app.common.issue_filters import ME, NONE, IssueFilter, estimate_value
+from app.common.issue_group_pages import GROUP_SORTS, group_page, group_status
 from app.common.issue_keyed_reads import keyed_rows
 from app.common.issue_keys import current_all
 from app.common.issue_mentions import record_issue_mentions
@@ -77,6 +78,14 @@ from app.common.issue_updated_pages import INDEXED_SORTS, updated_page
 from app.common.labels import replace_group_siblings
 from app.common.mentions import mentioned_user_ids
 from app.common.relation_effects import child_activity
+from app.common.required_fields import (
+    MissingOnIssue,
+    RequiredFieldsMissing,
+    check_not_cleared,
+    check_outside_triage,
+    required_fields_error,
+    touches_required_field,
+)
 from app.common.sla import apply_sla, sla_breach_key
 from app.common.sub_issue_inheritance import inherited_assignee_id, inherited_cycle_id
 from app.common.sub_teams import listed_teams
@@ -327,7 +336,9 @@ def list_issues(
     spanning a workspace's issues. The `updated_desc` sort, either way round and
     without `completed_by_recency`, merges each team's `ws_team-updated_at-index`
     once that index is marked ready, so a page reads about one page per team; see
-    `updated_page`. Every other sort, and the archive view, walks the teams: each
+    `updated_page`. A list of one team's one live status, a group of a grouped
+    list, pages that status's sort index for the sorts in `GROUP_SORTS`, so its
+    first page is the group's true top; see `group_page`. Every other sort, and the archive view, walks the teams: each
     team is walked through every page up to
     `TEAM_SCAN_BUDGET`, so an old issue a filter matches is found; the cursor is a
     position in that walk and is bound to the filter, so a cursor carried to a
@@ -379,6 +390,28 @@ def list_issues(
         """Whether the caller may read one issue and the filter admits it."""
         return readable(issue) and wanted.matches(issue, categories(issue.team_id) if needs_categories else None)
 
+    grouped = group_status(wanted) if len(teams) == 1 and not include_sub_teams else None
+    if (
+        keyed is None
+        and grouped is not None
+        and sort in GROUP_SORTS
+        and not completed_by_recency
+        and (not GROUP_SORTS[sort].stamped or repositories.issues.status_sort_ready())
+    ):
+        return group_page(
+            repositories,
+            context.workspace_id,
+            teams[0],
+            grouped,
+            sort=sort,
+            reverse=reverse,
+            cursor=cursor,
+            scope=digest_scope(f"group:{scope}"),
+            limit=limit,
+            keep=keep,
+            max_rows=LIST_FILL_BUDGET.rows,
+            seconds=LIST_FILL_BUDGET.seconds,
+        )
     if (
         keyed is None
         and sort in INDEXED_SORTS
@@ -752,8 +785,13 @@ def create_issue(
     inherit: bool = True,
     requester: Optional[IssueRequester] = None,
     private: bool = False,
+    required: bool = True,
 ) -> Issue:
-    """Create an issue and the sub-issues its template adds, answering the issue."""
+    """Create an issue and the sub-issues its template adds, answering the issue.
+
+    `required` off skips the team's required fields, for rows a recurring
+    schedule or a project template generates rather than a person files.
+    """
     return create_issue_tree(
         repositories,
         context,
@@ -763,6 +801,7 @@ def create_issue(
         inherit=inherit,
         requester=requester,
         private=private,
+        required=required,
     )[0]
 
 
@@ -776,6 +815,7 @@ def create_issue_tree(
     inherit: bool = True,
     requester: Optional[IssueRequester] = None,
     private: bool = False,
+    required: bool = True,
 ) -> tuple[Issue, list[Issue]]:
     """Create an issue and the sub-issues its template adds, all of them or none.
 
@@ -791,6 +831,8 @@ def create_issue_tree(
     `requester` is who asked, for an issue an intake files on someone's behalf,
     and is kept on the issue alone, never on its sub-issues. `private` makes it a
     private ask, and its sub-issues with it, so nothing under it is readable wider.
+    `required` holds the issue to its team's required fields when it lands
+    outside triage; a template's sub-issues are generated rows and are not.
     """
     fresh = fresh or FreshRows()
     issue, template, filled = _create_one(
@@ -802,6 +844,7 @@ def create_issue_tree(
         inherit=inherit,
         requester=requester,
         private=private,
+        required=required,
     )
     created: list[Issue] = []
     try:
@@ -823,7 +866,9 @@ def create_issue_tree(
                 project=fresh.project, milestones=fresh.milestones, issues={**fresh.issues, issue.issue_id: issue}
             )
             try:
-                created.append(_create_one(repositories, context, child, known, inherit=False, private=private)[0])
+                created.append(
+                    _create_one(repositories, context, child, known, inherit=False, private=private, required=False)[0]
+                )
             except HTTPException as exc:
                 raise unprocessable(
                     f"Could not create the sub-issue {item.title}: {_reason(exc)}. Nothing was created."
@@ -866,6 +911,7 @@ def _create_one(
     inherit: bool = True,
     requester: Optional[IssueRequester] = None,
     private: bool = False,
+    required: bool = True,
 ) -> tuple[Issue, Optional[IssueTemplate], IssueCreate]:
     """Create one issue, allocating its key from the team's counter, and answer the template and the filled create.
 
@@ -879,6 +925,8 @@ def _create_one(
     to the member on duty. A sub-issue that leaves out its cycle or assignee
     takes the parent's under Linear's rules, unless `inherit` is off, as it is
     for a template's own sub-issues, which carry their parent's plan already.
+    With `required` on, an issue landing outside triage must carry every field
+    its team requires, checked before the counter is allocated.
     """
     require_team_member(repositories, context, payload.team_id)
     team = repositories.teams.get(context.workspace_id, payload.team_id)
@@ -935,6 +983,26 @@ def _create_one(
         assignee_id = inherited_assignee_id(repositories, context.user_id, parent)
     if in_triage and assignee_id is None:
         assignee_id = duty_assignee(repositories, context.workspace_id, payload.team_id)
+    if required and not in_triage:
+        check_outside_triage(
+            team,
+            Issue(
+                workspace_id=context.workspace_id,
+                issue_id=issue_id,
+                team_id=payload.team_id,
+                key="",
+                number=0,
+                title=payload.title,
+                created_by=context.user_id,
+                status_id=chosen.status_id,
+                priority=payload.priority,
+                assignee_id=assignee_id,
+                label_ids=label_ids,
+                estimate=estimate,
+                cycle_id=cycle_id,
+                project_id=project_id,
+            ),
+        )
     number = repositories.counters.allocate_issue_number(context.workspace_id, payload.team_id)
     issue = Issue(
         workspace_id=context.workspace_id,
@@ -1081,7 +1149,9 @@ def apply_patch(
     when its team assigns triage duty. An issue taken out of triage into
     anything but a cancelled status counts as accepted unless `accepting` says
     otherwise, as a decline or a duplicate does, and so must have a priority
-    when its team requires one.
+    when its team requires one, and every field its team requires outside
+    triage. A patch to an issue already outside triage may not clear one of
+    those required fields.
     """
     updated = issue.model_copy(deep=True)
     leaving_into: Optional[str] = None
@@ -1147,6 +1217,9 @@ def apply_patch(
         updated.assignee_id = duty_assignee(repositories, context.workspace_id, issue.team_id)
     if accepting and leaving_into is not None and leaving_into != "cancelled":
         require_priority(repositories, context.workspace_id, issue.team_id, updated.priority)
+        check_outside_triage(repositories.teams.get(context.workspace_id, issue.team_id), updated)
+    elif not issue.in_triage and not updated.in_triage and touches_required_field(attributes):
+        check_not_cleared(repositories.teams.get(context.workspace_id, issue.team_id), issue, updated)
     return updated
 
 
@@ -1276,7 +1349,9 @@ def bulk_update_issues(
     edit from one issue edited at a time. `archived` then archives or restores each
     issue through the single-issue archive path, with the same team membership rule.
     An issue deleted between validation and its write is skipped rather than failing
-    the rest. With `only_if_estimate`, an issue whose estimate is not that value is
+    the rest. An issue the patch would leave outside triage without its team's
+    required fields fails the request too, with one 422 naming every such issue,
+    so a caller can fix them all in one retry. With `only_if_estimate`, an issue whose estimate is not that value is
     skipped too, both on the read and through a condition on its write, and so is
     one another writer changed after it was read, since its estimate may have moved.
     """
@@ -1302,6 +1377,7 @@ def bulk_update_issues(
     shared = patch.model_dump(exclude_unset=True, exclude={"add_label_ids", "remove_label_ids", "archived"})
     planned: list[tuple[Issue, Issue]] = []
     palettes: dict[str, list[Label]] = {}
+    refused: list[RequiredFieldsMissing] = []
     for issue in issues:
         attributes = dict(shared)
         if patch.add_label_ids or patch.remove_label_ids:
@@ -1310,7 +1386,13 @@ def bulk_update_issues(
             if issue.team_id not in palettes:
                 palettes[issue.team_id] = repositories.team_config.list_labels(context.workspace_id, issue.team_id)
             attributes["label_ids"] = replace_group_siblings(palettes[issue.team_id], kept, patch.add_label_ids)
-        planned.append((issue, apply_patch(repositories, context, issue, attributes)))
+        try:
+            planned.append((issue, apply_patch(repositories, context, issue, attributes)))
+        except RequiredFieldsMissing as exc:
+            refused.append(exc)
+    if refused:
+        entries: list[MissingOnIssue] = [entry for exc in refused for entry in exc.entries]
+        raise required_fields_error(refused[0].team, entries, clearing=all(exc.clearing for exc in refused))
 
     stored: list[Issue] = []
     for issue, updated in planned:

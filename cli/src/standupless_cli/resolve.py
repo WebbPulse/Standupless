@@ -28,6 +28,8 @@ CATEGORY_ALIASES = {"canceled": "cancelled", "todo": "unstarted", "in_progress":
 OPEN_CATEGORIES = ("backlog", "unstarted", "started")
 TRIAGE_STATUS_ID = "triage"
 TRIAGE_STATUS_NAME = "Triage"
+ID_LENGTH = 26
+MISSING_ID_STATUSES = (400, 404, 422)
 
 
 class ResolveError(Exception):
@@ -37,6 +39,18 @@ class ResolveError(Exception):
 def _norm(value: str) -> str:
     """Case and surrounding space never change which thing a name means."""
     return value.strip().casefold()
+
+
+def looks_like_id(value: str) -> bool:
+    """Whether a reference has the shape of a server id, so a direct read is worth trying first.
+
+    Args:
+        value: What was typed.
+
+    Returns:
+        True for a 26 character alphanumeric reference, the shape of every project and initiative id.
+    """
+    return len(value) == ID_LENGTH and value.isalnum()
 
 
 def shown_status_id(issue: Mapping[str, Any]) -> str:
@@ -81,6 +95,9 @@ class Context:
         self._members: list[MemberRead] | None = None
         self._projects: list[ProjectRead] | None = None
         self._initiatives: list[InitiativeRead] | None = None
+        self._project_reads: dict[str, ProjectRead] = {}
+        self._initiative_reads: dict[str, InitiativeRead] = {}
+        self._cycle_reads: dict[str, CycleRead | None] = {}
         self._me: str | None = settings.host.get("user_id")
 
     def bound_workspace(self) -> WorkspaceRead:
@@ -301,8 +318,13 @@ class Context:
         """Cycle ids for `current`, `none`, an id or a name, across the given teams."""
         if _norm(ref) == "none":
             return ["none"]
+        team_list = list(teams)
+        if _norm(ref) != "current" and looks_like_id(ref):
+            found = self.read_cycle(ref)
+            if found is not None and any(team["id"] == found["team_id"] for team in team_list):
+                return [found["cycle_id"]]
         ids: list[str] = []
-        for team in teams:
+        for team in team_list:
             if _norm(ref) == "current":
                 cycle = self.current_cycle(team["id"])
                 if cycle:
@@ -317,6 +339,28 @@ class Context:
             raise ResolveError(f"No cycle matches {ref!r}.")
         return ids
 
+    def read_cycle(self, cycle_id: str) -> CycleRead | None:
+        """One cycle by id in a single request, or None when the server has no such cycle.
+
+        Args:
+            cycle_id: The id to read.
+
+        Returns:
+            The cycle, or None when the id names nothing.
+
+        Raises:
+            ApiError: When the read fails for any reason other than a missing cycle.
+        """
+        if cycle_id not in self._cycle_reads:
+            try:
+                self._cycle_reads[cycle_id] = self.client.get_cycle(self.workspace_id, cycle_id)
+            except ApiError as error:
+                if error.status in MISSING_ID_STATUSES:
+                    self._cycle_reads[cycle_id] = None
+                else:
+                    raise
+        return self._cycle_reads[cycle_id]
+
     def cycle_id(self, team_id: str, ref: str) -> str:
         """One cycle in one team, for setting on an issue."""
         return self.cycle_ids([self.team(team_id)], ref)[0]
@@ -328,11 +372,76 @@ class Context:
         return self._projects
 
     def project(self, ref: str) -> ProjectRead:
-        """A project by id or name."""
+        """A project by id or name, reading it directly when the reference looks like an id.
+
+        Args:
+            ref: The project's id or name.
+
+        Returns:
+            The project.
+
+        Raises:
+            ResolveError: When no project has that id or name.
+        """
+        if self._projects is None and looks_like_id(ref):
+            found = self._read_project(ref)
+            if found is not None:
+                return found
         for project in self.projects():
             if ref == project["project_id"] or _norm(ref) == _norm(project["name"]):
                 return project
         raise ResolveError(f"No project matches {ref!r}.")
+
+    def project_detail(self, ref: str) -> ProjectRead:
+        """A project's full record, reusing the direct read the lookup already made.
+
+        Args:
+            ref: The project's id or name.
+
+        Returns:
+            The project as its own endpoint answers it.
+
+        Raises:
+            ResolveError: When no project has that id or name.
+        """
+        project_id = self.project(ref)["project_id"]
+        return self._project_reads.get(project_id) or self.client.get_project(self.workspace_id, project_id)
+
+    def project_name(self, project_id: str) -> str:
+        """A project's name for display, or its id when it cannot be read.
+
+        Args:
+            project_id: The project's id.
+
+        Returns:
+            The project's name, or the id itself.
+        """
+        if self._projects is not None:
+            listed = next((p for p in self._projects if p["project_id"] == project_id), None)
+            return listed["name"] if listed else project_id
+        found = self._read_project(project_id)
+        return found["name"] if found else project_id
+
+    def _read_project(self, project_id: str) -> ProjectRead | None:
+        """One project by id in a single request, or None when the server has no such project.
+
+        Args:
+            project_id: The id to read.
+
+        Returns:
+            The project, or None when the id names nothing.
+
+        Raises:
+            ApiError: When the read fails for any reason other than a missing project.
+        """
+        if project_id not in self._project_reads:
+            try:
+                self._project_reads[project_id] = self.client.get_project(self.workspace_id, project_id)
+            except ApiError as error:
+                if error.status in MISSING_ID_STATUSES:
+                    return None
+                raise
+        return self._project_reads[project_id]
 
     def project_filter(self, ref: str) -> str:
         """A project for a list filter, where `none` means issues outside any project."""
@@ -345,11 +454,62 @@ class Context:
         return self._initiatives
 
     def initiative(self, ref: str) -> InitiativeRead:
-        """An initiative by id or name."""
+        """An initiative by id or name, reading it directly when the reference looks like an id.
+
+        Args:
+            ref: The initiative's id or name.
+
+        Returns:
+            The initiative.
+
+        Raises:
+            ResolveError: When no initiative has that id or name.
+        """
+        if self._initiatives is None and looks_like_id(ref):
+            found = self._read_initiative(ref)
+            if found is not None:
+                return found
         for initiative in self.initiatives():
             if ref == initiative["initiative_id"] or _norm(ref) == _norm(initiative["name"]):
                 return initiative
         raise ResolveError(f"No initiative matches {ref!r}.")
+
+    def initiative_detail(self, ref: str) -> InitiativeRead:
+        """An initiative's full record, reusing the direct read the lookup already made.
+
+        Args:
+            ref: The initiative's id or name.
+
+        Returns:
+            The initiative as its own endpoint answers it.
+
+        Raises:
+            ResolveError: When no initiative has that id or name.
+        """
+        initiative_id = self.initiative(ref)["initiative_id"]
+        cached = self._initiative_reads.get(initiative_id)
+        return cached or self.client.get_initiative(self.workspace_id, initiative_id)
+
+    def _read_initiative(self, initiative_id: str) -> InitiativeRead | None:
+        """One initiative by id in a single request, or None when the server has no such initiative.
+
+        Args:
+            initiative_id: The id to read.
+
+        Returns:
+            The initiative, or None when the id names nothing.
+
+        Raises:
+            ApiError: When the read fails for any reason other than a missing initiative.
+        """
+        if initiative_id not in self._initiative_reads:
+            try:
+                self._initiative_reads[initiative_id] = self.client.get_initiative(self.workspace_id, initiative_id)
+            except ApiError as error:
+                if error.status in MISSING_ID_STATUSES:
+                    return None
+                raise
+        return self._initiative_reads[initiative_id]
 
     def issue(self, issue_key: str) -> Issue:
         """One issue by key, uppercased so `eng-12` works too."""

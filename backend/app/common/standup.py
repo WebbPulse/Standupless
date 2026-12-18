@@ -389,12 +389,9 @@ def _carry_open_state(builder: _Builder, open_issues: list[Issue], day: date) ->
 def _open_issues(
     repositories: Repositories, workspace_id: str, team_id: str, categories: dict[str, str]
 ) -> list[Issue]:
-    """Every live issue of the team in an open status."""
-    found: list[Issue] = []
-    for status_id, category in categories.items():
-        if category in OPEN_CATEGORIES:
-            found.extend(repositories.issues.iter_for_status(workspace_id, team_id, status_id, include_archived=False))
-    return found
+    """Every live issue of the team in an open status, reading each open column and the triage partition once."""
+    open_statuses = [status_id for status_id, category in categories.items() if category in OPEN_CATEGORIES]
+    return repositories.issues.iter_for_statuses(workspace_id, team_id, open_statuses, include_archived=False)
 
 
 def _comments(

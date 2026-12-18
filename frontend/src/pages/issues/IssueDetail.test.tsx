@@ -56,6 +56,7 @@ import {
 import IssuePane from '../../components/issues/IssuePane';
 import IssueDetail from './IssueDetail';
 import { teamConfigsFrom } from '../../test/teamConfigs';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const getIssueByKey = vi.fn<(key?: string) => Promise<IssueRead>>();
 const updateIssue = vi.fn<(id: string, body: unknown) => Promise<IssueRead>>();
@@ -1594,6 +1595,112 @@ describe('the issue bar on a phone', () => {
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('menuitem', { name: 'Share…' })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('the properties panel while its lists load', () => {
+  /** The issue with an assignee and a label, whose names need the team's lists. */
+  const assigned: IssueRead = {
+    ...issue,
+    assignee_id: 'user-2',
+    label_ids: ['lb-1'],
+  };
+
+  it('shows placeholders, not empty-value labels, while the team config is pending', async () => {
+    getIssueByKey.mockResolvedValue(assigned);
+    listStatuses.mockReturnValue(new Promise<StatusRead[]>(() => undefined));
+    renderPage();
+
+    const panel = await screen.findByRole('complementary', {
+      name: 'Properties',
+    });
+    const status = within(panel).getByRole('status', {
+      name: 'Loading status',
+    });
+    expect(status).toHaveAttribute('data-pending', 'held');
+    await waitFor(() => {
+      expect(status).toHaveAttribute('data-pending', 'shown');
+    });
+    expect(
+      findPlaceholderText(panel, {
+        pendingText: [/^Unknown$/],
+        extraText: ['Status', 'Add label', 'No assignee'],
+      }).map((match) => match.text)
+    ).toEqual([]);
+    expect(
+      within(panel).getByRole('status', { name: 'Loading assignee' })
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole('status', { name: 'Loading labels' })
+    ).toBeInTheDocument();
+    for (const empty of ['Status', 'Unknown', 'Add label', 'No assignee']) {
+      expect(within(panel).queryByText(empty)).not.toBeInTheDocument();
+    }
+    expect(
+      within(panel).queryByRole('button', { name: /^Status:/ })
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows an error with a retry, not empty lists, when the team config read fails', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    getIssueByKey.mockResolvedValue(assigned);
+    listStatuses.mockRejectedValue(
+      Object.assign(new Error('Not Found'), { status: 404 })
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    const panel = await screen.findByRole('complementary', {
+      name: 'Properties',
+    });
+    const message = await within(panel).findByText(
+      "Couldn't load this team's statuses, labels and members."
+    );
+    const alert = message.closest<HTMLElement>('[role="alert"]');
+    if (alert === null) throw new Error('The error has no alert role.');
+    for (const empty of ['Status', 'Unknown', 'Add label']) {
+      expect(within(panel).queryByText(empty)).not.toBeInTheDocument();
+    }
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'teams-config', message: 'Not Found', status: 404 }
+      );
+    });
+
+    listStatuses.mockResolvedValue(statuses);
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(
+      await within(panel).findByRole('button', { name: 'Status: Todo' })
+    ).toBeInTheDocument();
+    expect(
+      within(panel).queryByText(
+        "Couldn't load this team's statuses, labels and members."
+      )
+    ).not.toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it('shows the real values once the team config lands', async () => {
+    getIssueByKey.mockResolvedValue(assigned);
+    renderPage();
+
+    const panel = await screen.findByRole('complementary', {
+      name: 'Properties',
+    });
+    expect(
+      await within(panel).findByRole('button', { name: 'Status: Todo' })
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByRole('button', { name: 'Assignee: Other' })
+    ).toBeInTheDocument();
+    expect(within(panel).getByText('bug')).toBeInTheDocument();
+    expect(
+      within(panel).queryByRole('status', { name: /^Loading/ })
     ).not.toBeInTheDocument();
   });
 });

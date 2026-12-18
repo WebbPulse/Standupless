@@ -41,3 +41,5 @@ desktop_handoff_schemes = ["standupless-staging"]
 slack_config_role_arn = "arn:aws:iam::147741822161:role/standupless-production-slack-config"
 
 stripe_billing_managed = true
+
+same_origin_api_enabled = true

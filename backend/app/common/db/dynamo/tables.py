@@ -248,10 +248,35 @@ ISSUES = TableSpec(
             hash_key=KeyAttribute("ws_team"),
             range_key=KeyAttribute("updated_at"),
         ),
+        IndexSpec(
+            name="ws_team-status_created-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_created_order"),
+        ),
+        IndexSpec(
+            name="ws_team-status_priority-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_priority_order"),
+        ),
+        IndexSpec(
+            name="ws_team-status_due-index",
+            hash_key=KeyAttribute("ws_team_status"),
+            range_key=KeyAttribute("status_due_order"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
-"""The six design section 3 indexes, the creator index, the change feed, the list order, and the rollup stream.
+"""The design section 3 indexes, the creator index, change feed, list order, status sorts and rollup stream.
+
+Each status sort index shares `ws_team_status` with the board column's
+`ws_team-status_updated-index`, so each status group of the issue list pages in
+created, priority or due order, as well as by update, without reading the whole
+group. A GSI has one range key, so each further order is its own index, and
+DynamoDB builds one new index per table update, so they land one release apart.
+Each is ranged on a composite that ends in the issue id, so its order is total
+and matches the list's in-memory sort exactly, ties included. Rows written before
+an index existed carry no composite until the status sort backfill stamps them,
+and the list waits for its marker.
 
 `ws_team-changed_at-index` is what list delta polling reads. `changed_at` moves on
 every write, including the archive and rollup writes that leave `updated_at`
@@ -461,6 +486,11 @@ PLANNING = TableSpec(
             hash_key=KeyAttribute("parent_initiative_id"),
             range_key=KeyAttribute("workspace_id"),
         ),
+        IndexSpec(
+            name="workspace_id-document_recency-index",
+            hash_key=KeyAttribute("workspace_id"),
+            range_key=KeyAttribute("document_recency"),
+        ),
     ),
     stream_view_type="NEW_AND_OLD_IMAGES",
 )
@@ -487,6 +517,10 @@ sub-initiative under its parent, so a page of the list reads the subtrees of its
 own initiatives rather than the whole tree. `initiative_project#<iid>#<pid>` rows
 record each project's initiatives, so a page reads the projects of its own
 initiatives rather than every project.
+
+`document_recency` is written on document summary rows alone, so
+`workspace_id-document_recency-index` holds each workspace's documents by last
+edit, and a page of the workspace documents list reads only the rows it answers.
 
 `milestone#<pid>#<mid>` files a project's milestones under their own prefix, so
 the project listing never reads one. The stream feeds the issues consumer, which

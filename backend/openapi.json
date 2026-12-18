@@ -9063,39 +9063,9 @@
         "title": "HomePullRequestItem",
         "type": "object"
       },
-      "HomePulseItem": {
-        "description": "The newest update of one project, named so the line reads without a lookup.",
-        "properties": {
-          "project_id": {
-            "title": "Project Id",
-            "type": "string"
-          },
-          "project_name": {
-            "title": "Project Name",
-            "type": "string"
-          },
-          "update": {
-            "$ref": "#/components/schemas/ProjectUpdateRead"
-          }
-        },
-        "required": [
-          "project_id",
-          "project_name",
-          "update"
-        ],
-        "title": "HomePulseItem",
-        "type": "object"
-      },
       "HomeRead": {
-        "description": "Everything the workspace home draws, read in one request.\n\n`team_ids` is the scope the team sections were read over: the caller's own\nteams, or every team they can see when they belong to none. `pull_requests`\nare the open ones linked to the caller's open assigned issues, and `releases`\nare the scope teams' releases that reached their pipeline's last stage in the\nshipped window, newest first.",
+        "description": "Everything the workspace home draws, read in one request.\n\nEvery section is the caller's own: `focus` is their open assigned work,\n`pull_requests` the open ones linked to it and `inbox` their unread\nnotifications.",
         "properties": {
-          "cycles": {
-            "items": {
-              "$ref": "#/components/schemas/CycleRead"
-            },
-            "title": "Cycles",
-            "type": "array"
-          },
           "focus": {
             "$ref": "#/components/schemas/HomeFocusRead"
           },
@@ -9107,47 +9077,11 @@
           "inbox": {
             "$ref": "#/components/schemas/HomeInboxRead"
           },
-          "projects": {
-            "items": {
-              "$ref": "#/components/schemas/ProjectRead"
-            },
-            "title": "Projects",
-            "type": "array"
-          },
-          "projects_total": {
-            "default": 0,
-            "title": "Projects Total",
-            "type": "integer"
-          },
           "pull_requests": {
             "items": {
               "$ref": "#/components/schemas/HomePullRequestItem"
             },
             "title": "Pull Requests",
-            "type": "array"
-          },
-          "pulse": {
-            "items": {
-              "$ref": "#/components/schemas/HomePulseItem"
-            },
-            "title": "Pulse",
-            "type": "array"
-          },
-          "releases": {
-            "items": {
-              "$ref": "#/components/schemas/ReleaseRead"
-            },
-            "title": "Releases",
-            "type": "array"
-          },
-          "shipped": {
-            "$ref": "#/components/schemas/HomeShippedRead"
-          },
-          "team_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Team Ids",
             "type": "array"
           },
           "today": {
@@ -9158,74 +9092,10 @@
         "required": [
           "generated_at",
           "today",
-          "team_ids",
           "focus",
-          "shipped",
           "inbox"
         ],
         "title": "HomeRead",
-        "type": "object"
-      },
-      "HomeShippedItem": {
-        "description": "One issue that moved into a completed status in the window, and who is credited.",
-        "properties": {
-          "completed_at": {
-            "format": "date-time",
-            "title": "Completed At",
-            "type": "string"
-          },
-          "completed_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed By"
-          },
-          "issue": {
-            "$ref": "#/components/schemas/app__common__api__schemas__issues__IssueRead"
-          }
-        },
-        "required": [
-          "issue",
-          "completed_at"
-        ],
-        "title": "HomeShippedItem",
-        "type": "object"
-      },
-      "HomeShippedRead": {
-        "description": "Issues completed on the caller's teams in the window, newest first.",
-        "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/HomeShippedItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "mine": {
-            "title": "Mine",
-            "type": "integer"
-          },
-          "since": {
-            "format": "date-time",
-            "title": "Since",
-            "type": "string"
-          }
-        },
-        "required": [
-          "since",
-          "count",
-          "mine"
-        ],
-        "title": "HomeShippedRead",
         "type": "object"
       },
       "IconCommit": {
@@ -9474,10 +9344,22 @@
             "title": "Badge",
             "type": "integer"
           },
+          "badge_is_lower_bound": {
+            "default": false,
+            "description": "Whether `badge` hit the cap, shown as \"N+\".",
+            "title": "Badge Is Lower Bound",
+            "type": "boolean"
+          },
           "other_unread": {
             "default": 0,
             "title": "Other Unread",
             "type": "integer"
+          },
+          "other_unread_is_lower_bound": {
+            "default": false,
+            "description": "Whether `other_unread` hit the cap, shown as \"N+\".",
+            "title": "Other Unread Is Lower Bound",
+            "type": "boolean"
           },
           "priority_inbox": {
             "default": true,
@@ -9489,10 +9371,22 @@
             "title": "Priority Unread",
             "type": "integer"
           },
+          "priority_unread_is_lower_bound": {
+            "default": false,
+            "description": "Whether `priority_unread` hit the cap, shown as \"N+\".",
+            "title": "Priority Unread Is Lower Bound",
+            "type": "boolean"
+          },
           "unread": {
             "default": 0,
             "title": "Unread",
             "type": "integer"
+          },
+          "unread_is_lower_bound": {
+            "default": false,
+            "description": "Whether `unread` hit the cap, shown as \"N+\".",
+            "title": "Unread Is Lower Bound",
+            "type": "boolean"
           }
         },
         "title": "InboxCountRead",
@@ -11812,7 +11706,8 @@
             "enum": [
               "admin",
               "member",
-              "guest"
+              "guest",
+              "viewer"
             ],
             "title": "Role",
             "type": "string"
@@ -14001,7 +13896,7 @@
         "type": "object"
       },
       "IssueSyncListRead": {
-        "description": "The issue list route's body: a page, plus the cursor a polling client resumes from.\n\n`synced_at` is the cursor to send back as `updated_since`. A delta read answers\nthe changed issues that match under `issues`, the ids to drop from the cached\nlist under `removed_ids`, and `resync_required` when the client must read the\nlist in full instead. A full read carries `synced_at` alone, so every existing\ncaller reads the same body it always did.",
+        "description": "The issue list route's body: a page, plus the cursor a polling client resumes from.\n\n`synced_at` is the cursor to send back as `updated_since`. A delta read answers\nthe changed issues that match under `issues`, the ids to drop from the cached\nlist under `removed_ids`, and `resync_required` when the client must read the\nlist in full instead. A full read carries `synced_at` alone, so every existing\ncaller reads the same body it always did.\n\nThe first page of a full read also carries `total` and `total_is_lower_bound`\nfor the whole list, and `status_totals` when the total is exact and known per\nstatus, so group headers show real counts rather than the loaded page's.",
         "properties": {
           "issues": {
             "items": {
@@ -14033,6 +13928,21 @@
             "title": "Resync Required",
             "type": "boolean"
           },
+          "status_totals": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The whole list's count per status id, on the first page when known exactly; null otherwise.",
+            "title": "Status Totals"
+          },
           "synced_at": {
             "anyOf": [
               {
@@ -14044,6 +13954,24 @@
               }
             ],
             "title": "Synced At"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many items the whole list holds, on the first page only; null when unknown.",
+            "title": "Total"
+          },
+          "total_is_lower_bound": {
+            "default": false,
+            "description": "Whether `total` is a floor, shown as \"N+\", rather than the exact count.",
+            "title": "Total Is Lower Bound",
+            "type": "boolean"
           }
         },
         "required": [
@@ -16076,7 +16004,8 @@
                   "owner",
                   "admin",
                   "member",
-                  "guest"
+                  "guest",
+                  "viewer"
                 ],
                 "type": "string"
               },
@@ -16197,6 +16126,7 @@
               "admin",
               "member",
               "guest",
+              "viewer",
               "app"
             ],
             "title": "Role",
@@ -16319,6 +16249,7 @@
               "admin",
               "member",
               "guest",
+              "viewer",
               "app"
             ],
             "title": "Role",
@@ -16390,7 +16321,8 @@
               "owner",
               "admin",
               "member",
-              "guest"
+              "guest",
+              "viewer"
             ],
             "title": "Role",
             "type": "string"
@@ -21157,11 +21089,16 @@
         "type": "object"
       },
       "PulseCountRead": {
-        "description": "How many of the caller's \"for me\" Pulse entries are unread, capped at 99.",
+        "description": "How many of the caller's \"for me\" Pulse entries are unread, capped at 99.\n\n`unread_is_lower_bound` is set when the count reached the cap, shown as \"99+\".",
         "properties": {
           "unread": {
             "title": "Unread",
             "type": "integer"
+          },
+          "unread_is_lower_bound": {
+            "default": false,
+            "title": "Unread Is Lower Bound",
+            "type": "boolean"
           }
         },
         "required": [
@@ -27876,6 +27813,601 @@
         "title": "SubscribersRead",
         "type": "object"
       },
+      "SyncIssuePageRead": {
+        "description": "One page of a team's issues for a bootstrap.\n\n`next_cursor` reads the next page of the same phase. The last page carries\n`team_cursor`, the moment to send to the change feed for this team, set from\nwhen the first page was read so a write between pages is never missed.",
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/SyncIssueRead"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "team_cursor": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the last page only: the change feed cursor for this team.",
+            "title": "Team Cursor"
+          }
+        },
+        "required": [
+          "issues"
+        ],
+        "title": "SyncIssuePageRead",
+        "type": "object"
+      },
+      "SyncIssueRead": {
+        "description": "One issue as a local store keeps it: every list field, no description, and its revision.\n\n`body` is never serialized here; a client reads the description through the\nissue route when it opens the issue. `revision` lets the store drop a stale\nwrite that lands after a newer one.",
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "blocked_by_open_count": {
+            "default": 0,
+            "title": "Blocked By Open Count",
+            "type": "integer"
+          },
+          "blocking_count": {
+            "default": 0,
+            "title": "Blocking Count",
+            "type": "integer"
+          },
+          "body_version": {
+            "default": "",
+            "description": "The description's version, sent back as base_body_version when editing it.",
+            "title": "Body Version",
+            "type": "string"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue landed in a cancelled status, null while it is anywhere else.",
+            "title": "Cancelled At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue landed in a completed status, null while it is anywhere else.",
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "cycle_added_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue joined its current cycle, null with no cycle or when the moment is unknown.",
+            "title": "Cycle Added At"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "delegate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who works the issue on the assignee's behalf; the assignee stays accountable.",
+            "title": "Delegate Id"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue was moved to its team's trash, null while it is live.",
+            "title": "Deleted At"
+          },
+          "deleted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The user who moved the issue to the trash.",
+            "title": "Deleted By"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_triage": {
+            "default": false,
+            "title": "In Triage",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "parent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Key"
+          },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Title"
+          },
+          "priority": {
+            "enum": [
+              "none",
+              "urgent",
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "private": {
+            "default": false,
+            "description": "A private ask from a Slack DM or private channel, read only by its requester, its creator and assignee, and the team's explicit members.",
+            "title": "Private",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ProgressRead"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_milestone_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Milestone Id"
+          },
+          "pull_request_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PullRequestSummaryRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relation_count": {
+            "default": 0,
+            "title": "Relation Count",
+            "type": "integer"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueRequesterRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who asked, for an issue Slack or email intake filed on someone's behalf, seat or no seat."
+          },
+          "revision": {
+            "default": 0,
+            "description": "The row's write revision; a higher one is newer.",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sla_breaches_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Breaches At"
+          },
+          "sla_calendar": {
+            "default": "calendar",
+            "description": "The clock the SLA timer runs on: every hour, or business days only.",
+            "enum": [
+              "calendar",
+              "business_days"
+            ],
+            "title": "Sla Calendar",
+            "type": "string"
+          },
+          "sla_paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Paused At"
+          },
+          "sla_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Started At"
+          },
+          "sla_status": {
+            "default": "none",
+            "enum": [
+              "none",
+              "on_track",
+              "at_risk",
+              "breached"
+            ],
+            "title": "Sla Status",
+            "type": "string"
+          },
+          "sla_timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timezone whose Saturdays and Sundays a business-days timer skips.",
+            "title": "Sla Timezone"
+          },
+          "snoozed_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snoozed Until"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue first landed in a started status, null until then.",
+            "title": "Started At"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue entered its current status, for time in status.",
+            "title": "Status Changed At"
+          },
+          "status_id": {
+            "title": "Status Id",
+            "type": "string"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "team_id",
+          "key",
+          "number",
+          "title",
+          "status_id",
+          "priority",
+          "progress",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SyncIssueRead",
+        "type": "object"
+      },
+      "SyncReferenceRead": {
+        "description": "The reference data a local store needs beside the issues, filtered to what the caller may read.\n\n`etag` is the weak tag of the rest of the body, which the change feed compares\nto tell the client when to refetch it.",
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleRead"
+            },
+            "title": "Cycles",
+            "type": "array"
+          },
+          "etag": {
+            "default": "",
+            "title": "Etag",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/MemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/MilestoneRead"
+            },
+            "title": "Milestones",
+            "type": "array"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRead"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "team_labels": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/LabelRead"
+              },
+              "type": "array"
+            },
+            "title": "Team Labels",
+            "type": "object"
+          },
+          "team_statuses": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/StatusRead"
+              },
+              "type": "array"
+            },
+            "title": "Team Statuses",
+            "type": "object"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/TeamRead"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "workspace_labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Workspace Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams",
+          "team_statuses",
+          "workspace_labels",
+          "team_labels",
+          "projects",
+          "milestones",
+          "cycles",
+          "members"
+        ],
+        "title": "SyncReferenceRead",
+        "type": "object"
+      },
       "TargetBody": {
         "description": "One target: a schedule of the same team, or a workspace member.",
         "properties": {
@@ -28440,7 +28972,7 @@
         "type": "object"
       },
       "TeamRead": {
-        "description": "One team as the API returns it, carrying the caller's team role.\n\n`parent_team_id` names the team this one sits under, `null` for a top-level team.\n`retired_at` is set while the team is retired and read-only, with `retired_by`\nnaming who retired it. `timezone` is the IANA zone the team's cycles\nstart, end and roll over at midnight in.",
+        "description": "One team as the API returns it, carrying the caller's team role.\n\n`parent_team_id` names the team this one sits under, `null` for a top-level team.\n`retired_at` is set while the team is retired and read-only, with `retired_by`\nnaming who retired it. `timezone` is the IANA zone the team's cycles\nstart, end and roll over at midnight in. `required_fields` names the fields\nevery issue outside triage must carry.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -28525,6 +29057,21 @@
             "default": false,
             "title": "Private",
             "type": "boolean"
+          },
+          "required_fields": {
+            "items": {
+              "enum": [
+                "project",
+                "labels",
+                "estimate",
+                "priority",
+                "assignee",
+                "cycle"
+              ],
+              "type": "string"
+            },
+            "title": "Required Fields",
+            "type": "array"
           },
           "retired_at": {
             "anyOf": [
@@ -28726,7 +29273,7 @@
         "type": "object"
       },
       "TeamUpdate": {
-        "description": "The body a team patch takes.\n\nA new `key_prefix` retires the old one as an alias, so issue keys under the\nold prefix keep resolving and no other team can take it. `sync_pr_labels`\nturns off copying this team's issue labels onto linked pull requests.\n`private` hides the team and its issues from everyone who is not a member.\n`estimate_extended` adds the larger values to the scale, `estimate_allow_zero`\nadds 0, and `estimate_count_unestimated` counts an unestimated issue as one\npoint in cycle and project progress instead of skipping it.\n`parent_team_id` puts the team under a top-level parent team, and an explicit\nnull makes it a top-level team again. `timezone` is the IANA zone the team's\ncycles start, end and roll over at midnight in; a sub-team takes its\nparent's, so changing a sub-team's own is a 409.",
+        "description": "The body a team patch takes.\n\nA new `key_prefix` retires the old one as an alias, so issue keys under the\nold prefix keep resolving and no other team can take it. `sync_pr_labels`\nturns off copying this team's issue labels onto linked pull requests.\n`private` hides the team and its issues from everyone who is not a member.\n`estimate_extended` adds the larger values to the scale, `estimate_allow_zero`\nadds 0, and `estimate_count_unestimated` counts an unestimated issue as one\npoint in cycle and project progress instead of skipping it.\n`parent_team_id` puts the team under a top-level parent team, and an explicit\nnull makes it a top-level team again. `timezone` is the IANA zone the team's\ncycles start, end and roll over at midnight in; a sub-team takes its\nparent's, so changing a sub-team's own is a 409. `required_fields` replaces\nthe fields every issue outside triage must carry, empty for none.",
         "properties": {
           "description": {
             "anyOf": [
@@ -28839,6 +29386,28 @@
               }
             ],
             "title": "Private"
+          },
+          "required_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "project",
+                    "labels",
+                    "estimate",
+                    "priority",
+                    "assignee",
+                    "cycle"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Fields"
           },
           "sync_pr_labels": {
             "anyOf": [
@@ -29971,7 +30540,7 @@
         "type": "object"
       },
       "TriageAccept": {
-        "description": "The body an accept takes: the status the issue moves to, or the team's first unstarted one.\n\n`comment` is posted on the issue by the person accepting, in the same request,\nso a note such as why it was taken in lands beside the accept in the thread.\n`priority` is set in the same write, which is how an accept meets a team's\nrule that an issue leaves triage only with a priority.",
+        "description": "The body an accept takes: the status the issue moves to, or the team's first unstarted one.\n\n`comment` is posted on the issue by the person accepting, in the same request,\nso a note such as why it was taken in lands beside the accept in the thread.\n`priority` is set in the same write, which is how an accept meets a team's\nrule that an issue leaves triage only with a priority. `project_id`,\n`label_ids` and `estimate` are set in the same write too, so an accept can\nmeet a team's required fields in one request; left out, the issue keeps its own.",
         "properties": {
           "comment": {
             "anyOf": [
@@ -29983,6 +30552,31 @@
               }
             ],
             "title": "Comment"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "label_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Ids"
           },
           "priority": {
             "anyOf": [
@@ -30001,6 +30595,17 @@
               }
             ],
             "title": "Priority"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
           },
           "status_id": {
             "anyOf": [
@@ -34455,6 +35060,7 @@
                   "admin",
                   "member",
                   "guest",
+                  "viewer",
                   "app"
                 ],
                 "type": "string"
@@ -38551,7 +39157,7 @@
     },
     "/api/workspaces/{workspace_id}/agent-sessions/{session_id}/activities": {
       "get": {
-        "description": "One page of a session's activities, oldest first.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page stopped.\n    limit: The most activities to read.\n\nReturns:\n    The page.",
+        "description": "One page of a session's activities, oldest first unless the newest are asked for.\n\nArgs:\n    session_id: The session.\n    context: The caller.\n    repositories: The request's repositories.\n    cursor: Where the previous page of the same order stopped.\n    limit: The most activities to read.\n    order: `oldest` first, the default, or `newest` first.\n\nReturns:\n    The page.",
         "operationId": "list_agent_activities_api_workspaces__workspace_id__agent_sessions__session_id__activities_get",
         "parameters": [
           {
@@ -38600,6 +39206,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
             }
           }
         ],
@@ -42131,7 +42751,7 @@
     },
     "/api/workspaces/{workspace_id}/customers": {
       "get": {
-        "description": "Every customer of the workspace by name, each with its visible request count.",
+        "description": "The workspace's customers, each with its visible request count.\n\nWith no `limit` or `cursor`, every customer by name; with either, one page in\nthe order customers were added and the cursor for the next.",
         "operationId": "list_all_customers_api_workspaces__workspace_id__customers_get",
         "parameters": [
           {
@@ -42142,6 +42762,40 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           }
         ],
@@ -42237,7 +42891,7 @@
     },
     "/api/workspaces/{workspace_id}/customers/requests": {
       "get": {
-        "description": "Every request whose issue or project the caller can see, newest first.\n\nA list grouped by customer reads this once to place each issue under every\ncustomer that asked for it. Declared before `/customers/{customer_id}` so\n`requests` is not swallowed as an id.",
+        "description": "The requests whose issue or project the caller can see.\n\nWith no `limit` or `cursor`, every request newest first, which a list grouped\nby customer reads to place each issue under every customer that asked for it;\nwith either, one page grouped by customer and the cursor for the next.\nDeclared before `/customers/{customer_id}` so `requests` is not swallowed as\nan id.",
         "operationId": "list_all_requests_api_workspaces__workspace_id__customers_requests_get",
         "parameters": [
           {
@@ -42248,6 +42902,40 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
             }
           }
         ],
@@ -43200,7 +43888,7 @@
     },
     "/api/workspaces/{workspace_id}/cycles": {
       "get": {
-        "description": "One page of a team's cycles, by start date ascending.\n\nThe team is required rather than optional: a workspace-wide cycle list is\nwhat the roadmap answers, and it answers it in date order across both entities\nrather than as an undated pile of one of them.\n\nThe status filter is applied after the read because status is derived, so no\nindex can carry it. `include_sub_teams` rolls in the cycles of the team's\nsub-teams the caller may read, so a private sub-team stays out for outsiders.",
+        "description": "One page of a team's cycles, by start date ascending.\n\nThe team is required rather than optional: a workspace-wide cycle list is\nwhat the roadmap answers, and it answers it in date order across both entities\nrather than as an undated pile of one of them.\n\nThe status filter is applied after the read because status is derived, so no\nindex can carry it. `include_sub_teams` rolls in the cycles of the team's\nsub-teams the caller may read, so a private sub-team stays out for outsiders.\n`order=desc` lists newest first, and `start_date` and `end_date` keep only the\ncycles covering exactly those days, so a cycle page reads what it shows in\none request rather than following the cursor through the team's history.",
         "operationId": "list_cycles_api_workspaces__workspace_id__cycles_get",
         "parameters": [
           {
@@ -43280,6 +43968,54 @@
               "default": false,
               "title": "Include Sub Teams",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
             }
           }
         ],
@@ -44555,7 +45291,7 @@
     },
     "/api/workspaces/{workspace_id}/documents": {
       "get": {
-        "description": "Every document the caller can read, most recently edited first, for the command palette.",
+        "description": "One page of the documents the caller can read, most recently edited first, for the command palette.\n\nWithout a `limit` the page is as large as the listing ever answered, so a caller\nthat reads one unpaged list keeps getting it.",
         "operationId": "list_all_documents_api_workspaces__workspace_id__documents_get",
         "parameters": [
           {
@@ -44566,6 +45302,34 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
@@ -52837,7 +53601,7 @@
     },
     "/api/workspaces/{workspace_id}/issues": {
       "get": {
-        "description": "One page of the issues the caller may see, filtered and sorted.\n\nEvery id filter repeats, ORing its values, and `none` matches the unset field\nwhere the field can be unset. Filters are applied after the key read rather\nthan through an index, so adding one costs no GSI. The cursor is a position in\nthe filtered, sorted set and is bound to the filter, so a cursor carried to a\ndifferent filter starts over rather than skipping rows.\n\nThe exception is a filter on one person: `subscriber_id=me`, one `creator_id`\nor one `assignee_id` reads that person's own index instead of every team, which\nis what the My issues tabs ask for. Any other `subscriber_id` is matched after\nthe read, against the subscriptions of each person it names.\n\n`match=any` keeps an issue meeting any one condition rather than all of them.\n`groups` is a JSON array of condition objects, each holding these same filter\nnames plus its own `match`, and each counting as one condition, which is how\n\"status is Todo and (label is Bug or priority is Urgent)\" is said. A group may\nhold groups of its own, two levels at most, so a client can wrap its own\nconditions in one group under the list's fixed scope. `content`\nmatches title and description text, `label_id_all` wants every label named,\nand `completed_after` and `completed_before` bound the day an issue was done.\n`cycle_added` keeps the issues added to their cycle at `planned`, before it\nstarted or within its first day, or `after_start`, and `cycle_added_not` drops\nthem, while `cycle_added_after` and `cycle_added_before` bound the day an issue\njoined its cycle; an issue in no cycle meets none of them.\nThe `completed_desc` sort puts the latest `completed_at` first and issues not\ncompleted last.\n`customer_id` keeps the issues one of the named customers asked for and\n`customer_id_not` drops them, `none` standing for no customer request and\n`important` for an important one, and the `customer_requests_desc`,\n`customer_important_desc` and `customer_revenue_desc` sorts put the most\nrequested, most importantly requested or highest revenue issues first.\n`customer_status_id` and `customer_tier_id` keep the issues an asking\ncustomer holds one of the named statuses or tiers, their `_not` forms drop\nthem, and `none` stands for no customer request. `customer_revenue_min` and\n`_max`, and `customer_size_min` and `_max`, keep the issues one asking\ncustomer falls within, inclusive. `customer_request_count_min` and `_max`\nbound the request count, and `customer_important` keeps the issues with an\nimportant request, or with `false` the rest.\n`release_id` keeps the issues that shipped in one of the named releases and\n`release_id_not` drops them, `none` standing for an issue in no release.\nGuests may use neither.\n\nArchived issues are left out unless `include_archived` is set, and\n`archived_only` lists nothing but them, the archive view. That read goes\nstraight to each status's archived partition of the status index rather than\nreading every issue of the team and dropping the live ones. Issues awaiting\ntriage are left out the same way unless `include_triage` is set, and\n`triage_only` lists nothing but them.\n\n`issue_id` keeps only the named issues, and `key` names them by key instead,\nup to 100 in one read, each resolved as the by-key read resolves it, so a\none-off list of keys costs one request; a key naming nothing is skipped.\n\n`include_sub_teams` with a `team_id` rolls that team's sub-teams the caller\nmay see into the list, so a parent team's views show its sub-teams' issues.\n`reverse` turns the sort around, issues lacking the sorted value still last.\n`completed_by_recency` lists the completed and cancelled issues after the open\nones, newest closed first, whatever the sort.\nEach sub-issue carries its parent's `parent_key` and `parent_title`, so a row\nlisted apart from its parent can still name it.\n\nEvery body carries `synced_at`. Sent back as `updated_since` with the same\nfilter, it turns the read into a delta: only the issues changed since, every\none in the list's sort order and unpaged, plus `removed_ids` for issues that\nleft the filter, were archived or were deleted. `resync_required` asks for a\nfull read instead, when the cursor is older than deletions are remembered or\nthe delta is too large to carry. A delta costs one key-bounded query per team\non the change feed index, so a poll that finds nothing reads almost nothing.\n\nA delta answer carries a weak `ETag` over its body. Two polls that find the\nsame thing answer the same body, so a poll that sends the tag back in\n`If-None-Match` gets a 304 with no body instead. A full read carries none,\nbecause its cursor moves with the clock.",
+        "description": "One page of the issues the caller may see, filtered and sorted.\n\nEvery id filter repeats, ORing its values, and `none` matches the unset field\nwhere the field can be unset. Filters are applied after the key read rather\nthan through an index, so adding one costs no GSI. The cursor is a position in\nthe filtered, sorted set and is bound to the filter, so a cursor carried to a\ndifferent filter starts over rather than skipping rows.\n\nThe exception is a filter on one person: `subscriber_id=me`, one `creator_id`\nor one `assignee_id` reads that person's own index instead of every team, which\nis what the My issues tabs ask for. Any other `subscriber_id` is matched after\nthe read, against the subscriptions of each person it names.\n\n`match=any` keeps an issue meeting any one condition rather than all of them.\n`groups` is a JSON array of condition objects, each holding these same filter\nnames plus its own `match`, and each counting as one condition, which is how\n\"status is Todo and (label is Bug or priority is Urgent)\" is said. A group may\nhold groups of its own, two levels at most, so a client can wrap its own\nconditions in one group under the list's fixed scope. `content`\nmatches title and description text, `label_id_all` wants every label named,\nand `completed_after` and `completed_before` bound the day an issue was done.\n`cycle_added` keeps the issues added to their cycle at `planned`, before it\nstarted or within its first day, or `after_start`, and `cycle_added_not` drops\nthem, while `cycle_added_after` and `cycle_added_before` bound the day an issue\njoined its cycle; an issue in no cycle meets none of them.\nThe `completed_desc` sort puts the latest `completed_at` first and issues not\ncompleted last.\n`customer_id` keeps the issues one of the named customers asked for and\n`customer_id_not` drops them, `none` standing for no customer request and\n`important` for an important one, and the `customer_requests_desc`,\n`customer_important_desc` and `customer_revenue_desc` sorts put the most\nrequested, most importantly requested or highest revenue issues first.\n`customer_status_id` and `customer_tier_id` keep the issues an asking\ncustomer holds one of the named statuses or tiers, their `_not` forms drop\nthem, and `none` stands for no customer request. `customer_revenue_min` and\n`_max`, and `customer_size_min` and `_max`, keep the issues one asking\ncustomer falls within, inclusive. `customer_request_count_min` and `_max`\nbound the request count, and `customer_important` keeps the issues with an\nimportant request, or with `false` the rest.\n`release_id` keeps the issues that shipped in one of the named releases and\n`release_id_not` drops them, `none` standing for an issue in no release.\nGuests may use neither.\n\nArchived issues are left out unless `include_archived` is set, and\n`archived_only` lists nothing but them, the archive view. That read goes\nstraight to each status's archived partition of the status index rather than\nreading every issue of the team and dropping the live ones. Issues awaiting\ntriage are left out the same way unless `include_triage` is set, and\n`triage_only` lists nothing but them.\n\n`issue_id` keeps only the named issues, and `key` names them by key instead,\nup to 100 in one read, each resolved as the by-key read resolves it, so a\none-off list of keys costs one request; a key naming nothing is skipped.\n\n`include_sub_teams` with a `team_id` rolls that team's sub-teams the caller\nmay see into the list, so a parent team's views show its sub-teams' issues.\n`reverse` turns the sort around, issues lacking the sorted value still last.\n`completed_by_recency` lists the completed and cancelled issues after the open\nones, newest closed first, whatever the sort.\nEach sub-issue carries its parent's `parent_key` and `parent_title`, so a row\nlisted apart from its parent can still name it.\n\nEvery body carries `synced_at`. Sent back as `updated_since` with the same\nfilter, it turns the read into a delta: only the issues changed since, every\none in the list's sort order and unpaged, plus `removed_ids` for issues that\nleft the filter, were archived or were deleted. `resync_required` asks for a\nfull read instead, when the cursor is older than deletions are remembered or\nthe delta is too large to carry. A delta costs one key-bounded query per team\non the change feed index, so a poll that finds nothing reads almost nothing.\n\nThe first page of a full read carries `total` and `total_is_lower_bound` for\nthe whole list, read from the maintained counts when the filter is a team,\nstatus, assignee, creator or project scope, so it never walks the list; see\n`issue_list_total`. `status_totals` holds the exact count per status when the\ncounts answered. Later pages and delta reads carry no total.\n\nA delta answer carries a weak `ETag` over its body. Two polls that find the\nsame thing answer the same body, so a poll that sends the tag back in\n`If-None-Match` gets a 304 with no body instead. A full read carries none,\nbecause its cursor moves with the clock.",
         "operationId": "list_issues_api_workspaces__workspace_id__issues_get",
         "parameters": [
           {
@@ -55896,7 +56660,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/releases": {
       "get": {
-        "description": "Every release of the teams the caller can see with the issues each carries, newest first.\n\nWhat an issue list groups and labels its rows by when it shows releases. The\nrouter is mounted before the issue routes so `releases` is not read as an id.",
+        "description": "Every release of the teams the caller can see with the issues each carries, newest first.\n\nWhat an issue list groups and labels its rows by when it shows releases. A\nlist names its teams with repeated `team_id` keys so only those are read;\nwith none every visible team is. The router is mounted before the issue\nroutes so `releases` is not read as an id.",
         "operationId": "list_release_index_api_workspaces__workspace_id__issues_releases_get",
         "parameters": [
           {
@@ -55907,6 +56671,25 @@
               "minLength": 1,
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Team Id"
             }
           }
         ],
@@ -56719,7 +57502,7 @@
     },
     "/api/workspaces/{workspace_id}/issues/{issue_id}/comments": {
       "get": {
-        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts are computed over the whole thread rather than over the page,\nbecause a reply can sit on a later page than its parent and a count of the page\nalone would be wrong for every parent near a boundary.",
+        "description": "One page of an issue's thread, oldest first so it reads in order, or newest first on request.\n\nReply counts come from the rows on the page, which carry a count every reply\nwrite keeps, rather than from counting the page: a reply can sit on a later\npage than its parent. Only a page holding a row whose count is not yet exact\nreads the whole thread, once, and records the count on that row.",
         "operationId": "list_comments_api_workspaces__workspace_id__issues__issue_id__comments_get",
         "parameters": [
           {
@@ -58798,7 +59581,7 @@
     },
     "/api/workspaces/{workspace_id}/join": {
       "post": {
-        "description": "Join a workspace as a member through an approved email domain.\n\nAnswers 201 for a new membership and 200 for one that already existed, and the\nsame 404 for a workspace that does not exist as for one that does not approve\nthe caller's domain.",
+        "description": "Join a workspace as a member through an approved email domain.\n\nAnswers 201 for a new membership and 200 for one that already existed, and the\nsame 404 for a workspace that does not exist as for one that does not approve\nthe caller's domain. A viewer of the workspace is refused with 403, as every\nwrite of theirs is, rather than answered their unchanged membership.",
         "operationId": "join_workspace_api_workspaces__workspace_id__join_post",
         "parameters": [
           {
@@ -63145,7 +63928,7 @@
     },
     "/api/workspaces/{workspace_id}/pulse/count": {
       "get": {
-        "description": "How many entries of the caller's \"for me\" Pulse are unread, which the sidebar badge shows.",
+        "description": "How many entries of the caller's \"for me\" Pulse are unread, and whether that reached the cap.",
         "operationId": "count_pulse_api_workspaces__workspace_id__pulse_count_get",
         "parameters": [
           {
@@ -63558,7 +64341,7 @@
     },
     "/api/workspaces/{workspace_id}/roadmap": {
       "get": {
-        "description": "One page of the workspace's roadmap, by date ascending, undated last.\n\nThe read fans out one index query per readable team for cycles, reads the\nworkspace's projects once, and merges, so the cursor is a position in the merged\norder rather than a start key: a merged page has no single last evaluated key.\nA team the caller is outside is never queried, and a project on no team the\ncaller can see is dropped before the merge, so neither can influence a page\nboundary.",
+        "description": "One page of the workspace's roadmap, by date ascending, undated last.\n\nEvery source reads past the cursor's position and stops after `limit + 1`\nentries, so the merge holds enough to fill the page and to know whether another\nfollows. A team the caller is outside is never queried, and a project on no team\nthe caller can see is dropped as it is read, so neither can influence a page\nboundary.\n\nArgs:\n    context: The caller's authorization.\n    repositories: The bound repositories.\n    workspace_id: The workspace, already checked by `context`.\n    team_id: One team to narrow the roadmap to.\n    kind: Only cycles or only projects.\n    cursor: The cursor the previous page answered.\n    limit: The most entries to answer.\n\nReturns:\n    One page of entries and the cursor of the next, if any.",
         "operationId": "read_roadmap_api_workspaces__workspace_id__roadmap_get",
         "parameters": [
           {
@@ -63781,7 +64564,7 @@
             "required": false,
             "schema": {
               "default": 20,
-              "maximum": 50,
+              "maximum": 200,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
@@ -65348,6 +66131,144 @@
         "summary": "Update Workspace Status",
         "tags": [
           "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/sync/issues": {
+      "get": {
+        "description": "One page of one team's issues, without descriptions, for a local store's bootstrap.\n\nArgs:\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n    team_id: The team to read; one the caller cannot read is a 404.\n    phase: `active` for triage and open work, `closed` for completed and cancelled work.\n    cursor: The previous page's `next_cursor`.\n\nReturns:\n    The page, its next cursor, and on the last page the team's change feed cursor.",
+        "operationId": "read_sync_issues_api_workspaces__workspace_id__sync_issues_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "enum": [
+                "active",
+                "closed"
+              ],
+              "title": "Phase",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncIssuePageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Sync Issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/sync/reference": {
+      "get": {
+        "description": "The teams, statuses, labels, projects, milestones, cycles and members the caller may read.\n\nArgs:\n    request: The request, whose `If-None-Match` turns an unchanged answer into a 304.\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n\nReturns:\n    The reference body with its weak ETag, or a 304 when the caller's tag still matches.",
+        "operationId": "read_sync_reference_api_workspaces__workspace_id__sync_reference_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncReferenceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Sync Reference",
+        "tags": [
+          "issues"
         ]
       }
     },

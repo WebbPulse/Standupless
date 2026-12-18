@@ -13,6 +13,14 @@ import type {
   WorkspaceRole,
 } from '../types/Api';
 
+/**
+ * Whether the role is the read-only viewer, who may open everything a member
+ * reads and change nothing. The server refuses each of their writes; the UI
+ * hides the controls so a viewer is not offered what will be refused.
+ */
+export const isReadOnlyRole = (role: MemberRole | null | undefined): boolean =>
+  role === 'viewer';
+
 /** Whether the role may schedule or cancel the workspace's deletion. */
 export const canDeleteWorkspace = (
   role: MemberRole | null | undefined
@@ -70,9 +78,10 @@ export const isTeamAdmin = (
   workspaceRole: MemberRole | null | undefined,
   teamRole: TeamRole | null | undefined
 ): boolean =>
-  workspaceRole === 'owner' ||
-  workspaceRole === 'admin' ||
-  teamRole === 'admin';
+  !isReadOnlyRole(workspaceRole) &&
+  (workspaceRole === 'owner' ||
+    workspaceRole === 'admin' ||
+    teamRole === 'admin');
 
 /**
  * Whether the caller may change a view other people open: its owner, a workspace
@@ -97,8 +106,8 @@ export const assignableRoles = (
   callerRole: MemberRole | null | undefined
 ): WorkspaceRole[] =>
   canGrantOwner(callerRole)
-    ? ['owner', 'admin', 'member', 'guest']
-    : ['admin', 'member', 'guest'];
+    ? ['owner', 'admin', 'member', 'guest', 'viewer']
+    : ['admin', 'member', 'guest', 'viewer'];
 
 /** How a role reads in the interface; an agent's `app` role reads as Agent. */
 export const roleLabel = (role: MemberRole | TeamRole): string =>
@@ -113,11 +122,12 @@ export const canWriteIssues = (
   workspaceRole: MemberRole | null | undefined,
   teamRole: TeamRole | null | undefined
 ): boolean =>
-  workspaceRole === 'owner' ||
-  workspaceRole === 'admin' ||
-  workspaceRole === 'member' ||
-  teamRole === 'admin' ||
-  teamRole === 'member';
+  !isReadOnlyRole(workspaceRole) &&
+  (workspaceRole === 'owner' ||
+    workspaceRole === 'admin' ||
+    workspaceRole === 'member' ||
+    teamRole === 'admin' ||
+    teamRole === 'member');
 
 /**
  * Whether the caller may delete any issue in a team. The contract also lets

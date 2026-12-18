@@ -18,6 +18,8 @@ export const CHANNELS = {
   openInNewTab: 'standupless:open-in-new-tab',
   tabsState: 'standupless:tabs-state',
   tabCommand: 'standupless:tab-command',
+  updateState: 'standupless:update-state',
+  updateCommand: 'standupless:update-command',
 } as const;
 
 /** The longest notification title or body the shell shows. */
@@ -114,3 +116,9 @@ export const parseTabCommand = (value: unknown): TabCommand | null => {
   }
   return null;
 };
+
+/** Narrows a request from the tab strip's update pill. */
+export const parseUpdateCommand = (
+  value: unknown
+): 'restart' | 'download' | null =>
+  value === 'restart' || value === 'download' ? value : null;

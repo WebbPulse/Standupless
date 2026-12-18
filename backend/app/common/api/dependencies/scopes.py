@@ -115,7 +115,15 @@ TEAMS_WRITE_ADMIN = ("teams:write", "admin")
 TEAM_CONFIG_READ = ("teams:read", "statuses:read", "labels:read", "members:read", "cycles:read")
 """Every team's config at once, which answers what each team's statuses, labels, members and cycles routes answer."""
 
+SYNC_REFERENCE_READ = (*TEAM_CONFIG_READ, "projects:read", "milestones:read")
+"""A local store's reference body, which answers what the team config, projects and milestones routes answer."""
+
+SYNC_CHANGES_READ = ("issues:read", *SYNC_REFERENCE_READ)
+"""A local store's change pull, which answers changed issues and, when it moved, the reference body."""
+
 ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
+    ("GET", "/{workspace_id}/sync/reference"): SYNC_REFERENCE_READ,
+    ("GET", "/{workspace_id}/sync/issues"): ISSUES_READ,
     ("GET", "/{workspace_id}"): SETTINGS_READ,
     ("PATCH", "/{workspace_id}"): SETTINGS_WRITE_ADMIN,
     ("GET", "/{workspace_id}/slug-availability"): SETTINGS_READ_ADMIN,

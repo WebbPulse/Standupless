@@ -39,18 +39,13 @@ function appHandler(event) {
     return request;
   }
 
-  // Paths ending with / get index.html appended.
-  if (uri.endsWith('/')) {
-    request.uri = uri + 'index.html';
+  var prerendered = ${jsonencode({ for path in prerendered_paths : path => true })};
+  var route = uri.endsWith('/') ? uri.slice(0, -1) : uri;
+  var lastSegment = route.slice(route.lastIndexOf('/') + 1);
+  if (!uri.endsWith('/') && lastSegment.indexOf('.') !== -1) {
     return request;
   }
 
-  // Extensionless paths (no dot in the final segment) are SPA routes.
-  var lastSlash = uri.lastIndexOf('/');
-  var lastSegment = uri.slice(lastSlash + 1);
-  if (lastSegment.indexOf('.') === -1) {
-    request.uri = uri + '/index.html';
-  }
-
+  request.uri = prerendered[route] === true ? route + '/index.html' : '/index.html';
   return request;
 }

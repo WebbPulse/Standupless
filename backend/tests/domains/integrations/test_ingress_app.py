@@ -1,8 +1,7 @@
-"""The integrations function's light front: Slack is acknowledged before the application is built.
+"""The Slack events function: Slack is verified, claimed, queued and acknowledged from a light import set.
 
 Requests are driven through the raw ASGI interface, so nothing here needs a
-server, and the full application is a recorder unless a test says otherwise.
-The cold start check runs in a subprocess, since this suite has already
+server. The cold start check runs in a subprocess, since this suite has already
 imported FastAPI and every router.
 """
 
@@ -18,17 +17,14 @@ from typing import Any, Mapping
 
 import pytest
 
-from app.common.composition.domains import DOMAINS
+from app.common.composition.consumers import CONSUMERS
 from app.common.core.config import settings
-from app.domains.integrations import entrypoint
+from app.common.core.health import health_body
+from app.domains.integrations import entrypoint, slack_events_entrypoint
 from app.domains.integrations.ingress_app import (
-    HEALTH_BODY,
-    SERVICE_NAME,
     ASGIApp,
     Message,
-    Receive,
     Scope,
-    Send,
     SlackIngress,
 )
 from app.domains.integrations.slack import ingress, signature
@@ -90,38 +86,8 @@ class FakeClaims:
         self.released.append(name)
 
 
-class FullApp:
-    """A recorder standing in for the full integrations application."""
-
-    def __init__(self) -> None:
-        """Start with no request and no lifespan event seen."""
-        self.paths: list[str] = []
-        self.lifespan: list[str] = []
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Record lifespan events and answer every request with 204.
-
-        Args:
-            scope: The connection scope.
-            receive: The ASGI receive callable.
-            send: The ASGI send callable.
-        """
-        if scope["type"] == "lifespan":
-            while True:
-                message = await receive()
-                self.lifespan.append(message["type"])
-                if message["type"] == "lifespan.startup":
-                    await send({"type": "lifespan.startup.complete"})
-                else:
-                    await send({"type": "lifespan.shutdown.complete"})
-                    return
-        self.paths.append(scope["path"])
-        await send({"type": "http.response.start", "status": 204, "headers": []})
-        await send({"type": "http.response.body", "body": b""})
-
-
 class Harness:
-    """A `SlackIngress` with a recorded full application, claims and queue."""
+    """A `SlackIngress` with recorded claims and queue."""
 
     def __init__(self, *, fail_enqueue: bool = False) -> None:
         """Build the ingress under test.
@@ -129,21 +95,10 @@ class Harness:
         Args:
             fail_enqueue: Whether the queue raises on every send.
         """
-        self.full = FullApp()
-        self.loads = 0
         self.claims = FakeClaims()
         self.queued: list[Mapping[str, Any]] = []
         self.fail_enqueue = fail_enqueue
-        self.ingress = SlackIngress(self._load, claims=lambda: self.claims, enqueue=self._enqueue)
-
-    def _load(self) -> ASGIApp:
-        """Count a build of the full application and return the recorder.
-
-        Returns:
-            The recorder.
-        """
-        self.loads += 1
-        return self.full
+        self.ingress = SlackIngress(claims=lambda: self.claims, enqueue=self._enqueue)
 
     def _enqueue(self, envelope: Mapping[str, Any]) -> bool:
         """Record one queued envelope, or fail.
@@ -248,19 +203,18 @@ def configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "WEBHOOK_DISPATCH_QUEUE_URL", QUEUE_URL, raising=False)
 
 
-def test_health_answers_without_building_the_application() -> None:
-    """The readiness check is answered by the ingress, so init ends before the build."""
+def test_health_answers_the_readiness_check() -> None:
+    """The adapter's readiness check is answered at once, with the body every domain answers."""
     harness = Harness()
 
     status, body = _request(harness.ingress, "GET", "/health")
 
-    assert (status, json.loads(body)) == (200, HEALTH_BODY)
-    assert harness.loads == 0
+    assert (status, json.loads(body)) == (200, health_body())
 
 
 @pytest.mark.usefixtures("configured")
-def test_a_signed_event_is_claimed_queued_and_acknowledged_without_the_application() -> None:
-    """A wanted event is claimed once, queued as is, and answered without building the app."""
+def test_a_signed_event_is_claimed_queued_and_acknowledged() -> None:
+    """A wanted event is claimed once, queued as is, and answered 200."""
     harness = Harness()
     body, headers = _signed(_reaction())
 
@@ -269,7 +223,6 @@ def test_a_signed_event_is_claimed_queued_and_acknowledged_without_the_applicati
     assert (status, json.loads(answer)) == (200, {"ok": True})
     assert harness.queued == [_reaction()]
     assert harness.claims.held == {f"{ingress.PLATFORM_SCOPE}#{ingress.EVENT_SCOPE}#Ev1"}
-    assert harness.loads == 0
 
 
 @pytest.mark.usefixtures("configured")
@@ -322,14 +275,13 @@ def test_a_body_signed_with_another_secret_is_rejected() -> None:
 
 @pytest.mark.usefixtures("configured")
 def test_the_url_verification_challenge_is_echoed() -> None:
-    """Slack's subscription handshake is answered from the ingress."""
+    """Slack's subscription handshake is answered by this function."""
     harness = Harness()
     body, headers = _signed({"type": "url_verification", "challenge": "abc"})
 
     status, answer = _request(harness.ingress, "POST", ingress.EVENTS_PATH, body, headers)
 
     assert (status, json.loads(answer)) == (200, {"challenge": "abc"})
-    assert harness.loads == 0
 
 
 @pytest.mark.usefixtures("configured")
@@ -365,22 +317,46 @@ def test_a_queue_failure_releases_the_claim_so_slack_can_retry() -> None:
 
 
 @pytest.mark.usefixtures("configured")
-def test_other_requests_build_and_start_the_application_once() -> None:
-    """Every other route goes to the full application, built and started on first use."""
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/slack/commands"),
+        ("POST", "/api/slack/interactions"),
+        ("GET", "/api/slack/oauth/callback"),
+        ("GET", ingress.EVENTS_PATH),
+        ("POST", "/api/github/webhooks"),
+        ("POST", "/health"),
+    ],
+)
+def test_every_other_request_is_not_found(method: str, path: str) -> None:
+    """The function serves the events route and its health check alone, and routes nothing on."""
     harness = Harness()
+    body, headers = _signed(_reaction())
 
-    first, _ = _request(harness.ingress, "POST", "/api/slack/commands", b"")
-    second, _ = _request(harness.ingress, "GET", "/api/github/callback")
+    status, answer = _request(harness.ingress, method, path, body, headers)
 
-    assert (first, second) == (204, 204)
-    assert harness.full.paths == ["/api/slack/commands", "/api/github/callback"]
-    assert harness.loads == 1
-    assert harness.full.lifespan == ["lifespan.startup"]
-    assert harness.ingress.loaded
+    assert (status, json.loads(answer)) == (404, {"error_code": "NOT_FOUND"})
+    assert harness.queued == []
+    assert harness.claims.held == set()
 
 
-def test_events_go_to_the_application_where_there_is_no_queue(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With no dispatch queue the full application runs the event in the request, as before."""
+def test_events_are_not_found_where_there_is_no_slack_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no Slack App the events route answers 404, as the full application's does."""
+    monkeypatch.setenv("SLACK_CLIENT_ID", "")
+    monkeypatch.setenv("SLACK_CLIENT_SECRET", "")
+    monkeypatch.setenv("SLACK_SIGNING_SECRET", "")
+    monkeypatch.setattr(settings, "WEBHOOK_DISPATCH_QUEUE_URL", QUEUE_URL, raising=False)
+    harness = Harness()
+    body, headers = _signed(_reaction())
+
+    status, _ = _request(harness.ingress, "POST", ingress.EVENTS_PATH, body, headers)
+
+    assert status == 404
+    assert harness.queued == []
+
+
+def test_events_are_refused_for_a_retry_where_there_is_no_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With no dispatch queue the event is answered 503 before anything is claimed, so Slack retries it."""
     monkeypatch.setenv("SLACK_CLIENT_ID", "1111.2222")
     monkeypatch.setenv("SLACK_CLIENT_SECRET", "a-test-slack-client-secret")
     monkeypatch.setenv("SLACK_SIGNING_SECRET", SIGNING_SECRET)
@@ -388,19 +364,33 @@ def test_events_go_to_the_application_where_there_is_no_queue(monkeypatch: pytes
     harness = Harness()
     body, headers = _signed(_reaction())
 
-    status, _ = _request(harness.ingress, "POST", ingress.EVENTS_PATH, body, headers)
+    status, answer = _request(harness.ingress, "POST", ingress.EVENTS_PATH, body, headers)
 
-    assert status == 204
-    assert harness.full.paths == [ingress.EVENTS_PATH]
-    assert harness.queued == []
+    assert status == 503
+    assert json.loads(answer)["error_code"] == "SERVICE_UNAVAILABLE"
+    assert harness.claims.held == set()
 
 
-def test_the_ingress_matches_the_full_application_it_fronts() -> None:
-    """The service name and the health answer are the ones the full application uses."""
+def test_the_health_answer_matches_the_integrations_application() -> None:
+    """The health body is the one the integrations application answers."""
     from fastapi.testclient import TestClient
 
-    assert DOMAINS["integrations"].service_name == SERVICE_NAME
-    assert TestClient(entrypoint.build_app()).get("/health").json() == HEALTH_BODY
+    assert TestClient(entrypoint.build_app()).get("/health").json() == health_body()
+
+
+def test_the_entrypoint_serves_the_slack_events_grant() -> None:
+    """The entrypoint carries the grant Terraform must match: the idempotency claims alone."""
+    assert slack_events_entrypoint.DOMAIN is CONSUMERS["integrations-slack-events"]
+    assert slack_events_entrypoint.DOMAIN.tables == ("idempotency",)
+    assert slack_events_entrypoint.DOMAIN.read_tables == ()
+
+
+def test_the_integrations_entrypoint_builds_its_application_eagerly() -> None:
+    """The integrations function is back on the standard entrypoint, which builds during init."""
+    from app.common.composition.domains import DOMAINS
+
+    assert entrypoint.DOMAIN is DOMAINS["integrations"]
+    assert ingress.EVENTS_PATH in entrypoint.build_app().openapi()["paths"]
 
 
 ACK_PATH_PROGRAM = """
@@ -411,7 +401,7 @@ os.environ.update(
     SLACK_SIGNING_SECRET="signing",
     WEBHOOK_DISPATCH_QUEUE_URL="https://sqs.test/dispatch",
 )
-import app.domains.integrations.entrypoint
+import app.domains.integrations.slack_events_entrypoint
 from app.domains.integrations.ingress_app import SlackIngress
 from app.domains.integrations.slack import signature
 
@@ -422,7 +412,7 @@ class Claims:
         pass
 
 queued = []
-front = SlackIngress(lambda: None, claims=Claims, enqueue=lambda envelope: queued.append(envelope) or True)
+front = SlackIngress(claims=Claims, enqueue=lambda envelope: queued.append(envelope) or True)
 body = json.dumps({"type": "event_callback", "event_id": "Ev1", "event": {"type": "app_uninstalled"}}).encode()
 stamp = str(int(time.time()))
 signed = signature.sign("signing", stamp, body).encode()

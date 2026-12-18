@@ -5,7 +5,8 @@ keeps a history of an initiative's scope, so the series is derived the way a
 project's graph is: an issue joins the scope on the day it was created and
 counts as started or completed from the day it last moved, when its status sits
 in that category now. Cancelled and archived issues are out of scope, and only
-the teams the caller can see are read, so the graph never reveals hidden work.
+each project's own teams that the caller can see are read, so the graph never
+reveals hidden work.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.estimates import issue_weight
 from app.common.initiative_writes import initiative_scope, load_initiative, rollup_projects
-from app.common.planning_rules import visible_team_ids
+from app.common.planning_rules import visible_project_teams, visible_team_ids
 
 MAX_GRAPH_DAYS = 366
 """The most days of history the graph reaches back, so an old initiative stays one bounded read."""
@@ -88,7 +89,21 @@ def _counted(issue: Issue, rules: _TeamRules, points: bool) -> Optional[_Counted
 def initiative_progress(
     repositories: Repositories, context: AuthzContext, initiative_id: str, *, today: Optional[date] = None
 ) -> InitiativeProgressRead:
-    """Scope, started and completed work per day for an initiative and every sub-initiative below it."""
+    """Scope, started and completed work per day for an initiative and every sub-initiative below it.
+
+    Each project's issues are read only from the teams on that project the caller
+    can see, since an issue joins a project only from one of its teams, so the
+    reads follow the projects in scope rather than every team times every project.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        initiative_id: The initiative graphed.
+        today: The last day of the series, today when left out.
+
+    Returns:
+        The initiative's daily scope, started and completed series.
+    """
     initiative = load_initiative(repositories, context, initiative_id)
     tree, grouped = initiative_scope(repositories, context, initiative)
     projects = rollup_projects(tree, grouped, initiative.initiative_id)
@@ -96,8 +111,9 @@ def initiative_progress(
     rules = _TeamRules(repositories, context.workspace_id)
     seen: set[str] = set()
     counted: list[_Counted] = []
-    for team_id in visible_team_ids(repositories, context):
-        for project in projects:
+    visible = set(visible_team_ids(repositories, context))
+    for project in projects:
+        for team_id in visible_project_teams(project, visible):
             for issue in repositories.issues.iter_for_project(context.workspace_id, team_id, project.project_id):
                 if issue.issue_id in seen:
                     continue

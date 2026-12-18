@@ -102,9 +102,18 @@ import {
 } from './issueDrop';
 import { ParentPrefix, SubIssueProgressChip, TreeGuides } from './SubIssueCues';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
+import GroupLoadFoot from './GroupLoadFoot';
+import { groupLoadCount } from '../../../lib/statusGroupLoading';
 import { useCoarsePointer } from '../../../hooks/useCoarsePointer';
 import { useSwipeActions } from '../../../hooks/useSwipeActions';
 import { useLatestCallback } from '../../../hooks/useLatestCallback';
+import {
+  FILL_ROWS_STEP,
+  FIRST_PAINT_ROWS,
+  useFocusBeyondDrawn,
+  useProgressiveLimit,
+  useScrollFocusedIntoView,
+} from './progressiveRender';
 
 /** One group with its sub-groups, when the view is sub-grouped. */
 export interface IssueSection {
@@ -115,21 +124,33 @@ export interface IssueSection {
 /**
  * The figure a group header reads beside its name: the issue count, or the
  * total estimate when the view's group header asks for it, and a customer's
- * request count when the group carries one.
+ * request count when the group carries one. A status group read one page at
+ * a time counts from its total, "N+" while the total is a floor, and shows no
+ * count before it has been read.
  */
 export const GroupFigure: React.FC<{
   issues: readonly OrderedIssueRead[];
   requests?: number | undefined;
-}> = ({ issues, requests }) => {
+  /** The group's key, to look up its paging; left out counts the rows given. */
+  groupKey?: string | undefined;
+}> = ({ issues, requests, groupKey }) => {
   const env = useIssueViewEnv();
-  return (
-    <>
-      <span className="text-xs text-text-faint tabular-nums">
-        {groupFigure(issues, env.state.groupHeader, {
+  const load =
+    groupKey === undefined || env.state.groupHeader === 'estimate'
+      ? undefined
+      : env.groupLoad?.(groupKey);
+  const figure =
+    load === undefined
+      ? groupFigure(issues, env.state.groupHeader, {
           scaleFor: env.scaleFor,
           countsUnestimated: env.countsUnestimated,
-        })}
-      </span>
+        })
+      : groupLoadCount(load);
+  return (
+    <>
+      {figure !== null && (
+        <span className="text-xs text-text-faint tabular-nums">{figure}</span>
+      )}
       {requests !== undefined && (
         <span className="shrink-0 text-xs text-text-faint tabular-nums">
           {requests === 1 ? '1 request' : `${requests} requests`}
@@ -432,7 +453,11 @@ export const GroupHeader: React.FC<GroupHeaderProps> = ({
         <TruncatedText className="font-medium text-text">
           {group.label}
         </TruncatedText>
-        <GroupFigure issues={group.issues} requests={group.requests} />
+        <GroupFigure
+          issues={group.issues}
+          requests={group.requests}
+          groupKey={nested ? undefined : group.key}
+        />
       </button>
       {hasMenu && (
         <span className="flex items-center opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[button[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
@@ -972,9 +997,15 @@ const DropLine: React.FC = () => (
   </li>
 );
 
-/** The rows of a group, as a list, nested under their parents with `nest`. */
+/**
+ * The rows of a group, as a list, nested under their parents with `nest`.
+ * Only the first `limit` rows are drawn; tree guides are worked out over all
+ * of them so a drawn row's guide is the same before and after the rest fill in.
+ */
 const Rows: React.FC<{
   rows: TreeRow<OrderedIssueRead>[];
+  /** How many of the rows to draw. */
+  limit: number;
   label: string;
   nest: boolean;
   collapsed: ReadonlySet<string>;
@@ -986,6 +1017,7 @@ const Rows: React.FC<{
   onDrop?: ((event: React.DragEvent) => void) | undefined;
 }> = ({
   rows,
+  limit,
   label,
   nest,
   collapsed,
@@ -998,7 +1030,7 @@ const Rows: React.FC<{
   const guides = nest ? treeGuides(rows) : [];
   return (
     <ul aria-label={label} onDragOver={onDragOver} onDrop={onDrop}>
-      {rows.map((row, index) => (
+      {rows.slice(0, limit).map((row, index) => (
         <React.Fragment key={row.issue.id}>
           {line === index && <DropLine />}
           <MemoIssueListRow
@@ -1069,6 +1101,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
   const order: string[] = [];
   const cellOf = new Map<string, DropCell>();
   const byId = new Map<string, OrderedIssueRead>();
+  const drawnCells: string[] = [];
   for (const { group, subs } of shown) {
     const parts =
       subs === null
@@ -1082,6 +1115,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
       const rows = treeRows(part.issues, nest, isFolded);
       cells.set(cellKey(part.lane, group.key), rows);
       if (collapsed.has(group.key) || part.folded) continue;
+      drawnCells.push(cellKey(part.lane, group.key));
       for (const { issue } of rows) {
         if (byId.has(issue.id)) continue;
         byId.set(issue.id, issue);
@@ -1092,6 +1126,37 @@ export const ListRows: React.FC<ListRowsProps> = ({
   }
   const rowsIn = (lane: string, column: string): TreeRow<OrderedIssueRead>[] =>
     cells.get(cellKey(lane, column)) ?? [];
+
+  const shownRows = drawnCells.reduce(
+    (sum, key) => sum + (cells.get(key)?.length ?? 0),
+    0
+  );
+  const [revealed, setRevealed] = React.useState(false);
+  const { limit: rowLimit } = useProgressiveLimit(
+    shownRows,
+    FIRST_PAINT_ROWS,
+    FILL_ROWS_STEP,
+    drag !== null || revealed
+  );
+  const limits = new Map<string, number>();
+  const drawnIds = new Set<string>();
+  let budget = rowLimit;
+  for (const key of drawnCells) {
+    const rows = cells.get(key) ?? [];
+    const take = Math.min(budget, rows.length);
+    limits.set(key, take);
+    budget -= take;
+    for (const row of rows.slice(0, take)) drawnIds.add(row.issue.id);
+  }
+  const limitIn = (lane: string, column: string): number =>
+    limits.get(cellKey(lane, column)) ?? 0;
+  const drawnWhole = (lanes: readonly string[], column: string): boolean =>
+    lanes.every((lane) => limitIn(lane, column) >= rowsIn(lane, column).length);
+  const focusBeyond = useFocusBeyondDrawn(
+    (id) => !byId.has(id) || drawnIds.has(id)
+  );
+  if (focusBeyond && !revealed) setRevealed(true);
+  useScrollFocusedIntoView(revealed);
 
   const takes = (
     source: DropCell,
@@ -1346,6 +1411,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
       {shown.map(({ group, subs }) => {
         const grouped = group.field !== 'none';
         const folded = collapsed.has(group.key);
+        const load = grouped ? env.groupLoad?.(group.key) : undefined;
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
         const cell = { lane: ONE_LANE, column: group.key };
@@ -1383,6 +1449,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
               (subs === null ? (
                 <Rows
                   rows={rowsIn(ONE_LANE, group.key)}
+                  limit={limitIn(ONE_LANE, group.key)}
                   label={group.label}
                   nest={nest}
                   collapsed={collapsed}
@@ -1422,6 +1489,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
                       {!subFolded && (
                         <Rows
                           rows={rowsIn(sub.key, group.key)}
+                          limit={limitIn(sub.key, group.key)}
                           label={`${group.label}, ${sub.label}`}
                           nest={nest}
                           collapsed={collapsed}
@@ -1436,6 +1504,12 @@ export const ListRows: React.FC<ListRowsProps> = ({
                   );
                 })
               ))}
+            {!folded &&
+              load !== undefined &&
+              drawnWhole(
+                subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
+                group.key
+              ) && <GroupLoadFoot load={load} label={group.label} />}
           </section>
         );
       })}

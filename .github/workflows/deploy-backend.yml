@@ -130,7 +130,7 @@ jobs:
          "integrations": ["integrations-events-consumer", "integrations-dispatch-consumer",
            "integrations-stream-consumer", "integrations-realtime-consumer",
            "integrations-purge-consumer", "integrations-import-consumer",
-           "integrations-email-consumer"],
+           "integrations-email-consumer", "integrations-slack-events"],
          "discussion": ["discussion-purge-consumer"],
          "issues": ["issues-purge-consumer"],
          "teams": ["teams-purge-consumer", "teams-escalation-consumer"],
@@ -200,6 +200,9 @@ jobs:
       s3-object-version: ${{ needs.backend-zip-api.outputs.s3-object-version }}
       source-code-hash: ${{ needs.backend-zip-api.outputs.source-code-hash }}
       deploy-targets-variable: LAMBDA_DEPLOY_TARGETS_API
+      smoke-invoke-function: ${{ github.ref_name == 'main' && 'standupless-production-api' || 'standupless-staging-api' }}
+      smoke-url-variable: ${{ github.ref_name == 'main' && 'E2E_API_BASE_URL' || '' }}
+      smoke-path: /api/auth/health
       aws-region: us-west-2
 
   backend-deploy-worker:
@@ -222,7 +225,7 @@ jobs:
     name: Verify the live backend ${{ matrix.zip }} aliases
     needs: [backend-zip-api, backend-zip-worker, backend-deploy-api, backend-deploy-worker]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     permissions:
       contents: read
@@ -295,6 +298,57 @@ jobs:
             fi
             echo "${FUNCTION}:${ALIAS} serves version ${LIVE_VERSION} with the built zip."
             echo "- \`${FUNCTION}:${ALIAS}\` → version ${LIVE_VERSION}, CodeSha256 matches the built zip" >> "$GITHUB_STEP_SUMMARY"
+          done < <(printf '%s' "$TARGETS" | jq -r 'to_entries[] | .key as $f | (.value | if type == "string" then [.] else . end)[] | [$f, .] | @tsv')
+          exit "$FAILED"
+
+      - name: Smoke every alias by invoking /health
+        env:
+          TARGETS: ${{ vars[matrix.targets-variable] }}
+          ATTEMPTS: "5"
+        run: |
+          set -euo pipefail
+          EVENT=$(jq -cn '{
+            version: "2.0", routeKey: "$default", rawPath: "/health", rawQueryString: "",
+            headers: {accept: "application/json", host: "smoke.invoke.local", "user-agent": "standupless-deploy-smoke"},
+            requestContext: {accountId: "anonymous", apiId: "smoke", domainName: "smoke.invoke.local",
+              http: {method: "GET", path: "/health", protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: "standupless-deploy-smoke"},
+              requestId: "smoke", routeKey: "$default", stage: "$default",
+              time: "01/Jan/2026:00:00:00 +0000", timeEpoch: 1767225600000},
+            isBase64Encoded: false}')
+          RESPONSE="$RUNNER_TEMP/smoke-response.json"
+          FAILED=0
+          while IFS=$'\t' read -r FUNCTION ALIAS; do
+            RESULT=""
+            for ATTEMPT in $(seq 1 "$ATTEMPTS"); do
+              rm -f "$RESPONSE"
+              if META=$(aws lambda invoke --function-name "$FUNCTION" --qualifier "$ALIAS" \
+                  --cli-binary-format raw-in-base64-out --cli-read-timeout 120 \
+                  --payload "$EVENT" "$RESPONSE" 2>&1); then
+                ERROR=$(printf '%s' "$META" | jq -r '.FunctionError // ""' 2>/dev/null || true)
+                STATUS=$(jq -r '.statusCode // ""' "$RESPONSE" 2>/dev/null || true)
+                if [ -z "$ERROR" ] && [ "$STATUS" = "200" ]; then
+                  RESULT=pass
+                  break
+                fi
+                RESULT="function error '${ERROR}', statusCode '${STATUS}': $(head -c 500 "$RESPONSE" 2>/dev/null || true)"
+              else
+                RESULT="invoke failed: $(printf '%s' "$META" | tail -n 1)"
+                if printf '%s' "$META" | grep -q AccessDeniedException; then
+                  break
+                fi
+              fi
+              echo "${FUNCTION}:${ALIAS} attempt ${ATTEMPT} of ${ATTEMPTS}: ${RESULT}"
+              if [ "$ATTEMPT" -lt "$ATTEMPTS" ]; then
+                sleep 5
+              fi
+            done
+            if [ "$RESULT" = "pass" ]; then
+              echo "${FUNCTION}:${ALIAS} answered /health with 200."
+              echo "- \`${FUNCTION}:${ALIAS}\` answered \`GET /health\` by invoke with 200" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::${FUNCTION}:${ALIAS} did not answer /health with 200: ${RESULT}"
+              FAILED=1
+            fi
           done < <(printf '%s' "$TARGETS" | jq -r 'to_entries[] | .key as $f | (.value | if type == "string" then [.] else . end)[] | [$f, .] | @tsv')
           exit "$FAILED"
 

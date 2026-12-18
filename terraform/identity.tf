@@ -15,10 +15,9 @@ locals {
 
   identity_webauthn_origins = jsonencode([local.frontend_url])
 
-  identity_api_key_writer_domains = concat(["workspaces"], local.team_purge_enabled ? ["workspaces-purge-consumer"] : [])
+  identity_api_key_writer_domains = concat(["workspaces", "teams"], local.team_purge_enabled ? ["workspaces-purge-consumer"] : [])
 
   identity_api_key_reader_domains = [
-    "teams",
     "issues",
     "views",
     "discussion",
@@ -80,7 +79,7 @@ locals {
 module "identity" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
 
-  version = "2.83.0"
+  version = "2.89.0"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer

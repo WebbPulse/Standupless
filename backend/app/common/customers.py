@@ -19,13 +19,14 @@ a deleted issue simply stops appearing.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Optional, cast
+from typing import Any, Callable, Iterable, Mapping, Optional, cast
 
 from fastapi import HTTPException, status
-from webbpulse.dynamodb import ConditionFailed
+from webbpulse.dynamodb import ConditionFailed, encode_start_key
 
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
+from app.common.api.pagination import resume_key
 from app.common.api.schemas.customers import (
     CustomerCreate,
     CustomerMerge,
@@ -35,6 +36,7 @@ from app.common.api.schemas.customers import (
     CustomerRequestPatch,
     CustomerRequestRead,
 )
+from app.common.api.schemas.planning import DEFAULT_LIMIT, MAX_LIMIT
 from app.common.change_source import ChangeSource
 from app.common.customer_fields import (
     LABELS,
@@ -45,7 +47,15 @@ from app.common.customer_fields import (
     materialise_customer_fields,
 )
 from app.common.db.dynamo.base import utc_now
-from app.common.db.dynamo.customers import TARGET_KINDS, Customer, CustomerRequest, TargetKind, new_customer_id
+from app.common.db.dynamo.customers import (
+    CUSTOMER_KEY_PREFIX,
+    CUSTOMER_REQUEST_KEY_PREFIX,
+    TARGET_KINDS,
+    Customer,
+    CustomerRequest,
+    TargetKind,
+    new_customer_id,
+)
 from app.common.issue_privacy import can_see_issue
 from app.common.issue_rules import load_visible_issue
 from app.common.planning_rules import (
@@ -98,7 +108,7 @@ class Targets:
 
 
 def resolve_targets(repositories: Repositories, context: AuthzContext, requests: Iterable[CustomerRequest]) -> Targets:
-    """The visible issues and projects the requests name, in one batch read and one projects query."""
+    """The visible issues and projects the requests name, in one batch read of each."""
     rows = list(requests)
     issue_ids = sorted({row.target_id for row in rows if row.target_kind == "issue"})
     project_ids = {row.target_id for row in rows if row.target_kind == "project"}
@@ -111,9 +121,7 @@ def resolve_targets(repositories: Repositories, context: AuthzContext, requests:
                 )
     if project_ids:
         visible = set(visible_team_ids(repositories, context))
-        for project in repositories.planning.list_projects(context.workspace_id):
-            if project.project_id not in project_ids:
-                continue
+        for project in repositories.planning.get_projects(context.workspace_id, project_ids):
             teams = visible_project_teams(project, visible)
             if teams:
                 targets.found[("project", project.project_id)] = Target(
@@ -314,9 +322,37 @@ def _check_domains_free(
             raise conflict(f"{sorted(taken)[0]} already belongs to {other.name}")
 
 
-def list_customers(repositories: Repositories, context: AuthzContext) -> list[CustomerRead]:
+def _customer_cursor_scope(workspace_id: str) -> str:
+    """The scope a customer list cursor is minted under, so it only resumes the same list."""
+    return f"customers:{workspace_id}"
+
+
+def _request_cursor_scope(workspace_id: str) -> str:
+    """The scope a workspace request list cursor is minted under, so it only resumes the same list."""
+    return f"customer_requests:{workspace_id}"
+
+
+def _start_key(cursor: str | None, scope: str, workspace_id: str, prefix: str) -> Mapping[str, Any] | None:
+    """A decoded cursor, or `None` when it would resume outside this workspace's rows under `prefix`.
+
+    The cursor is not signed, so the key it carries is held to this workspace and
+    this list's prefix rather than trusted to be the one the list minted.
+    """
+    start = resume_key(cursor, scope)
+    if start is None or start.get("workspace_id") != workspace_id:
+        return None
+    if not str(start.get("planning_key", "")).startswith(prefix):
+        return None
+    return start
+
+
+def _page_size(limit: int | None) -> int:
+    """A requested page size clamped to the list bounds."""
+    return max(1, min(limit or DEFAULT_LIMIT, MAX_LIMIT))
+
+
+def _all_customers(repositories: Repositories, context: AuthzContext) -> list[CustomerRead]:
     """Every customer of the workspace, by name, each with its visible request count."""
-    require_customer_reader(context)
     counts, important = _visible_counts(repositories, context)
     customers = repositories.customers.list_customers(context.workspace_id)
     fields = load_customer_fields(repositories, context.workspace_id, customers)
@@ -325,6 +361,57 @@ def list_customers(repositories: Repositories, context: AuthzContext) -> list[Cu
         _customer_read(context, row, counts.get(row.customer_id, 0), important.get(row.customer_id, 0), fields=fields)
         for row in customers
     ]
+
+
+def list_customers(
+    repositories: Repositories, context: AuthzContext, *, cursor: str | None = None, limit: int | None = None
+) -> tuple[list[CustomerRead], str | None]:
+    """The workspace's customers, each with its visible request count, and the cursor for the next page.
+
+    With neither `cursor` nor `limit`, every customer by name and no cursor, for a
+    caller that needs the whole set. Otherwise one page in the order customers
+    were added, oldest first: the page's request counts come from one key range
+    over just those customers' requests, and their targets from batch reads of
+    the issues and projects they name.
+
+    Args:
+        repositories: The repository bundle.
+        context: The caller.
+        cursor: The `next_cursor` a previous page answered, or `None` for the first page.
+        limit: The page size, or `None` for the default when paging.
+
+    Returns:
+        The customers, and the cursor for the next page or `None` at the end.
+
+    Raises:
+        HTTPException: 403 for a guest.
+    """
+    require_customer_reader(context)
+    if cursor is None and limit is None:
+        return _all_customers(repositories, context), None
+    scope = _customer_cursor_scope(context.workspace_id)
+    customers, last_key = repositories.customers.customer_page(
+        context.workspace_id,
+        limit=_page_size(limit),
+        start_key=_start_key(cursor, scope, context.workspace_id, CUSTOMER_KEY_PREFIX),
+    )
+    if not customers:
+        return [], encode_start_key(last_key, scope=scope)
+    on_page = {row.customer_id for row in customers}
+    requests = [
+        request
+        for request in repositories.customers.requests_between(
+            context.workspace_id, customers[0].customer_id, customers[-1].customer_id
+        )
+        if request.customer_id in on_page
+    ]
+    counts, important = _visible_counts(repositories, context, requests)
+    fields = load_customer_fields(repositories, context.workspace_id, customers)
+    rows = [
+        _customer_read(context, row, counts.get(row.customer_id, 0), important.get(row.customer_id, 0), fields=fields)
+        for row in customers
+    ]
+    return rows, encode_start_key(last_key, scope=scope)
 
 
 def get_customer(repositories: Repositories, context: AuthzContext, customer_id: str) -> CustomerRead:
@@ -533,19 +620,58 @@ def list_customer_requests(
     return _newest_first(rows)
 
 
-def list_workspace_requests(repositories: Repositories, context: AuthzContext) -> list[CustomerRequestRead]:
-    """Every request in the workspace whose issue or project the caller can see, newest first."""
-    require_customer_reader(context)
-    requests = repositories.customers.list_requests(context.workspace_id)
+def _readable_requests(
+    repositories: Repositories, context: AuthzContext, requests: list[CustomerRequest], names: Mapping[str, str]
+) -> list[CustomerRequestRead]:
+    """The requests whose customer is still there and whose issue or project the caller can see."""
     targets = resolve_targets(repositories, context, requests)
-    names = _names(repositories, context)
     writes = _writer_check(repositories, context)
     rows: list[CustomerRequestRead] = []
     for request in requests:
         target = targets.get(request)
         if target is not None and request.customer_id in names:
             rows.append(_request_read(context, request, target, names[request.customer_id], writes(target)))
-    return _newest_first(rows)
+    return rows
+
+
+def list_workspace_requests(
+    repositories: Repositories, context: AuthzContext, *, cursor: str | None = None, limit: int | None = None
+) -> tuple[list[CustomerRequestRead], str | None]:
+    """The workspace's requests whose issue or project the caller can see, and the cursor for the next page.
+
+    With neither `cursor` nor `limit`, every request newest first and no cursor,
+    for a caller that places each issue under every customer that asked for it.
+    Otherwise one page grouped by customer, in the order customers were added,
+    each customer's requests oldest first: names come from a batch read of just
+    the page's customers, and targets from batch reads of what the page names.
+    A page may hold fewer rows than `limit`, or none, where requests are hidden
+    or their customer is gone; the cursor still walks on.
+
+    Args:
+        repositories: The repository bundle.
+        context: The caller.
+        cursor: The `next_cursor` a previous page answered, or `None` for the first page.
+        limit: The page size, or `None` for the default when paging.
+
+    Returns:
+        The requests, and the cursor for the next page or `None` at the end.
+
+    Raises:
+        HTTPException: 403 for a guest.
+    """
+    require_customer_reader(context)
+    if cursor is None and limit is None:
+        requests = repositories.customers.list_requests(context.workspace_id)
+        return _newest_first(_readable_requests(repositories, context, requests, _names(repositories, context))), None
+    scope = _request_cursor_scope(context.workspace_id)
+    requests, last_key = repositories.customers.request_page(
+        context.workspace_id,
+        limit=_page_size(limit),
+        start_key=_start_key(cursor, scope, context.workspace_id, CUSTOMER_REQUEST_KEY_PREFIX),
+    )
+    customers = repositories.customers.get_many(context.workspace_id, (row.customer_id for row in requests))
+    names = {customer_id: customer.name for customer_id, customer in customers.items()}
+    return _readable_requests(repositories, context, requests, names), encode_start_key(last_key, scope=scope)
 
 
 def create_request(

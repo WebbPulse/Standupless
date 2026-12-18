@@ -1,14 +1,21 @@
 /**
- * Every project the caller can see, or the projects of one team, read to the
- * end of the cursor. The projects list and the roadmap group, filter and draw
- * the whole set at once, and a workspace holds tens of projects rather than
- * thousands, so they are read whole in the largest pages the server serves
- * instead of paging on request.
+ * The projects the caller can see, or the projects of one team. The roadmap
+ * and the pickers group and filter the whole set at once, so
+ * {@link useWorkspaceProjects} reads it to the end of the cursor in the
+ * largest pages the server serves. The projects page draws its first page
+ * after one request and loads the rest as the person scrolls, through
+ * {@link usePagedWorkspaceProjects}.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
-import { usePolledQuery, type QueryKey } from '@webbpulse/api-client/react';
+import {
+  invalidateQueries,
+  serializeQueryKey,
+  subscribeToRefetch,
+  usePolledQuery,
+  type QueryKey,
+} from '@webbpulse/api-client/react';
 import { listProjects } from '../api/planning';
 import { projectsKey } from '../lib/queryKeys';
 import { useLiveQueryKey } from '../lib/realtime';
@@ -18,6 +25,8 @@ import type {
   ProjectSortField,
 } from '../types/Api';
 import { ProjectReadArraySchema } from '../api/derivedSchemas';
+import { ProjectReadSchema } from '../api/schemas.generated';
+import { useCursorPages, type CursorPage } from './useCursorPages';
 
 /** How often the projects re-read. */
 const POLL_MS = 60000;
@@ -43,23 +52,28 @@ export interface WorkspaceProjects {
 }
 
 /**
- * Reads every project in pages of the largest size the server serves, so a
- * workspace of up to a hundred projects is one request, following the cursor
- * only when more remain. Narrowed to one team when `teamId` is not empty, and
- * to that team with its visible sub-teams when `includeSubTeams` is set. Stops
- * on a repeated cursor rather than looping on it.
- * The workspace wide read is the one every surface shares, so callers that
- * need several teams' projects filter it rather than reading per team.
+ * Reads pages from `start` to the end of the cursor, stopping on a repeated
+ * cursor rather than looping on it.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param teamId - One team to narrow to, or empty for the whole workspace.
+ * @param start - The cursor to start from, or null for the first page.
+ * @param signal - Aborts the reads.
+ * @param includeSubTeams - Also reads the team's visible sub-teams' projects.
+ * @param narrowing - The customer filter and sort the server applies.
+ * @returns Every project from `start` on.
  */
-export const listAllProjects = async (
+const drainProjects = async (
   workspaceId: string,
   teamId: string,
-  signal?: AbortSignal,
-  includeSubTeams = false,
-  narrowing: ProjectNarrowing = {}
+  start: string | null,
+  signal: AbortSignal | undefined,
+  includeSubTeams: boolean,
+  narrowing: ProjectNarrowing
 ): Promise<ProjectRead[]> => {
   const projects: ProjectRead[] = [];
-  let cursor: string | null = null;
+  let cursor: string | null = start;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- completeness-critical: the shared workspace project read feeds every project picker (PLAT-756)
   do {
     const page = await listProjects(
       workspaceId,
@@ -82,18 +96,64 @@ export const listAllProjects = async (
 };
 
 /**
- * Reads the projects, narrowed to one team when `teamId` is not empty, with
- * its visible sub-teams' projects too when `includeSubTeams` is set, and by
- * customer or in customer order when `narrowing` asks.
+ * Reads every project in pages of the largest size the server serves, so a
+ * workspace of up to a hundred projects is one request, following the cursor
+ * only when more remain. Narrowed to one team when `teamId` is not empty, and
+ * to that team with its visible sub-teams when `includeSubTeams` is set. Stops
+ * on a repeated cursor rather than looping on it.
+ * The workspace wide read is the one every surface shares, so callers that
+ * need several teams' projects filter it rather than reading per team.
  */
-export const useWorkspaceProjects = (
+export const listAllProjects = async (
   workspaceId: string,
   teamId: string,
-  enabled = true,
+  signal?: AbortSignal,
   includeSubTeams = false,
   narrowing: ProjectNarrowing = {}
-): WorkspaceProjects => {
-  const auth = useQueryAuth();
+): Promise<ProjectRead[]> =>
+  drainProjects(workspaceId, teamId, null, signal, includeSubTeams, narrowing);
+
+/**
+ * Reads the projects that follow `cursor` to the end, for a caller that has
+ * already drawn the first page and fills in the rest behind it.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param teamId - One team to narrow to, or empty for the whole workspace.
+ * @param cursor - The cursor the first page handed back.
+ * @param signal - Aborts the reads.
+ * @returns Every project after the first page.
+ */
+export const listProjectsAfter = async (
+  workspaceId: string,
+  teamId: string,
+  cursor: string,
+  signal?: AbortSignal
+): Promise<ProjectRead[]> =>
+  drainProjects(workspaceId, teamId, cursor, signal, false, {});
+
+/** The key a projects read runs under, and the narrowing it carries. */
+interface ProjectsReadKey {
+  queryKey: QueryKey;
+  rollUp: boolean;
+  narrowingKey: string;
+}
+
+/**
+ * The key for a projects read: the team, whether its sub-teams roll up, and
+ * the narrowing serialised so an inline object does not restart the read.
+ *
+ * @param workspaceId - The workspace read.
+ * @param teamId - One team to narrow to, or empty for the whole workspace.
+ * @param includeSubTeams - Whether the team's sub-teams roll up.
+ * @param narrowing - The customer filter and sort the server applies.
+ * @returns The key and the parts the read rebuilds its query from.
+ */
+const projectsReadKey = (
+  workspaceId: string,
+  teamId: string,
+  includeSubTeams: boolean,
+  narrowing: ProjectNarrowing
+): ProjectsReadKey => {
   const rollUp = teamId !== '' && includeSubTeams;
   const narrowingKey = JSON.stringify([
     narrowing.customer_id ?? [],
@@ -106,21 +166,56 @@ export const useWorkspaceProjects = (
     rollUp ? `${teamId}:sub-teams` : teamId,
     narrowingKey === '[[],[],"",false]' ? '' : narrowingKey
   );
+  return { queryKey, rollUp, narrowingKey };
+};
+
+/**
+ * Rebuilds the narrowing from its serialised key.
+ *
+ * @param narrowingKey - The key {@link projectsReadKey} serialised.
+ * @returns The narrowing, leaving out every part that is not set.
+ */
+const narrowingFromKey = (narrowingKey: string): ProjectNarrowing => {
+  const [customerIds, customerIdsNot, sort, includeArchived] = JSON.parse(
+    narrowingKey
+  ) as [string[], string[], string, boolean];
+  return {
+    ...(customerIds.length === 0 ? {} : { customer_id: customerIds }),
+    ...(customerIdsNot.length === 0 ? {} : { customer_id_not: customerIdsNot }),
+    ...(sort === '' ? {} : { sort: sort as ProjectSortField }),
+    ...(includeArchived ? { include_archived: true } : {}),
+  };
+};
+
+/**
+ * Reads the projects, narrowed to one team when `teamId` is not empty, with
+ * its visible sub-teams' projects too when `includeSubTeams` is set, and by
+ * customer or in customer order when `narrowing` asks.
+ */
+export const useWorkspaceProjects = (
+  workspaceId: string,
+  teamId: string,
+  enabled = true,
+  includeSubTeams = false,
+  narrowing: ProjectNarrowing = {}
+): WorkspaceProjects => {
+  const auth = useQueryAuth();
+  const { queryKey, rollUp, narrowingKey } = projectsReadKey(
+    workspaceId,
+    teamId,
+    includeSubTeams,
+    narrowing
+  );
 
   const read = useCallback(
-    ({ signal }: { signal?: AbortSignal }) => {
-      const [customerIds, customerIdsNot, sort, includeArchived] = JSON.parse(
-        narrowingKey
-      ) as [string[], string[], string, boolean];
-      return listAllProjects(workspaceId, teamId, signal, rollUp, {
-        ...(customerIds.length === 0 ? {} : { customer_id: customerIds }),
-        ...(customerIdsNot.length === 0
-          ? {}
-          : { customer_id_not: customerIdsNot }),
-        ...(sort === '' ? {} : { sort: sort as ProjectSortField }),
-        ...(includeArchived ? { include_archived: true } : {}),
-      });
-    },
+    ({ signal }: { signal?: AbortSignal }) =>
+      listAllProjects(
+        workspaceId,
+        teamId,
+        signal,
+        rollUp,
+        narrowingFromKey(narrowingKey)
+      ),
     [workspaceId, teamId, rollUp, narrowingKey]
   );
 
@@ -138,6 +233,122 @@ export const useWorkspaceProjects = (
   }, [refetch]);
 
   return { projects: data ?? [], error, isLoading, queryKey, refetch: retry };
+};
+
+/** What {@link usePagedWorkspaceProjects} hands back. */
+export interface PagedWorkspaceProjects extends WorkspaceProjects {
+  /** True while a later page is being fetched. */
+  isPaging: boolean;
+  /** Whether another page exists to load. */
+  hasMore: boolean;
+  /** Fetches the next page and appends it. */
+  loadMore: () => void;
+  /** Why the last later page failed, or null. */
+  pageError: unknown;
+}
+
+/**
+ * Joins a later page to the projects already held, each project once, so a
+ * cursor that repeats a row does not draw it twice.
+ *
+ * @param held - The projects loaded so far.
+ * @param incoming - The page that just arrived.
+ * @returns The held projects followed by the new ones.
+ */
+const mergeProjects = (
+  held: ProjectRead[],
+  incoming: ProjectRead[]
+): ProjectRead[] => {
+  const seen = new Set(held.map((project) => project.project_id));
+  return [
+    ...held,
+    ...incoming.filter((project) => !seen.has(project.project_id)),
+  ];
+};
+
+/**
+ * Reads the projects a page at a time: the first page on the poll, the rest
+ * on request, with the same team and narrowing as {@link useWorkspaceProjects}.
+ * A filter or sort change restarts from the first page.
+ *
+ * The pages run under their own key, since the cache holds a page rather than
+ * the whole list there, and are re-read whenever the whole list's key is
+ * invalidated, so every write that refreshes the projects refreshes these too.
+ * The key handed back is the whole list's, for writes to invalidate.
+ */
+export const usePagedWorkspaceProjects = (
+  workspaceId: string,
+  teamId: string,
+  enabled = true,
+  includeSubTeams = false,
+  narrowing: ProjectNarrowing = {}
+): PagedWorkspaceProjects => {
+  const { queryKey, rollUp, narrowingKey } = projectsReadKey(
+    workspaceId,
+    teamId,
+    includeSubTeams,
+    narrowing
+  );
+  const listKey = serializeQueryKey(queryKey);
+  const pagesKey = useMemo(
+    (): QueryKey => ['projects-pages', listKey],
+    [listKey]
+  );
+  const live = enabled && workspaceId !== '';
+
+  const read = useCallback(
+    async (
+      cursor: string | undefined,
+      signal?: AbortSignal
+    ): Promise<CursorPage<ProjectRead>> => {
+      const page = await listProjects(
+        workspaceId,
+        {
+          ...narrowingFromKey(narrowingKey),
+          limit: PROJECTS_PAGE_LIMIT,
+          ...(teamId === '' ? {} : { team_id: teamId }),
+          ...(rollUp ? { include_sub_teams: true } : {}),
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        signal
+      );
+      return { rows: page.projects, nextCursor: page.next_cursor };
+    },
+    [workspaceId, teamId, rollUp, narrowingKey]
+  );
+
+  useLiveQueryKey(queryKey, live);
+  useEffect(
+    () =>
+      subscribeToRefetch(listKey, () => {
+        invalidateQueries(pagesKey);
+      }),
+    [listKey, pagesKey]
+  );
+
+  const { rows, error, isLoading, isPaging, hasMore, loadMore, pageError } =
+    useCursorPages(read, mergeProjects, {
+      row: ProjectReadSchema,
+      queryKey: pagesKey,
+      enabled: live,
+      intervalMs: POLL_MS,
+    });
+
+  const refetch = useCallback(() => {
+    invalidateQueries(pagesKey);
+  }, [pagesKey]);
+
+  return {
+    projects: rows,
+    error,
+    isLoading,
+    queryKey,
+    refetch,
+    isPaging,
+    hasMore,
+    loadMore,
+    pageError,
+  };
 };
 
 export default useWorkspaceProjects;

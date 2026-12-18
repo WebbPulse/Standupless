@@ -2,7 +2,7 @@
  * Tests for the Pulse page: entries newest first with their unread dot and
  * links, grouped under day headings, moved through with j/k and opened with
  * Enter, the read marker moved on view, the For me, Popular and Recent switch
- * kept in the URL, the empty states and older pages on request, each entry's
+ * kept in the URL, the empty states and older pages at the list end, each entry's
  * menu following or unfollowing what it is about, and the side panel's health
  * and its expanding list of sources.
  */
@@ -24,6 +24,12 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import Pulse from './Pulse';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+  scrollListEndIntoReach,
+} from '../../test/intersection';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const listPulse =
   vi.fn<(workspaceId: string, query?: PulseQuery) => Promise<PulseListRead>>();
@@ -531,8 +537,8 @@ describe('the Pulse page', () => {
     expect(listPulse).toHaveBeenCalledWith('ws-1', { scope: 'for_me' });
   });
 
-  it('shows older entries on request', async () => {
-    const user = userEvent.setup();
+  it('reads older entries as the list end nears view and stops at the last page', async () => {
+    installFakeIntersectionObserver();
     listPulse.mockImplementation((_workspaceId, query) =>
       Promise.resolve(
         query?.cursor === 'older'
@@ -542,7 +548,9 @@ describe('the Pulse page', () => {
     );
     renderPage();
 
-    await user.click(await screen.findByRole('button', { name: 'Show older' }));
+    expect(await screen.findByText('1+ updates')).toBeInTheDocument();
+    expect(listPulse).toHaveBeenCalledTimes(1);
+    await reachListEnd();
 
     expect(await screen.findByText('Kicked off')).toBeInTheDocument();
     expect(screen.getByText('Slipping a week')).toBeInTheDocument();
@@ -550,9 +558,43 @@ describe('the Pulse page', () => {
       scope: 'for_me',
       cursor: 'older',
     });
-    expect(
-      screen.queryByRole('button', { name: 'Show older' })
-    ).not.toBeInTheDocument();
+    expect(screen.getByText('2 updates')).toBeInTheDocument();
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listPulse).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('offers a retry when older entries fail to load', async () => {
+    installFakeIntersectionObserver();
+    const user = userEvent.setup();
+    let failOlder = true;
+    listPulse.mockImplementation((_workspaceId, query) => {
+      if (query?.cursor !== 'older')
+        return Promise.resolve(pageOf([entry()], 'older'));
+      if (failOlder) {
+        failOlder = false;
+        return Promise.reject(new Error('Offline'));
+      }
+      return Promise.resolve(
+        pageOf([entry({ event_id: 'ev-0', body: 'Kicked off' })])
+      );
+    });
+    renderPage();
+
+    await screen.findByText('1+ updates');
+    await reachListEnd();
+    await screen.findByRole('button', { name: 'Retry' });
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listPulse).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Kicked off')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('groups entries under a heading for each day', async () => {
@@ -757,5 +799,50 @@ describe('the Pulse entry menu', () => {
 
     expect(setFollow).toHaveBeenCalledWith('ws-1', 'initiative', 'i-1', false);
     expect(screen.queryByText('Project page')).not.toBeInTheDocument();
+  });
+});
+
+describe('the Pulse page while its feed loads', () => {
+  it('holds a placeholder and shows no empty state while the feed is pending', async () => {
+    listPulse.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+    const placeholder = screen
+      .getByRole('status', { name: 'Loading Pulse' })
+      .closest('[data-pending]');
+    expect(placeholder).toHaveAttribute('data-pending', 'held');
+    await waitFor(() => {
+      expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    });
+    expect(findPlaceholderText(document.body)).toEqual([]);
+    expect(screen.queryByText(/No updates/)).not.toBeInTheDocument();
+  });
+
+  it('shows a loud error with a retry, not the empty state, and reports the failure', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    listPulse.mockRejectedValueOnce(
+      Object.assign(new Error('Service Unavailable'), { status: 503 })
+    );
+    listPulse.mockResolvedValue(pageOf([]));
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your Pulse.'
+    );
+    expect(screen.queryByText(/No updates/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'pulse', message: 'Service Unavailable', status: 503 }
+      );
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByText(
+        'No updates yet. Follow a project or initiative to see its updates here.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    consoleError.mockRestore();
   });
 });

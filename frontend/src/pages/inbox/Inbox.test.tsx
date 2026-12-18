@@ -22,8 +22,9 @@
  * With the split inbox on, the Priority and Other tabs each read their own
  * bucket and show their unread counts, and Mark all read keeps to the open tab.
  * An empty Priority tab shows what lands there with a way to Other instead of
- * a lone Load more, empty pages are paged past on their own, and Load more
- * shows that it is loading and either adds rows or goes away.
+ * a lone list end, empty pages are paged past on their own, and the list end
+ * reads the next page as it nears view, holds a placeholder while it does,
+ * offers a retry when it fails, and counts the notifications loaded.
  * On a phone the list and the pane stack, with a back arrow to the list.
  * On a touch screen a long swipe left removes a row and a long swipe right
  * marks it read, each with Undo, and a short swipe holds the row open on the
@@ -64,10 +65,16 @@ import {
 import BoundKeys from '../../test/BoundKeys';
 import { boundKeys, keysBound } from '../../test/shortcuts';
 import { swipe } from '../../test/touch';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+  scrollListEndIntoReach,
+} from '../../test/intersection';
 import Inbox from './Inbox';
 import SidebarDataProvider from '../../contexts/SidebarDataContext';
 import InboxBadge from '../../components/views/InboxBadge';
 import { useTriageSummary } from '../../hooks/useSidebarData';
+import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const auth = vi.hoisted(() => ({ user: null as UserRead | null }));
 const pointer = vi.hoisted(() => ({ coarse: false }));
@@ -772,13 +779,46 @@ describe('inbox', () => {
     expect(screen.getByText('You are all caught up.')).toBeInTheDocument();
   });
 
-  it('surfaces a failed read', async () => {
-    listInbox.mockRejectedValue(new Error('boom'));
+  it('surfaces a failed read with a retry, says nothing is empty, and reports it', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    listInbox.mockRejectedValueOnce(new Error('boom'));
+    listInbox.mockResolvedValue({ notifications: [], next_cursor: null });
     renderPage();
 
-    expect(
-      await screen.findByText('Could not load your inbox.')
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your inbox.'
+    );
+    expect(screen.queryByText('Nothing here yet.')).toBeNull();
+    expect(screen.queryByText('You are all caught up.')).toBeNull();
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'inbox', message: 'boom', status: null }
+      );
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Nothing here yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  it('holds a placeholder, not an empty state, while the first read is pending', async () => {
+    listInbox.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    const placeholder = screen
+      .getByRole('status', { name: 'Loading inbox' })
+      .closest('[data-pending]');
+    expect(placeholder).toHaveAttribute('data-pending', 'held');
+    await waitFor(() => {
+      expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    });
+    expect(findPlaceholderText(document.body)).toEqual([]);
+    expect(screen.queryByText('Nothing here yet.')).toBeNull();
+    expect(screen.queryByText('You are all caught up.')).toBeNull();
   });
   it('keeps snoozed rows in the list when Show snoozed is on', async () => {
     const user = userEvent.setup();
@@ -1955,7 +1995,8 @@ describe('split inbox', () => {
     };
   };
 
-  it('shows the Priority empty state, not a lone Load more, while Other has more pages', async () => {
+  it('shows the Priority empty state, not a lone list end, while Other has more pages', async () => {
+    installFakeIntersectionObserver();
     const user = userEvent.setup();
     getInboxCounts.mockResolvedValue({
       unread: 120,
@@ -1982,7 +2023,7 @@ describe('split inbox', () => {
     expect(listInbox).toHaveBeenCalledWith(
       expect.objectContaining({ bucket: 'priority', cursor: 'p-1' })
     );
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(screen.queryByText(/^\d+\+? notifications?$/)).toBeNull();
     expect(
       screen.getByRole('tab', { name: /^Priority/ })
     ).not.toHaveTextContent(/\d/);
@@ -1994,9 +2035,8 @@ describe('split inbox', () => {
       'aria-selected',
       'true'
     );
-    expect(
-      screen.getByRole('button', { name: 'Load more' })
-    ).toBeInTheDocument();
+    expect(screen.getByText('1+ notifications')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('pages on by itself past empty Priority pages until a row lands', async () => {
@@ -2011,11 +2051,11 @@ describe('split inbox', () => {
 
     expect(await screen.findByText('Cache the token')).toBeInTheDocument();
     expect(screen.queryByText(/^Nothing in Priority\./)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(screen.getByText('1 notification')).toBeInTheDocument();
   });
 
-  it('drops Load more once the pages after the list come back empty', async () => {
-    const user = userEvent.setup();
+  it('reads the next page at the list end and stops once the pages after it come back empty', async () => {
+    installFakeIntersectionObserver();
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -2031,26 +2071,73 @@ describe('split inbox', () => {
         return held.then(() => ({ notifications: [], next_cursor: 'p-2' }));
       return Promise.resolve({ notifications: [], next_cursor: null });
     });
-    renderPage();
+    const { container } = renderPage();
 
     await screen.findByText('Cache the token');
-    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(screen.getByText('1+ notifications')).toBeInTheDocument();
+    expect(listInbox).toHaveBeenCalledTimes(1);
+    await reachListEnd();
 
-    const busy = screen.getByRole('button', { name: 'Loading' });
-    expect(busy).toBeDisabled();
-    expect(busy).toHaveAttribute('aria-busy', 'true');
+    expect(
+      container.querySelector('[data-list-end][aria-busy="true"]')
+    ).not.toBeNull();
 
     release();
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole('button', { name: /Load more|Loading/ })
-      ).toBeNull();
-    });
+    expect(await screen.findByText('1 notification')).toBeInTheDocument();
     expect(listInbox).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: 'p-2' })
     );
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listInbox).toHaveBeenCalledTimes(3);
     expect(screen.getByText('Cache the token')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+
+  it('offers a retry when the next page of the inbox fails', async () => {
+    installFakeIntersectionObserver();
+    const user = userEvent.setup();
+    let failNext = true;
+    listInbox.mockImplementation((query: unknown) => {
+      const { cursor } = query as { cursor?: string };
+      if (cursor === undefined)
+        return Promise.resolve({
+          notifications: [notification()],
+          next_cursor: 'p-1',
+        });
+      if (failNext) {
+        failNext = false;
+        return Promise.reject(new Error('Offline'));
+      }
+      return Promise.resolve({
+        notifications: [
+          notification({
+            notification_id: 'n-later',
+            issue_id: 'iss-2',
+            issue_key: 'ENG-2',
+            issue_title: 'Rotate the key',
+          }),
+        ],
+        next_cursor: null,
+      });
+    });
+    renderPage();
+
+    await screen.findByText('Cache the token');
+    await reachListEnd();
+    await screen.findByRole('button', { name: 'Retry' });
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listInbox).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Rotate the key')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    vi.unstubAllGlobals();
   });
 });
 

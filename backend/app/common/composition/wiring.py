@@ -27,6 +27,7 @@ from webbpulse.http import DEFAULT_CORS_ALLOW_HEADERS
 
 from app.common.composition.logs import configure_logging
 from app.common.core.config import settings
+from app.common.core.health import HEALTH_VERSION, health_body
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,7 @@ API_PREFIX = settings.API_STR
 
 SERVICE_NAME_TEMPLATE = "standupless-{domain}"
 
-OPENAPI_VERSION = "0.1.0"
+OPENAPI_VERSION = HEALTH_VERSION
 """Pinned so `create_app` publishes the version the OpenAPI snapshot records."""
 
 
@@ -239,8 +240,8 @@ def add_root_routes(app: FastAPI, domains: "Sequence[composition.Domain]" = ()) 
 
     @app.get("/health", include_in_schema=False)
     def health_check() -> Dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
-        """Liveness: the process is up. Reads nothing, so it never fails on I/O."""
-        return {"status": "healthy", "service": "Standupless API", "version": OPENAPI_VERSION}
+        """Liveness: the process is up, and the commit it was deployed from when known. Reads no I/O."""
+        return health_body()
 
     @app.get("/ready", response_model=None, include_in_schema=False)
     def readiness_check() -> "Dict[str, Any] | JSONResponse":  # pyright: ignore[reportUnusedFunction]

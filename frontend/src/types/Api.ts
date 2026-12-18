@@ -289,7 +289,7 @@ export interface UserPreferencesUpdate {
 }
 
 /** A role held at the workspace level. */
-export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest';
+export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest' | 'viewer';
 
 /** A workspace member's role as the members list answers it: an agent holds `app`, which no role picker offers. */
 export type MemberRole = WorkspaceRole | 'app';
@@ -759,6 +759,10 @@ export interface InviteCreatedRead extends InviteRead {
 }
 
 /** One team inside a workspace. */
+/** A field a team can require on every issue outside triage. */
+export type RequiredIssueField =
+  'project' | 'labels' | 'estimate' | 'priority' | 'assignee' | 'cycle';
+
 export interface TeamRead {
   id: string;
   workspace_id: string;
@@ -786,6 +790,8 @@ export interface TeamRead {
   icon_url?: string | null;
   /** Whether linked pull requests carry the labels of this team's issues. */
   sync_pr_labels?: boolean;
+  /** The fields every issue outside triage must have; empty means none. */
+  required_fields?: RequiredIssueField[];
   /** The IANA timezone cycles start, end and roll over at midnight in. */
   timezone?: string;
   /** Whether only team members can see the team and its issues. */
@@ -844,6 +850,8 @@ export interface TeamUpdate {
   timezone?: string | null;
   /** Whether linked pull requests carry the labels of this team's issues. */
   sync_pr_labels?: boolean;
+  /** The fields every issue outside triage must have; an empty list turns the rule off. */
+  required_fields?: RequiredIssueField[];
   /** Turning this on needs the Business plan; turning it off never does. */
   private?: boolean;
   /** A top-level team to sit under, or null to make the team top-level. */
@@ -1335,6 +1343,12 @@ export interface IssueListRead {
   removed_ids?: string[];
   /** On a delta read, true when the list must be read in full instead. */
   resync_required?: boolean;
+  /** How many issues the whole list holds, on the first page only; null when unknown. */
+  total?: number | null;
+  /** True when `total` is a floor, shown as "N+", rather than the exact count. */
+  total_is_lower_bound?: boolean;
+  /** The whole list's count per status id, on the first page when known exactly. */
+  status_totals?: Record<string, number> | null;
 }
 
 /** A new issue submission. The key is allocated by the server. */
@@ -3053,6 +3067,12 @@ export interface TriageAccept {
   status_id?: string | null;
   comment?: string | null;
   priority?: IssuePriority | null;
+  /** A project to set in the same write, to meet the team's required fields. */
+  project_id?: string | null;
+  /** The labels to set in the same write, replacing the issue's own. */
+  label_ids?: string[] | null;
+  /** An estimate to set in the same write. */
+  estimate?: string | null;
 }
 
 /** Declines a triage issue, with an optional reason kept in its history. */
@@ -3076,6 +3096,12 @@ export interface CycleListQuery {
   status?: CycleStatus;
   /** Also list the cycles of the team's sub-teams the caller can see. */
   include_sub_teams?: boolean;
+  /** Oldest first by start date, the default, or newest first. */
+  order?: 'asc' | 'desc';
+  /** Only cycles starting on this day, YYYY-MM-DD. */
+  start_date?: string;
+  /** Only cycles ending on this day, YYYY-MM-DD. */
+  end_date?: string;
   cursor?: string;
   limit?: number;
 }
@@ -6166,28 +6192,6 @@ export interface HomeFocusRead {
   up_next: IssueRead[];
 }
 
-/** One issue completed in the window, and who is credited with it. */
-export interface HomeShippedItem {
-  issue: IssueRead;
-  completed_at: string;
-  completed_by: string | null;
-}
-
-/** Issues completed on the caller's teams in the last week, newest first. */
-export interface HomeShippedRead {
-  since: string;
-  count: number;
-  mine: number;
-  items: HomeShippedItem[];
-}
-
-/** The newest update of one project, named so the line reads without a lookup. */
-export interface HomePulseItem {
-  project_id: string;
-  project_name: string;
-  update: ProjectUpdateRead;
-}
-
 /** One open or draft pull request on an issue assigned to the caller. */
 export interface HomePullRequestItem {
   issue: IssueRead;
@@ -6201,23 +6205,16 @@ export interface HomeInboxRead {
 }
 
 /**
- * Everything the workspace home draws, read in one request. `team_ids` is
- * the scope the team sections cover: the caller's own teams, or every team
- * they can see when they belong to none.
+ * Everything the workspace home draws, read in one request. Every section is
+ * the caller's own: their open assigned work, the open pull requests on it and
+ * their unread notifications.
  */
 export interface HomeRead {
   generated_at: string;
   today: string;
-  team_ids: string[];
   focus: HomeFocusRead;
-  cycles: CycleRead[];
-  projects: ProjectRead[];
-  projects_total: number;
-  shipped: HomeShippedRead;
-  pulse: HomePulseItem[];
   inbox: HomeInboxRead;
   pull_requests: HomePullRequestItem[];
-  releases: ReleaseRead[];
 }
 
 /** The three kinds of record a document can sit under. */

@@ -20,6 +20,7 @@ import {
   type ViewState,
 } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 /** An issue in the given status, optionally under a parent. */
 const make = (
@@ -88,6 +89,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -97,7 +99,6 @@ const renderView = (state: Partial<ViewState> = {}): void => {
     issues,
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update: () => undefined,
   };

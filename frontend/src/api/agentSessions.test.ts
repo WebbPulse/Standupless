@@ -1,13 +1,13 @@
 /**
  * The agent session routes: the paths under the workspace, bodies narrowed at
- * the boundary so a malformed row is dropped, the activity stream read to its
- * end across pages, and a prompt posted with or without the stop signal.
+ * the boundary so a malformed row is dropped, the activity stream read a page
+ * at a time from the newest back, and a prompt posted with or without the stop signal.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  listAllAgentActivities,
   listIssueAgentSessions,
+  listNewestAgentActivities,
   listWorkspaceAgents,
   parseAgentActivity,
   parseAgentSession,
@@ -126,22 +126,31 @@ describe('listIssueAgentSessions', () => {
   });
 });
 
-describe('listAllAgentActivities', () => {
-  it('follows the cursor to the end of the stream', async () => {
-    get
-      .mockResolvedValueOnce({
-        data: { items: [rawActivity('a')], next_cursor: 'next' },
-      })
-      .mockResolvedValueOnce({
-        data: { items: [rawActivity('b')], next_cursor: null },
-      });
+describe('listNewestAgentActivities', () => {
+  it('reads one newest-first page and stops', async () => {
+    get.mockResolvedValue({
+      data: { items: [rawActivity('b'), rawActivity('a')], next_cursor: 'c' },
+    });
 
-    const activities = await listAllAgentActivities('ws-1', 'ses-1');
+    const page = await listNewestAgentActivities('ws-1', 'ses-1');
 
-    expect(activities.map((activity) => activity.id)).toEqual(['a', 'b']);
-    expect(get).toHaveBeenLastCalledWith(
+    expect(page.items.map((activity) => activity.id)).toEqual(['b', 'a']);
+    expect(page.next_cursor).toBe('c');
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith(
       '/workspaces/ws-1/agent-sessions/ses-1/activities',
-      { query: { limit: 100, cursor: 'next' } }
+      { query: { limit: 100, order: 'newest' } }
+    );
+  });
+
+  it('continues from a cursor', async () => {
+    get.mockResolvedValue({ data: { items: [], next_cursor: null } });
+
+    await listNewestAgentActivities('ws-1', 'ses-1', 'c');
+
+    expect(get).toHaveBeenCalledWith(
+      '/workspaces/ws-1/agent-sessions/ses-1/activities',
+      { query: { limit: 100, order: 'newest', cursor: 'c' } }
     );
   });
 });

@@ -120,6 +120,7 @@ import { ErrorAlert } from '../../components/ui/alert';
 import LoadError from '../../components/ui/load-error';
 import Avatar from '../../components/ui/avatar';
 import Button, { IconButton } from '../../components/ui/button';
+import ListEndFoot from '../../components/ui/list-end-foot';
 import type { ComboboxOption } from '../../components/ui/combobox';
 import EmptyState, { EmptyStateButton } from '../../components/ui/empty-state';
 import FavoriteButton from '../../components/ui/FavoriteButton';
@@ -148,7 +149,10 @@ import { useTeam } from '../../hooks/useTeam';
 import { useTimelineShortcuts } from '../../hooks/useTimelineShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
-import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
+import {
+  usePagedWorkspaceProjects,
+  type useWorkspaceProjects,
+} from '../../hooks/useWorkspaceProjects';
 import { ROLL_UP_PARAM, useSubTeamRollUp } from '../../hooks/useSubTeamRollUp';
 import ProjectPropertyFilterBar from '../../components/planning/ProjectPropertyFilterBar';
 import {
@@ -1011,14 +1015,23 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
     }),
     [customerFilter, customerOrdering, ordering, showArchived]
   );
-  const { projects, error, isLoading, queryKey, refetch } =
-    useWorkspaceProjects(
-      workspaceId,
-      filteredTeam?.id ?? '',
-      !isResolvingTeams && (teamFilter === '' || filteredTeam !== undefined),
-      rollUp,
-      narrowing
-    );
+  const {
+    projects,
+    error,
+    isLoading,
+    queryKey,
+    refetch,
+    hasMore,
+    isPaging,
+    loadMore,
+    pageError,
+  } = usePagedWorkspaceProjects(
+    workspaceId,
+    filteredTeam?.id ?? '',
+    !isResolvingTeams && (teamFilter === '' || filteredTeam !== undefined),
+    rollUp,
+    narrowing
+  );
   const { customers } = useCustomers(workspaceId, customersShown);
   const { labels: projectLabels } = useProjectLabels(workspaceId);
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
@@ -2353,6 +2366,17 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
           refreshKey={queryKey}
           listLabel="Projects on the timeline"
           testId="projects-timeline"
+        />
+      )}
+
+      {!showSkeleton && (
+        <ListEndFoot
+          hasMore={hasMore}
+          isFetching={isPaging}
+          error={pageError}
+          onLoadMore={loadMore}
+          loadedCount={projects.length}
+          noun="projects"
         />
       )}
 

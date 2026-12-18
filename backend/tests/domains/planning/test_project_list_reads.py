@@ -449,3 +449,213 @@ def test_deleting_a_dependency_removes_its_blocked_by_row(client: TestClient, wo
     assert removed.status_code in (200, 204), removed.text
     assert [row["blocked_by_project_ids"] for row in page] == [[], []]
     assert [row["blocking_project_ids"] for row in page] == [[], []]
+
+
+def _link(repositories: Any, blocker: str, blocked: str) -> None:
+    """Store one dependency of `blocker` blocking `blocked`, with its blocked-by row.
+
+    Args:
+        repositories: The mocked repositories the rows are written through.
+        blocker: The project holding the other up.
+        blocked: The project held up.
+    """
+    repositories.planning.create_project_relation(
+        ProjectRelation(
+            workspace_id=WORKSPACE,
+            planning_key=project_relation_key(blocker, blocked),
+            project_id=blocker,
+            target_project_id=blocked,
+            created_by=MEMBER,
+        )
+    )
+
+
+def _ask(client: TestClient, workspace: str, project_id: str, customer_id: str, important: bool = False) -> None:
+    """File one customer request for a project through the route.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace the project belongs to.
+        project_id: The project asked for.
+        customer_id: The asking customer.
+        important: Whether the request is marked important.
+    """
+    response = client.post(
+        f"/api/workspaces/{workspace}/projects/{project_id}/customer-requests",
+        json={"customer_id": customer_id, "important": important},
+    )
+    assert response.status_code == 201, response.text
+
+
+def _customer(client: TestClient, workspace: str, name: str) -> str:
+    """Create one customer through the route.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace the customer belongs to.
+        name: The customer's name.
+
+    Returns:
+        The new customer's id.
+    """
+    response = client.post(f"/api/workspaces/{workspace}/customers", json={"name": name})
+    assert response.status_code == 201, response.text
+    return str(response.json()["customer_id"])
+
+
+def _measure_filtered(client: TestClient, workspace: str, reads: PlanningReads, **params: Any) -> PlanningReads:
+    """Measure one first page of the list under `params`.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace listed.
+        reads: The running planning read count.
+        **params: The filters sent.
+
+    Returns:
+        The planning reads the one list call made.
+    """
+    reads.calls, reads.items, reads.units = 0, 0, 0.0
+    response = client.get(f"/api/workspaces/{workspace}/projects", params={"limit": PAGE, **params})
+    assert response.status_code == 200, response.text
+    return PlanningReads(reads.calls, reads.items, reads.units)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"customer_id": "acme"},
+        {"customer_id": "important"},
+        {"is_blocked": "true"},
+        {"is_blocking": "true"},
+        {"is_blocked": "true", "customer_id": "acme"},
+    ],
+)
+def test_a_filtered_page_reads_the_same_whatever_the_workspace_holds(
+    client: TestClient,
+    workspace: str,
+    repositories: Any,
+    planning_reads: PlanningReads,
+    params: dict[str, str],
+) -> None:
+    """A customer or dependency filter reads the same at 5 projects as at 50, rather than every project.
+
+    The 45 projects added carry no request and no dependency, so a read that grew
+    with the workspace rather than with the projects the filter names would show
+    as a difference, and the drained read of every project with its stranded rows
+    would far exceed the bound.
+    """
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
+    small = [template, *_seed(repositories, template, PAGE - 1, target_date="2027-01-01")]
+    acme = _customer(client, workspace, "Acme")
+    _ask(client, workspace, small[1], acme, important=True)
+    _ask(client, workspace, small[2], acme)
+    _link(repositories, small[1], small[2])
+    _link(repositories, small[3], small[2])
+    sent = {key: acme if value == "acme" else value for key, value in params.items()}
+    assert repositories.planning.blocked_by_ready()
+    at_small = _measure_filtered(client, workspace, planning_reads, **sent)
+
+    _seed(repositories, template, 50 - len(small), target_date="2028-01-01")
+    at_large = _measure_filtered(client, workspace, planning_reads, **sent)
+
+    print(f"{params}: small={at_small} large={at_large}")
+    assert at_large.calls == at_small.calls
+    assert at_large.items == at_small.items
+    assert at_large.items < 2 * len(small) + 10
+
+
+def test_a_negative_filter_pages_the_index_rather_than_every_project(
+    client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
+) -> None:
+    """Filters that keep projects with no request or dependency read about one page, not the workspace."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
+    ids = [template, *_seed(repositories, template, 49, target_date="2027-01-01")]
+    acme = _customer(client, workspace, "Acme")
+    _ask(client, workspace, ids[0], acme)
+    _link(repositories, ids[1], ids[2])
+
+    for params in (
+        {"is_blocked": "false"},
+        {"is_blocking": "false"},
+        {"customer_id": "none"},
+        {"customer_id_not": acme},
+    ):
+        measured = _measure_filtered(client, workspace, planning_reads, **params)
+        print(f"{params}: {measured}")
+        assert measured.items <= 3 * (PAGE + 1) + 4
+
+
+def test_filtered_pages_answer_what_the_drained_list_answers(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Every customer and dependency filter walks the same projects, in the same order, as the drained list."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2026-06-01")["project_id"]
+    dated = _seed(repositories, template, 6, target_date="2026-03-01")
+    undated = _seed(repositories, template, 4)
+    archived = _seed(repositories, template, 2, target_date="2026-01-01", archived_at=EPOCH)
+    closed = _seed(repositories, template, 2, target_date="2026-02-01", status="completed")
+    elsewhere = _seed(repositories, template, 2, target_date="2026-04-01", team_ids=[OTHER_TEAM])
+    acme = _customer(client, workspace, "Acme")
+    beta = _customer(client, workspace, "Beta")
+    for project_id in (dated[0], undated[1], archived[0], closed[0], elsewhere[0]):
+        _ask(client, workspace, project_id, acme)
+    _ask(client, workspace, dated[1], beta, important=True)
+    _ask(client, workspace, dated[0], beta)
+    for blocker, blocked in (
+        (dated[0], dated[1]),
+        (closed[0], dated[2]),
+        (closed[1], undated[0]),
+        (dated[3], undated[0]),
+        (archived[1], elsewhere[1]),
+        (undated[2], closed[1]),
+    ):
+        _link(repositories, blocker, blocked)
+    filters: list[dict[str, Any]] = [
+        {"customer_id": acme},
+        {"customer_id": [acme, beta]},
+        {"customer_id": "important"},
+        {"customer_id": "none"},
+        {"customer_id_not": acme},
+        {"customer_id": acme, "customer_id_not": beta},
+        {"is_blocked": "true"},
+        {"is_blocked": "false"},
+        {"is_blocking": "true"},
+        {"is_blocking": "false"},
+        {"is_blocked": "false", "is_blocking": "false"},
+        {"is_blocked": "true", "customer_id": acme},
+        {"is_blocking": "true", "team_id": OTHER_TEAM},
+        {"is_blocked": "true", "include_archived": "true"},
+        {"customer_id": acme, "include_archived": "true"},
+    ]
+
+    paged = [_walk(client, workspace, **params) for params in filters]
+    repositories.planning._project_order_ready = False
+    repositories.planning._repository.delete(
+        {"workspace_id": MIGRATION_PARTITION, "planning_key": PROJECT_ORDER_READY_KEY}
+    )
+    drained = [_walk(client, workspace, **params) for params in filters]
+
+    assert paged == drained
+    assert all(paged[:3]) and paged[6] and paged[8]
+
+
+def test_a_large_candidate_set_pages_the_index_with_the_same_answer(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the candidate read limit the list pages the index, and a walk answers the same projects."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2026-06-01")["project_id"]
+    ids = _seed(repositories, template, 8, target_date="2026-03-01")
+    acme = _customer(client, workspace, "Acme")
+    for project_id in ids[::2]:
+        _ask(client, workspace, project_id, acme)
+
+    by_key = _walk(client, workspace, customer_id=acme)
+    monkeypatch.setattr("app.common.project_writes.CANDIDATE_READ_LIMIT", 0)
+    by_index = _walk(client, workspace, customer_id=acme)
+
+    assert by_key == by_index == sorted(ids[::2])

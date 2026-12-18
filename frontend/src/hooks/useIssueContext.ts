@@ -10,29 +10,36 @@
  * team's status.
  *
  * Projects are read once for the whole workspace and split by team, rather
- * than once per team, because the workspace read is the one the other
- * surfaces on the page already make and the shared client hands it over.
+ * than once per team. The first page resolves the context after one request,
+ * and the pages after it fill in behind it, so nothing on the page waits on
+ * every project in the workspace.
  */
 
 import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { z } from 'zod';
-import { ProjectReadSchema } from '../api/schemas.generated';
+import {
+  ProjectListReadSchema,
+  ProjectReadSchema,
+} from '../api/schemas.generated';
+import { listProjects } from '../api/planning';
 import { useSharedValue } from './useSharedValue';
 import { useTeamConfig } from './useTeamConfig';
 import { createLabel as createTeamLabel } from '../api/teams';
 import { errorMessage } from '../lib/errors';
 import type { Assignable } from '../lib/issuePeople';
 import type { IssueContext, ScopedLabel, ScopedStatus } from '../lib/issueView';
+import type { ReadState } from '../lib/readState';
 import { labelColorFor } from '../lib/propertyOptions';
 import { withGroupNames } from '../lib/labelGroups';
 import { labelsKey, teamConfigKey } from '../lib/queryKeys';
-import { listAllProjects } from './useWorkspaceProjects';
+import { PROJECTS_PAGE_LIMIT, listProjectsAfter } from './useWorkspaceProjects';
 import { showErrorToast } from '../lib/toast';
 import type {
   CycleRead,
   LabelRead,
+  ProjectListRead,
   ProjectRead,
   TeamConfigRead,
 } from '../types/Api';
@@ -50,8 +57,11 @@ interface TeamLists {
   cycles: CycleRead[];
 }
 
-/** Checks the polled workspace project list. */
+/** Checks the polled projects after the first page. */
 const ProjectReadArraySchema = z.array(ProjectReadSchema);
+
+/** An empty first page, standing in for one whose read failed. */
+const NO_PROJECTS: ProjectListRead = { projects: [], next_cursor: null };
 
 /** What {@link useIssueContext} hands back. */
 export interface IssueContextState {
@@ -60,6 +70,11 @@ export interface IssueContextState {
   forTeam: (teamId: string) => IssueContext;
   /** True until every team's statuses and labels are known, cached or read. */
   isLoading: boolean;
+  /**
+   * The state of the team config read behind statuses, labels, people and
+   * cycles, so a failed read shows as an error rather than as teams with none.
+   */
+  read: ReadState;
   /** Creates a label in a team and refreshes the lists. */
   createLabel: (teamId: string, name: string) => Promise<LabelRead | null>;
 }
@@ -71,6 +86,45 @@ const orEmpty = async <T>(read: Promise<T[]>): Promise<T[]> => {
   } catch {
     return [];
   }
+};
+
+/**
+ * The first page of the workspace's projects, or an empty one when the read
+ * failed, so a failed read leaves the pickers empty rather than the page
+ * broken.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param signal - Aborts the read.
+ * @returns The first page and the cursor after it.
+ */
+const firstProjectsPage = async (
+  workspaceId: string,
+  signal?: AbortSignal
+): Promise<ProjectListRead> => {
+  try {
+    return await listProjects(
+      workspaceId,
+      { limit: PROJECTS_PAGE_LIMIT },
+      signal
+    );
+  } catch {
+    return NO_PROJECTS;
+  }
+};
+
+/**
+ * Joins the first page of projects to the ones read after it, each once.
+ *
+ * @param first - The first page's projects.
+ * @param rest - The projects read after it.
+ * @returns Every project, the first page first.
+ */
+const joinProjects = (
+  first: readonly ProjectRead[],
+  rest: readonly ProjectRead[]
+): ProjectRead[] => {
+  const seen = new Set(first.map((project) => project.project_id));
+  return [...first, ...rest.filter((project) => !seen.has(project.project_id))];
 };
 
 /**
@@ -148,25 +202,60 @@ export const useIssueContext = (
   const ids = useMemo(() => [...new Set(teamIds)].sort(), [teamIds]);
   const idsJson = ids.join(',');
   const enabled = workspaceId !== '' && idsJson !== '';
-  const queryKey = useMemo(
-    () => ['issue-context', workspaceId] as const,
+  const firstKey = useMemo(
+    () => ['issue-context', workspaceId, 'projects'] as const,
     [workspaceId]
   );
 
   const config = useTeamConfig(workspaceId, ids, { intervalMs: POLL_MS });
 
-  const projects = usePolledQuery(
-    ({ signal }) => orEmpty(listAllProjects(workspaceId, '', signal)),
+  const firstPage = usePolledQuery(
+    ({ signal }) => firstProjectsPage(workspaceId, signal),
     {
-      parse: ProjectReadArraySchema,
+      parse: ProjectListReadSchema,
       intervalMs: POLL_MS,
       enabled,
-      queryKey,
+      queryKey: firstKey,
       auth,
     }
   );
 
-  const projectData = useSharedValue(projects.data);
+  const restCursor = firstPage.data?.next_cursor ?? null;
+  const restKey = useMemo(
+    () =>
+      [
+        'issue-context',
+        workspaceId,
+        'projects-after',
+        restCursor ?? '',
+      ] as const,
+    [workspaceId, restCursor]
+  );
+  const rest = usePolledQuery(
+    ({ signal }) =>
+      restCursor === null
+        ? Promise.resolve([])
+        : orEmpty(listProjectsAfter(workspaceId, '', restCursor, signal)),
+    {
+      parse: ProjectReadArraySchema,
+      intervalMs: POLL_MS,
+      enabled: enabled && restCursor !== null,
+      queryKey: restKey,
+      auth,
+    }
+  );
+
+  const joined = useMemo(
+    () =>
+      firstPage.data === null
+        ? null
+        : joinProjects(
+            firstPage.data.projects,
+            restCursor === null ? [] : (rest.data ?? [])
+          ),
+    [firstPage.data, rest.data, restCursor]
+  );
+  const projectData = useSharedValue(joined);
   const data = useMemo(
     () =>
       config.teams.length === 0 && config.isLoading
@@ -216,6 +305,7 @@ export const useIssueContext = (
     context,
     forTeam,
     isLoading: config.isLoading,
+    read: config.read,
     createLabel,
   };
 };

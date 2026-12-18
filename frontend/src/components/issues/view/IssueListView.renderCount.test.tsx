@@ -9,7 +9,7 @@
  * and status cells through the triage hook each one calls.
  */
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../../api/issues';
@@ -28,8 +28,10 @@ import {
 import { SidebarDataContext } from '../../../contexts/SidebarDataContextDefinition';
 import type { SidebarDataContextType } from '../../../contexts/SidebarDataContextDefinition';
 import TriageTeamsProvider from '../../../contexts/TriageTeamsProvider';
+import { FIRST_PAINT_ROWS } from './progressiveRender';
 import { EMPTY_FAVORITES } from '../../../lib/favorites';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 const rowRenders = vi.hoisted(() => ({ count: 0, keys: [] as string[] }));
 const cellRenders = vi.hoisted(() => ({ count: 0 }));
@@ -58,6 +60,14 @@ vi.mock('../../../hooks/useIssuePrefetch', async (importOriginal) => {
     },
   };
 });
+
+vi.mock('./progressiveRender', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./progressiveRender')>()),
+  FILL_ROWS_STEP: 100_000,
+}));
+
+/** How long to wait for the idle fill, which is slow under a loaded test run. */
+const FILL_WAIT = { timeout: 15_000 };
 
 /** How many rows the list holds, most of them Done. */
 const ROWS = 1000;
@@ -119,6 +129,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -126,7 +137,6 @@ const collection: IssueCollection = {
   issues,
   isLoading: false,
   error: null,
-  truncated: false,
   queryKey: ['issues'],
   update: vi.fn<IssueCollection['update']>(),
 };
@@ -173,8 +183,17 @@ const viewOf = (shown: IssueCollection, sidebar: SidebarDataContextType) => (
   </MemoryRouter>
 );
 
-/** Mounts the list over every issue, grouped by status. */
-const renderView = () => render(viewOf(collection, sidebarWith(1)));
+/**
+ * Mounts the list over every issue, grouped by status, and waits for the
+ * idle fill to draw every row.
+ */
+const renderView = async () => {
+  const view = render(viewOf(collection, sidebarWith(1)));
+  await waitFor(() => {
+    expect(document.querySelectorAll('[data-row-id]')).toHaveLength(ROWS);
+  }, FILL_WAIT);
+  return view;
+};
 
 /** The collection a poll hands back: every issue a fresh object. */
 const polled = (
@@ -214,15 +233,21 @@ afterEach(() => {
 });
 
 describe('row render cost', () => {
-  it('draws every row once on mount', () => {
-    renderView();
+  it('draws the first viewport on mount, then every row once', async () => {
+    render(viewOf(collection, sidebarWith(1)));
+    expect(document.querySelectorAll('[data-row-id]')).toHaveLength(
+      FIRST_PAINT_ROWS
+    );
 
-    expect(document.querySelectorAll('[data-row-id]')).toHaveLength(ROWS);
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-row-id]')).toHaveLength(ROWS);
+    }, FILL_WAIT);
+
     expect(rowRenders.count).toBeLessThanOrEqual(ROWS * 2);
   });
 
-  it('re-renders only the rows the pointer leaves and reaches', () => {
-    renderView();
+  it('re-renders only the rows the pointer leaves and reaches', async () => {
+    await renderView();
     rowRenders.count = 0;
 
     const path = [11, 12, 13, 14, 15, 16, 17, 18, 19, 21];
@@ -237,8 +262,8 @@ describe('row render cost', () => {
     expect(rowRenders.count).toBeLessThanOrEqual(path.length * 2);
   });
 
-  it('re-renders only two rows for each keyboard step', () => {
-    renderView();
+  it('re-renders only two rows for each keyboard step', async () => {
+    await renderView();
     act(() => {
       fireEvent.mouseMove(rowOf(11));
     });
@@ -255,8 +280,8 @@ describe('row render cost', () => {
     expect(rowRenders.count).toBeLessThanOrEqual(steps * 2);
   });
 
-  it('re-renders no row for a poll that answers the same issues', () => {
-    const view = renderView();
+  it('re-renders no row for a poll that answers the same issues', async () => {
+    const view = await renderView();
     rowRenders.count = 0;
     cellRenders.count = 0;
 
@@ -268,8 +293,8 @@ describe('row render cost', () => {
     expect(cellRenders.count).toBe(0);
   });
 
-  it('re-renders only the row a poll changed', () => {
-    const view = renderView();
+  it('re-renders only the row a poll changed', async () => {
+    const view = await renderView();
     rowRenders.keys = [];
 
     view.rerender(
@@ -285,8 +310,8 @@ describe('row render cost', () => {
     expect(new Set(rowRenders.keys)).toEqual(new Set(['ENG-15']));
   });
 
-  it('re-renders no status cell for a sidebar poll', () => {
-    const view = renderView();
+  it('re-renders no status cell for a sidebar poll', async () => {
+    const view = await renderView();
     rowRenders.count = 0;
     cellRenders.count = 0;
 

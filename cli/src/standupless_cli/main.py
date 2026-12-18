@@ -92,6 +92,8 @@ from standupless_cli.resolve import OPEN_CATEGORIES, Context, ResolveError, comp
 KEY_PREFIX = "wpk_"
 
 BODY_CHANGED = "BODY_CHANGED"
+DEFAULT_LIST_LIMIT = 50
+DEFAULT_ACTIVITY_LIMIT = 100
 """The error code of a description save made against a version that has since changed."""
 
 
@@ -716,17 +718,16 @@ def _describe(context: Context, issue: Issue, comments: list[CommentRead]) -> No
     team_id = issue["team_id"]
     labels = {label["id"]: label["name"] for label in context.labels(team_id)}
     cycle_name = None
-    if issue.get("cycle_id"):
-        cycle_name = next(
-            (c["name"] for c in context.cycles(team_id) if c["cycle_id"] == issue.get("cycle_id")),
-            issue.get("cycle_id"),
+    cycle_id = issue.get("cycle_id")
+    if cycle_id:
+        found = context.read_cycle(cycle_id)
+        cycle_name = (
+            found["name"]
+            if found is not None
+            else next((c["name"] for c in context.cycles(team_id) if c["cycle_id"] == cycle_id), cycle_id)
         )
-    project_name = None
-    if issue.get("project_id"):
-        project_name = next(
-            (p["name"] for p in context.projects() if p["project_id"] == issue.get("project_id")),
-            issue.get("project_id"),
-        )
+    project_id = issue.get("project_id")
+    project_name = context.project_name(project_id) if project_id else None
     people = context.member_names()
     assignee_id = issue.get("assignee_id") or ""
     output.issue_detail(
@@ -2593,6 +2594,8 @@ def project_list(
     initiative: Annotated[
         str | None, typer.Option("--initiative", "-i", help="Only projects in this initiative, by name or id.")
     ] = None,
+    limit: Annotated[int, typer.Option("--limit", "-L", min=1, help="Most projects to fetch.")] = DEFAULT_LIST_LIMIT,
+    fetch_all: Annotated[bool, typer.Option("--all", help="Fetch every project, ignoring --limit.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
     """List projects in the workspace."""
@@ -2600,7 +2603,11 @@ def project_list(
     team_id = context.team(team)["id"] if team else None
     initiative_id = context.initiative(initiative)["initiative_id"] if initiative else None
     projects = context.client.list_projects(
-        context.workspace_id, team_id=team_id, status=status.value if status else None, initiative_id=initiative_id
+        context.workspace_id,
+        team_id=team_id,
+        status=status.value if status else None,
+        initiative_id=initiative_id,
+        limit=None if fetch_all else limit,
     )
     if as_json:
         output.print_json(projects)
@@ -2633,7 +2640,7 @@ def project_view(
 ) -> None:
     """Show a project, or open it in the browser with --web."""
     context = _state(ctx).context()
-    found = context.client.get_project(context.workspace_id, context.project(project)["project_id"])
+    found = context.project_detail(project)
     url = context.project_url(found["project_id"])
     if web:
         _open(url)
@@ -2951,11 +2958,15 @@ def initiative_list(
     status: Annotated[
         InitiativeStatus | None, typer.Option("--status", help="Only initiatives in this status.")
     ] = None,
+    limit: Annotated[int, typer.Option("--limit", "-L", min=1, help="Most initiatives to fetch.")] = DEFAULT_LIST_LIMIT,
+    fetch_all: Annotated[bool, typer.Option("--all", help="Fetch every initiative, ignoring --limit.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
     """List the workspace's initiatives by target date."""
     context = _state(ctx).context()
-    initiatives = context.client.list_initiatives(context.workspace_id, status=status.value if status else None)
+    initiatives = context.client.list_initiatives(
+        context.workspace_id, status=status.value if status else None, limit=None if fetch_all else limit
+    )
     if as_json:
         output.print_json(initiatives)
         return
@@ -2987,7 +2998,7 @@ def initiative_view(
 ) -> None:
     """Show an initiative and its projects, or open it in the browser with --web."""
     context = _state(ctx).context()
-    found = context.client.get_initiative(context.workspace_id, context.initiative(initiative)["initiative_id"])
+    found = context.initiative_detail(initiative)
     url = context.initiative_url(found["initiative_id"])
     if web:
         _open(url)
@@ -3016,7 +3027,8 @@ def initiative_view(
         output.console.print()
         output.console.print(output.Markdown(found.get("description") or ""))
     members = set(found.get("project_ids") or [])
-    projects = [project for project in context.projects() if project["project_id"] in members]
+    listed = context.client.list_projects(context.workspace_id, initiative_id=found["initiative_id"]) if members else []
+    projects = [project for project in listed if project["project_id"] in members]
     if projects:
         output.console.print()
         output.table(
@@ -4824,12 +4836,20 @@ def agent_session_create(
 def agent_session_view(
     ctx: typer.Context,
     session_id: Annotated[str, typer.Argument(help="The agent session's id.")],
+    limit: Annotated[
+        int, typer.Option("--limit", "-L", min=1, help="Most activities to fetch.")
+    ] = DEFAULT_ACTIVITY_LIMIT,
+    fetch_all: Annotated[bool, typer.Option("--all", help="Fetch every activity, ignoring --limit.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
-    """Show an agent session: its state, plan, links and activities, oldest first."""
+    """Show an agent session: its state, plan, links and its latest activities, oldest of those first."""
     context = _state(ctx).context()
     session = context.client.get_agent_session(context.workspace_id, session_id)
-    activities = context.client.list_agent_activities(context.workspace_id, session_id)
+    if fetch_all:
+        activities = context.client.list_agent_activities(context.workspace_id, session_id)
+    else:
+        newest = context.client.list_agent_activities(context.workspace_id, session_id, limit=limit, order="newest")
+        activities = list(reversed(newest))
     if as_json:
         output.print_json({**session, "activities": activities})
         return
@@ -4842,6 +4862,8 @@ def agent_session_view(
         output.success("No activity yet.")
     for activity in activities:
         typer.echo(_activity_line(activity))
+    if not fetch_all and len(activities) >= limit:
+        output.console.print(f"[dim]Showing the latest {limit} activities; pass --all for every one.[/dim]")
 
 
 @session_app.command("activity")

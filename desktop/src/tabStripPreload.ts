@@ -8,12 +8,16 @@
 
 import { ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { StripState, StripTab, TabCommand } from './ipc';
+import type { UpdatePill } from './updateController';
 
 const TABS_STATE = 'standupless:tabs-state';
 const TAB_COMMAND = 'standupless:tab-command';
+const UPDATE_STATE = 'standupless:update-state';
+const UPDATE_COMMAND = 'standupless:update-command';
 
 let current: StripState = { tabs: [], activeId: null, inset: false };
 let dragging: number | null = null;
+let pill: UpdatePill | null = null;
 
 /** Sends a request to the main process. */
 const send = (command: TabCommand): void => {
@@ -123,6 +127,31 @@ const render = (state: StripState): void => {
   list.replaceChildren(...state.tabs.map(drawTab));
 };
 
+/** Draws the update pill, or hides it. */
+const renderPill = (): void => {
+  const button = document.getElementById('update');
+  const label = document.getElementById('update-label');
+  if (button === null || label === null) return;
+  button.hidden = pill === null;
+  if (pill === null) return;
+  label.textContent = pill.label;
+  button.className = `${pill.tone}${pill.action === null ? ' passive' : ''}`;
+  button.title = pill.label;
+  button.setAttribute('aria-label', pill.label);
+};
+
+ipcRenderer.on(UPDATE_STATE, (_event: IpcRendererEvent, state: unknown) => {
+  if (state === null) {
+    pill = null;
+  } else if (
+    typeof state === 'object' &&
+    typeof (state as { label?: unknown }).label === 'string'
+  ) {
+    pill = state as UpdatePill;
+  }
+  renderPill();
+});
+
 ipcRenderer.on(TABS_STATE, (_event: IpcRendererEvent, state: unknown) => {
   if (typeof state === 'object' && state !== null) render(state as StripState);
 });
@@ -131,5 +160,11 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('new')?.addEventListener('click', () => {
     send({ type: 'new' });
   });
+  document.getElementById('update')?.addEventListener('click', () => {
+    if (pill !== null && pill.action !== null) {
+      ipcRenderer.send(UPDATE_COMMAND, pill.action);
+    }
+  });
   render(current);
+  renderPill();
 });

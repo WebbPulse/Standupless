@@ -129,6 +129,13 @@ variable "staging_access_gate" {
   default     = false
 }
 
+variable "same_origin_api_enabled" {
+  description = "Serve the API at /api/* on the site's own CloudFront distribution, so the web app's data calls skip the CORS preflight and run over HTTP/2 or HTTP/3. Needs a custom domain. Off by default; production stays off until the API reads the client address behind CloudFront (PLAT-768)."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "staging_access_users" {
   description = "Email addresses allowed through the staging access gate; each becomes an invited Cognito user. WebbPulse-Platform sets this on staging workspaces only; production never receives it."
   type        = list(string)
@@ -315,7 +322,7 @@ variable "slack_config_role_arn" {
 }
 
 variable "stripe_billing_managed" {
-  description = "Whether Terraform manages the Stripe products, prices and customer portal configuration through the shared stripe-billing module, importing the objects STUP-35 made by hand on the first run. The webhook endpoint and its signing secret stay outside Terraform so the secret never reaches state. The Stripe provider reads its restricted Terraform key from the /<prefix>/stripe/terraform-api-key SecureString parameter, which an operator creates out of band, so turn this on only after that parameter exists."
+  description = "Whether this root still reads the restricted Stripe Terraform key from the /<prefix>/stripe/terraform-api-key SecureString parameter to configure the Stripe provider. The Stripe objects moved to the terraform/stripe root and its own workspaces (STUP-1010); this root only needs the provider while its removed block forgets them from state, and loses the read, the provider and this variable once both environments have applied that."
   type        = bool
   default     = false
 }

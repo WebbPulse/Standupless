@@ -7,8 +7,9 @@ per load to `PERF_RESULTS_PATH` with its ready time, LCP, request count and wate
 
 The shared e2e workflow holds the medians to `page-budget.json`: only `max_ready_ms` and
 `max_lcp_ms` gate, request count and depth are reported only. The production-scale cases
-carry the gated page names; the small seeded workspace records each page once as
-`seeded_<page>`, which has no entry and so is report-only.
+carry the gated page names and run against the power-user workspace `seed.job` writes before
+the staging suites (`seeded_workspace` finds it); the small seeded workspace records each page
+once as `seeded_<page>`, which has no entry and so is report-only.
 
 The browser is Playwright's bundled Chrome for Testing in new headless mode (channel
 `chromium`), never the headless shell, so a local run and CI measure the same build of
@@ -29,7 +30,8 @@ from typing import Any, Final
 
 import pytest
 from page_budget_expectation import unrecorded_budget_reason
-from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
+from perf_trace import capture_page_trace, should_trace, trace_paths
+from seeded_workspace import SeededWorkspace, find_seeded_workspace
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
@@ -78,33 +80,6 @@ def _env_int(name: str, default: int) -> int:
     """
     raw = os.environ.get(name, "").strip()
     return int(raw) if raw else default
-
-
-@dataclass(frozen=True)
-class SeededWorkspace:
-    """What the seed created and what each page's marker looks for.
-
-    Attributes:
-        workspace_id: The workspace's id.
-        slug: The workspace's slug, the `/w/:slug` route segment.
-        team_keys: Each team's key prefix, first team first.
-        first_titles: The title of a seeded issue in each team, keyed by key prefix.
-        detail_key: The key of the issue the detail page opens.
-        detail_title: That issue's title.
-        project_id: The project the project page opens.
-        project_name: That project's name.
-        issue_count: How many issues the seed created in total.
-    """
-
-    workspace_id: str
-    slug: str
-    team_keys: list[str]
-    first_titles: dict[str, str]
-    detail_key: str
-    detail_title: str
-    project_id: str
-    project_name: str
-    issue_count: int
 
 
 def _created(response: Any, what: str) -> dict[str, Any]:
@@ -369,7 +344,7 @@ class PageCase:
 
 
 PAGES: Final = (
-    PageCase("home", lambda ws: f"/w/{ws.slug}", lambda ws: "Shipped this week"),
+    PageCase("home", lambda ws: f"/w/{ws.slug}", lambda ws: "Your focus"),
     PageCase(
         "issue_list",
         lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}",
@@ -437,40 +412,6 @@ PROD_SCALE_PAGES: Final = tuple(case for case in PAGES if case.name != "triage")
 """Every budgeted page but triage, which needs a paid plan the staging fixture does not have."""
 
 
-def prod_scale_seeded(client: E2EClient, assignee_email: str, *, slug: str = WORKSPACE_SLUG) -> SeededWorkspace:
-    """The production-scale workspace in the shape the page cases read, seeding what is missing.
-
-    Args:
-        client: A client signed in as the workspace's owner.
-        assignee_email: The owner's email, for the started issues.
-        slug: The workspace's slug.
-
-    Returns:
-        The workspace.
-    """
-    seeded = ensure_workspace(client, assignee_email, slug=slug)
-    first_team = seeded.team_keys[0]
-    teams = client.get(f"/api/workspaces/{seeded.workspace_id}/teams").json().get("teams", [])
-    team_id = next(str(team["id"]) for team in teams if team.get("key_prefix") == first_team)
-    listed = client.get(
-        f"/api/workspaces/{seeded.workspace_id}/issues", params={"team_id": team_id, "limit": 1, "sort": "key_asc"}
-    )
-    rows = listed.json().get("issues", []) if listed.status_code == 200 else []
-    if not rows:
-        pytest.fail(f"listing the production-scale issues answered {listed.status_code} with no rows")
-    return SeededWorkspace(
-        workspace_id=seeded.workspace_id,
-        slug=seeded.slug,
-        team_keys=seeded.team_keys,
-        first_titles={key: issue_title(key, 0) for key in seeded.team_keys},
-        detail_key=str(rows[0]["key"]),
-        detail_title=str(rows[0]["title"]),
-        project_id=seeded.project_id,
-        project_name=seeded.project_name,
-        issue_count=seeded.issue_count,
-    )
-
-
 @pytest.fixture(scope="module")
 def prod_scale_credentials(e2e_env: E2EEnvironment) -> Credentials:
     """The durable e2e user, who owns the production-scale workspace.
@@ -498,7 +439,7 @@ def prod_scale_workspace(anon: E2EClient, prod_scale_credentials: Credentials) -
         The workspace.
     """
     client = login(anon, prod_scale_credentials.email, prod_scale_credentials.password).client
-    return prod_scale_seeded(client, prod_scale_credentials.email)
+    return find_seeded_workspace(client)
 
 
 @pytest.fixture(scope="module")
@@ -543,23 +484,38 @@ def test_page_load_at_production_scale(
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
     page_budget: PageBudgetHarness,
+    browser_artifacts_dir: Path,
 ) -> None:
     """Each page is loaded cold several times in the production-scale workspace and recorded.
 
     The harness measures the page `page_budget.runs` times under `slow4g` and writes one
     result line per load. The shared e2e workflow gate fails the run when the median ready
-    time or LCP is over the page's ceiling in `page-budget.json`.
+    time or LCP is over the page's ceiling in `page-budget.json`. After the measured runs,
+    one more load of the page is traced into the browser artifacts and never recorded, so
+    the trace cannot move the medians.
 
     Args:
         case: The page to open.
         prod_scale_context: The browser context signed in as the durable e2e user.
         prod_scale_workspace: The production-scale workspace.
         page_budget: The shared page-load harness.
+        browser_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
     """
+    path = case.path(prod_scale_workspace)
+    marker = case.marker(prod_scale_workspace)
     page_budget.record(
         prod_scale_context,
-        case.path(prod_scale_workspace),
-        case.marker(prod_scale_workspace),
+        path,
+        marker,
         name=case.name,
         extra=_workspace_size(prod_scale_workspace),
     )
+    if should_trace(case.name):
+        capture_page_trace(
+            prod_scale_context.browser,
+            prod_scale_context,
+            lambda: page_budget.measure(prod_scale_context, path, marker, name=f"trace_{case.name}"),
+            trace_paths(browser_artifacts_dir, case.name),
+            case.name,
+            clock=time.time,
+        )

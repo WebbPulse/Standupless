@@ -90,12 +90,18 @@ import {
   type FilterField,
   type ViewState,
 } from '../../../lib/issueView';
+import {
+  pagesByStatusGroup,
+  statusGroupPlan,
+  viewGroupsByStatus,
+} from '../../../lib/statusGroupLoading';
 import { viewPath, viewsPath } from '../../../lib/paths';
 import { canWriteIssues } from '../../../lib/capabilities';
 import { isRetired, teamFilterTeams } from '../../../lib/teamRetirement';
 import ShareButton from '../../access/ShareButton';
 import ExportCsvButton from '../export/ExportCsvButton';
 import { viewKey, viewsKey } from '../../../lib/queryKeys';
+import { useFirstPageGate } from '../../../lib/secondaryReads';
 import { showErrorToast, showToast } from '../../../lib/toast';
 import { estimateOptionsOf } from '../../../lib/validation';
 import type { StatusCategory, TeamRead } from '../../../types/Api';
@@ -642,14 +648,36 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
         };
 
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
+  const lists = useIssueContext(workspaceId, teamIds, user?.id);
+  const query = viewStateQuery(state, scope);
+  const queryJson = JSON.stringify(query);
+  const onlyTeam = teamIds.length === 1 ? teamIds[0] : undefined;
+  const teamStatuses =
+    onlyTeam === undefined ? undefined : lists.forTeam(onlyTeam).statuses;
+  const wantsGroups =
+    viewGroupsByStatus(state) &&
+    teamStatuses !== undefined &&
+    pagesByStatusGroup(query);
+  const statusGroups = useMemo(
+    () =>
+      wantsGroups && teamStatuses.length > 0
+        ? statusGroupPlan(
+            JSON.parse(queryJson) as IssueListFilters,
+            teamStatuses
+          )
+        : null,
+    [wantsGroups, teamStatuses, queryJson]
+  );
+  const waitsForStatuses =
+    wantsGroups && teamStatuses.length === 0 && lists.isLoading;
   const collection = useIssueCollection(
     workspaceId,
     scopeKey,
-    viewStateQuery(state, scope),
-    workspaceId !== '' && teamIds.length > 0,
-    { holdRows }
+    query,
+    workspaceId !== '' && teamIds.length > 0 && !waitsForStatuses,
+    { holdRows, statusGroups }
   );
-  const lists = useIssueContext(workspaceId, teamIds, user?.id);
+  const secondaryOpen = useFirstPageGate(!collection.isLoading);
   useEffect(() => {
     if (onRowsRead !== undefined && !collection.isLoading)
       onRowsRead(collection.issues);
@@ -659,8 +687,14 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
     workspace.role !== 'guest' &&
     isFeatureOn(workspace, 'customers');
   const releasesOn = isFeatureOn(workspace, 'releases');
-  const { customers } = useCustomers(workspaceId, customersShown);
-  const customerFields = useCustomerFields(workspaceId, customersShown);
+  const { customers } = useCustomers(
+    workspaceId,
+    customersShown && secondaryOpen
+  );
+  const customerFields = useCustomerFields(
+    workspaceId,
+    customersShown && secondaryOpen
+  );
   const customerRequests = useCustomerRequestMap(
     workspaceId,
     customersShown &&
@@ -670,7 +704,8 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
   );
   const releaseIndex = useReleaseIndex(
     workspaceId,
-    releasesOn && teamIds.length > 0
+    teamIds,
+    releasesOn && teamIds.length > 0 && secondaryOpen
   );
   const namedTeams = useMemo(() => namedTeamIds(state), [state]);
   const filterContext = useMemo(
@@ -771,7 +806,11 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
     {
       parse: ViewReadArraySchema,
       intervalMs: LOOKUP_POLL_MS,
-      enabled: workspaceId !== '' && menuTeamId !== '' && view === undefined,
+      enabled:
+        workspaceId !== '' &&
+        menuTeamId !== '' &&
+        view === undefined &&
+        secondaryOpen,
       queryKey: viewsKey(workspaceId, 'all', menuTeamId),
       auth,
     }

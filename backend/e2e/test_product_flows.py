@@ -33,7 +33,7 @@ import ssl
 import struct
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import urlencode, urlsplit
 
 import httpx
@@ -448,6 +448,37 @@ class TestIssuesDomain:
         assert issue["id"] in _ids(listed.json(), "issue", "issues", "items")
 
     @WRITES
+    def test_the_sync_bootstrap_finds_the_runs_own_issue(
+        self, api: Any, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+    ) -> None:
+        """The reference names the issue's team and the active phase pages the issue in, without its body.
+
+        The page reads the status index by partition, so a stage missing the index
+        or the gateway route is a failure here rather than an empty local store.
+        """
+        base = f"/api/workspaces/{workspace['id']}/sync"
+        reference = api.get(f"{base}/reference")
+        assert reference.status_code == 200, reference.text[:400]
+        assert issue["team_id"] in {team["id"] for team in reference.json()["teams"]}
+
+        found: list[str] = []
+        cursor: Optional[str] = None
+        for _ in range(50):
+            params = {"team_id": issue["team_id"], "phase": "active"}
+            if cursor is not None:
+                params["cursor"] = cursor
+            page = api.get(f"{base}/issues", params=params)
+            assert page.status_code == 200, page.text[:400]
+            body = page.json()
+            assert all("body" not in row for row in body["issues"])
+            found.extend(row["id"] for row in body["issues"])
+            cursor = body["next_cursor"]
+            if cursor is None:
+                assert body["team_cursor"], page.text[:400]
+                break
+        assert issue["id"] in found
+
+    @WRITES
     def test_the_my_issues_filters_find_the_runs_own_issue(
         self, api: Any, workspace: "dict[str, Any]", issue: "dict[str, Any]"
     ) -> None:
@@ -838,7 +869,7 @@ class TestViewsDomain:
         response = api.get(f"/api/workspaces/{workspace['id']}/views/home", params={"tz": "UTC"})
         assert response.status_code == 200, response.text[:400]
         body = response.json()
-        assert {"focus", "cycles", "projects", "shipped", "pulse", "inbox"} <= set(body)
+        assert {"focus", "inbox", "pull_requests"} <= set(body)
 
     @WRITES
     def test_search_answers_for_the_runs_own_workspace(

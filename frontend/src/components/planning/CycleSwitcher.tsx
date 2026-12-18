@@ -11,28 +11,29 @@
  */
 
 import type React from 'react';
-import { useCallback, useMemo } from 'react';
-import { useQueryAuth } from '@webbpulse/auth/react';
-import { usePolledQuery } from '@webbpulse/api-client/react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { LuChevronDown, LuChevronLeft, LuChevronRight } from 'react-icons/lu';
 import { useNavigate } from 'react-router-dom';
-import { listCycles } from '../../api/planning';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { cycleTitle } from '../../lib/cycleBreakdown';
 import { cyclePath, teamCurrentCyclePath } from '../../lib/paths';
 import { cyclesKey } from '../../lib/queryKeys';
 import { shortDateLabel } from '../../lib/propertyOptions';
-import type { CycleListRead, CycleRead } from '../../types/Api';
+import type { CycleRead } from '../../types/Api';
 import { IconButton } from '../ui/button';
 import Combobox, { type ComboboxOption } from '../ui/combobox';
 import { Popover } from '../ui/popover';
-import { CycleReadArraySchema } from '../../api/derivedSchemas';
+import { CycleReadSchema } from '../../api/schemas.generated';
+import { useCursorPages, type CursorPage } from '../../hooks/useCursorPages';
+import {
+  mergeCyclePages,
+  needsOlderCycles,
+  readCyclePage,
+} from '../../lib/cycleRollUp';
+import Button from '../ui/button';
 
 /** How often the switcher re-reads the team's cycles. */
 const POLL_MS = 60000;
-
-/** How many cycles one page of the read asks for, the endpoint's ceiling. */
-const PAGE_SIZE = 100;
 
 /** The heading a cycle lists under, by where it sits against today. */
 const GROUP_LABELS: Record<CycleRead['status'], string> = {
@@ -103,31 +104,6 @@ export const switcherCycles = (
         : byStart(right, left);
     });
 
-/** Reads every page of a team's own cycles. */
-const readTeamCycles = async (
-  workspaceId: string,
-  teamId: string,
-  signal?: AbortSignal
-): Promise<CycleRead[]> => {
-  const rows: CycleRead[] = [];
-  let cursor: string | null = null;
-  do {
-    const page: CycleListRead = await listCycles(
-      workspaceId,
-      {
-        team_id: teamId,
-        limit: PAGE_SIZE,
-        ...(cursor === null ? {} : { cursor }),
-      },
-      signal
-    );
-    rows.push(...page.cycles);
-    if (page.next_cursor !== null && page.next_cursor === cursor) break;
-    cursor = page.next_cursor;
-  } while (cursor !== null);
-  return rows;
-};
-
 /** Props for CycleSwitcher: the cycle in view and the team it belongs to. */
 export interface CycleSwitcherProps {
   workspaceId: string;
@@ -145,32 +121,53 @@ export const CycleSwitcher: React.FC<CycleSwitcherProps> = ({
   keyPrefix,
   cycle,
 }) => {
-  const auth = useQueryAuth();
   const navigate = useNavigate();
   const read = useCallback(
-    ({ signal }: { signal?: AbortSignal }) =>
-      readTeamCycles(workspaceId, teamId, signal),
+    async (
+      cursor: string | undefined,
+      signal?: AbortSignal
+    ): Promise<CursorPage<CycleRead>> => {
+      const page = await readCyclePage(
+        workspaceId,
+        teamId,
+        false,
+        cursor,
+        signal
+      );
+      return { rows: page.cycles, nextCursor: page.next_cursor };
+    },
     [workspaceId, teamId]
   );
-  const { data } = usePolledQuery(read, {
-    parse: CycleReadArraySchema,
+  const {
+    rows: loaded,
+    hasMore,
+    isPaging,
+    loadMore,
+  } = useCursorPages(read, mergeCyclePages, {
+    row: CycleReadSchema,
     intervalMs: POLL_MS,
     enabled: workspaceId !== '' && teamId !== '',
     queryKey: cyclesKey(workspaceId, teamId, 'switcher'),
-    auth,
   });
 
   const rows = useMemo(() => {
-    const held = data ?? [];
+    const held = loaded;
     return held.some((row) => row.cycle_id === cycle.cycle_id)
       ? held.map((row) => (row.cycle_id === cycle.cycle_id ? cycle : row))
       : [...held, cycle];
-  }, [data, cycle]);
+  }, [loaded, cycle]);
   const order = useMemo(
     () => steppingOrder(rows, teamId, cycle.cycle_id),
     [rows, teamId, cycle.cycle_id]
   );
   const { previous, next } = neighbourCycles(order, cycle.cycle_id);
+  const stopsShort = needsOlderCycles(loaded, teamId, cycle, hasMore);
+  const followedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!stopsShort || isPaging || followedAt.current === loaded.length) return;
+    followedAt.current = loaded.length;
+    loadMore();
+  }, [stopsShort, isPaging, loaded.length, loadMore]);
   const running = rows.find(
     (row) => row.team_id === teamId && row.status === 'active'
   );
@@ -261,6 +258,18 @@ export const CycleSwitcher: React.FC<CycleSwitcherProps> = ({
             options={options}
             selected={[cycle.cycle_id]}
             emptyMessage="No cycles match"
+            footer={
+              hasMore ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isPaging}
+                  onClick={loadMore}
+                >
+                  {isPaging ? 'Loading' : 'Load older cycles'}
+                </Button>
+              ) : undefined
+            }
             onSelect={(picked) => {
               close();
               open(rows.find((row) => row.cycle_id === picked));

@@ -33,7 +33,7 @@ from webbpulse.dynamodb import TransactionCanceled, now_iso
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.counters import PlanUsage
 from app.common.db.dynamo.invites import Invite
-from app.common.db.dynamo.memberships import Membership
+from app.common.db.dynamo.memberships import UNBILLED_PERSON_ROLES, Membership
 from app.common.db.dynamo.workspaces import Workspace
 from app.common.plan_limits import LimitedResource, check_guests, check_limit, guest_allowance, limit_for
 
@@ -263,8 +263,8 @@ def commit(
 
 
 def guest_share(role: str) -> int:
-    """One when the role is a guest's, the guest share a membership or invite carries."""
-    return 1 if role == GUEST else 0
+    """One when the role takes no paid seat, a guest's or a viewer's, the guest share a membership or invite carries."""
+    return 1 if role in UNBILLED_PERSON_ROLES else 0
 
 
 def remove_membership(repositories: Repositories, workspace_id: str, user_id: str) -> Membership | None:

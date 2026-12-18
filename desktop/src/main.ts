@@ -35,6 +35,7 @@ import {
   parseBadge,
   parseNotify,
   parseTabCommand,
+  parseUpdateCommand,
   parseTheme,
   type BadgePayload,
 } from './ipc';
@@ -51,8 +52,12 @@ import {
   nextProviderFlow,
 } from './navigation';
 import { loadSavedTabs, TabManager } from './tabs';
-import { startUpdater } from './updater';
+import { startUpdater, type Updates } from './updater';
+import type { UpdatePill } from './updateController';
 import { loadWindowState, trackWindowState } from './windowState';
+
+/** How long a launch installing an earlier update waits before opening anyway. */
+const LAUNCH_INSTALL_FALLBACK_MS = 15 * 1000;
 
 /** The permissions the app origin may hold; every other request is refused. */
 const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set([
@@ -88,6 +93,7 @@ if (env.name === 'staging') {
 
 let mainWindow: BrowserWindow | null = null;
 let tabs: TabManager | null = null;
+let updates: Updates | null = null;
 let pendingUrl: string | null =
   handoffCallbackFromArgv(process.argv, env) === null
     ? deepLinkFromArgv(process.argv, env)
@@ -185,6 +191,12 @@ const fromStrip = (event: IpcMainEvent): boolean =>
   mainWindow !== null &&
   !mainWindow.isDestroyed() &&
   event.sender === mainWindow.webContents;
+
+/** Sends the tab strip the update pill to draw, or none. */
+const sendUpdatePill = (pill: UpdatePill | null): void => {
+  if (mainWindow === null || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send(CHANNELS.updateState, pill);
+};
 
 /** Shows the highest unread count any tab reports. */
 const applyBadge = (): void => {
@@ -367,6 +379,9 @@ const createWindow = (): void => {
   if (state.maximized) window.maximize();
   trackWindowState(window);
   lockStrip(window.webContents);
+  window.webContents.on('did-finish-load', () => {
+    sendUpdatePill(updates?.pill() ?? null);
+  });
 
   const manager = new TabManager({
     env,
@@ -529,6 +544,12 @@ const listen = (): void => {
     const command = parseTabCommand(raw);
     if (command !== null) tabs?.command(command);
   });
+
+  ipcMain.on(CHANNELS.updateCommand, (event, raw: unknown) => {
+    if (!fromStrip(event)) return;
+    const action = parseUpdateCommand(raw);
+    if (action !== null) updates?.act(action);
+  });
 };
 
 if (!app.requestSingleInstanceLock()) {
@@ -564,18 +585,19 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     restrictPermissions();
     listen();
     watchSession();
-    const checkForUpdates = startUpdater(env);
+    const updater = startUpdater(env, sendUpdatePill);
+    updates = updater;
     installMenu({
       env,
       mainWindow: () => mainWindow,
       tabs: () => tabs,
-      checkForUpdates,
+      checkForUpdates: updater.checkNow,
     });
-    createWindow();
+    const outcome = await updater.launch;
 
     app.on('activate', () => {
       if (mainWindow === null) {
@@ -584,6 +606,14 @@ if (!app.requestSingleInstanceLock()) {
         focusMain();
       }
     });
+
+    if (outcome === 'installing') {
+      setTimeout(() => {
+        if (mainWindow === null) createWindow();
+      }, LAUNCH_INSTALL_FALLBACK_MS).unref();
+      return;
+    }
+    createWindow();
   });
 
   app.on('window-all-closed', () => {

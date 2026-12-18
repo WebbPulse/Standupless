@@ -1766,299 +1766,12 @@ export const HomePullRequestItemSchema = z.looseObject({
   pull_request: PullRequestSummaryEntryReadSchema,
 });
 
-/** One milestone's progress as a project update recorded it, in the project's measure. */
-export const MilestoneSnapshotReadSchema = z.looseObject({
-  completed: z.number().default(0),
-  milestone_id: z.string(),
-  name: z.string(),
-  total: z.number().default(0),
-});
-
-/** Where a project stood when an update was posted, as the API returns it. */
-export const ProjectUpdateSnapshotReadSchema = z.looseObject({
-  completed: z.number().default(0),
-  lead_id: z.string().nullable().default(null),
-  lead_name: z.string().nullable().default(null),
-  measure: z.enum(['points', 'issues']).default('issues'),
-  milestones: z.array(MilestoneSnapshotReadSchema).default(() => []),
-  percent: z.number().default(0),
-  status: z
-    .enum([
-      'backlog',
-      'planned',
-      'in_progress',
-      'paused',
-      'completed',
-      'canceled',
-    ])
-    .nullable()
-    .default(null),
-  status_id: z.string().nullable().default(null),
-  status_name: z.string().nullable().default(null),
-  target_date: z.string().nullable().default(null),
-  target_date_resolution: z
-    .enum(['day', 'month', 'quarter', 'half', 'year'])
-    .nullable()
-    .default(null),
-  total: z.number().default(0),
-});
-
-/** Another update posted on the same project or initiative close to the one just created. */
-export const RecentUpdateReadSchema = z.looseObject({
-  author_id: z.string(),
-  author_name: z.string().nullable().default(null),
-  created_at: z.string(),
-  health: z.enum(['on_track', 'at_risk', 'off_track']),
-  source: z
-    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
-    .nullable()
-    .default(null),
-  update_id: z.string(),
-});
-
-/** One project update as the API returns it. */
-export const ProjectUpdateReadSchema = z.looseObject({
-  author_id: z.string(),
-  body: z.string(),
-  can_edit: z.boolean().default(false),
-  comment_count: z.number().default(0),
-  created_at: z.string(),
-  edited_at: z.string().nullable().default(null),
-  health: z.enum(['on_track', 'at_risk', 'off_track']),
-  hide_details: z.boolean().default(false),
-  previous_snapshot: ProjectUpdateSnapshotReadSchema.nullable().default(null),
-  project_id: z.string(),
-  reactions: z.array(ReactionGroupReadSchema).default(() => []),
-  recent_updates: z.array(RecentUpdateReadSchema).default(() => []),
-  snapshot: ProjectUpdateSnapshotReadSchema.nullable().default(null),
-  source: z
-    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
-    .nullable()
-    .default(null),
-  update_id: z.string(),
-  updated_at: z.string(),
-  workspace_id: z.string(),
-});
-
-/** The newest update of one project, named so the line reads without a lookup. */
-export const HomePulseItemSchema = z.looseObject({
-  project_id: z.string(),
-  project_name: z.string(),
-  update: ProjectUpdateReadSchema,
-});
-
-/** One issue that moved into a completed status in the window, and who is credited. */
-export const HomeShippedItemSchema = z.looseObject({
-  completed_at: z.string(),
-  completed_by: z.string().nullable().default(null),
-  issue: IssueReadSchema,
-});
-
-/** Issues completed on the caller's teams in the window, newest first. */
-export const HomeShippedReadSchema = z.looseObject({
-  count: z.number(),
-  items: z.array(HomeShippedItemSchema).default(() => []),
-  mine: z.number(),
-  since: z.string(),
-});
-
-/** One external link in a project's Resources section as the API returns it. */
-export const ProjectLinkReadSchema = z.looseObject({
-  created_at: z.string(),
-  created_by: z.string(),
-  link_id: z.string(),
-  project_id: z.string(),
-  sort_order: z.string(),
-  title: z.string().nullable().default(null),
-  updated_at: z.string(),
-  url: z.string(),
-  workspace_id: z.string(),
-});
-
-/** One dated milestone of a project, as the timeline marks it on the project's lane. */
-export const ProjectMilestoneMarkerReadSchema = z.looseObject({
-  completed: z.boolean(),
-  counts: CountsReadSchema.default(() => CountsReadSchema.parse({})),
-  measure: z.enum(['points', 'issues']).default('issues'),
-  milestone_id: z.string(),
-  name: z.string(),
-  progress: CountsReadSchema.default(() => CountsReadSchema.parse({})),
-  target_date: z.string(),
-});
-
-/** One template issue a project created from a template left out, and why. */
-export const SkippedTemplateIssueReadSchema = z.looseObject({
-  key: z.string(),
-  reason: z.string(),
-  title: z.string(),
-});
-
-/** One project as the API returns it, with its status stored rather than derived. */
-export const ProjectReadSchema = z.looseObject({
-  archived_at: z.string().nullable().default(null),
-  blocked_by_project_ids: z.array(z.string()).default(() => []),
-  blocking_project_ids: z.array(z.string()).default(() => []),
-  body_version: z.string().default(''),
-  color: z.string().nullable().default(null),
-  completed_at: z.string().nullable().default(null),
-  counts: CountsReadSchema,
-  created_at: z.string(),
-  created_by: z.string(),
-  customer_important_count: z.number().nullable().default(null),
-  customer_request_count: z.number().nullable().default(null),
-  customer_revenue: z.number().nullable().default(null),
-  description: z.string().nullable().default(null),
-  description_updated_at: z.string().nullable().default(null),
-  description_updated_by: z.string().nullable().default(null),
-  description_updated_by_kind: z.enum(['user', 'app']).nullable().default(null),
-  description_updated_source: z
-    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
-    .nullable()
-    .default(null),
-  health: z.enum(['on_track', 'at_risk', 'off_track']).nullable().default(null),
-  icon: z
-    .enum([
-      'box',
-      'rocket',
-      'target',
-      'flag',
-      'zap',
-      'star',
-      'bug',
-      'book',
-      'code',
-      'globe',
-      'heart',
-      'layers',
-      'shield',
-      'sparkles',
-      'users',
-      'wrench',
-    ])
-    .nullable()
-    .default(null),
-  initiative_id: z.string().nullable().default(null),
-  initiative_ids: z.array(z.string()).default(() => []),
-  label_ids: z.array(z.string()).default(() => []),
-  last_update_at: z.string().nullable().default(null),
-  lead_id: z.string().nullable().default(null),
-  links: z.array(ProjectLinkReadSchema).nullable().default(null),
-  measure: z.enum(['points', 'issues']).default('issues'),
-  member_ids: z.array(z.string()).default(() => []),
-  milestone_markers: z
-    .array(ProjectMilestoneMarkerReadSchema)
-    .default(() => []),
-  name: z.string(),
-  next_update_due_at: z.string().nullable().default(null),
-  open_issue_count: z.number().nullable().default(null),
-  points: CountsReadSchema.default(() => CountsReadSchema.parse({})),
-  priority: z.enum(['none', 'urgent', 'high', 'medium', 'low']).default('none'),
-  progress: CountsReadSchema.default(() => CountsReadSchema.parse({})),
-  project_id: z.string(),
-  skipped_template_issues: z
-    .array(SkippedTemplateIssueReadSchema)
-    .nullable()
-    .default(null),
-  slug_id: z.string().default(''),
-  sort_order: z.string().nullable().default(null),
-  start_date: z.string().nullable().default(null),
-  start_date_resolution: z
-    .enum(['day', 'month', 'quarter', 'half', 'year'])
-    .nullable()
-    .default(null),
-  status: z.enum([
-    'backlog',
-    'planned',
-    'in_progress',
-    'paused',
-    'completed',
-    'canceled',
-  ]),
-  status_counts: z.record(z.string(), z.number()).default(() => ({})),
-  status_id: z.string().default(''),
-  target_date: z.string().nullable().default(null),
-  target_date_resolution: z
-    .enum(['day', 'month', 'quarter', 'half', 'year'])
-    .nullable()
-    .default(null),
-  team_id: z.string(),
-  team_ids: z.array(z.string()),
-  update_due_state: z
-    .enum(['upcoming', 'due', 'overdue'])
-    .nullable()
-    .default(null),
-  update_interval_days: z
-    .union([z.literal(0), z.literal(7), z.literal(14), z.literal(30)])
-    .default(7),
-  update_interval_inherited: z.boolean().default(true),
-  updated_at: z.string(),
-  workspace_id: z.string(),
-});
-
-/** One stage a release reached, when, and what reported it. */
-export const ReleaseStageReadSchema = z.looseObject({
-  actor_id: z.string().nullable().default(null),
-  environment: z.string().nullable().default(null),
-  name: z.string(),
-  reached_at: z.string(),
-  source: z.enum([
-    'manual',
-    'api',
-    'github_deployment',
-    'github_tag',
-    'github_release',
-  ]),
-  stage_id: z.string(),
-  url: z.string().nullable().default(null),
-});
-
-/** One release as a listing shows it. */
-export const ReleaseReadSchema = z.looseObject({
-  created_at: z.string(),
-  created_by: z.string().nullable().default(null),
-  current_stage: ReleaseStageReadSchema.nullable().default(null),
-  description: z.string().nullable().default(null),
-  github_release_url: z.string().nullable().default(null),
-  included_count: z.number().default(0),
-  included_in: z.string().nullable().default(null),
-  issue_count: z.number(),
-  name: z.string(),
-  pr_number: z.number().nullable().default(null),
-  pr_url: z.string().nullable().default(null),
-  previous_sha: z.string().nullable().default(null),
-  release_id: z.string(),
-  repository: z.string().nullable().default(null),
-  repository_id: z.string().nullable().default(null),
-  sha: z.string().nullable().default(null),
-  source: z.enum([
-    'manual',
-    'api',
-    'github_deployment',
-    'github_tag',
-    'github_release',
-  ]),
-  stages: z.array(ReleaseStageReadSchema),
-  status_counts: z.record(z.string(), z.number()).default(() => ({})),
-  team_id: z.string(),
-  updated_at: z.string(),
-  url: z.string().nullable().default(null),
-  version: z.string().nullable().default(null),
-  workspace_id: z.string(),
-});
-
 /** Everything the workspace home draws, read in one request. */
 export const HomeReadSchema = z.looseObject({
-  cycles: z.array(CycleReadSchema).default(() => []),
   focus: HomeFocusReadSchema,
   generated_at: z.string(),
   inbox: HomeInboxReadSchema,
-  projects: z.array(ProjectReadSchema).default(() => []),
-  projects_total: z.number().default(0),
   pull_requests: z.array(HomePullRequestItemSchema).default(() => []),
-  pulse: z.array(HomePulseItemSchema).default(() => []),
-  releases: z.array(ReleaseReadSchema).default(() => []),
-  shipped: HomeShippedReadSchema,
-  team_ids: z.array(z.string()),
   today: z.string(),
 });
 
@@ -2079,10 +1792,14 @@ export const InboxClearResultSchema = z.looseObject({
 /** The unread badge, counted from the sparse index and capped. */
 export const InboxCountReadSchema = z.looseObject({
   badge: z.number().default(0),
+  badge_is_lower_bound: z.boolean().default(false),
   other_unread: z.number().default(0),
+  other_unread_is_lower_bound: z.boolean().default(false),
   priority_inbox: z.boolean().default(true),
   priority_unread: z.number().default(0),
+  priority_unread_is_lower_bound: z.boolean().default(false),
   unread: z.number().default(0),
+  unread_is_lower_bound: z.boolean().default(false),
 });
 
 /** The `InboxListRead` response shape. */
@@ -2205,6 +1922,19 @@ export const InitiativeUpdateSnapshotReadSchema = z.looseObject({
     .enum(['day', 'month', 'quarter', 'half', 'year'])
     .nullable()
     .default(null),
+});
+
+/** Another update posted on the same project or initiative close to the one just created. */
+export const RecentUpdateReadSchema = z.looseObject({
+  author_id: z.string(),
+  author_name: z.string().nullable().default(null),
+  created_at: z.string(),
+  health: z.enum(['on_track', 'at_risk', 'off_track']),
+  source: z
+    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
+    .nullable()
+    .default(null),
+  update_id: z.string(),
 });
 
 /** One initiative update as the API returns it, with this caller's edit right. */
@@ -2407,7 +2137,7 @@ export const InviteCreatedSchema = z.looseObject({
   expires_at: z.string(),
   invite_id: z.string(),
   invited_by: z.string(),
-  role: z.enum(['admin', 'member', 'guest']),
+  role: z.enum(['admin', 'member', 'guest', 'viewer']),
   token: z.string(),
 });
 
@@ -2441,7 +2171,7 @@ export const InviteReadSchema = z.looseObject({
   expires_at: z.string(),
   invite_id: z.string(),
   invited_by: z.string(),
-  role: z.enum(['admin', 'member', 'guest']),
+  role: z.enum(['admin', 'member', 'guest', 'viewer']),
 });
 
 /** The body the invites list route answers with. */
@@ -2453,6 +2183,139 @@ export const InviteListReadSchema = z.looseObject({
 export const IssueBulkReadSchema = z.looseObject({
   issues: z.array(IssueReadSchema).default(() => []),
   skipped: z.array(z.string()).default(() => []),
+});
+
+/** One external link in a project's Resources section as the API returns it. */
+export const ProjectLinkReadSchema = z.looseObject({
+  created_at: z.string(),
+  created_by: z.string(),
+  link_id: z.string(),
+  project_id: z.string(),
+  sort_order: z.string(),
+  title: z.string().nullable().default(null),
+  updated_at: z.string(),
+  url: z.string(),
+  workspace_id: z.string(),
+});
+
+/** One dated milestone of a project, as the timeline marks it on the project's lane. */
+export const ProjectMilestoneMarkerReadSchema = z.looseObject({
+  completed: z.boolean(),
+  counts: CountsReadSchema.default(() => CountsReadSchema.parse({})),
+  measure: z.enum(['points', 'issues']).default('issues'),
+  milestone_id: z.string(),
+  name: z.string(),
+  progress: CountsReadSchema.default(() => CountsReadSchema.parse({})),
+  target_date: z.string(),
+});
+
+/** One template issue a project created from a template left out, and why. */
+export const SkippedTemplateIssueReadSchema = z.looseObject({
+  key: z.string(),
+  reason: z.string(),
+  title: z.string(),
+});
+
+/** One project as the API returns it, with its status stored rather than derived. */
+export const ProjectReadSchema = z.looseObject({
+  archived_at: z.string().nullable().default(null),
+  blocked_by_project_ids: z.array(z.string()).default(() => []),
+  blocking_project_ids: z.array(z.string()).default(() => []),
+  body_version: z.string().default(''),
+  color: z.string().nullable().default(null),
+  completed_at: z.string().nullable().default(null),
+  counts: CountsReadSchema,
+  created_at: z.string(),
+  created_by: z.string(),
+  customer_important_count: z.number().nullable().default(null),
+  customer_request_count: z.number().nullable().default(null),
+  customer_revenue: z.number().nullable().default(null),
+  description: z.string().nullable().default(null),
+  description_updated_at: z.string().nullable().default(null),
+  description_updated_by: z.string().nullable().default(null),
+  description_updated_by_kind: z.enum(['user', 'app']).nullable().default(null),
+  description_updated_source: z
+    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
+    .nullable()
+    .default(null),
+  health: z.enum(['on_track', 'at_risk', 'off_track']).nullable().default(null),
+  icon: z
+    .enum([
+      'box',
+      'rocket',
+      'target',
+      'flag',
+      'zap',
+      'star',
+      'bug',
+      'book',
+      'code',
+      'globe',
+      'heart',
+      'layers',
+      'shield',
+      'sparkles',
+      'users',
+      'wrench',
+    ])
+    .nullable()
+    .default(null),
+  initiative_id: z.string().nullable().default(null),
+  initiative_ids: z.array(z.string()).default(() => []),
+  label_ids: z.array(z.string()).default(() => []),
+  last_update_at: z.string().nullable().default(null),
+  lead_id: z.string().nullable().default(null),
+  links: z.array(ProjectLinkReadSchema).nullable().default(null),
+  measure: z.enum(['points', 'issues']).default('issues'),
+  member_ids: z.array(z.string()).default(() => []),
+  milestone_markers: z
+    .array(ProjectMilestoneMarkerReadSchema)
+    .default(() => []),
+  name: z.string(),
+  next_update_due_at: z.string().nullable().default(null),
+  open_issue_count: z.number().nullable().default(null),
+  points: CountsReadSchema.default(() => CountsReadSchema.parse({})),
+  priority: z.enum(['none', 'urgent', 'high', 'medium', 'low']).default('none'),
+  progress: CountsReadSchema.default(() => CountsReadSchema.parse({})),
+  project_id: z.string(),
+  skipped_template_issues: z
+    .array(SkippedTemplateIssueReadSchema)
+    .nullable()
+    .default(null),
+  slug_id: z.string().default(''),
+  sort_order: z.string().nullable().default(null),
+  start_date: z.string().nullable().default(null),
+  start_date_resolution: z
+    .enum(['day', 'month', 'quarter', 'half', 'year'])
+    .nullable()
+    .default(null),
+  status: z.enum([
+    'backlog',
+    'planned',
+    'in_progress',
+    'paused',
+    'completed',
+    'canceled',
+  ]),
+  status_counts: z.record(z.string(), z.number()).default(() => ({})),
+  status_id: z.string().default(''),
+  target_date: z.string().nullable().default(null),
+  target_date_resolution: z
+    .enum(['day', 'month', 'quarter', 'half', 'year'])
+    .nullable()
+    .default(null),
+  team_id: z.string(),
+  team_ids: z.array(z.string()),
+  update_due_state: z
+    .enum(['upcoming', 'due', 'overdue'])
+    .nullable()
+    .default(null),
+  update_interval_days: z
+    .union([z.literal(0), z.literal(7), z.literal(14), z.literal(30)])
+    .default(7),
+  update_interval_inherited: z.boolean().default(true),
+  updated_at: z.string(),
+  workspace_id: z.string(),
 });
 
 /** What converting an issue into a project answers with. */
@@ -2663,6 +2526,23 @@ export const IssueLookupReadSchema = z.looseObject({
   resolved: z.record(z.string(), z.string()).default(() => ({})),
 });
 
+/** One stage a release reached, when, and what reported it. */
+export const ReleaseStageReadSchema = z.looseObject({
+  actor_id: z.string().nullable().default(null),
+  environment: z.string().nullable().default(null),
+  name: z.string(),
+  reached_at: z.string(),
+  source: z.enum([
+    'manual',
+    'api',
+    'github_deployment',
+    'github_tag',
+    'github_release',
+  ]),
+  stage_id: z.string(),
+  url: z.string().nullable().default(null),
+});
+
 /** One release an issue shipped in, as the issue page names it. */
 export const IssueReleaseReadSchema = z.looseObject({
   created_at: z.string(),
@@ -2700,7 +2580,10 @@ export const IssueSyncListReadSchema = z.looseObject({
   next_cursor: z.string().nullable().default(null),
   removed_ids: z.array(z.string()).default(() => []),
   resync_required: z.boolean().default(false),
+  status_totals: z.record(z.string(), z.number()).nullable().default(null),
   synced_at: z.string().nullable().default(null),
+  total: z.number().nullable().default(null),
+  total_is_lower_bound: z.boolean().default(false),
 });
 
 /** The GitHub issue one issue is synced with. */
@@ -2936,7 +2819,7 @@ export const MemberReadSchema = z.looseObject({
   joined_at: z.string(),
   last_active_at: z.string().nullable().default(null),
   previous_handles: z.array(z.string()).default(() => []),
-  role: z.enum(['owner', 'admin', 'member', 'guest', 'app']),
+  role: z.enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app']),
   status: z.enum(['active', 'suspended', 'invited']).default('active'),
   suspended_at: z.string().nullable().default(null),
   suspended_by: z.string().nullable().default(null),
@@ -2972,7 +2855,7 @@ export const MemberProfileReadSchema = z.looseObject({
   display_name: z.string(),
   full_name: z.string().default(''),
   joined_at: z.string(),
-  role: z.enum(['owner', 'admin', 'member', 'guest', 'app']),
+  role: z.enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app']),
   team_ids: z.array(z.string()).default(() => []),
   timezone: z.string().nullable().default(null),
   user_id: z.string(),
@@ -3246,6 +3129,67 @@ export const ProjectUpdateCommentListReadSchema = z.looseObject({
   comments: z.array(ProjectUpdateCommentReadSchema),
 });
 
+/** One milestone's progress as a project update recorded it, in the project's measure. */
+export const MilestoneSnapshotReadSchema = z.looseObject({
+  completed: z.number().default(0),
+  milestone_id: z.string(),
+  name: z.string(),
+  total: z.number().default(0),
+});
+
+/** Where a project stood when an update was posted, as the API returns it. */
+export const ProjectUpdateSnapshotReadSchema = z.looseObject({
+  completed: z.number().default(0),
+  lead_id: z.string().nullable().default(null),
+  lead_name: z.string().nullable().default(null),
+  measure: z.enum(['points', 'issues']).default('issues'),
+  milestones: z.array(MilestoneSnapshotReadSchema).default(() => []),
+  percent: z.number().default(0),
+  status: z
+    .enum([
+      'backlog',
+      'planned',
+      'in_progress',
+      'paused',
+      'completed',
+      'canceled',
+    ])
+    .nullable()
+    .default(null),
+  status_id: z.string().nullable().default(null),
+  status_name: z.string().nullable().default(null),
+  target_date: z.string().nullable().default(null),
+  target_date_resolution: z
+    .enum(['day', 'month', 'quarter', 'half', 'year'])
+    .nullable()
+    .default(null),
+  total: z.number().default(0),
+});
+
+/** One project update as the API returns it. */
+export const ProjectUpdateReadSchema = z.looseObject({
+  author_id: z.string(),
+  body: z.string(),
+  can_edit: z.boolean().default(false),
+  comment_count: z.number().default(0),
+  created_at: z.string(),
+  edited_at: z.string().nullable().default(null),
+  health: z.enum(['on_track', 'at_risk', 'off_track']),
+  hide_details: z.boolean().default(false),
+  previous_snapshot: ProjectUpdateSnapshotReadSchema.nullable().default(null),
+  project_id: z.string(),
+  reactions: z.array(ReactionGroupReadSchema).default(() => []),
+  recent_updates: z.array(RecentUpdateReadSchema).default(() => []),
+  snapshot: ProjectUpdateSnapshotReadSchema.nullable().default(null),
+  source: z
+    .enum(['web', 'mcp', 'cli', 'api', 'github', 'system', 'email', 'slack'])
+    .nullable()
+    .default(null),
+  update_id: z.string(),
+  updated_at: z.string(),
+  workspace_id: z.string(),
+});
+
 /** The `ProjectUpdateListRead` response shape. */
 export const ProjectUpdateListReadSchema = z.looseObject({
   next_cursor: z.string().nullable().default(null),
@@ -3270,7 +3214,10 @@ export const PullRequestSearchReadSchema = z.looseObject({
 });
 
 /** How many of the caller's "for me" Pulse entries are unread, capped at 99. */
-export const PulseCountReadSchema = z.looseObject({ unread: z.number() });
+export const PulseCountReadSchema = z.looseObject({
+  unread: z.number(),
+  unread_is_lower_bound: z.boolean().default(false),
+});
 
 /** Whether the caller follows a project or initiative in Pulse. */
 export const PulseFollowReadSchema = z.looseObject({
@@ -3486,6 +3433,40 @@ export const ReleaseIndexEntryReadSchema = z.looseObject({
 /** Every release of the teams the caller can see, newest first, each with its issues. */
 export const ReleaseIndexReadSchema = z.looseObject({
   releases: z.array(ReleaseIndexEntryReadSchema),
+});
+
+/** One release as a listing shows it. */
+export const ReleaseReadSchema = z.looseObject({
+  created_at: z.string(),
+  created_by: z.string().nullable().default(null),
+  current_stage: ReleaseStageReadSchema.nullable().default(null),
+  description: z.string().nullable().default(null),
+  github_release_url: z.string().nullable().default(null),
+  included_count: z.number().default(0),
+  included_in: z.string().nullable().default(null),
+  issue_count: z.number(),
+  name: z.string(),
+  pr_number: z.number().nullable().default(null),
+  pr_url: z.string().nullable().default(null),
+  previous_sha: z.string().nullable().default(null),
+  release_id: z.string(),
+  repository: z.string().nullable().default(null),
+  repository_id: z.string().nullable().default(null),
+  sha: z.string().nullable().default(null),
+  source: z.enum([
+    'manual',
+    'api',
+    'github_deployment',
+    'github_tag',
+    'github_release',
+  ]),
+  stages: z.array(ReleaseStageReadSchema),
+  status_counts: z.record(z.string(), z.number()).default(() => ({})),
+  team_id: z.string(),
+  updated_at: z.string(),
+  url: z.string().nullable().default(null),
+  version: z.string().nullable().default(null),
+  workspace_id: z.string(),
 });
 
 /** The `ReleaseListRead` response shape. */
@@ -4194,6 +4175,119 @@ export const SubscribersReadSchema = z.looseObject({
   subscribers: z.array(SubscriberReadSchema),
 });
 
+/** One issue as a local store keeps it: every list field, no description, and its revision. */
+export const SyncIssueReadSchema = z.looseObject({
+  archived_at: z.string().nullable().default(null),
+  assignee_id: z.string().nullable().default(null),
+  blocked_by_open_count: z.number().default(0),
+  blocking_count: z.number().default(0),
+  body_version: z.string().default(''),
+  cancelled_at: z.string().nullable().default(null),
+  completed_at: z.string().nullable().default(null),
+  created_at: z.string(),
+  created_by: z.string(),
+  cycle_added_at: z.string().nullable().default(null),
+  cycle_id: z.string().nullable().default(null),
+  delegate_id: z.string().nullable().default(null),
+  deleted_at: z.string().nullable().default(null),
+  deleted_by: z.string().nullable().default(null),
+  due_date: z.string().nullable().default(null),
+  estimate: z.string().nullable().default(null),
+  external_ref: z.string().nullable().default(null),
+  id: z.string(),
+  in_triage: z.boolean().default(false),
+  key: z.string(),
+  label_ids: z.array(z.string()).default(() => []),
+  number: z.number(),
+  parent_id: z.string().nullable().default(null),
+  parent_key: z.string().nullable().default(null),
+  parent_title: z.string().nullable().default(null),
+  priority: z.enum(['none', 'urgent', 'high', 'medium', 'low']),
+  private: z.boolean().default(false),
+  progress: ProgressReadSchema,
+  project_id: z.string().nullable().default(null),
+  project_milestone_id: z.string().nullable().default(null),
+  pull_request_summary: PullRequestSummaryReadSchema.nullable().default(null),
+  relation_count: z.number().default(0),
+  requester: IssueRequesterReadSchema.nullable().default(null),
+  revision: z.number().default(0),
+  sla_breaches_at: z.string().nullable().default(null),
+  sla_calendar: z.enum(['calendar', 'business_days']).default('calendar'),
+  sla_paused_at: z.string().nullable().default(null),
+  sla_started_at: z.string().nullable().default(null),
+  sla_status: z
+    .enum(['none', 'on_track', 'at_risk', 'breached'])
+    .default('none'),
+  sla_timezone: z.string().nullable().default(null),
+  snoozed_until: z.string().nullable().default(null),
+  sort_order: z.string().nullable().default(null),
+  start_date: z.string().nullable().default(null),
+  started_at: z.string().nullable().default(null),
+  status_changed_at: z.string().nullable().default(null),
+  status_id: z.string(),
+  team_id: z.string(),
+  title: z.string(),
+  updated_at: z.string(),
+  workspace_id: z.string(),
+});
+
+/** One page of a team's issues for a bootstrap. */
+export const SyncIssuePageReadSchema = z.looseObject({
+  issues: z.array(SyncIssueReadSchema),
+  next_cursor: z.string().nullable().default(null),
+  team_cursor: z.string().nullable().default(null),
+});
+
+/** One team as the API returns it, carrying the caller's team role. */
+export const TeamReadSchema = z.looseObject({
+  created_at: z.string(),
+  description: z.string().nullable().default(null),
+  estimate_allow_zero: z.boolean().default(false),
+  estimate_count_unestimated: z.boolean().default(false),
+  estimate_extended: z.boolean().default(false),
+  estimate_scale: z.enum([
+    'off',
+    'exponential',
+    'fibonacci',
+    'linear',
+    'tshirt',
+  ]),
+  icon_url: z.string().nullable().default(null),
+  id: z.string(),
+  is_member: z.boolean().default(false),
+  key_prefix: z.string(),
+  member_count: z.number().default(0),
+  name: z.string(),
+  parent_team_id: z.string().nullable().default(null),
+  private: z.boolean().default(false),
+  required_fields: z
+    .array(
+      z.enum(['project', 'labels', 'estimate', 'priority', 'assignee', 'cycle'])
+    )
+    .default(() => []),
+  retired_at: z.string().nullable().default(null),
+  retired_by: z.string().nullable().default(null),
+  retired_key_prefixes: z.array(z.string()).default(() => []),
+  role: z.enum(['admin', 'member']).nullable().default(null),
+  sync_pr_labels: z.boolean().default(true),
+  timezone: z.string().default('UTC'),
+  updated_at: z.string(),
+  workspace_id: z.string(),
+});
+
+/** The reference data a local store needs beside the issues, filtered to what the caller may read. */
+export const SyncReferenceReadSchema = z.looseObject({
+  cycles: z.array(CycleReadSchema),
+  etag: z.string().default(''),
+  members: z.array(MemberReadSchema),
+  milestones: z.array(MilestoneReadSchema),
+  projects: z.array(ProjectReadSchema),
+  team_labels: z.record(z.string(), z.array(LabelReadSchema)),
+  team_statuses: z.record(z.string(), z.array(StatusReadSchema)),
+  teams: z.array(TeamReadSchema),
+  workspace_labels: z.array(LabelReadSchema),
+});
+
 /** One team member, joined with their user row for display. */
 export const TeamMemberReadSchema = z.looseObject({
   added_at: z.string(),
@@ -4444,38 +4538,6 @@ export const TeamDisplayDefaultsReadSchema = z.looseObject({
   team_id: z.string(),
   updated_at: z.string().nullable().default(null),
   updated_by: z.string().nullable().default(null),
-});
-
-/** One team as the API returns it, carrying the caller's team role. */
-export const TeamReadSchema = z.looseObject({
-  created_at: z.string(),
-  description: z.string().nullable().default(null),
-  estimate_allow_zero: z.boolean().default(false),
-  estimate_count_unestimated: z.boolean().default(false),
-  estimate_extended: z.boolean().default(false),
-  estimate_scale: z.enum([
-    'off',
-    'exponential',
-    'fibonacci',
-    'linear',
-    'tshirt',
-  ]),
-  icon_url: z.string().nullable().default(null),
-  id: z.string(),
-  is_member: z.boolean().default(false),
-  key_prefix: z.string(),
-  member_count: z.number().default(0),
-  name: z.string(),
-  parent_team_id: z.string().nullable().default(null),
-  private: z.boolean().default(false),
-  retired_at: z.string().nullable().default(null),
-  retired_by: z.string().nullable().default(null),
-  retired_key_prefixes: z.array(z.string()).default(() => []),
-  role: z.enum(['admin', 'member']).nullable().default(null),
-  sync_pr_labels: z.boolean().default(true),
-  timezone: z.string().default('UTC'),
-  updated_at: z.string(),
-  workspace_id: z.string(),
 });
 
 /** The body the teams list route answers with. */
@@ -5136,7 +5198,7 @@ export const WorkspaceReadSchema = z.looseObject({
   purge_after: z.string().nullable().default(null),
   retired_slugs: z.array(z.string()).default(() => []),
   role: z
-    .enum(['owner', 'admin', 'member', 'guest', 'app'])
+    .enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app'])
     .nullable()
     .default(null),
   slug: z.string(),

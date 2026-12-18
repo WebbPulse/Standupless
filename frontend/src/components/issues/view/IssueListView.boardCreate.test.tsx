@@ -25,6 +25,7 @@ import {
   type ViewState,
 } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 /** One issue in a status, optionally assigned. */
 const make = (
@@ -92,6 +93,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -121,7 +123,6 @@ const renderBoard = (
               issues,
               isLoading: false,
               error: null,
-              truncated: false,
               queryKey: ['issues'],
               update: vi.fn<IssueCollection['update']>(),
             }}

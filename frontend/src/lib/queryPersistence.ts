@@ -9,8 +9,15 @@
  * and the open workspace. Nothing from auth, tokens or settings is ever on
  * that list. Of the issues read, only the {@link PERSISTED_ISSUE_LIMIT} most
  * recently opened are kept, so hover cards and chips do not crowd out the
- * issues a person actually looked at. Opening another workspace deletes every
+ * issues a person actually looked at. Of the issue lists and boards, only the
+ * {@link PERSISTED_COLLECTION_LIMIT} most recently read are kept, since each
+ * can hold hundreds of rows and every stored record is read back and handed
+ * to the cache on each reload, before the first list paints. Opening another
+ * workspace deletes every
  * other namespace this browser holds, and signing out deletes them all.
+ * Every record carries the build it was written by, so a deploy discards
+ * what an older bundle stored, and required config that names no status is
+ * never stored, so a cached empty read cannot stand in for a failed one.
  *
  * The browser's local storage holds one small index beside it: the workspace
  * id each slug last resolved to, so a reload starts the persister before the
@@ -47,6 +54,23 @@ import {
 /** The shape version of what is stored. Bump it when a persisted read changes shape. */
 export const PERSISTED_QUERY_VERSION = 2;
 
+/** The build id a bundle built outside CI stores its reads under. */
+const LOCAL_BUILD_ID = 'dev';
+
+/**
+ * The version every stored read is written and loaded under: the shape
+ * version and the build the bundle came from, so each deploy discards what
+ * an earlier build stored instead of painting it under a newer schema.
+ *
+ * @param buildId - The commit the bundle was built from, or empty outside CI.
+ * @returns The version stored reads must carry to be loaded.
+ */
+export const persistedCacheVersion = (buildId: string): string =>
+  `${String(PERSISTED_QUERY_VERSION)}:${buildId === '' ? LOCAL_BUILD_ID : buildId}`;
+
+/** The build id this bundle was built with, read at call time. */
+const currentBuildId = (): string => import.meta.env.VITE_BUILD_ID ?? '';
+
 /** The largest read stored, in characters of its JSON, which fits a full 500 row list. */
 export const PERSISTED_QUERY_MAX_ENTRY_CHARS = 4_000_000;
 
@@ -55,6 +79,9 @@ export const PERSISTED_QUERY_MAX_ENTRIES = 300;
 
 /** How many opened issues one namespace keeps. */
 export const PERSISTED_ISSUE_LIMIT = 50;
+
+/** How many issue lists and boards one namespace keeps. */
+export const PERSISTED_COLLECTION_LIMIT = 4;
 
 /** The local storage key the namespace index used to live under, removed on sign out. */
 const LEGACY_NAMESPACES_STORAGE_KEY = 'standupless.queryCache.v1.namespaces';
@@ -74,7 +101,7 @@ export const persistedNamespace = (
 
 /**
  * The key prefixes stored for one workspace: the workspace list, the team
- * list, every issue list and board with the statuses, labels and people its
+ * list, each team's display defaults, every issue list and board with the statuses, labels and people its
  * rows resolve against, every team's config in one entry, the issues opened, the workspace's members, each
  * team's statuses and labels, the inbox, and the sidebar's views, favorites
  * and badges. Statuses and labels are keyed by team alone, which the
@@ -83,6 +110,7 @@ export const persistedNamespace = (
 export const persistedQueryPrefixes = (workspaceId: string): QueryKey[] => [
   WORKSPACES_KEY,
   teamsKey(workspaceId),
+  ['team-display-defaults', workspaceId],
   ['issue-collection', workspaceId],
   teamConfigKey(workspaceId),
   ['issue-context', workspaceId],
@@ -107,6 +135,96 @@ export const persistedQueryExclusions = (workspaceId: string): QueryKey[] => [
   memberDirectoryKey(workspaceId),
 ];
 
+/** The key heads whose reads a page needs before it can name a status. */
+const REQUIRED_CONFIG_HEADS: ReadonlySet<string> = new Set([
+  'team-config',
+  'statuses',
+]);
+
+/** Whether a value is an array with at least one entry. */
+const isFilledArray = (value: unknown): value is unknown[] =>
+  Array.isArray(value) && value.length > 0;
+
+/**
+ * Whether a stored read is required config that names no status: a team
+ * config list that is empty or holds a team without statuses, or an empty
+ * status list. Painted from the device, such a read would show a page as
+ * having no statuses while the live read is still pending or has failed.
+ *
+ * @param key - The serialised query key.
+ * @param data - The data stored on it.
+ * @returns True when the record must never be stored or painted.
+ */
+export const isHollowRequiredConfig = (key: string, data: unknown): boolean => {
+  let head: unknown;
+  try {
+    const parts: unknown = JSON.parse(key);
+    head = Array.isArray(parts) ? parts[0] : undefined;
+  } catch {
+    return false;
+  }
+  if (typeof head !== 'string' || !REQUIRED_CONFIG_HEADS.has(head)) {
+    return false;
+  }
+  if (!isFilledArray(data)) return true;
+  if (head !== 'team-config') return false;
+  return data.some(
+    (team) =>
+      typeof team !== 'object' ||
+      team === null ||
+      !isFilledArray(Reflect.get(team, 'statuses'))
+  );
+};
+
+/**
+ * Wraps a store so that required config naming no status is never written
+ * to or loaded from one namespace. Writing such a read deletes the copy held
+ * before it, since the server no longer stands behind it, and loading one
+ * deletes it, so a failed required read is never masked by a cached empty
+ * one. Other namespaces and every other record pass straight through.
+ *
+ * @param base - The store to wrap.
+ * @param namespace - The namespace whose config is guarded.
+ * @returns The wrapped store.
+ */
+export const withRequiredConfigGuard = (
+  base: QueryCacheStore,
+  namespace: string
+): QueryCacheStore => {
+  const listNamespaces = base.listNamespaces?.bind(base);
+  const clearAll = base.clearAll?.bind(base);
+  return {
+    load: async (ns) => {
+      const records = await base.load(ns);
+      if (ns !== namespace) return records;
+      const hollow = records
+        .filter((record) => isHollowRequiredConfig(record.key, record.data))
+        .map((record) => record.key);
+      if (hollow.length === 0) return records;
+      await base.remove(ns, hollow);
+      return records.filter((record) => !hollow.includes(record.key));
+    },
+    save: async (ns, queries) => {
+      if (ns !== namespace) {
+        await base.save(ns, queries);
+        return;
+      }
+      const hollow = queries
+        .filter((query) => isHollowRequiredConfig(query.key, query.data))
+        .map((query) => query.key);
+      await base.save(
+        ns,
+        queries.filter((query) => !hollow.includes(query.key))
+      );
+      if (hollow.length > 0) await base.remove(ns, hollow);
+    },
+    remove: (ns, keys) => base.remove(ns, keys),
+    clear: (ns) => base.clear(ns),
+    ...(listNamespaces === undefined ? {} : { listNamespaces }),
+    ...(clearAll === undefined ? {} : { clearAll }),
+  };
+};
+
 /** Whether a stored record holds one issue. */
 const isIssueRecord = (key: string): boolean => {
   try {
@@ -115,6 +233,76 @@ const isIssueRecord = (key: string): boolean => {
   } catch {
     return false;
   }
+};
+
+/** Whether a stored record holds the rows of an issue list or board. */
+const isCollectionRecord = (key: string): boolean => {
+  try {
+    const parts: unknown = JSON.parse(key);
+    return Array.isArray(parts) && parts[0] === 'issue-collection';
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Wraps a store so that, of the issue list and board records in one
+ * namespace, only the {@link PERSISTED_COLLECTION_LIMIT} most recently read
+ * are loaded, written and kept. A write counts as a read, newest first, and
+ * pushes the oldest list out of the store. Other namespaces and every other
+ * record pass straight through.
+ *
+ * @param base - The store to wrap.
+ * @param namespace - The namespace whose lists are limited.
+ * @returns The wrapped store.
+ */
+export const withCollectionLimit = (
+  base: QueryCacheStore,
+  namespace: string
+): QueryCacheStore => {
+  let recent: string[] = [];
+  const keep = (keys: readonly string[]): string[] => {
+    recent = [...new Set([...keys, ...recent])];
+    const dropped = recent.slice(PERSISTED_COLLECTION_LIMIT);
+    recent = recent.slice(0, PERSISTED_COLLECTION_LIMIT);
+    return dropped;
+  };
+  const listNamespaces = base.listNamespaces?.bind(base);
+  const clearAll = base.clearAll?.bind(base);
+  return {
+    load: async (ns) => {
+      const records = await base.load(ns);
+      if (ns !== namespace) return records;
+      const held = records
+        .filter((record) => isCollectionRecord(record.key))
+        .sort((a, b) => b.fetchedAt - a.fetchedAt)
+        .map((record) => record.key);
+      recent = [];
+      const dropped = new Set(keep(held));
+      if (dropped.size > 0) await base.remove(ns, [...dropped]);
+      return records.filter((record) => !dropped.has(record.key));
+    },
+    save: async (ns, queries) => {
+      if (ns !== namespace) {
+        await base.save(ns, queries);
+        return;
+      }
+      const written = queries
+        .filter((query) => isCollectionRecord(query.key))
+        .sort((a, b) => b.fetchedAt - a.fetchedAt)
+        .map((query) => query.key);
+      const dropped = new Set(keep(written));
+      await base.save(
+        ns,
+        queries.filter((query) => !dropped.has(query.key))
+      );
+      if (dropped.size > 0) await base.remove(ns, [...dropped]);
+    },
+    remove: (ns, keys) => base.remove(ns, keys),
+    clear: (ns) => base.clear(ns),
+    ...(listNamespaces === undefined ? {} : { listNamespaces }),
+    ...(clearAll === undefined ? {} : { clearAll }),
+  };
 };
 
 /** A store that keeps only the most recently opened issues, and the call that opens one. */
@@ -278,12 +466,21 @@ export const startQueryPersistence = (
   if (running?.namespace === namespace) return running;
   const base = store ?? createIndexedDbQueryStore();
   opened =
-    base === undefined ? null : withIssueLimit(base, namespace, workspaceId);
+    base === undefined
+      ? null
+      : withIssueLimit(
+          withCollectionLimit(
+            withRequiredConfigGuard(base, namespace),
+            namespace
+          ),
+          namespace,
+          workspaceId
+        );
   running = persistPolledQueryCache({
     namespace,
     prefixes: persistedQueryPrefixes(workspaceId),
     exclude: persistedQueryExclusions(workspaceId),
-    version: PERSISTED_QUERY_VERSION,
+    version: persistedCacheVersion(currentBuildId()),
     maxEntries: PERSISTED_QUERY_MAX_ENTRIES,
     maxEntryBytes: PERSISTED_QUERY_MAX_ENTRY_CHARS,
     ...(opened === null ? {} : { store: opened.store }),

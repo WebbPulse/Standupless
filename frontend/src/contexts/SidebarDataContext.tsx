@@ -24,6 +24,7 @@ import { useFavoritesState } from '../hooks/useFavorites';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useRealtimePollMs } from '../lib/polling';
 import { useRealtime } from '../lib/realtime';
+import { useSecondaryReadsFallback } from '../lib/secondaryReads';
 import {
   inboxCountsKey,
   pulseCountKey,
@@ -54,6 +55,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
   const auth = useQueryAuth();
   const workspaceId = workspace?.id ?? '';
   const enabled = workspaceId !== '';
+  const secondaryOpen = useSecondaryReadsFallback(enabled);
   useRealtime(workspaceId);
   const noticedPollMs = useRealtimePollMs(SIDEBAR_POLL_MS);
 
@@ -95,7 +97,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
     {
       parse: ReviewsReadSchema,
       intervalMs: SIDEBAR_POLL_MS,
-      enabled,
+      enabled: enabled && secondaryOpen,
       queryKey: reviewsKey(workspaceId),
       auth,
     }
@@ -106,7 +108,7 @@ export const SidebarDataProvider: React.FC<{ children: React.ReactNode }> = ({
     {
       parse: NumberSchema,
       intervalMs: SIDEBAR_POLL_MS,
-      enabled,
+      enabled: enabled && secondaryOpen,
       queryKey: pulseCountKey(workspaceId),
       auth,
     }

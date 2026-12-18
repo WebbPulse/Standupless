@@ -88,6 +88,7 @@ locals {
         resources = [
           one(module.staging_access_gate[*].origin_verify_ssm_parameter_arn),
           one(module.staging_access_gate[*].signing_key_ssm_parameter_arn),
+          one(module.staging_access_gate[*].signing_key_pair_id_ssm_parameter_arn),
         ]
       },
       {
@@ -118,6 +119,28 @@ locals {
     ] : statement if var.environment == "staging"
   ]
 
+  e2e_seed_tables = ["activity", "comments", "counters", "issues", "memberships", "planning", "team_config", "teams", "workspaces"]
+
+  e2e_seed_policy_statements = [
+    for statement in [
+      {
+        sid       = "E2ESeedWriteRows"
+        actions   = ["dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"]
+        resources = [for table in local.e2e_seed_tables : module.dynamodb.table_arns[table]]
+      },
+      {
+        sid       = "E2ESeedManifest"
+        actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+        resources = [module.dynamodb.table_arns["counters"]]
+      },
+      {
+        sid       = "E2ESeedOwnerLookup"
+        actions   = ["dynamodb:Query"]
+        resources = ["${module.dynamodb.table_arns["users"]}/index/email_lower-index"]
+      },
+    ] : statement if var.environment == "staging"
+  ]
+
   deploy_artifact_policy_statements = concat(
     local.codeartifact_read_policy_statements,
     local.lambda_artifact_policy_statements,
@@ -126,7 +149,7 @@ locals {
 
 module "github_actions_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "2.83.0"
+  version = "2.89.0"
 
   role_name = "${local.prefix}-github-actions-deploy"
   subjects  = ["repo:WebbPulse@185014056/Standupless@1375434030:environment:${var.environment}"]
@@ -136,6 +159,7 @@ module "github_actions_role" {
     module.api.e2e_reader_policy_statements,
     local.gate_policy_statements,
     local.e2e_signing_policy_statements,
+    local.e2e_seed_policy_statements,
     local.slack_config_assume_policy_statements,
   )
 
@@ -144,7 +168,8 @@ module "github_actions_role" {
   } : null
 
   lambda_zip_deploy = local.backend_enabled ? {
-    function_arns = local.lambda_deploy_function_arns
+    function_arns        = local.lambda_deploy_function_arns
+    invoke_function_arns = local.lambda_deploy_function_arns
   } : null
 
   ecr_push = {
@@ -160,7 +185,7 @@ module "github_actions_role" {
 
 module "github_actions_ci_role" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/github-actions-role"
-  version = "2.83.0"
+  version = "2.89.0"
 
   role_name        = "${local.prefix}-github-actions-ci"
   role_description = "Read only CodeArtifact access for pull request CI in WebbPulse/Standupless. Deploy permissions live on the separate github-actions-deploy role."

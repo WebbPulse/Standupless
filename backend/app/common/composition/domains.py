@@ -152,7 +152,7 @@ def _issues_routers() -> "Sequence[RouterSpec]":
     is workspace scoped and a link may cross teams; the routes decide visibility
     against each issue's own team.
     """
-    from app.domains.issues.endpoints import activity, export, issues, links, releases, subscribers, triage
+    from app.domains.issues.endpoints import activity, export, issues, links, releases, subscribers, sync, triage
 
     return [
         (export.router, "/workspaces", ("issues",)),
@@ -162,6 +162,7 @@ def _issues_routers() -> "Sequence[RouterSpec]":
         (links.router, "/workspaces", ("issues",)),
         (activity.router, "/workspaces", ("issues",)),
         (subscribers.router, "/workspaces", ("issues",)),
+        (sync.router, "/workspaces", ("issues",)),
     ]
 
 
@@ -320,6 +321,7 @@ _ISSUES_REPOSITORIES = (
     "team_config",
     "comments",
     "agent_sessions",
+    "idempotency",
 )
 """What the issues image writes.
 
@@ -330,6 +332,9 @@ _ISSUES_REPOSITORIES = (
 
 `agent_sessions` is for delegating an issue to an agent, or mentioning one in its
 description, opening that agent's session.
+
+`idempotency` is for the rollup consumer claiming each stream record once as it
+moves the maintained issue counts.
 """
 
 _ISSUES_READ_REPOSITORIES = (

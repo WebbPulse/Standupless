@@ -3,7 +3,7 @@ module "staging_access_gate" {
 
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/staging-access-gate"
 
-  version = "2.83.0"
+  version = "2.95.2"
 
   name              = local.prefix
   cookie_domain     = local.domain_name
@@ -13,7 +13,9 @@ module "staging_access_gate" {
   http_api_id       = module.api.api_id
   http_api_attached = true
 
-  viewer_request_handler_js = templatefile("${path.module}/cloudfront_functions/app_handler.js.tftpl", { domain = local.active_domain })
+  unsigned_document_routes = local.same_origin_api
+
+  viewer_request_handler_js = templatefile("${path.module}/cloudfront_functions/app_handler.js.tftpl", { domain = local.active_domain, prerendered_paths = local.frontend_prerendered_paths })
 
   identity_jwt = local.identity_jwt_gate_enforced ? {
     issuer              = local.identity_issuer

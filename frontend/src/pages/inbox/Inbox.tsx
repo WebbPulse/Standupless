@@ -129,6 +129,10 @@ import Spinner from '../../components/ui/spinner';
 import Tooltip from '../../components/ui/tooltip';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useCursorPages } from '../../hooks/useCursorPages';
+import ListEndFoot from '../../components/ui/list-end-foot';
+import { useReadState } from '../../hooks/useReadState';
+import ReadGate from '../../components/ui/read-gate';
+import { SkeletonRows } from '../../components/ui/skeleton';
 import { usePriorityInbox } from '../../hooks/usePriorityInbox';
 import { useInboxCounts } from '../../hooks/useSidebarData';
 import { SubscriptionKeyContext } from '../../hooks/useIssueSubscription';
@@ -1489,15 +1493,19 @@ export const Inbox: React.FC = () => {
     rows: fetched,
     error,
     isLoading,
+    hasData,
+    refetch,
     isPaging,
     hasMore,
     loadMore,
+    pageError,
   } = useCursorPages(read, merge, {
     row: NotificationReadSchema,
     queryKey,
     enabled,
     intervalMs: POLL_MS,
   });
+  const inboxRead = useReadState('inbox', { hasData, error, refetch });
 
   const allGroups = useMemo(
     () =>
@@ -2069,7 +2077,9 @@ export const Inbox: React.FC = () => {
   });
 
   const errors = [
-    error === null ? null : m3ErrorMessage(error, 'Could not load your inbox.'),
+    error === null || inboxRead.status !== 'ready'
+      ? null
+      : m3ErrorMessage(error, 'Could not load your inbox.'),
     readError === null
       ? null
       : m3ErrorMessage(readError, 'Could not mark that read.'),
@@ -2284,7 +2294,20 @@ export const Inbox: React.FC = () => {
               ))}
             </div>
           )}
-          {isLoading || (allGroups.length === 0 && isPaging) ? (
+          {inboxRead.status !== 'ready' ? (
+            <div className="p-3">
+              <ReadGate
+                read={inboxRead}
+                placeholder={<SkeletonRows count={6} label="Loading inbox" />}
+                errorMessage={m3ErrorMessage(
+                  error,
+                  'Could not load your inbox.'
+                )}
+              >
+                {null}
+              </ReadGate>
+            </div>
+          ) : allGroups.length === 0 && isPaging ? (
             <div className="p-6">
               <Spinner label="Loading inbox" />
             </div>
@@ -2348,24 +2371,15 @@ export const Inbox: React.FC = () => {
               ))}
             </ul>
           )}
-          {hasMore && !isLoading && !(allGroups.length === 0 && isPaging) && (
-            <div className="p-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={isPaging}
-                aria-busy={isPaging}
-                onClick={loadMore}
-              >
-                {isPaging && (
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 animate-spin rounded-full border-2 border-line-strong border-t-text-muted"
-                  />
-                )}
-                {isPaging ? 'Loading' : 'Load more'}
-              </Button>
-            </div>
+          {fetched.length > 0 && !isLoading && (
+            <ListEndFoot
+              hasMore={hasMore}
+              isFetching={isPaging}
+              error={pageError}
+              onLoadMore={loadMore}
+              loadedCount={fetched.length}
+              noun="notifications"
+            />
           )}
         </section>
         <div
@@ -2375,14 +2389,16 @@ export const Inbox: React.FC = () => {
           )}
         >
           {current === null ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-text-faint">
-              <LuInbox aria-hidden="true" className="h-8 w-8" />
-              <p>
-                {allGroups.length === 0
-                  ? 'You are all caught up.'
-                  : 'Select a notification to see its issue.'}
-              </p>
-            </div>
+            inboxRead.status === 'ready' && (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-text-faint">
+                <LuInbox aria-hidden="true" className="h-8 w-8" />
+                <p>
+                  {allGroups.length === 0
+                    ? 'You are all caught up.'
+                    : 'Select a notification to see its issue.'}
+                </p>
+              </div>
+            )
           ) : isEntityReminderRow(current) ? (
             <ReminderPane
               key={current.notification_id}

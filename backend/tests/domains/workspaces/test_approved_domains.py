@@ -203,3 +203,20 @@ def test_an_api_key_cannot_list_or_join(client: TestClient, approved: str, repos
     assert client.get(JOINABLE_PATH).status_code == 403
     assert client.post(JOIN_PATH).status_code == 403
     assert repositories.memberships.get(WORKSPACE, OUTSIDER) is None
+
+
+def test_a_viewer_on_the_domain_is_refused_rather_than_answered(
+    client: TestClient, approved: str, repositories: Any
+) -> None:
+    """A viewer's join is a write like any other, so it answers 403 READ_ONLY_ROLE."""
+    make_person(repositories, OUTSIDER, "new@acme.example")
+    add_member(repositories, WORKSPACE, OUTSIDER, "viewer")
+    sign_in(client, OUTSIDER)
+
+    response = client.post(JOIN_PATH)
+
+    assert response.status_code == 403
+    assert response.json()["error_code"] == "READ_ONLY_ROLE"
+    membership = repositories.memberships.get(WORKSPACE, OUTSIDER)
+    assert membership is not None
+    assert membership.role == "viewer"

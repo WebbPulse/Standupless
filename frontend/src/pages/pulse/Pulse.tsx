@@ -18,8 +18,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
 import { listPulse, markPulseRead, setFollow } from '../../api/pulse';
-import { ErrorAlert } from '../../components/ui/alert';
-import Button from '../../components/ui/button';
+import ListEndFoot from '../../components/ui/list-end-foot';
 import EmptyState from '../../components/ui/empty-state';
 import { SkeletonRows } from '../../components/ui/skeleton';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
@@ -34,6 +33,8 @@ import { dayHeading, localDay } from '../../lib/relativeTime';
 import { showErrorToast, showToast } from '../../lib/toast';
 import type { PulseItemRead, PulseScope } from '../../types/Api';
 import PulseEntry from './PulseEntry';
+import ReadGate from '../../components/ui/read-gate';
+import { useReadState } from '../../hooks/useReadState';
 import PulseEntryMenu, {
   ENTRY_MENU_ATTRIBUTE,
   entrySubject,
@@ -107,11 +108,11 @@ interface PulseFeedProps {
 }
 
 /**
- * One scope's feed: the polled first page, older pages on request, and the
- * read marker moved once the first page or the unread count shows something
- * unread, since the unread entries can sit past a first page filled by the
- * reader's own. The page keys it on the
- * workspace and scope, so switching starts it afresh.
+ * One scope's feed: the polled first page, older pages as the list end nears
+ * view, and the read marker moved once the first page or the unread count
+ * shows something unread, since the unread entries can sit past a first page
+ * filled by the reader's own. The page keys it on the workspace and scope, so
+ * switching starts it afresh.
  */
 const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
   const auth = useQueryAuth();
@@ -135,6 +136,11 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
     }
   );
   const first = query.data;
+  const pulseRead = useReadState('pulse', {
+    hasData: first !== null,
+    error: query.error,
+    refetch: query.refetch,
+  });
   const unreadCount = usePulseCount(workspaceId) ?? 0;
 
   useEffect(() => {
@@ -276,7 +282,7 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
     />
   );
 
-  const loadMore = (): void => {
+  const loadMore = useCallback((): void => {
     if (nextCursor === null || loadingMore) return;
     setLoadingMore(true);
     setMoreError(null);
@@ -291,18 +297,21 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
         setLoadingMore(false);
       }
     );
-  };
+  }, [nextCursor, loadingMore, workspaceId, scope]);
 
-  if (query.error !== null && first === null) {
+  if (first === null) {
     return (
       <div className="px-4 pt-3 lg:px-6">
-        <ErrorAlert
-          message={errorMessage(query.error, 'Could not load your Pulse.')}
-        />
+        <ReadGate
+          read={pulseRead}
+          placeholder={<SkeletonRows label="Loading Pulse" />}
+          errorMessage={errorMessage(query.error, 'Could not load your Pulse.')}
+        >
+          {null}
+        </ReadGate>
       </div>
     );
   }
-  if (first === null) return <SkeletonRows label="Loading Pulse" />;
   if (items.length === 0) {
     return <EmptyState icon={<LuActivity />} message={EMPTY_MESSAGES[scope]} />;
   }
@@ -339,29 +348,15 @@ const PulseFeed: React.FC<PulseFeedProps> = ({ workspaceId, slug, scope }) => {
               ))
             )}
           </section>
-          {moreError !== null && (
-            <div className="mt-3">
-              <ErrorAlert
-                message={errorMessage(moreError, 'Could not load more.')}
-              />
-            </div>
-          )}
-          {nextCursor !== null && (
-            <div className="mt-4 flex justify-center">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loadingMore}
-                onClick={loadMore}
-              >
-                {loadingMore
-                  ? 'Loading'
-                  : scope === 'popular'
-                    ? 'Show more'
-                    : 'Show older'}
-              </Button>
-            </div>
-          )}
+          <ListEndFoot
+            hasMore={nextCursor !== null}
+            isFetching={loadingMore}
+            error={moreError}
+            onLoadMore={loadMore}
+            loadedCount={items.length}
+            noun="updates"
+            className="mt-4 px-0 lg:px-0"
+          />
         </div>
         <PulseSidePanel items={items} slug={slug} />
       </div>

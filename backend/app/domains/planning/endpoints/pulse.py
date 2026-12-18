@@ -46,8 +46,9 @@ def count_pulse(
     repositories: Annotated[Repositories, Depends(get_repositories)],
     workspace_id: Annotated[str, Path()],
 ) -> PulseCountRead:
-    """How many entries of the caller's "for me" Pulse are unread, which the sidebar badge shows."""
-    return PulseCountRead(unread=pulse_reads.unread_count(repositories, context))
+    """How many entries of the caller's "for me" Pulse are unread, and whether that reached the cap."""
+    unread = pulse_reads.unread_count(repositories, context)
+    return PulseCountRead(unread=unread, unread_is_lower_bound=unread >= pulse.UNREAD_CAP)
 
 
 @router.post("/{workspace_id}/pulse/read", response_model=PulseReadMarker)

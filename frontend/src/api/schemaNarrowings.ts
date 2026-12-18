@@ -230,9 +230,11 @@ export const SCHEMA_NARROWINGS: Narrowings = {
   },
   IssueBlueprint: { priority: priorities },
   InviteCreated: {
-    role: every<InviteRole>()(['admin', 'member', 'guest']),
+    role: every<InviteRole>()(['admin', 'member', 'guest', 'viewer']),
   },
-  InviteRead: { role: every<InviteRole>()(['admin', 'member', 'guest']) },
+  InviteRead: {
+    role: every<InviteRole>()(['admin', 'member', 'guest', 'viewer']),
+  },
   JiraProjectMappingRead: {
     epics_as: every<JiraEpicsAs>()(['projects', 'parents']),
   },

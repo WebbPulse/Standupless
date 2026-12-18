@@ -6,7 +6,13 @@
  */
 
 import type React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import {
   clearPolledQueryCache,
   invalidateQueries,
@@ -20,8 +26,10 @@ import type {
   TeamMemberRead,
 } from '../types/Api';
 import { statusesKey } from '../lib/queryKeys';
+import { subscribeToReadFailures, type ReadFailure } from '../lib/readState';
 import { useIssueContext } from './useIssueContext';
 import { usePlanningTeamLists } from './usePlanningTeamLists';
+import { useTeamConfig } from './useTeamConfig';
 import { useTeamOptions } from './useTeamOptions';
 
 const listTeamConfigs =
@@ -45,7 +53,8 @@ vi.mock('../api/planning', () => ({
 }));
 
 vi.mock('./useWorkspaceProjects', () => ({
-  listAllProjects: () => Promise.resolve([]),
+  PROJECTS_PAGE_LIMIT: 100,
+  listProjectsAfter: () => Promise.resolve([]),
 }));
 
 vi.mock('../api/issues', () => ({
@@ -142,6 +151,61 @@ describe('useTeamConfig', () => {
 
     await waitFor(() => {
       expect(listTeamConfigs).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('reports a failed config read once and hands back an error state, not empty lists', async () => {
+    const failure = Object.assign(new Error('Not Found'), { status: 404 });
+    listTeamConfigs.mockRejectedValue(failure);
+    const reports: ReadFailure[] = [];
+    const stop = subscribeToReadFailures((report) => {
+      reports.push(report);
+    });
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    /** Shows the team options' read state. */
+    const ReadProbe: React.FC = () => {
+      const options = useTeamOptions('ws-1', 'team-2');
+      return <span data-testid="read">{options.read.status}</span>;
+    };
+    render(<ReadProbe />);
+    expect(screen.getByTestId('read')).toHaveTextContent('pending');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('read')).toHaveTextContent('error');
+    });
+    expect(reports).toEqual([
+      { read: 'teams-config', message: 'Not Found', status: 404 },
+    ]);
+    expect(consoleError).toHaveBeenCalledTimes(1);
+
+    stop();
+    consoleError.mockRestore();
+  });
+
+  it('is ready at once when it names no team, since there is nothing to read', () => {
+    const { result } = renderHook(() => useTeamConfig('ws-1', []));
+    expect(result.current.read.status).toBe('ready');
+    expect(result.current.teams).toEqual([]);
+  });
+
+  it('stays pending while it has no workspace to read', () => {
+    const { result } = renderHook(() => useTeamConfig('', ['team-1']));
+    expect(result.current.read.status).toBe('pending');
+  });
+
+  it('turns ready once the config lands', async () => {
+    /** Shows the team options' read state. */
+    const ReadProbe: React.FC = () => {
+      const options = useTeamOptions('ws-1', 'team-2');
+      return <span data-testid="read">{options.read.status}</span>;
+    };
+    render(<ReadProbe />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('read')).toHaveTextContent('ready');
     });
   });
 });

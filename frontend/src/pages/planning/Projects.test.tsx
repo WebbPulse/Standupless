@@ -29,6 +29,7 @@
  */
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -63,6 +64,11 @@ import { DEFAULT_PROJECTS_DISPLAY } from '../../lib/projectList';
 import { PROJECTS_PAGE_LIMIT } from '../../hooks/useWorkspaceProjects';
 import Projects from './Projects';
 import { ROW_STAMPS } from '../../test/apiRows';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+  scrollListEndIntoReach,
+} from '../../test/intersection';
 
 const listProjects =
   vi.fn<
@@ -406,7 +412,8 @@ describe('Projects', () => {
     expect(screen.queryByRole('button', { name: 'Clear default' })).toBeNull();
   });
 
-  it('reads the whole workspace in one cursor walk', async () => {
+  it('paints the first page after one request and loads the next at the list end', async () => {
+    installFakeIntersectionObserver();
     const later = { ...launch, project_id: 'prj-3', name: 'Follow-up' };
     listProjects.mockImplementation((query) =>
       Promise.resolve(
@@ -417,17 +424,66 @@ describe('Projects', () => {
     );
     renderPage();
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole('link', { name: 'Follow-up' })
-      ).toBeInTheDocument();
-    });
-    expect(screen.getByRole('link', { name: 'Launch' })).toBeInTheDocument();
+    await screen.findByRole('link', { name: 'Launch' });
+    expect(screen.queryByRole('link', { name: 'Follow-up' })).toBeNull();
+    expect(listProjects).toHaveBeenCalledTimes(1);
     expect(listProjects).toHaveBeenCalledWith({ limit: PROJECTS_PAGE_LIMIT });
-    expect(listProjects).toHaveBeenCalledWith({
+    expect(screen.getByText('2+ projects')).toBeInTheDocument();
+
+    await reachListEnd();
+
+    expect(
+      await screen.findByRole('link', { name: 'Follow-up' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Launch' })).toBeInTheDocument();
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(listProjects).toHaveBeenLastCalledWith({
       limit: PROJECTS_PAGE_LIMIT,
       cursor: 'next',
     });
+    expect(screen.getByText('3 projects')).toBeInTheDocument();
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('offers a retry when the next page of projects fails', async () => {
+    installFakeIntersectionObserver();
+    const later = { ...launch, project_id: 'prj-3', name: 'Follow-up' };
+    let failNext = true;
+    listProjects.mockImplementation((query) => {
+      if (query.cursor !== 'next') {
+        return Promise.resolve({
+          projects: [launch, rebrand],
+          next_cursor: 'next',
+        });
+      }
+      if (failNext) {
+        failNext = false;
+        return Promise.reject(new Error('Offline'));
+      }
+      return Promise.resolve({ projects: [later], next_cursor: null });
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole('link', { name: 'Launch' });
+    await reachListEnd();
+    await screen.findByRole('button', { name: 'Retry' });
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(
+      await screen.findByRole('link', { name: 'Follow-up' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it('groups the projects under their status', async () => {

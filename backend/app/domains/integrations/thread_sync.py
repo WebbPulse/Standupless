@@ -44,12 +44,12 @@ from app.domains.integrations import github_issues
 from app.domains.integrations.issue_sync import (
     GITHUB_AUTHOR_PREFIX,
     PENDING_STALE,
+    _author_for_github,
     _comment_author,
     _escape,
     _parse_time,
     _positive_id,
     _Token,
-    _user_for_github,
     is_backlink,
     issue_url,
     outbound_comment_body,
@@ -572,7 +572,7 @@ def _trusted(repositories: Repositories, workspace_id: str, comment: Mapping[str
         return True
     user = comment.get("user")
     github_id = str(user.get("id", "") or "") if isinstance(user, Mapping) else ""
-    return bool(github_id) and _user_for_github(repositories, workspace_id, github_id) is not None
+    return bool(github_id) and _author_for_github(repositories, workspace_id, github_id) is not None
 
 
 def _after_sync(root: Comment, written: datetime) -> bool:

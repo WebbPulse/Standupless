@@ -18,6 +18,7 @@ import {
 import { clearTrail, readTrail } from '../../../lib/issueTrail';
 import { defaultViewState, type IssueContext } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 const peekIssue = vi.fn();
 const closePeek = vi.fn();
@@ -73,6 +74,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -88,7 +90,6 @@ const renderView = () => {
     ],
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update: vi.fn(),
   };

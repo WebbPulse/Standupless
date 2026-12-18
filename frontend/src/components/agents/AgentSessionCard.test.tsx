@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AgentActivity,
   AgentActivityContent,
+  AgentActivityPage,
   AgentSession,
   AgentSessionState,
   WorkspaceAgent,
@@ -18,7 +19,8 @@ import type {
 import type { Assignable } from '../../lib/issuePeople';
 import AgentSessionCard from './AgentSessionCard';
 
-const listAllAgentActivities = vi.fn<() => Promise<AgentActivity[]>>();
+const listNewestAgentActivities =
+  vi.fn<(cursor: string | undefined) => Promise<AgentActivityPage>>();
 const postAgentPrompt =
   vi.fn<
     (
@@ -35,7 +37,11 @@ vi.mock('../../api/agentSessions', async () => {
   >('../../api/agentSessions');
   return {
     ...actual,
-    listAllAgentActivities: () => listAllAgentActivities(),
+    listNewestAgentActivities: (
+      _workspaceId: string,
+      _sessionId: string,
+      cursor?: string
+    ) => listNewestAgentActivities(cursor),
     postAgentPrompt: (
       workspaceId: string,
       sessionId: string,
@@ -107,6 +113,21 @@ const activity = (
   ...overrides,
 });
 
+/**
+ * Builds the newest page the route answers for activities listed oldest first.
+ *
+ * @param rows - The activities, oldest first.
+ * @param nextCursor - The cursor to the page before, or null at the start.
+ * @returns The page, newest first.
+ */
+const newestPage = (
+  rows: AgentActivity[],
+  nextCursor: string | null = null
+): AgentActivityPage => ({
+  items: [...rows].reverse(),
+  next_cursor: nextCursor,
+});
+
 const people: Assignable[] = [
   {
     user_id: 'user-1',
@@ -132,8 +153,8 @@ const renderCard = (
   );
 
 beforeEach(() => {
-  listAllAgentActivities.mockReset();
-  listAllAgentActivities.mockResolvedValue([]);
+  listNewestAgentActivities.mockReset();
+  listNewestAgentActivities.mockResolvedValue(newestPage([]));
   postAgentPrompt.mockReset();
   postAgentPrompt.mockResolvedValue(null);
 });
@@ -178,23 +199,25 @@ describe('AgentSessionCard', () => {
   });
 
   it('draws each activity type its own way', async () => {
-    listAllAgentActivities.mockResolvedValue([
-      activity('t', { type: 'thought', body: 'Looking at the parser' }),
-      activity('a', {
-        type: 'action',
-        action: 'Ran',
-        parameter: 'npm test',
-        result: 'passed',
-      }),
-      activity('e', { type: 'elicitation', body: 'Which branch?' }),
-      activity(
-        'p',
-        { type: 'prompt', body: 'Use staging' },
-        { actor_kind: 'user', author_id: 'user-1' }
-      ),
-      activity('x', { type: 'error', body: 'Tests failed' }),
-      activity('r', { type: 'response', body: 'Opened the pull request' }),
-    ]);
+    listNewestAgentActivities.mockResolvedValue(
+      newestPage([
+        activity('t', { type: 'thought', body: 'Looking at the parser' }),
+        activity('a', {
+          type: 'action',
+          action: 'Ran',
+          parameter: 'npm test',
+          result: 'passed',
+        }),
+        activity('e', { type: 'elicitation', body: 'Which branch?' }),
+        activity(
+          'p',
+          { type: 'prompt', body: 'Use staging' },
+          { actor_kind: 'user', author_id: 'user-1' }
+        ),
+        activity('x', { type: 'error', body: 'Tests failed' }),
+        activity('r', { type: 'response', body: 'Opened the pull request' }),
+      ])
+    );
     const { container } = renderCard(session('active'));
 
     expect(
@@ -213,10 +236,12 @@ describe('AgentSessionCard', () => {
   });
 
   it('folds thoughts and actions away on a finished session', async () => {
-    listAllAgentActivities.mockResolvedValue([
-      activity('t', { type: 'thought', body: 'Looking around' }),
-      activity('r', { type: 'response', body: 'All done' }),
-    ]);
+    listNewestAgentActivities.mockResolvedValue(
+      newestPage([
+        activity('t', { type: 'thought', body: 'Looking around' }),
+        activity('r', { type: 'response', body: 'All done' }),
+      ])
+    );
     renderCard(session('complete'));
 
     expect(await screen.findByText('All done')).toBeInTheDocument();
@@ -227,24 +252,59 @@ describe('AgentSessionCard', () => {
   });
 
   it('shows only the newest ephemeral activity while it is last', async () => {
-    listAllAgentActivities.mockResolvedValue([
-      activity(
-        'a',
-        { type: 'thought', body: 'Old ephemeral' },
-        { ephemeral: true }
-      ),
-      activity('b', { type: 'thought', body: 'Lasting' }),
-      activity(
-        'c',
-        { type: 'thought', body: 'New ephemeral' },
-        { ephemeral: true }
-      ),
-    ]);
+    listNewestAgentActivities.mockResolvedValue(
+      newestPage([
+        activity(
+          'a',
+          { type: 'thought', body: 'Old ephemeral' },
+          { ephemeral: true }
+        ),
+        activity('b', { type: 'thought', body: 'Lasting' }),
+        activity(
+          'c',
+          { type: 'thought', body: 'New ephemeral' },
+          { ephemeral: true }
+        ),
+      ])
+    );
     renderCard(session('active'));
 
     expect(await screen.findByText('New ephemeral')).toBeInTheDocument();
     expect(screen.getByText('Lasting')).toBeInTheDocument();
     expect(screen.queryByText('Old ephemeral')).not.toBeInTheDocument();
+  });
+
+  it('loads earlier activity above the newest on request', async () => {
+    listNewestAgentActivities.mockImplementation((cursor) =>
+      Promise.resolve(
+        cursor === undefined
+          ? newestPage(
+              [activity('r', { type: 'response', body: 'Latest reply' })],
+              'older'
+            )
+          : newestPage([
+              activity('q', { type: 'response', body: 'First reply' }),
+            ])
+      )
+    );
+    const { container } = renderCard(session('active'));
+
+    expect(await screen.findByText('Latest reply')).toBeInTheDocument();
+    expect(listNewestAgentActivities).toHaveBeenCalledTimes(1);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Show earlier activity' })
+    );
+
+    expect(await screen.findByText('First reply')).toBeInTheDocument();
+    expect(listNewestAgentActivities).toHaveBeenLastCalledWith('older');
+    expect(
+      Array.from(container.querySelectorAll('[data-activity="response"]')).map(
+        (row) => row.textContent
+      )
+    ).toEqual(['First reply', 'Latest reply']);
+    expect(
+      screen.queryByRole('button', { name: 'Show earlier activity' })
+    ).not.toBeInTheDocument();
   });
 
   it('posts a reply as a prompt', async () => {

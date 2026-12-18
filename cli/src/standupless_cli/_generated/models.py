@@ -1314,10 +1314,14 @@ class InboxClearResult(TypedDict):
 
 class InboxCountRead(TypedDict):
     badge: NotRequired[int]
+    badge_is_lower_bound: NotRequired[bool]
     other_unread: NotRequired[int]
+    other_unread_is_lower_bound: NotRequired[bool]
     priority_inbox: NotRequired[bool]
     priority_unread: NotRequired[int]
+    priority_unread_is_lower_bound: NotRequired[bool]
     unread: NotRequired[int]
+    unread_is_lower_bound: NotRequired[bool]
 
 
 class InboxReadRequest(TypedDict):
@@ -1492,7 +1496,7 @@ class InviteAccept(TypedDict):
 
 class InviteCreate(TypedDict):
     email: str
-    role: Literal["admin", "member", "guest"]
+    role: Literal["admin", "member", "guest", "viewer"]
 
 
 class InviteCreated(TypedDict):
@@ -1915,7 +1919,7 @@ class MediaTokensRead(TypedDict):
 
 class MemberBulkUpdate(TypedDict):
     action: Literal["change_role", "suspend", "reactivate", "remove", "add_to_team"]
-    role: NotRequired[Literal["owner", "admin", "member", "guest"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "viewer"] | None]
     team_id: NotRequired[str | None]
     user_ids: list[str]
 
@@ -1927,7 +1931,7 @@ class MemberCommentRead(TypedDict):
 
 
 class MemberUpdate(TypedDict):
-    role: Literal["owner", "admin", "member", "guest"]
+    role: Literal["owner", "admin", "member", "guest", "viewer"]
 
 
 class MilestoneBlueprint(TypedDict):
@@ -2519,6 +2523,7 @@ class PullRequestSummaryRead(TypedDict):
 
 class PulseCountRead(TypedDict):
     unread: int
+    unread_is_lower_bound: NotRequired[bool]
 
 
 class PulseFollowRead(TypedDict):
@@ -3475,6 +3480,59 @@ class SubscribersRead(TypedDict):
     subscribers: list[SubscriberRead]
 
 
+class SyncIssueRead(TypedDict):
+    archived_at: NotRequired[str | None]
+    assignee_id: NotRequired[str | None]
+    blocked_by_open_count: NotRequired[int]
+    blocking_count: NotRequired[int]
+    body_version: NotRequired[str]
+    cancelled_at: NotRequired[str | None]
+    completed_at: NotRequired[str | None]
+    created_at: str
+    created_by: str
+    cycle_added_at: NotRequired[str | None]
+    cycle_id: NotRequired[str | None]
+    delegate_id: NotRequired[str | None]
+    deleted_at: NotRequired[str | None]
+    deleted_by: NotRequired[str | None]
+    due_date: NotRequired[str | None]
+    estimate: NotRequired[str | None]
+    external_ref: NotRequired[str | None]
+    id: str
+    in_triage: NotRequired[bool]
+    key: str
+    label_ids: NotRequired[list[str]]
+    number: int
+    parent_id: NotRequired[str | None]
+    parent_key: NotRequired[str | None]
+    parent_title: NotRequired[str | None]
+    priority: Literal["none", "urgent", "high", "medium", "low"]
+    private: NotRequired[bool]
+    progress: ProgressRead
+    project_id: NotRequired[str | None]
+    project_milestone_id: NotRequired[str | None]
+    pull_request_summary: NotRequired[PullRequestSummaryRead | None]
+    relation_count: NotRequired[int]
+    requester: NotRequired[IssueRequesterRead | None]
+    revision: NotRequired[int]
+    sla_breaches_at: NotRequired[str | None]
+    sla_calendar: NotRequired[Literal["calendar", "business_days"]]
+    sla_paused_at: NotRequired[str | None]
+    sla_started_at: NotRequired[str | None]
+    sla_status: NotRequired[Literal["none", "on_track", "at_risk", "breached"]]
+    sla_timezone: NotRequired[str | None]
+    snoozed_until: NotRequired[str | None]
+    sort_order: NotRequired[str | None]
+    start_date: NotRequired[str | None]
+    started_at: NotRequired[str | None]
+    status_changed_at: NotRequired[str | None]
+    status_id: str
+    team_id: str
+    title: str
+    updated_at: str
+    workspace_id: str
+
+
 class TargetBody(TypedDict):
     id: str
     kind: Literal["schedule", "user"]
@@ -3555,6 +3613,7 @@ class TeamRead(TypedDict):
     name: str
     parent_team_id: NotRequired[str | None]
     private: NotRequired[bool]
+    required_fields: NotRequired[list[Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]]]
     retired_at: NotRequired[str | None]
     retired_by: NotRequired[str | None]
     retired_key_prefixes: NotRequired[list[str]]
@@ -3598,6 +3657,7 @@ class TeamUpdate(TypedDict):
     name: NotRequired[str | None]
     parent_team_id: NotRequired[str | None]
     private: NotRequired[bool | None]
+    required_fields: NotRequired[list[Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]] | None]
     sync_pr_labels: NotRequired[bool | None]
     timezone: NotRequired[str | None]
 
@@ -3664,7 +3724,10 @@ class TransitionUpdate(TypedDict, closed=True):
 
 class TriageAccept(TypedDict):
     comment: NotRequired[str | None]
+    estimate: NotRequired[str | None]
+    label_ids: NotRequired[list[str] | None]
     priority: NotRequired[Literal["none", "urgent", "high", "medium", "low"] | None]
+    project_id: NotRequired[str | None]
     status_id: NotRequired[str | None]
 
 
@@ -4457,7 +4520,7 @@ class WorkspaceRead(TypedDict):
     project_update_interval_days: NotRequired[int]
     purge_after: NotRequired[str | None]
     retired_slugs: NotRequired[list[str]]
-    role: NotRequired[Literal["owner", "admin", "member", "guest", "app"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "viewer", "app"] | None]
     slug: str
     team_creation_permission: NotRequired[Literal["admins", "members"]]
     third_party_app_approvals: NotRequired[bool]
@@ -4899,17 +4962,12 @@ class HomePullRequestItem(TypedDict):
     pull_request: PullRequestSummaryEntryRead
 
 
-class HomeShippedItem(TypedDict):
-    completed_at: str
-    completed_by: NotRequired[str | None]
-    issue: AppCommonApiSchemasIssuesIssueRead
-
-
-class HomeShippedRead(TypedDict):
-    count: int
-    items: NotRequired[list[HomeShippedItem]]
-    mine: int
-    since: str
+class HomeRead(TypedDict):
+    focus: HomeFocusRead
+    generated_at: str
+    inbox: HomeInboxRead
+    pull_requests: NotRequired[list[HomePullRequestItem]]
+    today: str
 
 
 class InboxListRead(TypedDict):
@@ -5214,7 +5272,10 @@ class IssueSyncListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     removed_ids: NotRequired[list[str]]
     resync_required: NotRequired[bool]
+    status_totals: NotRequired[dict[str, int] | None]
     synced_at: NotRequired[str | None]
+    total: NotRequired[int | None]
+    total_is_lower_bound: NotRequired[bool]
 
 
 class JiraImportRequest(TypedDict):
@@ -5328,7 +5389,7 @@ class MemberProfileRead(TypedDict):
     display_name: str
     full_name: NotRequired[str]
     joined_at: str
-    role: Literal["owner", "admin", "member", "guest", "app"]
+    role: Literal["owner", "admin", "member", "guest", "viewer", "app"]
     team_ids: NotRequired[list[str]]
     timezone: NotRequired[str | None]
     user_id: str
@@ -5345,7 +5406,7 @@ class MemberRead(TypedDict):
     joined_at: str
     last_active_at: NotRequired[str | None]
     previous_handles: NotRequired[list[str]]
-    role: Literal["owner", "admin", "member", "guest", "app"]
+    role: Literal["owner", "admin", "member", "guest", "viewer", "app"]
     status: NotRequired[Literal["active", "suspended", "invited"]]
     suspended_at: NotRequired[str | None]
     suspended_by: NotRequired[str | None]
@@ -5714,6 +5775,24 @@ class StepRead(TypedDict):
     targets: list[TargetRead]
 
 
+class SyncIssuePageRead(TypedDict):
+    issues: list[SyncIssueRead]
+    next_cursor: NotRequired[str | None]
+    team_cursor: NotRequired[str | None]
+
+
+class SyncReferenceRead(TypedDict):
+    cycles: list[CycleRead]
+    etag: NotRequired[str]
+    members: list[MemberRead]
+    milestones: list[MilestoneRead]
+    projects: list[ProjectRead]
+    team_labels: dict[str, list[LabelRead]]
+    team_statuses: dict[str, list[StatusRead]]
+    teams: list[TeamRead]
+    workspace_labels: list[LabelRead]
+
+
 class TeamListRead(TypedDict):
     teams: list[TeamRead]
 
@@ -6032,27 +6111,6 @@ class DocumentTemplateListRead(TypedDict):
 class FavoriteListRead(TypedDict):
     favorites: list[FavoriteRead]
     folders: NotRequired[list[FavoriteFolderRead]]
-
-
-class HomePulseItem(TypedDict):
-    project_id: str
-    project_name: str
-    update: ProjectUpdateRead
-
-
-class HomeRead(TypedDict):
-    cycles: NotRequired[list[CycleRead]]
-    focus: HomeFocusRead
-    generated_at: str
-    inbox: HomeInboxRead
-    projects: NotRequired[list[ProjectRead]]
-    projects_total: NotRequired[int]
-    pull_requests: NotRequired[list[HomePullRequestItem]]
-    pulse: NotRequired[list[HomePulseItem]]
-    releases: NotRequired[list[ReleaseRead]]
-    shipped: HomeShippedRead
-    team_ids: list[str]
-    today: str
 
 
 class InitiativeListRead(TypedDict):

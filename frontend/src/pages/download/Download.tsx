@@ -1,9 +1,10 @@
 /**
  * The public download page at `/download`: the desktop installer for the
  * visitor's platform first, every other build beside it, the app store
- * listings once they exist, and plain steps for opening a build that is not
- * signed yet. Every link points at a fixed name on the `desktop-latest`
- * release, so a new version never breaks one.
+ * listings once they exist, and plain first launch steps for each platform:
+ * the signed macOS app opens like any other, and the unsigned Windows
+ * installer gets past SmartScreen. Every link points at a fixed name on the
+ * `desktop-latest` release, so a new version never breaks one.
  */
 
 import type React from 'react';
@@ -14,7 +15,7 @@ import {
   LuLaptop,
   LuMonitor,
   LuPackage,
-  LuShieldAlert,
+  LuRocket,
   LuTerminal,
 } from 'react-icons/lu';
 import PublicShell from '../../components/layout/PublicShell';
@@ -85,7 +86,7 @@ const noPlatform = (): DesktopPlatform | null => null;
 const useVisitorPlatform = (): DesktopPlatform | null =>
   useSyncExternalStore(subscribeToNothing, currentDesktopPlatform, noPlatform);
 
-/** One step list for opening an unsigned build on one operating system. */
+/** The steps for installing and first opening the app on one operating system. */
 interface FirstLaunch {
   platform: DesktopPlatform;
   title: string;
@@ -106,23 +107,7 @@ const FIRST_LAUNCH: FirstLaunch[] = [
       },
       {
         id: 'mac-2',
-        text: 'Open Standupless. macOS says it cannot check the app, so choose Done.',
-      },
-      {
-        id: 'mac-3',
-        text: 'In System Settings, open Privacy & Security, scroll to Security and choose Open Anyway, then confirm.',
-      },
-      {
-        id: 'mac-4',
-        text: (
-          <>
-            If macOS says the app is damaged, run{' '}
-            <code className={CODE}>
-              xattr -dr com.apple.quarantine /Applications/Standupless.app
-            </code>{' '}
-            in Terminal and open it again.
-          </>
-        ),
+        text: 'Open Standupless from Applications.',
       },
     ],
   },
@@ -322,24 +307,25 @@ const Download: React.FC = () => {
         <StoreBadges />
 
         <section
-          aria-labelledby="download-unsigned-title"
+          aria-labelledby="download-first-launch-title"
           className="space-y-6 rounded-xl border border-line bg-surface p-6 sm:p-7"
         >
           <div className="flex items-start gap-3">
-            <LuShieldAlert
+            <LuRocket
               aria-hidden="true"
               className="mt-0.5 h-4 w-4 shrink-0 text-text-muted"
             />
             <div className="space-y-1">
               <h2
-                id="download-unsigned-title"
+                id="download-first-launch-title"
                 className="text-[15px] font-medium text-text"
               >
-                These builds are not signed yet
+                Opening it for the first time
               </h2>
               <p className="text-sm leading-relaxed text-text-muted">
-                Until code signing ships, macOS and Windows warn the first time
-                you open Standupless. The steps below get past that warning.
+                The macOS app is signed and notarized by Apple, so it opens like
+                any other app. The Windows installer is not signed yet, so
+                SmartScreen warns the first time you run it.
               </p>
             </div>
           </div>

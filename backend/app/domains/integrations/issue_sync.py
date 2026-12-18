@@ -59,6 +59,7 @@ from app.common.db.dynamo.github import (
     source_millis,
 )
 from app.common.db.dynamo.issues import Issue, issue_key, new_issue_id
+from app.common.db.dynamo.memberships import is_read_only_role
 from app.common.db.dynamo.team_config import Label
 from app.common.issue_keys import current
 from app.common.labels import github_label_names, one_per_group
@@ -219,6 +220,32 @@ def _user_for_github(repositories: Repositories, workspace_id: str, github_user_
     return link.user_id
 
 
+def _author_for_github(repositories: Repositories, workspace_id: str, github_user_id: str) -> str | None:
+    """The workspace member a GitHub account's writes are stored as, or `None`.
+
+    The member who linked the account, unless their workspace role is read-only: a
+    viewer never writes, so a comment or an issue they open on GitHub is stored
+    under their GitHub login like anyone else's, and their link earns it no trust.
+
+    Args:
+        repositories: The bundle the link and the membership are read from.
+        workspace_id: The workspace the write lands in.
+        github_user_id: The GitHub account id that wrote on GitHub.
+
+    Returns:
+        The member's user id, or `None` for an unlinked account or a viewer.
+    """
+    if not github_user_id:
+        return None
+    link = repositories.oauth_links.get(f"github#{github_user_id}")
+    if link is None:
+        return None
+    membership = repositories.memberships.get(workspace_id, link.user_id)
+    if membership is None or is_read_only_role(membership.role):
+        return None
+    return link.user_id
+
+
 def _github_for_user(repositories: Repositories, user_id: str) -> str | None:
     """The GitHub account id a person linked, or `None`."""
     for link in repositories.oauth_links.list_for_user(user_id):
@@ -330,7 +357,7 @@ def import_issue(
 
     user = github_issue.get("user")
     author_id = str(user.get("id", "")) if isinstance(user, Mapping) else ""
-    created_by = _user_for_github(repositories, workspace_id, author_id) or GITHUB_ACTOR
+    created_by = _author_for_github(repositories, workspace_id, author_id) or GITHUB_ACTOR
     assignee = _desired_assignee(repositories, workspace_id, snapshot["assignees"])
     labels = repositories.team_config.list_labels(workspace_id, config.team_id) if config.sync_labels else []
 
@@ -601,7 +628,7 @@ def _comment_author(repositories: Repositories, workspace_id: str, user: Any) ->
     """Who a GitHub comment is stored as: the linked member, or the GitHub login."""
     if not isinstance(user, Mapping):
         return GITHUB_ACTOR
-    linked = _user_for_github(repositories, workspace_id, str(user.get("id", "")))
+    linked = _author_for_github(repositories, workspace_id, str(user.get("id", "")))
     return linked or github_author(str(user.get("login", "")) or "unknown")
 
 

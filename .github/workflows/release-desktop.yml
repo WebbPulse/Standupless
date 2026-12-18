@@ -19,8 +19,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  on-main:
+    name: Check the commit is on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the commit is an ancestor of main
+        if: github.event_name == 'push' || github.ref_type == 'tag'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::Commit ${SHA} is not on main. Client releases ship only commits that reached main through a staging to main release."
+            exit 1
+          fi
+          echo "Commit ${SHA} is on main."
+
   check:
     name: Check the tag
+    needs: on-main
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -82,8 +108,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          package-manager-cache: false
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -105,11 +130,101 @@ jobs:
       - name: Build the app
         run: npm run build
 
-      - name: Package the installers
-        if: matrix.name != 'macOS'
+      - name: Package the Linux installers
+        if: matrix.name == 'Linux'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npx electron-builder --config electron-builder.config.cjs ${{ matrix.flag }} --publish never
+
+      - name: Check the Windows signing settings
+        id: win-signing
+        if: matrix.name == 'Windows'
+        env:
+          REQUIRED: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+          ON_TAG: ${{ github.ref_type == 'tag' }}
+          UNSIGNED: ${{ inputs.unsigned }}
+          AZURE_SIGNING_CLIENT_ID: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          AZURE_SIGNING_TENANT_ID: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT_NAME: ${{ vars.ARTIFACT_SIGNING_ACCOUNT_NAME }}
+          ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          ARTIFACT_SIGNING_PUBLISHER_NAME: ${{ vars.ARTIFACT_SIGNING_PUBLISHER_NAME }}
+        run: |
+          set -euo pipefail
+          NAMES="AZURE_SIGNING_CLIENT_ID AZURE_SIGNING_TENANT_ID ARTIFACT_SIGNING_ENDPOINT ARTIFACT_SIGNING_ACCOUNT_NAME ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME ARTIFACT_SIGNING_PUBLISHER_NAME"
+          MISSING=""
+          for NAME in $NAMES; do
+            VALUE="${!NAME:-}"
+            if [ -z "${VALUE//[[:space:]]/}" ]; then
+              MISSING="${MISSING} ${NAME}"
+            fi
+          done
+
+          if [ "$REQUIRED" = "true" ] && [ -n "$MISSING" ]; then
+            echo "::error::a desktop-v tag must ship signed Windows installers, but the signing Environment lacks:${MISSING}"
+            exit 1
+          fi
+
+          if [ "$ON_TAG" = "true" ] && [ "$UNSIGNED" != "true" ] && [ -z "$MISSING" ]; then
+            echo "signed=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::building unsigned Windows installers; signing runs only on desktop-v tags"
+          fi
+
+      - name: Sign in to Azure for Artifact Signing
+        if: matrix.name == 'Windows' && steps.win-signing.outputs.signed == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_SIGNING_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Fetch an Artifact Signing token
+        if: matrix.name == 'Windows' && steps.win-signing.outputs.signed == 'true'
+        run: az account get-access-token --resource https://codesigning.azure.net --output none
+
+      - name: Package the Windows installers
+        if: matrix.name == 'Windows'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          SIGNED: ${{ steps.win-signing.outputs.signed }}
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT_NAME: ${{ vars.ARTIFACT_SIGNING_ACCOUNT_NAME }}
+          ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          ARTIFACT_SIGNING_PUBLISHER_NAME: ${{ vars.ARTIFACT_SIGNING_PUBLISHER_NAME }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGNED" != "true" ]; then
+            unset ARTIFACT_SIGNING_ENDPOINT ARTIFACT_SIGNING_ACCOUNT_NAME \
+              ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME ARTIFACT_SIGNING_PUBLISHER_NAME
+          fi
+          npx electron-builder --config electron-builder.config.cjs ${{ matrix.flag }} --publish never
+
+      - name: Verify the Windows signatures
+        if: matrix.name == 'Windows' && steps.win-signing.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          PUBLISHER: ${{ vars.ARTIFACT_SIGNING_PUBLISHER_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publisher = $env:PUBLISHER.Trim()
+          $files = @(Get-ChildItem -Path release/production -Filter '*.exe' -Recurse -File)
+          $installers = @($files | Where-Object { $_.DirectoryName -eq (Resolve-Path release/production).Path })
+          $apps = @($files | Where-Object { $_.Name -eq 'Standupless.exe' })
+          if ($installers.Count -lt 1) { throw 'no Windows installer was built' }
+          if ($apps.Count -lt 2) { throw "expected the x64 and arm64 Standupless.exe, found $($apps.Count)" }
+          $failed = $false
+          foreach ($file in $installers + $apps) {
+            $signature = Get-AuthenticodeSignature -FilePath $file.FullName
+            $subject = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { '' }
+            $stamped = $null -ne $signature.TimeStamperCertificate
+            Write-Output "$($file.FullName): $($signature.Status), $subject, timestamped=$stamped"
+            if ($signature.Status -ne 'Valid' -or -not $stamped -or $subject -notmatch [regex]::Escape("CN=$publisher")) {
+              Write-Output "::error file=$($file.Name)::signature is not a valid, timestamped signature by $publisher"
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
 
       - name: Package the macOS installers
         id: package-mac

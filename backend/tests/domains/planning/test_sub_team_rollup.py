@@ -112,3 +112,71 @@ def test_a_member_of_the_private_sub_team_reads_it_rolled_up(
     assert _names(client, "cycles", "cycles", team_id=TEAM, include_sub_teams="true") == [SECRET, "Parent cycle"]
     rolled = _names(client, "projects", "projects", team_id=TEAM, include_sub_teams="true")
     assert sorted(rolled) == ["Parent project", SECRET]
+
+
+def test_the_cycle_list_runs_newest_first_when_asked(client: TestClient, workspace: str, seeded: None) -> None:
+    """`order=desc` puts the latest start date first, one team or rolled up."""
+    sign_in(client, OWNER)
+    seed_cycle(client, workspace, name="Late", start_date="2026-03-01", end_date="2026-03-14")
+
+    assert _names(client, "cycles", "cycles", team_id=TEAM, order="desc") == ["Late", "Parent cycle"]
+    rolled = _names(client, "cycles", "cycles", team_id=TEAM, include_sub_teams="true", order="desc")
+    assert rolled == ["Late", "Parent cycle", SECRET]
+
+
+def test_the_newest_page_needs_one_request(client: TestClient, workspace: str, seeded: None) -> None:
+    """The newest cycles come back on the first page, however many older ones there are."""
+    sign_in(client, OWNER)
+    for month in range(3, 13):
+        seed_cycle(
+            client, workspace, name=f"Month {month}", start_date=f"2026-{month:02d}-01", end_date=f"2026-{month:02d}-14"
+        )
+
+    body = client.get(
+        f"/api/workspaces/{WORKSPACE}/cycles", params={"team_id": TEAM, "order": "desc", "limit": 2}
+    ).json()
+
+    assert [row["name"] for row in body["cycles"]] == ["Month 12", "Month 11"]
+    assert body["next_cursor"] is not None
+
+
+def test_the_cycle_list_keeps_only_cycles_on_the_named_days(client: TestClient, workspace: str, seeded: None) -> None:
+    """`start_date` and `end_date` find a parent cycle's sub-team matches in one read."""
+    sign_in(client, OWNER)
+    seed_cycle(client, workspace, team_id=OTHER_TEAM, name="Match", start_date="2026-02-01", end_date="2026-02-14")
+    seed_cycle(client, workspace, team_id=OTHER_TEAM, name="Longer", start_date="2026-02-01", end_date="2026-02-20")
+
+    rolled = _names(
+        client,
+        "cycles",
+        "cycles",
+        team_id=TEAM,
+        include_sub_teams="true",
+        start_date="2026-02-01",
+        end_date="2026-02-14",
+    )
+
+    assert sorted(rolled) == ["Match", "Parent cycle"]
+
+
+def test_a_cycle_list_page_keeps_one_start_date_together(client: TestClient, workspace: str, seeded: None) -> None:
+    """A page never splits the cycles that share a start date, so each page rolls up on its own."""
+    sign_in(client, OWNER)
+    seed_cycle(client, workspace, team_id=OTHER_TEAM, name="Match", start_date="2026-02-01", end_date="2026-02-14")
+    params = {"team_id": TEAM, "include_sub_teams": "true", "order": "desc", "limit": 1}
+
+    first = client.get(f"/api/workspaces/{WORKSPACE}/cycles", params=params).json()
+
+    assert sorted(row["name"] for row in first["cycles"]) == ["Match", "Parent cycle"]
+    second = client.get(f"/api/workspaces/{WORKSPACE}/cycles", params={**params, "cursor": first["next_cursor"]}).json()
+    assert [row["name"] for row in second["cycles"]] == [SECRET]
+    assert second["next_cursor"] is None
+
+
+def test_a_malformed_day_filter_is_refused(client: TestClient, seeded: None) -> None:
+    """A day filter that is not YYYY-MM-DD is a 422 rather than an empty list."""
+    sign_in(client, OWNER)
+
+    response = client.get(f"/api/workspaces/{WORKSPACE}/cycles", params={"team_id": TEAM, "start_date": "February"})
+
+    assert response.status_code == 422

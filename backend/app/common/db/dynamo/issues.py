@@ -15,11 +15,12 @@ index sparse: an unassigned issue costs nothing in `ws_assignee-updated_at-index
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Callable, Iterator, Literal, Mapping
+from typing import Any, Callable, Collection, Iterable, Iterator, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
-from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid, read_all_pages
+from webbpulse.dynamodb import ConditionFailed, Page, Repository, new_ulid, page_source
+from webbpulse.pagination import iter_all
 
 from app.common.db.dynamo.base import build_repository, delete_partition, utc_now
 from app.common.db.dynamo.planning import MIGRATION_PARTITION
@@ -51,6 +52,34 @@ TEAM_UPDATED_READY_KEY = "team_updated_index"
 
 Filed in the planning table's migration partition beside the other list markers,
 since a row in the issues table would reach every issues stream consumer.
+"""
+
+STATUS_CREATED_INDEX = "ws_team-status_created-index"
+"""Each status group's issues newest created first, ranged on `status_created_order`."""
+
+STATUS_PRIORITY_INDEX = "ws_team-status_priority-index"
+"""Each status group's issues highest priority first, ranged on `status_priority_order`."""
+
+STATUS_DUE_INDEX = "ws_team-status_due-index"
+"""Each status group's issues soonest due first, undated last, ranged on `status_due_order`."""
+
+STATUS_CREATED_ORDER = "status_created_order"
+"""`<created_at>#<issue_id>`, fixed width, so the index order is the created sort's own and has no ties."""
+
+STATUS_PRIORITY_ORDER = "status_priority_order"
+"""`<priority rank>#<created_at>#<issue_id>`, read descending for urgent first, then newest created."""
+
+STATUS_DUE_ORDER = "status_due_order"
+"""`0#<due_date>#<issue_id>` for a dated issue and `1#<issue_id>` for an undated one, read ascending."""
+
+SORT_ORDER_ATTRIBUTES: tuple[str, ...] = (STATUS_CREATED_ORDER, STATUS_PRIORITY_ORDER, STATUS_DUE_ORDER)
+"""The status group sort keys stamped on every row, which the backfill writes onto older rows."""
+
+STATUS_SORT_READY_KEY = "status_sort_index"
+"""The marker the status sort backfill writes once every row is stamped and the indexes are active.
+
+Filed in the planning table's migration partition beside the other list markers.
+Until it exists the issue list keeps reading a status group through its team walk.
 """
 
 CHANGED_AT = "changed_at"
@@ -415,7 +444,71 @@ def index_attributes(issue: Issue, status_id: str) -> dict[str, Any]:
         attributes["ws_assignee"] = ws_assignee(issue.workspace_id, issue.assignee_id)
     if issue.parent_id:
         attributes["ws_parent"] = ws_parent(issue.workspace_id, issue.parent_id)
+    attributes.update(sort_order_attributes(issue))
     return attributes
+
+
+def created_order(issue: Issue) -> str:
+    """The created sort's range value: the fixed width creation stamp, then the id as the tiebreaker.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        A string whose byte order is `(created_at, issue_id)` order.
+    """
+    return f"{fixed_width_stamp(issue.created_at)}#{issue.issue_id}"
+
+
+def priority_order(issue: Issue) -> str:
+    """The priority sort's range value, which read descending lists urgent first, then newest created.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        The inverted priority rank, the fixed width creation stamp and the id.
+    """
+    lowest = max(PRIORITY_ORDER.values())
+    rank = lowest - PRIORITY_ORDER.get(issue.priority, lowest)
+    return f"{rank}#{created_order(issue)}"
+
+
+DUE_SET_PREFIX = "0#"
+"""The `status_due_order` prefix of an issue with a due date, which sorts before every undated one."""
+
+DUE_UNSET_PREFIX = "1#"
+"""The `status_due_order` prefix of an issue with no due date."""
+
+
+def due_order(issue: Issue) -> str:
+    """The due sort's range value, which read ascending lists the soonest due first and undated issues last.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        The dated or undated prefix, the due date when there is one, and the id.
+    """
+    if issue.due_date:
+        return f"{DUE_SET_PREFIX}{issue.due_date}#{issue.issue_id}"
+    return f"{DUE_UNSET_PREFIX}{issue.issue_id}"
+
+
+def sort_order_attributes(issue: Issue) -> dict[str, str]:
+    """Every status group sort key of one issue, as stored.
+
+    Args:
+        issue: The issue indexed.
+
+    Returns:
+        The range value of each status sort index, by attribute name.
+    """
+    return {
+        STATUS_CREATED_ORDER: created_order(issue),
+        STATUS_PRIORITY_ORDER: priority_order(issue),
+        STATUS_DUE_ORDER: due_order(issue),
+    }
 
 
 INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = (
@@ -423,6 +516,7 @@ INDEX_ATTRIBUTE_NAMES: tuple[str, ...] = (
     "ws_team_status",
     "ws_assignee",
     "ws_parent",
+    *SORT_ORDER_ATTRIBUTES,
 )
 """Every denormalised composite, so a read can strip them back off the row."""
 
@@ -497,7 +591,19 @@ def changed_bound(since: datetime) -> str:
     bound without a fraction would sort after rows written later in the same
     second. A fixed width bound can only let such a row in twice, never drop it.
     """
-    moment = since if since.tzinfo is not None else since.replace(tzinfo=UTC)
+    return fixed_width_stamp(since)
+
+
+def fixed_width_stamp(value: datetime) -> str:
+    """One moment in UTC with microseconds always written, so string order is time order.
+
+    Args:
+        value: The moment, naive ones read as UTC.
+
+    Returns:
+        The stamp as `YYYY-MM-DDTHH:MM:SS.ffffffZ`.
+    """
+    moment = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
@@ -522,6 +628,7 @@ class IssueRepository:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(ISSUES, repository)
         self._team_updated_ready = False
+        self._status_sort_ready = False
 
     def team_updated_ready(self) -> bool:
         """Whether `ws_team-updated_at-index` is active, so the issue list may page off it.
@@ -595,6 +702,119 @@ class IssueRepository:
                 items.extend(tied.items)
                 resume = tied.last_evaluated_key
         return [(as_issue(item), str(item["updated_at"])) for item in items], page.has_more
+
+    def status_sort_ready(self) -> bool:
+        """Whether every row carries the status sort keys and their indexes are active.
+
+        Read from the marker the status sort backfill writes. Until then the issue
+        list reads a status group through its team walk, so deploying before the
+        backfill runs changes nothing. A true answer is kept for the life of this
+        repository, since the marker is never removed.
+
+        Returns:
+            True once the marker exists.
+        """
+        if self._status_sort_ready:
+            return True
+        marker = build_repository(PLANNING).get(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": STATUS_SORT_READY_KEY}
+        )
+        self._status_sort_ready = marker is not None
+        return self._status_sort_ready
+
+    def mark_status_sort_ready(self) -> None:
+        """Record that the status sort indexes are complete, switching status group reads onto them."""
+        build_repository(PLANNING).put(
+            {"workspace_id": MIGRATION_PARTITION, "planning_key": STATUS_SORT_READY_KEY, "kind": "migration"}
+        )
+        self._status_sort_ready = True
+
+    def read_status_sorted(
+        self,
+        workspace_id: str,
+        team_id: str,
+        status_id: str,
+        *,
+        index_name: str,
+        attribute: str,
+        span: tuple[str, str] | None,
+        bound: str | None,
+        ascending: bool,
+        start_key: dict[str, Any] | None,
+        max_items: int,
+    ) -> Page:
+        """One page of a live status group's issues in the order of one of its sort indexes.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose status group is read.
+            status_id: The status whose live column is read.
+            index_name: The status sort index to read.
+            attribute: The index's range attribute.
+            span: The inclusive range of values to read, or `None` for the whole group.
+            bound: The value to resume from, inclusive, or `None` for the start of the span.
+            ascending: Whether the read climbs the range rather than descending it.
+            start_key: The previous page's `LastEvaluatedKey` within the same read.
+            max_items: How many items the page reads.
+
+        Returns:
+            The raw page, items carrying their range values.
+        """
+        partition = Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id))
+        value = Key(attribute)
+        low, high = span if span is not None else (None, None)
+        if bound is not None:
+            if ascending:
+                low = bound
+            else:
+                high = bound
+        condition = partition
+        if low is not None and high is not None:
+            condition = partition & value.between(low, high)
+        elif low is not None:
+            condition = partition & value.gte(low)
+        elif high is not None:
+            condition = partition & value.lte(high)
+        return self._repository.query(
+            condition, index_name=index_name, limit=max_items, start_key=start_key, ascending=ascending
+        )
+
+    def stamp_sort_orders(self, item: Mapping[str, Any]) -> bool | None:
+        """Write the status sort keys onto one stored row that lacks them, for the backfill.
+
+        Conditioned on the row still standing at the revision it was read at, so a
+        write landing in between is never overwritten with keys built from stale
+        fields.
+
+        Args:
+            item: The stored row, as a scan read it.
+
+        Returns:
+            True when written, False when it already carried the right keys, and
+            `None` when it changed or went since it was read and needs another run.
+        """
+        wanted = sort_order_attributes(as_issue(item))
+        if all(item.get(name) == value for name, value in wanted.items()):
+            return False
+        revision = int(item.get(REVISION) or 0)
+        guard = Attr("issue_id").exists()
+        if revision:
+            guard = guard & Attr(REVISION).eq(revision)
+        else:
+            guard = guard & Attr(REVISION).not_exists()
+        names = {f"#s{index}": name for index, name in enumerate(wanted)}
+        values = {f":s{index}": value for index, value in enumerate(wanted.values())}
+        try:
+            self._repository.update(
+                {"workspace_id": item["workspace_id"], "issue_id": item["issue_id"]},
+                update_expression="SET " + ", ".join(f"#s{index} = :s{index}" for index in range(len(wanted))),
+                expression_names=names,
+                expression_values=values,
+                condition=guard,
+            )
+        except ConditionFailed:
+            return None
+        return True
 
     def delete_workspace_rows(self, workspace_id: str) -> int:
         """Delete every row this table holds for one workspace, for the workspace purge."""
@@ -1353,22 +1573,35 @@ class IssueRepository:
         Follows `LastEvaluatedKey` across pages, so a large team is read to the
         budget rather than to the first page. `below` of `None` starts at the newest.
         A number rather than a start key is the resume point, so a walk across
-        several teams fits in one cursor.
+        several teams fits in one cursor. The walk stops at `max_items` without
+        reading another page, and a page asks for at most the budget, so a budget
+        within `TEAM_READ_PAGE` is one read.
+
+        Every caller filters the rows it reads by fields no index serves, which is
+        why the walk is a `lookup-without-index` read bounded by the budget.
+
+        Args:
+            workspace_id: The workspace that owns the team.
+            team_id: The team to read.
+            below: Read only issues numbered below this, or `None` from the newest.
+            max_items: The most issues to answer.
+
+        Returns:
+            Up to `max_items` issues, newest number first.
         """
         if not workspace_id or not team_id or max_items <= 0:
             return []
         condition = Key("ws_team").eq(ws_team(workspace_id, team_id))
         if below is not None:
             condition = condition & Key("number").lt(below)
-        items = read_all_pages(
+        source = page_source(
             self._repository.table.query,
-            max_items=max_items,
             KeyConditionExpression=condition,
             IndexName=KEY_NUMBER_INDEX,
             ScanIndexForward=False,
             Limit=min(max_items, TEAM_READ_PAGE),
         )
-        return [as_issue(item) for item in items]
+        return [as_issue(item) for item in iter_all(source, reason="lookup-without-index", max_items=max_items)]
 
     def page_after(self, workspace_id: str, team_id: str, after: int, *, limit: int = 25) -> list[Issue]:
         """Up to `limit` of a team's issues numbered above `after`, lowest first.
@@ -1417,6 +1650,31 @@ class IssueRepository:
             ascending=ascending,
         )
 
+    def list_status_partition(
+        self, partition_key: str, *, limit: int = 200, start_key: Mapping[str, Any] | None = None
+    ) -> Page:
+        """One page of one status index partition, oldest `updated_at` first.
+
+        Takes the partition's hash key as built, so a caller can walk a live column
+        and the team's triage partition alike; a key from `ws_team_status` or
+        `triage_ws_team_status` already carries the workspace and team.
+
+        Args:
+            partition_key: The `ws_team_status` hash key to read.
+            limit: The most rows the page reads.
+            start_key: Where the previous page stopped, or `None` from the start.
+
+        Returns:
+            The page of raw items and the key to resume after, `None` at the end.
+        """
+        return self._repository.query(
+            Key("ws_team_status").eq(partition_key),
+            index_name=STATUS_UPDATED_INDEX,
+            limit=limit,
+            start_key=dict(start_key) if start_key else None,
+            ascending=True,
+        )
+
     def iter_archived_for_status(
         self, workspace_id: str, team_id: str, status_id: str, *, max_items: int = 200
     ) -> list[Issue]:
@@ -1443,23 +1701,59 @@ class IssueRepository:
         What a status delete moves and a status hide counts. Every partition is a key
         read, so none pays for the rest of the team.
         """
-        if not workspace_id or not team_id or not status_id:
+        if not status_id:
             return []
-        items = list(
-            self._repository.iter_query(
+        return self.iter_for_statuses(
+            workspace_id, team_id, [status_id], include_archived=include_archived, max_items=max_items
+        )
+
+    def iter_for_statuses(
+        self,
+        workspace_id: str,
+        team_id: str,
+        status_ids: Iterable[str],
+        *,
+        include_archived: bool,
+        max_items: int = 5000,
+    ) -> list[Issue]:
+        """Every issue of one team in any of several statuses, reading the team's triage partition once.
+
+        Each status's live column is read, then the triage partition once for the
+        issues in any of the statuses, then each status's archive when asked. Reading
+        the statuses one `iter_for_status` call at a time would read triage once per
+        status.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose issues are read.
+            status_ids: The statuses wanted; repeats and empty ids are ignored.
+            include_archived: Whether each status's archive is read as well.
+            max_items: The most rows read from any one partition.
+
+        Returns:
+            The live issues status by status, then the triage issues in those statuses,
+            then the archived ones status by status.
+        """
+        wanted = list(dict.fromkeys(status_id for status_id in status_ids if status_id))
+        if not workspace_id or not team_id or not wanted:
+            return []
+        issues: list[Issue] = []
+        for status_id in wanted:
+            items = self._repository.iter_query(
                 Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
                 index_name=STATUS_UPDATED_INDEX,
                 max_items=max_items,
             )
-        )
-        issues = [as_issue(item) for item in items]
+            issues += [as_issue(item) for item in items]
+        statuses = set(wanted)
         issues += [
             issue
             for issue in self.iter_triage(workspace_id, team_id, max_items=max_items)
-            if issue.status_id == status_id
+            if issue.status_id in statuses
         ]
         if include_archived:
-            issues += self.iter_archived_for_status(workspace_id, team_id, status_id, max_items=max_items)
+            for status_id in wanted:
+                issues += self.iter_archived_for_status(workspace_id, team_id, status_id, max_items=max_items)
         return issues
 
     def iter_assigned_with_due_date(
@@ -1581,14 +1875,63 @@ class IssueRepository:
         partitions = [ws_team_status(workspace_id, team_id, status_id) for status_id in open_status_ids]
         partitions.append(triage_ws_team_status(workspace_id, team_id))
         return sum(
-            sum(
-                1
-                for _ in self._repository.iter_query(
-                    Key("ws_team_status").eq(partition), index_name=STATUS_UPDATED_INDEX, projection="issue_id"
-                )
-            )
+            self._repository.count(Key("ws_team_status").eq(partition), index_name=STATUS_UPDATED_INDEX)
             for partition in partitions
         )
+
+    def count_in_statuses(
+        self, workspace_id: str, team_id: str, status_ids: list[str], *, up_to: int, private_only: bool = False
+    ) -> int:
+        """How many live issues of one team sit in the statuses named, counted by DynamoDB up to `up_to`.
+
+        Each status is its own partition of the status index, so this is one
+        `Select=COUNT` key read per status that returns no rows and stops once
+        `up_to` is reached; a status's archived and triage issues sit in other
+        partitions and are never read.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose issues are counted.
+            status_ids: The statuses whose live issues are counted.
+            up_to: Stop once this many are counted.
+            private_only: Count only the private asks among them.
+
+        Returns:
+            The count, at most `up_to`; reaching `up_to` means there may be more.
+        """
+        if not workspace_id or not team_id:
+            return 0
+        found = 0
+        for status_id in dict.fromkeys(status_ids):
+            if found >= up_to:
+                break
+            found += self._repository.count(
+                Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
+                index_name=STATUS_UPDATED_INDEX,
+                filter_expression=Attr("private").eq(True) if private_only else None,
+                up_to=up_to - found,
+            )
+        return min(found, up_to)
+
+    def count_live_in_status(self, workspace_id: str, team_id: str, status_id: str) -> int:
+        """How many live issues of one team sit in one status, its triage issues in that status included.
+
+        DynamoDB counts the status column and the triage partition without
+        returning a row, so a status of any size costs a request per megabyte of
+        index rather than one per hundred issues.
+        """
+        if not workspace_id or not team_id or not status_id:
+            return 0
+        column = self._repository.count(
+            Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
+            index_name=STATUS_UPDATED_INDEX,
+        )
+        triage = self._repository.count(
+            Key("ws_team_status").eq(triage_ws_team_status(workspace_id, team_id)),
+            index_name=STATUS_UPDATED_INDEX,
+            filter_expression=Attr("status_id").eq(status_id),
+        )
+        return column + triage
 
     def iter_triage(self, workspace_id: str, team_id: str, *, max_items: int = 1000) -> list[Issue]:
         """Every live issue of one team awaiting triage, newest first by `updated_at`."""
@@ -1636,6 +1979,24 @@ class IssueRepository:
             max_items=max_items,
         )
         return [as_issue(item) for item in items]
+
+    def count_with_label_and_any(self, workspace_id: str, team_id: str, label_id: str, others: Collection[str]) -> int:
+        """How many issues of one team, archived ones included, carry `label_id` and any of `others`.
+
+        No index is keyed on a label, so DynamoDB counts the team's number index
+        through a filter without returning a row, a request per megabyte of index.
+        """
+        wanted = sorted(set(others) - {label_id})
+        if not workspace_id or not team_id or not label_id or not wanted:
+            return 0
+        either = Attr("label_ids").contains(wanted[0])
+        for other in wanted[1:]:
+            either = either | Attr("label_ids").contains(other)
+        return self._repository.count(
+            Key("ws_team").eq(ws_team(workspace_id, team_id)),
+            index_name=KEY_NUMBER_INDEX,
+            filter_expression=Attr("label_ids").contains(label_id) & either,
+        )
 
     def iter_with_label_lazily(self, workspace_id: str, team_id: str, label_id: str) -> Iterator[Issue]:
         """Every issue of one team carrying one label, archived ones included, read a page at a time.

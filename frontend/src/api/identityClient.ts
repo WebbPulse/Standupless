@@ -9,7 +9,15 @@ import type { AuthClient } from '@webbpulse/auth';
 import { createIdentityClientSingleton } from '@webbpulse/auth/browser';
 import { appConfig, desktopHandoffSchemes } from '../config/app';
 import type { UserRead } from '../types/Api';
+import {
+  CURRENT_USER_PATH,
+  clearSessionBoot,
+  loadBootSession,
+  sessionBootReceiver,
+} from './bootSession';
 import { UserReadSchema } from './schemas.generated';
+
+export { CURRENT_USER_PATH };
 
 export {
   OAUTH_PROVIDERS_PATH,
@@ -25,12 +33,6 @@ export {
   type PasskeyCapabilities,
 } from '@webbpulse/discovery';
 
-/**
- * Where the signed in profile is read from. Carries the `/api` prefix because
- * the configured base URL is stripped back to a bare origin.
- */
-export const CURRENT_USER_PATH = '/api/users/me';
-
 /** The identity client as the pages take it, with the user type applied. */
 export type IdentityClient = AuthClient<UserRead>;
 
@@ -38,7 +40,12 @@ const identity = createIdentityClientSingleton<UserRead>({
   apiBaseUrl: () => appConfig.apiBaseUrl,
   currentUserPath: CURRENT_USER_PATH,
   parseUser: UserReadSchema,
-  authClientOptions: { desktopHandoffSchemes },
+  loadUser: loadBootSession,
+  authClientOptions: {
+    desktopHandoffSchemes,
+    bootData: sessionBootReceiver(),
+    onSessionEnded: clearSessionBoot,
+  },
 });
 
 /**

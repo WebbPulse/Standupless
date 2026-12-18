@@ -10,6 +10,10 @@ import {
   assignableRoles,
   canCreateTeam,
   canInviteMembers,
+  canManageMembers,
+  canWriteIssues,
+  isReadOnlyRole,
+  isTeamAdmin,
   roleLabel,
 } from './capabilities';
 
@@ -61,5 +65,27 @@ describe('assignableRoles', () => {
     expect(assignableRoles('admin')).not.toContain('app');
     expect(assignableRoles('owner')).toContain('owner');
     expect(assignableRoles('admin')).not.toContain('owner');
+  });
+});
+
+describe('the viewer role', () => {
+  it('is read-only and offered as an assignable role', () => {
+    expect(isReadOnlyRole('viewer')).toBe(true);
+    expect(isReadOnlyRole('member')).toBe(false);
+    expect(assignableRoles('admin')).toContain('viewer');
+  });
+
+  it('is never offered issue writes or team administration, whatever the team role', () => {
+    expect(canWriteIssues('viewer', 'admin')).toBe(false);
+    expect(isTeamAdmin('viewer', 'admin')).toBe(false);
+    expect(canWriteIssues('member', 'member')).toBe(true);
+  });
+
+  it('cannot create teams, invite or manage members', () => {
+    expect(canCreateTeam('viewer')).toBe(false);
+    expect(canManageMembers('viewer')).toBe(false);
+    expect(
+      canInviteMembers({ role: 'viewer', invite_permission: 'members' })
+    ).toBe(false);
   });
 });

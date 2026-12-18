@@ -24,11 +24,12 @@ import boto3  # noqa: E402
 from botocore.exceptions import ClientError  # noqa: E402
 
 from app.common.core.config import settings  # noqa: E402
+from app.common.db.dynamo.client import region_name  # noqa: E402
 
 
 def region() -> str:
     """The region the backend signs for, which is where the emulator keeps its resources."""
-    return settings.AWS_REGION or os.environ.get("AWS_DEFAULT_REGION") or "us-west-2"
+    return region_name()
 
 
 def create_bucket(name: str) -> None:

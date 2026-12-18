@@ -181,11 +181,11 @@ def _pull_request_author(
     Returns:
         Whether the pull request is trusted, and the linked member's user id or None.
     """
-    from app.domains.integrations.issue_sync import _user_for_github
+    from app.domains.integrations.issue_sync import _author_for_github
 
     user = pull_request.get("user")
     github_id = str(user.get("id", "") or "") if isinstance(user, Mapping) else ""
-    member = _user_for_github(repositories, workspace_id, github_id)
+    member = _author_for_github(repositories, workspace_id, github_id)
     association = str(pull_request.get("author_association", "") or "").upper()
     trusted = (
         member is not None or association in TRUSTED_ASSOCIATIONS or _from_same_repository(pull_request, repository_id)

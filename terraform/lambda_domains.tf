@@ -25,7 +25,7 @@ locals {
       secrets     = false
       ses         = false
       memory      = 512
-      tables      = ["issues", "relations", "activity", "counters", "subscriptions", "planning", "team_config", "comments", "attachments", "rate-limits"]
+      tables      = ["issues", "relations", "activity", "counters", "subscriptions", "planning", "team_config", "comments", "attachments", "idempotency", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "api-keys"]
     }
     views = {
@@ -112,6 +112,13 @@ locals {
       tables      = ["github", "realtime_connections", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "team_config", "issues", "activity", "comments", "planning"]
     }
+    integrations-slack-events = {
+      secrets     = true
+      ses         = false
+      memory      = 512
+      tables      = ["idempotency"]
+      read_tables = []
+    }
     integrations-realtime-consumer = {
       secrets     = false
       ses         = false
@@ -136,6 +143,7 @@ locals {
     integrations-dispatch-consumer = "integrations"
     integrations-stream-consumer   = "integrations"
     integrations-realtime-consumer = "integrations"
+    integrations-slack-events      = "integrations"
     discussion-purge-consumer      = "discussion"
     integrations-purge-consumer    = "integrations"
     views-purge-consumer           = "views"
@@ -158,6 +166,7 @@ locals {
     integrations-dispatch-consumer = ["python", "-m", "app.domains.integrations.consumers.dispatch_entrypoint"]
     integrations-stream-consumer   = ["python", "-m", "app.domains.integrations.consumers.stream_entrypoint"]
     integrations-realtime-consumer = ["python", "-m", "app.domains.integrations.consumers.realtime_entrypoint"]
+    integrations-slack-events      = ["python", "-m", "app.domains.integrations.slack_events_entrypoint"]
     discussion-purge-consumer      = ["python", "-m", "app.domains.discussion.consumers.purge_entrypoint"]
     integrations-purge-consumer    = ["python", "-m", "app.domains.integrations.consumers.purge_entrypoint"]
     views-purge-consumer           = ["python", "-m", "app.domains.views.consumers.purge_entrypoint"]
@@ -663,7 +672,7 @@ module "lambda_domain" {
   for_each = local.lambda_domains
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-function"
-  version = "2.83.0"
+  version = "2.89.0"
 
   function_name = "${local.prefix}-${each.key}"
   role_name     = "${local.prefix}-lambda-${each.key}"

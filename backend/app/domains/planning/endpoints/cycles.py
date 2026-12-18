@@ -38,6 +38,7 @@ from app.common.api.schemas.planning import (
 )
 from app.common.cycle_rollover import end_cycle_today as end_cycle_today_row
 from app.common.cycle_rollover import start_cycle_today_read
+from app.common.cycle_writes import CycleOrder
 from app.common.cycle_writes import create_cycle as create_cycle_row
 from app.common.cycle_writes import delete_cycle as delete_cycle_row
 from app.common.cycle_writes import list_cycles as list_cycle_page
@@ -54,6 +55,9 @@ from app.domains.planning.history import (
 )
 
 router = APIRouter()
+
+ISO_DAY = r"^\d{4}-\d{2}-\d{2}$"
+"""The shape a day filter on the cycle list takes, YYYY-MM-DD."""
 
 VELOCITY_DEFAULT_CYCLES = 6
 """How many completed cycles a velocity reads when the caller names no count."""
@@ -72,6 +76,9 @@ def list_cycles(
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     include_sub_teams: Annotated[bool, Query()] = False,
+    order: Annotated[CycleOrder, Query()] = "asc",
+    start_date: Annotated[Optional[str], Query(pattern=ISO_DAY)] = None,
+    end_date: Annotated[Optional[str], Query(pattern=ISO_DAY)] = None,
 ) -> CursorPage[CycleRead]:
     """One page of a team's cycles, by start date ascending.
 
@@ -82,6 +89,9 @@ def list_cycles(
     The status filter is applied after the read because status is derived, so no
     index can carry it. `include_sub_teams` rolls in the cycles of the team's
     sub-teams the caller may read, so a private sub-team stays out for outsiders.
+    `order=desc` lists newest first, and `start_date` and `end_date` keep only the
+    cycles covering exactly those days, so a cycle page reads what it shows in
+    one request rather than following the cursor through the team's history.
     """
     bodies, next_cursor = list_cycle_page(
         repositories,
@@ -91,6 +101,9 @@ def list_cycles(
         cursor=cursor,
         limit=limit,
         include_sub_teams=include_sub_teams,
+        order=order,
+        start_date=start_date,
+        end_date=end_date,
     )
     return CycleListRead(items=bodies, next_cursor=next_cursor)
 

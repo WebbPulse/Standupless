@@ -322,6 +322,18 @@
       {
         "name": "changed_at",
         "type": "S"
+      },
+      {
+        "name": "status_created_order",
+        "type": "S"
+      },
+      {
+        "name": "status_priority_order",
+        "type": "S"
+      },
+      {
+        "name": "status_due_order",
+        "type": "S"
       }
     ],
     "global_secondary_indexes": [
@@ -378,6 +390,24 @@
         "name": "ws_team-updated_at-index",
         "projection_type": "ALL",
         "range_key": "updated_at"
+      },
+      {
+        "hash_key": "ws_team_status",
+        "name": "ws_team-status_created-index",
+        "projection_type": "ALL",
+        "range_key": "status_created_order"
+      },
+      {
+        "hash_key": "ws_team_status",
+        "name": "ws_team-status_priority-index",
+        "projection_type": "ALL",
+        "range_key": "status_priority_order"
+      },
+      {
+        "hash_key": "ws_team_status",
+        "name": "ws_team-status_due-index",
+        "projection_type": "ALL",
+        "range_key": "status_due_order"
       }
     ],
     "hash_key": "workspace_id",
@@ -442,6 +472,10 @@
       {
         "name": "parent_initiative_id",
         "type": "S"
+      },
+      {
+        "name": "document_recency",
+        "type": "S"
       }
     ],
     "global_secondary_indexes": [
@@ -468,6 +502,12 @@
         "name": "parent_initiative_id-workspace_id-index",
         "projection_type": "ALL",
         "range_key": "workspace_id"
+      },
+      {
+        "hash_key": "workspace_id",
+        "name": "workspace_id-document_recency-index",
+        "projection_type": "ALL",
+        "range_key": "document_recency"
       }
     ],
     "hash_key": "workspace_id",

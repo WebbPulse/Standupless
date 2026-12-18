@@ -3,6 +3,7 @@ package dev.standupless.app;
 import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.webkit.WebView;
+import androidx.activity.EdgeToEdge;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
@@ -20,6 +21,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         lockPhonesToPortrait();
         super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
         enablePasskeys();
     }
 

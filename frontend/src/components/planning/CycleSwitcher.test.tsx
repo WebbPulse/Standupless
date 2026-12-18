@@ -15,6 +15,7 @@ import {
   type ShortcutRegistry,
 } from '../../hooks/useShortcuts';
 import type { CycleListRead, CycleRead } from '../../types/Api';
+import { needsOlderCycles } from '../../lib/cycleRollUp';
 import CycleSwitcher, {
   neighbourCycles,
   steppingOrder,
@@ -234,5 +235,93 @@ describe('CycleSwitcher', () => {
     expect(
       registry.list().some((row) => row.label === 'Go to next cycle')
     ).toBe(false);
+  });
+
+  it('reads only the newest page while the cycle in view sits on it', async () => {
+    listCycles.mockImplementation((query) =>
+      Promise.resolve(
+        (query as { cursor?: string }).cursor === 'older'
+          ? { cycles: [], next_cursor: null }
+          : { cycles: all, next_cursor: 'older' }
+      )
+    );
+    renderSwitcher(second);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Previous cycle' })
+      ).toBeEnabled();
+    });
+    expect(listCycles).toHaveBeenCalledTimes(1);
+    expect(listCycles).toHaveBeenCalledWith({
+      team_id: 'proj-1',
+      order: 'desc',
+      limit: 100,
+    });
+  });
+
+  it('reads back to an older cycle in view so its arrows find neighbours', async () => {
+    const user = userEvent.setup();
+    listCycles.mockImplementation((query) =>
+      Promise.resolve(
+        (query as { cursor?: string }).cursor === 'older'
+          ? { cycles: [first, dropped], next_cursor: null }
+          : { cycles: [fourth, third, second], next_cursor: 'older' }
+      )
+    );
+    renderSwitcher(second);
+
+    const previous = screen.getByRole('button', { name: 'Previous cycle' });
+    await waitFor(() => {
+      expect(previous).toBeEnabled();
+    });
+    expect(listCycles).toHaveBeenCalledTimes(2);
+    await user.click(previous);
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/w/mine/team/ENG/cycles/cyc-1'
+    );
+  });
+
+  it('loads older cycles into the dropdown on demand', async () => {
+    const user = userEvent.setup();
+    listCycles.mockImplementation((query) =>
+      Promise.resolve(
+        (query as { cursor?: string }).cursor === 'older'
+          ? { cycles: [first], next_cursor: null }
+          : { cycles: [fourth, third, second, dropped], next_cursor: 'older' }
+      )
+    );
+    renderSwitcher(third);
+
+    await waitFor(() => {
+      expect(listCycles).toHaveBeenCalled();
+    });
+    await user.click(screen.getByTestId('cycle-switcher'));
+    await screen.findByText('Current');
+
+    expect(screen.queryByText('Cycle 1')).not.toBeInTheDocument();
+    await user.click(
+      await screen.findByRole('button', { name: 'Load older cycles' })
+    );
+
+    expect(await screen.findByText('Cycle 1')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Load older cycles' })
+    ).toBeNull();
+  });
+});
+
+describe('needsOlderCycles', () => {
+  it('asks for older pages only while nothing steps before the cycle in view', () => {
+    expect(needsOlderCycles([second, third], 'proj-1', second, true)).toBe(
+      true
+    );
+    expect(needsOlderCycles([dropped, second], 'proj-1', second, true)).toBe(
+      true
+    );
+    expect(needsOlderCycles([first, second], 'proj-1', second, true)).toBe(
+      false
+    );
+    expect(needsOlderCycles([second], 'proj-1', second, false)).toBe(false);
   });
 });

@@ -35,7 +35,9 @@ import {
 } from '../../../api/teams';
 import { useScopeDisplayMemory } from '../../../hooks/useScopeDisplayMemory';
 import { useSubTeamRollUp } from '../../../hooks/useSubTeamRollUp';
+import { useReadState } from '../../../hooks/useReadState';
 import { useTeam } from '../../../hooks/useTeam';
+import { useTeamIssuesPrefetch } from '../../../hooks/useTeamIssuesPrefetch';
 import { useWorkspace } from '../../../hooks/useWorkspace';
 import { canWriteIssues, isTeamAdmin } from '../../../lib/capabilities';
 import { errorMessage } from '../../../lib/errors';
@@ -55,7 +57,8 @@ import RetiredTeamBanner from '../../team/RetiredTeamBanner';
 import { ErrorAlert } from '../../ui/alert';
 import EmptyState from '../../ui/empty-state';
 import FavoriteButton from '../../ui/FavoriteButton';
-import { SkeletonToolbar } from '../../ui/skeleton';
+import ReadGate from '../../ui/read-gate';
+import { SkeletonRows, SkeletonToolbar } from '../../ui/skeleton';
 import Spinner from '../../ui/spinner';
 import SubTeamToggle from '../../workspace/SubTeamToggle';
 import TeamIssueScopeTabs from '../../workspace/TeamIssueScopeTabs';
@@ -93,7 +96,13 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     slug: string;
   }>();
   const { workspace } = useWorkspace();
-  const { team, workspaceId, isLoading, notFound, error } = useTeam(keyPrefix);
+  const { team, workspaceId, isLoading, notFound, error, refetch } =
+    useTeam(keyPrefix);
+  const teamRead = useReadState('teams', {
+    hasData: !isLoading,
+    error,
+    refetch,
+  });
   const { subTeams, rollUp, toggle } = useSubTeamRollUp(team, !archive);
   const teams = useMemo(
     () => (team === null ? [] : rollUp ? [team, ...subTeams] : [team]),
@@ -170,13 +179,27 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     [insightsStored, admin, writeInsightsDefault]
   );
   const defaultsReady = !(defaults.isLoading && defaults.data === null);
-  useScopeDisplayMemory(
-    team === null || archive || !defaultsReady
+  const displayKey =
+    team === null || archive
       ? undefined
-      : scopeDisplayKey(team.id, layout, preset)
+      : scopeDisplayKey(team.id, layout, preset);
+  useScopeDisplayMemory(defaultsReady ? displayKey : undefined);
+  const scopeKey =
+    team === null
+      ? ''
+      : [
+          'team',
+          team.id,
+          ...(rollUp ? ['sub-teams'] : []),
+          ...(preset === 'all' ? [] : [preset]),
+        ].join(':');
+  useTeamIssuesPrefetch(
+    displayKey === undefined || defaultsReady
+      ? null
+      : { workspaceId, scopeKey, scope, layout, params, displayKey }
   );
 
-  if (notFound || (!isLoading && team === null)) {
+  if (teamRead.status === 'ready' && (notFound || team === null)) {
     return (
       <WorkspaceShell title="Team not found">
         {error !== null && (
@@ -192,12 +215,13 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
   if (team === null) {
     return (
       <WorkspaceShell toolbar={<SkeletonToolbar label="Loading toolbar" />}>
-        {error !== null && (
-          <ErrorAlert
-            message={errorMessage(error, 'Could not load this team.')}
-          />
-        )}
-        <Spinner label="Loading team" />
+        <ReadGate
+          read={teamRead}
+          placeholder={<SkeletonRows count={8} label="Loading team" />}
+          errorMessage={errorMessage(error, 'Could not load this team.')}
+        >
+          {null}
+        </ReadGate>
       </WorkspaceShell>
     );
   }
@@ -271,12 +295,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
           )}
         </>
       }
-      scopeKey={[
-        'team',
-        team.id,
-        ...(rollUp ? ['sub-teams'] : []),
-        ...(preset === 'all' ? [] : [preset]),
-      ].join(':')}
+      scopeKey={scopeKey}
       scope={scope}
       teams={teams}
       base={base}

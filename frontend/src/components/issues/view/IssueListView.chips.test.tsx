@@ -26,6 +26,7 @@ import {
 import { cyclePath, projectPath } from '../../../lib/paths';
 import type { CycleRead, ProjectRead } from '../../../types/Api';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 const issue: OrderedIssueRead = {
   id: 'iss-1',
@@ -94,6 +95,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -132,7 +134,6 @@ const renderView = ({
     issues: [{ ...issue, ...dates }],
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
   };

@@ -23,15 +23,27 @@
  * values over the rows the same way until the re-read catches up.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
-import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
+import {
+  getPolledQueryData,
+  invalidateQueries,
+  prefetchPolledQuery,
+  setPolledQueryData,
+  usePolledQuery,
+} from '@webbpulse/api-client/react';
 import {
   BULK_MAX_ISSUES,
   bulkUpdateIssues,
   deleteIssue,
   listIssueDelta,
-  listIssues,
   type IssueListFilters,
   type OrderedIssueRead,
 } from '../api/issues';
@@ -39,6 +51,25 @@ import { z } from 'zod';
 import { IssueReadSchema } from '../api/schemas.generated';
 import { errorMessage } from '../lib/errors';
 import { mergeIssueDelta } from '../lib/issueDelta';
+import {
+  foldGroupDelta,
+  readGroupRun,
+  readGroups,
+  readPageRun,
+  withGroupRun,
+  withMoreRows,
+  type GroupCursor,
+  type GroupCursors,
+  type GroupStart,
+  type PageRun,
+} from '../lib/issueGroupReads';
+import {
+  sortsWithinLoaded,
+  type StatusGroupLoad,
+  type StatusGroupPlan,
+} from '../lib/statusGroupLoading';
+
+export type { StatusGroupLoad } from '../lib/statusGroupLoading';
 import { useRealtimePollMs } from '../lib/polling';
 import { useLiveQueryKey } from '../lib/realtime';
 import { recordArchive, recordDelete } from '../lib/issueUndo';
@@ -52,8 +83,8 @@ import {
 /** How many rows one page reads, the list route's cap. */
 export const PAGE_SIZE = 100;
 
-/** How many rows a view reads before it stops and says it is partial. */
-export const COLLECTION_LIMIT = 500;
+/** The activity key of a list read as one query, apart from any status id. */
+const WHOLE_LIST = '';
 
 /** How often the rows are re-read. */
 const POLL_MS = 30000;
@@ -61,25 +92,40 @@ const POLL_MS = 30000;
 /** How long deltas run before the rows are read in full again, as a safety net. */
 export const RESYNC_MS = 10 * 60 * 1000;
 
-/** One page run of the list route, with whether it stopped at the ceiling. */
+/** The pages of the list route read so far, and where the list's paging stands. */
 interface CollectionRead {
   issues: OrderedIssueRead[];
-  truncated: boolean;
+  /**
+   * The paging of a list read as one query, or null for a list read one
+   * status group at a time, whose groups page apart.
+   */
+  more: GroupCursor | null;
   /** The cursor the next delta sends, or null when the server gave none. */
   syncedAt: string | null;
   /** When the rows were last read in full, in epoch milliseconds. */
   fullAt: number;
   /** The ETag of the last delta answered for `syncedAt`, sent back next poll. */
   etag: string | undefined;
+  /** Each status group's paging, for a list read one status group at a time. */
+  groups?: GroupCursors | undefined;
 }
+
+/** The shape of a {@link GroupCursor} as the polled cache hands it back. */
+const GroupCursorShape = z.object({
+  cursor: z.string().nullable(),
+  pages: z.number(),
+  total: z.number().nullable(),
+  totalIsLowerBound: z.boolean(),
+});
 
 /** The shape of a {@link CollectionRead} as the polled cache hands it back. */
 const CollectionReadShape = z.object({
   issues: z.array(IssueReadSchema),
-  truncated: z.boolean(),
+  more: GroupCursorShape.nullable(),
   syncedAt: z.string().nullable(),
   fullAt: z.number(),
   etag: z.union([z.string(), z.undefined()]),
+  groups: z.record(z.string(), GroupCursorShape).optional(),
 });
 
 /**
@@ -102,8 +148,12 @@ export interface IssueCollection {
   issues: OrderedIssueRead[];
   isLoading: boolean;
   error: unknown;
-  /** True when more rows matched than the view reads. */
-  truncated: boolean;
+  /**
+   * The paging of a list read as one query: its count, and the next page to
+   * read when its foot nears the viewport. Absent for a list read one status
+   * group at a time.
+   */
+  more?: StatusGroupLoad | undefined;
   /**
    * True while the first page is shown and the pages after it are still
    * being read.
@@ -126,65 +176,70 @@ export interface IssueCollection {
   archive?: (ids: readonly string[], restore?: boolean) => Promise<void>;
   /** True when the rows are the archive alone, so a restore hides them. */
   archivedOnly?: boolean;
+  /**
+   * Each status group's paging by status id, for a list read one status group
+   * at a time. Absent for a list read as one query.
+   */
+  groups?: ReadonlyMap<string, StatusGroupLoad> | undefined;
+  /**
+   * True when the list is read by status group under a sort the server has no
+   * index for, so each group is ordered only within its loaded rows.
+   */
+  sortedWithinLoaded?: boolean | undefined;
 }
 
 /** Hands over the rows read so far while later pages are still being read. */
 type FirstPageListener = (read: CollectionRead) => void;
 
 /**
- * Reads every page of a query up to the ceiling.
+ * A run of the list's pages as the rows a poll holds.
+ *
+ * @param run - The pages read.
+ * @returns The rows, the list's paging and the delta cursor.
+ */
+const runRead = (run: PageRun): CollectionRead => ({
+  issues: run.issues,
+  more: run.paging,
+  syncedAt: run.syncedAt,
+  fullAt: Date.now(),
+  etag: undefined,
+});
+
+/**
+ * Reads a list as one query: page one, or on a resync as many pages as the
+ * rows held had read, so the rows scrolled to stay. Later pages are read as
+ * the list's foot nears the viewport.
  *
  * @param workspaceId - The workspace the issues belong to.
  * @param query - The list filters and sort.
+ * @param held - The rows read last for this query, or null.
  * @param signal - Aborts the read.
- * @param onFirstPage - Called with the first page when more pages follow, so
- *   a view can draw those rows before the rest land.
- * @returns Every row read, and whether the read stopped at the ceiling.
+ * @param onFirstPage - Called with the rows read so far when more pages of a
+ *   resync follow, so a view can draw them before the rest land.
+ * @returns The rows read and the list's paging.
  */
 const readAll = async (
   workspaceId: string,
   query: IssueListFilters,
+  held: CollectionRead | null,
   signal: AbortSignal,
   onFirstPage?: FirstPageListener
-): Promise<CollectionRead> => {
-  const issues: OrderedIssueRead[] = [];
-  let cursor: string | null = null;
-  let syncedAt: string | null = null;
-  let first = true;
-  do {
-    const page = await listIssues(
+): Promise<CollectionRead> =>
+  runRead(
+    await readPageRun(
       workspaceId,
-      {
-        ...query,
-        limit: PAGE_SIZE,
-        ...(cursor === null ? {} : { cursor }),
-      },
-      signal
-    );
-    issues.push(...page.issues);
-    cursor = page.next_cursor;
-    if (first) {
-      syncedAt = page.synced_at ?? null;
-      if (cursor !== null && issues.length < COLLECTION_LIMIT) {
-        onFirstPage?.({
-          issues: [...issues],
-          truncated: false,
-          syncedAt,
-          fullAt: Date.now(),
-          etag: undefined,
-        });
-      }
-    }
-    first = false;
-  } while (cursor !== null && issues.length < COLLECTION_LIMIT);
-  return {
-    issues,
-    truncated: cursor !== null,
-    syncedAt,
-    fullAt: Date.now(),
-    etag: undefined,
-  };
-};
+      query,
+      null,
+      Math.max(1, held?.more?.pages ?? 1),
+      PAGE_SIZE,
+      signal,
+      onFirstPage === undefined
+        ? undefined
+        : (partial) => {
+            onFirstPage(runRead(partial));
+          }
+    )
+  );
 
 /**
  * Folds what changed since `held` into it, or answers null when the server
@@ -221,13 +276,128 @@ const readDelta = async (
       held.issues,
       { issues: page.issues, removedIds },
       query.sort ?? 'updated_desc',
-      held.truncated ? COLLECTION_LIMIT : undefined,
+      held.more !== null && held.more.cursor !== null
+        ? held.issues.length
+        : undefined,
       {
         reverse: query.reverse === true,
         completedByRecency: query.completed_by_recency === true,
       }
     ),
   };
+};
+
+/**
+ * Folds a delta into rows read by status group, or answers null when the
+ * held rows cannot place it or the server asks for a full read. An unchanged
+ * answer hands back `held` itself.
+ */
+const readGroupDelta = async (
+  workspaceId: string,
+  query: IssueListFilters,
+  held: CollectionRead & { groups: GroupCursors },
+  since: string,
+  signal: AbortSignal
+): Promise<CollectionRead | null> => {
+  const { page, etag } = await listIssueDelta(
+    workspaceId,
+    { ...query, updated_since: since },
+    held.etag,
+    signal
+  );
+  if (page === null) return held;
+  if (page.resync_required === true) return null;
+  const removedIds = page.removed_ids ?? [];
+  const syncedAt = page.synced_at ?? since;
+  if (page.issues.length === 0 && removedIds.length === 0) {
+    return syncedAt === held.syncedAt && etag === held.etag
+      ? held
+      : { ...held, syncedAt, etag };
+  }
+  const folded = foldGroupDelta(held, page.issues, removedIds);
+  return folded === null ? null : { ...held, ...folded, syncedAt, etag };
+};
+
+/**
+ * The groups a full grouped read asks for: the plan's active groups, then any
+ * other group already read, each for as many pages as it held.
+ *
+ * @param plan - The list's status groups.
+ * @param held - The rows read last, or null.
+ * @param opened - Deferred groups opened since, not yet in `held`.
+ * @returns The groups to read, in load order.
+ */
+const groupStarts = (
+  plan: StatusGroupPlan,
+  held: CollectionRead | null,
+  opened: ReadonlySet<string>
+): GroupStart[] => {
+  const known = new Set([...plan.active, ...plan.deferred]);
+  const read = held?.groups ?? {};
+  const ids = [
+    ...plan.active,
+    ...plan.deferred.filter((id) => id in read || opened.has(id)),
+  ].filter((id, index, all) => known.has(id) && all.indexOf(id) === index);
+  return ids.map((statusId) => ({
+    statusId,
+    from: null,
+    pages: Math.max(1, read[statusId]?.pages ?? 1),
+    closed: plan.deferred.includes(statusId),
+  }));
+};
+
+/**
+ * One poll of a list read by status group: a delta over the rows held when
+ * they are fresh and can place it, otherwise every group read again.
+ */
+const readGroupedCollection = async (
+  workspaceId: string,
+  query: IssueListFilters,
+  plan: StatusGroupPlan,
+  held: CollectionRead | null,
+  opened: ReadonlySet<string>,
+  signal: AbortSignal,
+  onFirstPage?: FirstPageListener
+): Promise<CollectionRead> => {
+  const syncedAt = held?.syncedAt ?? null;
+  const groups = held?.groups;
+  if (
+    held !== null &&
+    groups !== undefined &&
+    syncedAt !== null &&
+    Date.now() - held.fullAt < RESYNC_MS
+  ) {
+    try {
+      const next = await readGroupDelta(
+        workspaceId,
+        query,
+        { ...held, groups },
+        syncedAt,
+        signal
+      );
+      if (next !== null) return next;
+    } catch (cause) {
+      if (signal.aborted) throw cause;
+    }
+  }
+  const read = await readGroups(
+    workspaceId,
+    query,
+    groupStarts(plan, groups === undefined ? null : held, opened),
+    PAGE_SIZE,
+    signal,
+    onFirstPage === undefined
+      ? undefined
+      : (partial) => {
+          onFirstPage({
+            ...partial,
+            more: null,
+            fullAt: Date.now(),
+            etag: undefined,
+          });
+        }
+  );
+  return { ...read, more: null, fullAt: Date.now(), etag: undefined };
 };
 
 /**
@@ -262,7 +432,141 @@ const readCollection = async (
       if (signal.aborted) throw cause;
     }
   }
-  return readAll(workspaceId, query, signal, onFirstPage);
+  return readAll(workspaceId, query, held, signal, onFirstPage);
+};
+
+/**
+ * The key an issue collection is read under, shared by the hook and
+ * {@link prefetchIssueCollection} so a prefetch lands where the hook reads.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param scope - What the rows belong to, such as a team.
+ * @param query - The list filters and sort.
+ * @param byStatusGroup - True for a list read one status group at a time,
+ *   whose rows are held apart from the same query read whole.
+ * @returns The query key.
+ */
+export const issueCollectionKey = (
+  workspaceId: string,
+  scope: string,
+  query: IssueListFilters,
+  byStatusGroup = false
+): readonly string[] =>
+  byStatusGroup
+    ? ['issue-collection', workspaceId, scope, JSON.stringify(query), 'groups']
+    : ['issue-collection', workspaceId, scope, JSON.stringify(query)];
+
+/** How many finished prefetched reads are held for a hook's first delta. */
+const PREFETCHED_READS_HELD = 8;
+
+/** First pages of prefetches still reading their later pages, by serialized key. */
+const prefetchedFirstPages = new Map<string, CollectionRead>();
+
+/** Finished prefetched reads not yet taken over by a hook, by serialized key. */
+const prefetchedReads = new Map<string, CollectionRead>();
+
+/** Hooks waiting on a prefetched first page. */
+const firstPageListeners = new Set<() => void>();
+
+/** Tells every waiting hook that a prefetched first page came or went. */
+const notifyFirstPages = (): void => {
+  for (const listener of firstPageListeners) listener();
+};
+
+/**
+ * Subscribes to prefetched first pages.
+ *
+ * @param listener - Called when one arrives or is dropped.
+ * @returns The unsubscribe call.
+ */
+const subscribeFirstPages = (listener: () => void): (() => void) => {
+  firstPageListeners.add(listener);
+  return () => {
+    firstPageListeners.delete(listener);
+  };
+};
+
+/**
+ * Holds a finished prefetched read for the hook that mounts on its key, so the
+ * hook's next poll asks for a delta instead of every page again.
+ */
+const holdPrefetchedRead = (key: string, read: CollectionRead): void => {
+  prefetchedReads.delete(key);
+  prefetchedReads.set(key, read);
+  while (prefetchedReads.size > PREFETCHED_READS_HELD) {
+    const oldest = prefetchedReads.keys().next().value;
+    if (oldest === undefined) break;
+    prefetchedReads.delete(oldest);
+  }
+};
+
+/**
+ * Hands over the prefetched read held for a key, once.
+ *
+ * @param key - The serialized query key.
+ * @returns The read, or null when none is held.
+ */
+const takePrefetchedRead = (key: string): CollectionRead | null => {
+  const read = prefetchedReads.get(key) ?? null;
+  prefetchedReads.delete(key);
+  return read;
+};
+
+/**
+ * Starts the read {@link useIssueCollection} makes for the same arguments,
+ * under the same key, before the hook mounts. A hook that mounts while it
+ * runs joins it rather than reading again, draws its first page as soon as
+ * that lands, and polls for deltas from it afterwards. A cached read fresher
+ * than the poll interval is left alone. Never rejects.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param scope - What the rows belong to, such as a team.
+ * @param query - The list filters and sort.
+ * @param statusGroups - The status groups a list read one group at a time
+ *   reads, as the hook will be given them; null or absent reads it whole.
+ * @returns A promise that settles once the read has.
+ */
+export const prefetchIssueCollection = (
+  workspaceId: string,
+  scope: string,
+  query: IssueListFilters,
+  statusGroups: StatusGroupPlan | null = null
+): Promise<void> => {
+  if (workspaceId === '') return Promise.resolve();
+  const queryKey = issueCollectionKey(
+    workspaceId,
+    scope,
+    query,
+    statusGroups !== null
+  );
+  const key = JSON.stringify(queryKey);
+  return prefetchPolledQuery(
+    queryKey,
+    async ({ signal }) => {
+      const onPartial = (partial: CollectionRead): void => {
+        if (signal.aborted) return;
+        prefetchedFirstPages.set(key, partial);
+        notifyFirstPages();
+      };
+      const read =
+        statusGroups === null
+          ? await readAll(workspaceId, query, null, signal, onPartial)
+          : await readGroupedCollection(
+              workspaceId,
+              query,
+              statusGroups,
+              null,
+              new Set(),
+              signal,
+              onPartial
+            );
+      holdPrefetchedRead(key, read);
+      return read;
+    },
+    { staleTimeMs: POLL_MS }
+  ).finally(() => {
+    if (prefetchedFirstPages.delete(key)) notifyFirstPages();
+  });
 };
 
 /** How {@link useIssueCollection} behaves beyond its query. */
@@ -272,7 +576,35 @@ export interface IssueCollectionOptions {
    * dropping back to loading, for a list whose query grows as it pages.
    */
   holdRows?: boolean;
+  /**
+   * Reads the list one status group at a time, under a key of its own: the
+   * active groups at once, each deferred group once its `fetchNext` is
+   * called. Null or absent reads the list as one query.
+   */
+  statusGroups?: StatusGroupPlan | null | undefined;
 }
+
+/** A status group's read in flight or failed, by status id. */
+interface GroupActivity {
+  fetching: ReadonlySet<string>;
+  errors: ReadonlyMap<string, unknown>;
+}
+
+/**
+ * Counts the rows of each status.
+ *
+ * @param issues - The rows.
+ * @returns How many rows carry each status id.
+ */
+const countByStatus = (
+  issues: readonly OrderedIssueRead[]
+): Map<string, number> => {
+  const counts = new Map<string, number>();
+  for (const issue of issues) {
+    counts.set(issue.status_id, (counts.get(issue.status_id) ?? 0) + 1);
+  }
+  return counts;
+};
 
 /**
  * Reads the issues a query matches and writes changes to them optimistically.
@@ -288,9 +620,24 @@ export const useIssueCollection = (
 ): IssueCollection => {
   const auth = useQueryAuth();
   const queryJson = JSON.stringify(query);
+  const plan = options.statusGroups ?? null;
+  const byStatusGroup = plan !== null;
   const queryKey = useMemo(
-    () => ['issue-collection', workspaceId, scope, queryJson] as const,
-    [workspaceId, scope, queryJson]
+    () =>
+      issueCollectionKey(
+        workspaceId,
+        scope,
+        JSON.parse(queryJson) as IssueListFilters,
+        byStatusGroup
+      ),
+    [workspaceId, scope, queryJson, byStatusGroup]
+  );
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const openedRef = useRef<Set<string>>(new Set());
+  const serializedKey = JSON.stringify(queryKey);
+  const prefetchedFirstPage = useSyncExternalStore(subscribeFirstPages, () =>
+    prefetchedFirstPages.get(serializedKey)
   );
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const heldRef = useRef<HeldRead | null>(null);
@@ -301,18 +648,30 @@ export const useIssueCollection = (
   const { data, isLoading, error } = usePolledQuery(
     async ({ signal }) => {
       const key = JSON.stringify(queryKey);
-      const held = heldRef.current?.key === key ? heldRef.current.read : null;
-      const read = await readCollection(
-        workspaceId,
-        JSON.parse(queryJson) as IssueListFilters,
-        held,
-        signal,
+      const held =
+        heldRef.current?.key === key
+          ? heldRef.current.read
+          : takePrefetchedRead(key);
+      const onFirstPage =
         held === null
-          ? (partial) => {
+          ? (partial: CollectionRead): void => {
               if (!signal.aborted) setFirstPage({ key, read: partial });
             }
-          : undefined
-      );
+          : undefined;
+      const parsed = JSON.parse(queryJson) as IssueListFilters;
+      const groupPlan = planRef.current;
+      const read =
+        groupPlan === null
+          ? await readCollection(workspaceId, parsed, held, signal, onFirstPage)
+          : await readGroupedCollection(
+              workspaceId,
+              parsed,
+              groupPlan,
+              held,
+              openedRef.current,
+              signal,
+              onFirstPage
+            );
       heldRef.current = { key, read };
       return read;
     },
@@ -330,7 +689,7 @@ export const useIssueCollection = (
   const landed = data !== undefined && data !== null;
   if (landed && firstPage !== null) setFirstPage(null);
   const early =
-    firstPage?.key === JSON.stringify(queryKey) ? firstPage.read : undefined;
+    firstPage?.key === serializedKey ? firstPage.read : prefetchedFirstPage;
   const shown = data ?? early ?? (options.holdRows === true ? last : undefined);
   const loadingMore = !landed && early !== undefined;
   const read = shown?.issues;
@@ -343,6 +702,172 @@ export const useIssueCollection = (
     () => overlaid.filter((issue) => !hidden.has(issue.id)),
     [overlaid, hidden]
   );
+
+  const [activity, setActivity] = useState<GroupActivity>(() => ({
+    fetching: new Set(),
+    errors: new Map(),
+  }));
+  const fetchingRef = useRef<Set<string>>(new Set());
+  const markActivity = useCallback(
+    (statusId: string, fetching: boolean, failure: unknown): void => {
+      if (fetching) fetchingRef.current.add(statusId);
+      else fetchingRef.current.delete(statusId);
+      setActivity((current) => {
+        const nextFetching = new Set(current.fetching);
+        if (fetching) nextFetching.add(statusId);
+        else nextFetching.delete(statusId);
+        const errors = new Map(current.errors);
+        if (failure === null) errors.delete(statusId);
+        else errors.set(statusId, failure);
+        return { fetching: nextFetching, errors };
+      });
+    },
+    []
+  );
+
+  const fetchGroup = useCallback(
+    async (statusId: string): Promise<void> => {
+      const groupPlan = planRef.current;
+      if (groupPlan === null) return;
+      openedRef.current.add(statusId);
+      const key = JSON.stringify(queryKey);
+      const held =
+        heldRef.current?.key === key
+          ? heldRef.current.read
+          : (getPolledQueryData(queryKey, CollectionReadSchema) ?? null);
+      if (held === null || fetchingRef.current.has(statusId)) return;
+      const from: GroupCursor | null = held.groups?.[statusId] ?? null;
+      if (from !== null && from.cursor === null) return;
+      markActivity(statusId, true, null);
+      try {
+        const run = await readGroupRun(
+          workspaceId,
+          JSON.parse(queryJson) as IssueListFilters,
+          {
+            statusId,
+            from,
+            pages: 1,
+            closed: groupPlan.deferred.includes(statusId),
+          },
+          PAGE_SIZE,
+          new AbortController().signal
+        );
+        const current =
+          heldRef.current?.key === key
+            ? heldRef.current.read
+            : getPolledQueryData(queryKey, CollectionReadSchema);
+        if (current === undefined || current === null) {
+          markActivity(statusId, false, null);
+          return;
+        }
+        const next: CollectionRead = {
+          ...current,
+          ...withGroupRun(
+            { issues: current.issues, groups: current.groups ?? {} },
+            run
+          ),
+        };
+        heldRef.current = { key, read: next };
+        setPolledQueryData(queryKey, next);
+        markActivity(statusId, false, null);
+      } catch (cause) {
+        markActivity(statusId, false, cause);
+      }
+    },
+    [workspaceId, queryJson, queryKey, markActivity]
+  );
+
+  const fetchMore = useCallback(async (): Promise<void> => {
+    const key = JSON.stringify(queryKey);
+    const held =
+      heldRef.current?.key === key
+        ? heldRef.current.read
+        : (getPolledQueryData(queryKey, CollectionReadSchema) ?? null);
+    const from = held?.more ?? null;
+    if (from === null || from.cursor === null) return;
+    if (fetchingRef.current.has(WHOLE_LIST)) return;
+    markActivity(WHOLE_LIST, true, null);
+    try {
+      const run = await readPageRun(
+        workspaceId,
+        JSON.parse(queryJson) as IssueListFilters,
+        from,
+        1,
+        PAGE_SIZE,
+        new AbortController().signal
+      );
+      const current =
+        heldRef.current?.key === key
+          ? heldRef.current.read
+          : getPolledQueryData(queryKey, CollectionReadSchema);
+      if (current?.more === null || current?.more === undefined) {
+        markActivity(WHOLE_LIST, false, null);
+        return;
+      }
+      const next: CollectionRead = {
+        ...current,
+        issues: withMoreRows(current.issues, run.issues),
+        more: run.paging,
+      };
+      heldRef.current = { key, read: next };
+      setPolledQueryData(queryKey, next);
+      markActivity(WHOLE_LIST, false, null);
+    } catch (cause) {
+      markActivity(WHOLE_LIST, false, cause);
+    }
+  }, [workspaceId, queryJson, queryKey, markActivity]);
+
+  const paging = shown?.more ?? null;
+  const more = useMemo((): StatusGroupLoad | undefined => {
+    if (plan !== null || paging === null) return undefined;
+    return {
+      requested: true,
+      total: paging.total,
+      totalIsLowerBound: paging.totalIsLowerBound,
+      loadedCount: issues.length,
+      hasMore: paging.cursor !== null,
+      isFetching: activity.fetching.has(WHOLE_LIST),
+      error: activity.errors.get(WHOLE_LIST) ?? null,
+      fetchNext: () => {
+        void fetchMore();
+      },
+    };
+  }, [plan, paging, issues.length, activity, fetchMore]);
+
+  const heldGroups = shown?.groups;
+  useEffect(() => {
+    if (heldGroups === undefined) return;
+    for (const statusId of openedRef.current) {
+      if (!(statusId in heldGroups)) void fetchGroup(statusId);
+    }
+  }, [heldGroups, fetchGroup]);
+
+  const groups = useMemo(():
+    ReadonlyMap<string, StatusGroupLoad> | undefined => {
+    if (plan === null) return undefined;
+    const counts = countByStatus(issues);
+    const loads = new Map<string, StatusGroupLoad>();
+    for (const statusId of [...plan.active, ...plan.deferred]) {
+      const group = heldGroups?.[statusId];
+      const requested =
+        group !== undefined ||
+        plan.active.includes(statusId) ||
+        activity.fetching.has(statusId);
+      loads.set(statusId, {
+        requested,
+        total: group?.total ?? null,
+        totalIsLowerBound: group?.totalIsLowerBound ?? false,
+        loadedCount: counts.get(statusId) ?? 0,
+        hasMore: group === undefined || group.cursor !== null,
+        isFetching: activity.fetching.has(statusId),
+        error: activity.errors.get(statusId) ?? null,
+        fetchNext: () => {
+          void fetchGroup(statusId);
+        },
+      });
+    }
+    return loads;
+  }, [plan, issues, heldGroups, activity, fetchGroup]);
 
   const remove = useCallback(
     async (ids: readonly string[]): Promise<void> => {
@@ -476,13 +1001,16 @@ export const useIssueCollection = (
     issues,
     isLoading: isLoading && shown === undefined,
     error,
-    truncated: shown?.truncated ?? false,
+    more,
     loadingMore,
     queryKey,
     update,
     remove,
     archive,
     archivedOnly,
+    groups,
+    sortedWithinLoaded:
+      plan === null ? undefined : sortsWithinLoaded(query.sort),
   };
 };
 

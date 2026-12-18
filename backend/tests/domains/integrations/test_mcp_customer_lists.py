@@ -116,3 +116,19 @@ def test_list_issues_filters_by_customer_fields(client: TestClient, repositories
     assert refusal(tool(client, secret, "list_issues", {"team_id": TEAM, "customer_revenue_min": "lots"}))
     guest = mint_for(repositories, GUEST, ("issues:read",))
     assert refusal(tool(client, guest, "list_issues", {"team_id": TEAM, "customer_status_id": ["active"]}))
+
+
+def test_list_customers_pages_with_a_cursor(client: TestClient, repositories: Any, issue: Issue) -> None:
+    """`limit` bounds a page and `next_cursor` reads the rest, for customers and the workspace's requests."""
+    first, second = sorted([_ask(repositories, "issue", issue.issue_id), _ask(repositories, "issue", issue.issue_id)])
+    secret = mint_for(repositories, MEMBER, ("projects:read",))
+
+    page = answer(tool(client, secret, "list_customers", {"limit": 1}))
+    rest = answer(tool(client, secret, "list_customers", {"limit": 1, "cursor": page["next_cursor"]}))
+    asks = answer(tool(client, secret, "list_customer_requests", {"limit": 1}))
+    more = answer(tool(client, secret, "list_customer_requests", {"limit": 1, "cursor": asks["next_cursor"]}))
+
+    assert [row["customer_id"] for row in page["customers"]] == [first]
+    assert [row["customer_id"] for row in rest["customers"]] == [second]
+    assert page["customers"][0]["request_count"] == 1
+    assert [row["customer_id"] for row in asks["requests"] + more["requests"]] == [first, second]

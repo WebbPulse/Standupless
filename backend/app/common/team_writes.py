@@ -202,6 +202,7 @@ def create_team(
             repositories.teams.create_action(team),
             repositories.memberships.put_action(membership),
             *(repositories.team_config.create_status_action(row) for row in statuses),
+            repositories.counters.seed_team_issue_counts_action(workspace_id, team.team_id),
         ]
         if payload.parent_team_id is not None:
             actions.append(repositories.team_config.parent_action(workspace_id, team.team_id, payload.parent_team_id))
@@ -268,7 +269,7 @@ def update_team(
     source: str | None = None,
     can_see: Callable[[str], bool] | None = None,
 ) -> Team:
-    """Change a team's name, key prefix, description, estimate scale, label sync, privacy or parent.
+    """Change a team's name, key prefix, description, estimate scale, label sync, privacy, parent or required fields.
 
     A new key prefix is applied first, in its own transaction, so a 409 on a taken
     prefix leaves every other field of the patch unapplied too. Making a team

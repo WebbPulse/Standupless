@@ -17,6 +17,20 @@ the environment's run on the same commit finishes successfully, so a deploy neve
 Lambda version while an apply is moving the aliases. A push that does not touch `terraform/` gets
 no run, and the deploy goes ahead once the plane reports that.
 
+## Stripe billing: `terraform/stripe`
+
+The Stripe products, prices and customer portal configuration live in their own root,
+`terraform/stripe`, applied by the `Standupless-Stripe` and `Standupless-Stripe-staging`
+workspaces with `env/production.tfvars` and `env/staging.tfvars`. Those workspaces run no
+speculative plans on pull requests, so the restricted Stripe key is never read by a run a pull
+request can trigger. The cost is that a merge touching `terraform/stripe/**` applies to live
+Stripe with no plan to read first: review of the `.tf` and `.tfvars` diff is the gate, and every
+pull request that touches it must say exactly what changes in Stripe.
+
+The root holds nothing Standupless specific: product name, environment, the key's SSM parameter
+name, the Stripe account, products, prices, portal settings and the ids of objects to import all
+arrive as variables, so another product can reuse it with its own tfvars.
+
 ## What this builds
 
 Single region, `us-west-2`. Route 53 and ACM for the served domain, CloudFront and S3 for the SPA,
@@ -172,13 +186,14 @@ Each value lives in exactly one of five places.
 | `E2E_API_ID` | `api_id` |
 | `E2E_ACCESS_LOG_GROUP` | `api_access_log_group` |
 | `SLACK_CONFIG_ROLE_ARN`, optional | `slack_config_role_arn`, the same value on both environments; the deploy workflow defaults to it |
-| `LAMBDA_DEPLOY_TARGETS_API` | `backend_deploy_targets.api`, the raw JSON string (`terraform output -json backend_deploy_targets \| jq -r .api`) |
-| `LAMBDA_DEPLOY_TARGETS_WORKER` | `backend_deploy_targets.worker`, taken the same way |
+| `LAMBDA_DEPLOY_TARGETS_API` | none; WebbPulse-Platform writes `backend_deploy_targets.api` on its next apply after this workspace's |
+| `LAMBDA_DEPLOY_TARGETS_WORKER` | none; WebbPulse-Platform writes `backend_deploy_targets.worker` the same way, and the e2e live-alias check reads it |
 | `LAMBDA_ARTIFACT_BUCKET` | none; WebbPulse-Platform writes it for the account's `webbpulse-lambda-artifacts-<account>-us-west-2` bucket |
 
 The deploy workflow's backend jobs fail while a `LAMBDA_DEPLOY_TARGETS_*` variable is unset on the
-Environment, so set both once the apply that creates `module.backend` lands. After an apply that
-changes the backend's configuration, run Deploy Backend by `workflow_dispatch` to publish it.
+Environment, so the first deploy waits for the WebbPulse-Platform apply that follows the one creating
+`module.backend`. A change to the backend's aliases reaches the deploy only after that Platform
+apply; then run Deploy Backend by `workflow_dispatch` to publish it.
 
 `CI_AWS_ROLE_ARN` is repository-scoped rather than environment-scoped, because a `pull_request` job
 cannot read an Environment whose deployment branch policy admits only `main` and `staging`. Take the

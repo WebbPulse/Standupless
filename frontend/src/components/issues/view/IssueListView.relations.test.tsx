@@ -23,6 +23,7 @@ import {
 import { defaultViewState, type IssueContext } from '../../../lib/issueView';
 import type { WorkspaceRead } from '../../../types/Api';
 import IssueListView from './IssueListView';
+import { READY_READ } from '../../../test/readState';
 
 vi.mock('../AddRelationDialog', () => ({
   default: ({
@@ -108,6 +109,7 @@ const lists: IssueContextState = {
   context,
   forTeam: () => context,
   isLoading: false,
+  read: READY_READ,
   createLabel: () => Promise.resolve(null),
 };
 
@@ -124,7 +126,6 @@ const renderView = (issues: OrderedIssueRead[], canEdit = true) => {
     issues,
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
   };

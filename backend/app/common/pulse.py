@@ -11,6 +11,10 @@ visible, and an initiative's needs a workspace member other than a guest, which
 are the same rules the project and initiative routes apply. An entry whose
 project or initiative is gone is skipped.
 
+The feeds and the unread count read only the projects and initiatives the events
+they look at name, by key, as they reach them, so what one page or one count
+reads grows with the page and never with how many projects the workspace holds.
+
 A person follows a project they lead or are a member of, an initiative they own,
 and every project inside an initiative they follow, unless they unfollowed it.
 An explicit follow or unfollow is stored and wins over all of that. The "for me"
@@ -31,9 +35,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Iterator, Literal, Mapping
+from typing import Any, Callable, Iterable, Iterator, Literal, Mapping
 
-from webbpulse.dynamodb import encode_start_key
+from webbpulse.dynamodb import encode_start_key, gather_reads
 
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
@@ -142,6 +146,132 @@ def load_subjects(repositories: Repositories, viewer: PulseViewer) -> PulseSubje
         initiatives={row.initiative_id: row for row in repositories.planning.list_initiatives(viewer.workspace_id)},
         explicit=repositories.planning.list_pulse_follows(viewer.workspace_id, viewer.user_id),
     )
+
+
+@dataclass
+class _SubjectReader:
+    """The projects and initiatives a feed has met so far, read by key the first time an event names them.
+
+    Attributes:
+        repositories: Where the rows are read from.
+        workspace_id: The workspace whose subjects are read.
+        subjects: What has been read, with the reader's explicit follows when the feed needs them.
+        absent: The subjects already looked for and not found, so they are not read again.
+    """
+
+    repositories: Repositories
+    workspace_id: str
+    subjects: PulseSubjects
+    absent: set[tuple[str, str]] = field(default_factory=set)
+
+    def _project_reader(self, project_id: str) -> Callable[[], Project | None]:
+        """A read of one project by key, for `gather_reads`.
+
+        Args:
+            project_id: The project to read.
+
+        Returns:
+            A callable answering the project, or `None` when it is gone.
+        """
+        return lambda: self.repositories.planning.get_project(self.workspace_id, project_id)
+
+    def _read_projects(self, project_ids: set[str]) -> None:
+        """Read the projects among `project_ids` not met yet, concurrently.
+
+        Args:
+            project_ids: The projects some events name.
+        """
+        wanted = sorted(
+            project_id
+            for project_id in project_ids
+            if project_id not in self.subjects.projects and ("project", project_id) not in self.absent
+        )
+        for project_id, row in zip(
+            wanted, gather_reads([self._project_reader(project_id) for project_id in wanted]), strict=True
+        ):
+            if row is None:
+                self.absent.add(("project", project_id))
+            else:
+                self.subjects.projects[project_id] = row
+
+    def _read_initiatives(self, initiative_ids: set[str]) -> None:
+        """Read the initiatives among `initiative_ids` not met yet, in one batch.
+
+        Args:
+            initiative_ids: The initiatives some events or their projects name.
+        """
+        wanted = {
+            initiative_id
+            for initiative_id in initiative_ids
+            if initiative_id not in self.subjects.initiatives and ("initiative", initiative_id) not in self.absent
+        }
+        if not wanted:
+            return
+        found = self.repositories.planning.get_initiatives(self.workspace_id, wanted)
+        self.subjects.initiatives.update((row.initiative_id, row) for row in found)
+        self.absent.update(
+            ("initiative", initiative_id) for initiative_id in wanted - {row.initiative_id for row in found}
+        )
+
+    def meet(self, events: Iterable[PulseEvent]) -> PulseSubjects:
+        """Read what `events` are about, and the initiatives their projects sit in, that has not been read yet.
+
+        Args:
+            events: The events about to be resolved.
+
+        Returns:
+            Every subject read so far.
+        """
+        batch = list(events)
+        self._read_projects(
+            {event.project_id for event in batch if event.subject_type != "initiative" and event.project_id}
+        )
+        initiative_ids = {
+            event.initiative_id for event in batch if event.subject_type == "initiative" and event.initiative_id
+        }
+        for event in batch:
+            project = self.subjects.projects.get(event.project_id or "") if event.subject_type != "initiative" else None
+            if project is not None:
+                initiative_ids.update(project.initiative_ids)
+        self._read_initiatives(initiative_ids)
+        return self.subjects
+
+
+def _subject_reader(repositories: Repositories, viewer: PulseViewer, *, follows: bool) -> _SubjectReader:
+    """A subject reader for one feed, holding the reader's explicit follows when the feed filters by them.
+
+    Args:
+        repositories: Where the rows are read from.
+        viewer: Who is reading.
+        follows: Whether to read the reader's explicit follows, which only "for me" needs.
+
+    Returns:
+        A reader with no projects or initiatives read yet.
+    """
+    explicit = repositories.planning.list_pulse_follows(viewer.workspace_id, viewer.user_id) if follows else {}
+    return _SubjectReader(
+        repositories, viewer.workspace_id, PulseSubjects(projects={}, initiatives={}, explicit=explicit)
+    )
+
+
+def _batches(events: Iterable[PulseEvent], size: int) -> Iterator[list[PulseEvent]]:
+    """`events` in consecutive lists of `size`, the last one shorter when they run out.
+
+    Args:
+        events: The events to group, read lazily.
+        size: How many events each list holds.
+
+    Yields:
+        The next list of events.
+    """
+    batch: list[PulseEvent] = []
+    for event in events:
+        batch.append(event)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
 def implicitly_follows_project(project: Project, user_id: str) -> bool:
@@ -254,26 +384,43 @@ def list_feed(
 
     The partition is read in pages and filtered to what the reader may see, so a
     page is filled from as many reads as it takes, up to `SCAN_LIMIT` events, and
-    the cursor resumes after the last event looked at.
+    the cursor resumes after the last event looked at. The projects and
+    initiatives are read by key a page's worth of events at a time, so a page
+    reads the subjects it shows rather than every one in the workspace.
+
+    Args:
+        repositories: Where the feed is read from.
+        viewer: Who is reading.
+        scope: "for_me" or "recent".
+        cursor: Where the previous page ended, or `None` for the first page.
+        limit: The most entries to answer, `DEFAULT_LIMIT` when `None`.
+
+    Returns:
+        The page's entries and the cursor to the next page, `None` when there is none.
     """
     size = max(1, min(limit or DEFAULT_LIMIT, MAX_LIMIT))
-    subjects = load_subjects(repositories, viewer)
+    reader = _subject_reader(repositories, viewer, follows=scope == "for_me")
     read_at = repositories.planning.get_pulse_read(viewer.workspace_id, viewer.user_id)
     entries: list[PulseEntry] = []
     last: PulseEvent | None = None
     scanned = 0
     exhausted = True
-    for event in _scan(repositories, viewer.workspace_id, _start_key(cursor, viewer, scope), SCAN_LIMIT + 1):
-        if len(entries) >= size or scanned >= SCAN_LIMIT:
-            exhausted = False
+    events = _scan(repositories, viewer.workspace_id, _start_key(cursor, viewer, scope), SCAN_LIMIT + 1)
+    for batch in _batches(events, size):
+        subjects = reader.meet(batch[: SCAN_LIMIT - scanned])
+        for event in batch:
+            if len(entries) >= size or scanned >= SCAN_LIMIT:
+                exhausted = False
+                break
+            scanned += 1
+            last = event
+            resolved = _resolve(event, viewer, subjects, scope)
+            if resolved is None:
+                continue
+            project, initiative = resolved
+            entries.append(PulseEntry(event, project, initiative, is_unread(event, viewer, read_at)))
+        if not exhausted:
             break
-        scanned += 1
-        last = event
-        resolved = _resolve(event, viewer, subjects, scope)
-        if resolved is None:
-            continue
-        project, initiative = resolved
-        entries.append(PulseEntry(event, project, initiative, is_unread(event, viewer, read_at)))
     if exhausted or last is None:
         return entries, None
     key = {"workspace_id": viewer.workspace_id, "planning_key": last.planning_key}
@@ -295,6 +442,19 @@ def engagement(repositories: Repositories, event: PulseEvent) -> int:
     return len(thread.comments) + len(thread.reactions_on(event.update_id))
 
 
+def _engagement_reader(repositories: Repositories, event: PulseEvent) -> Callable[[], int]:
+    """A read of one entry's engagement, for `gather_reads`.
+
+    Args:
+        repositories: Where the update's thread is read from.
+        event: The entry scored.
+
+    Returns:
+        A callable answering the entry's replies plus reactions.
+    """
+    return lambda: engagement(repositories, event)
+
+
 def list_popular(
     repositories: Repositories,
     viewer: PulseViewer,
@@ -307,22 +467,38 @@ def list_popular(
 
     Ties fall to the newer update, then the larger event id, so the order is
     stable between reads and the offset cursor resumes where the last page ended.
+    Ranking needs every update in the window, so the window's events are read
+    whole, up to `SCAN_LIMIT`; only the projects and initiatives they name are
+    read, by key, and their engagement is read concurrently.
+
+    Args:
+        repositories: Where the feed is read from.
+        viewer: Who is reading.
+        cursor: Where the previous page ended, or `None` for the first page.
+        limit: The most entries to answer, `DEFAULT_LIMIT` when `None`.
+        now: The moment the window ends, the current time when `None`.
+
+    Returns:
+        The page's entries and the cursor to the next page, `None` when there is none.
     """
     size = max(1, min(limit or DEFAULT_LIMIT, MAX_LIMIT))
     since = (now or utc_now()) - POPULAR_WINDOW
-    subjects = load_subjects(repositories, viewer)
+    reader = _subject_reader(repositories, viewer, follows=False)
     read_at = repositories.planning.get_pulse_read(viewer.workspace_id, viewer.user_id)
-    ranked: list[tuple[int, PulseEntry]] = []
+    window: list[PulseEvent] = []
     for event in _scan(repositories, viewer.workspace_id, None, SCAN_LIMIT):
         if event.created_at < since:
             break
-        if event.event_type not in POPULAR_EVENT_TYPES:
-            continue
+        if event.event_type in POPULAR_EVENT_TYPES:
+            window.append(event)
+    subjects = reader.meet(window)
+    shown: list[PulseEntry] = []
+    for event in window:
         resolved = _resolve(event, viewer, subjects, "recent")
-        if resolved is None:
-            continue
-        entry = PulseEntry(event, resolved[0], resolved[1], is_unread(event, viewer, read_at))
-        ranked.append((engagement(repositories, event), entry))
+        if resolved is not None:
+            shown.append(PulseEntry(event, resolved[0], resolved[1], is_unread(event, viewer, read_at)))
+    scores = gather_reads([_engagement_reader(repositories, entry.event) for entry in shown])
+    ranked = list(zip(scores, shown, strict=True))
     ranked.sort(key=lambda pair: (pair[0], pair[1].event.created_at, pair[1].event.event_id), reverse=True)
     scope = cursor_scope(viewer, "popular")
     offset = decode_offset_cursor(cursor, scope)
@@ -357,19 +533,63 @@ def entries_between(
 
 
 def unread_count(repositories: Repositories, viewer: PulseViewer) -> int:
-    """How many "for me" entries the reader has not read, up to `UNREAD_CAP`."""
-    subjects = load_subjects(repositories, viewer)
+    """How many "for me" entries the reader has not read, up to `UNREAD_CAP`.
+
+    The badge is polled, so it reads the marker and the newest events and stops
+    at the first event the marker covers: with nothing new that is two reads.
+    The reader's follows and the projects and initiatives the unread events name
+    are read only when there is an unread event to judge, by key, never the
+    whole workspace.
+
+    Args:
+        repositories: Where the count is read from.
+        viewer: Who is reading.
+
+    Returns:
+        The number of unread "for me" entries, at most `UNREAD_CAP`.
+    """
     read_at = repositories.planning.get_pulse_read(viewer.workspace_id, viewer.user_id)
+    reader: _SubjectReader | None = None
     count = 0
+    for page in _unread_pages(repositories, viewer, read_at):
+        if not page:
+            continue
+        reader = reader or _subject_reader(repositories, viewer, follows=True)
+        subjects = reader.meet(page)
+        for event in page:
+            if _resolve(event, viewer, subjects, "for_me") is None:
+                continue
+            count += 1
+            if count >= UNREAD_CAP:
+                return count
+    return count
+
+
+def _unread_pages(
+    repositories: Repositories, viewer: PulseViewer, read_at: datetime | None
+) -> Iterator[list[PulseEvent]]:
+    """The reader's unread events, newest first, one list per read of the partition.
+
+    Stops at the first event the marker covers, or after `SCAN_LIMIT` events.
+
+    Args:
+        repositories: Where the events are read from.
+        viewer: Who is reading.
+        read_at: When the reader last read their Pulse, `None` when never.
+
+    Yields:
+        The unread events of one read, someone else's and newer than the marker.
+    """
+    page: list[PulseEvent] = []
     for event in _scan(repositories, viewer.workspace_id, None, SCAN_LIMIT):
         if read_at is not None and event.created_at <= read_at:
             break
-        if not is_unread(event, viewer, read_at) or _resolve(event, viewer, subjects, "for_me") is None:
-            continue
-        count += 1
-        if count >= UNREAD_CAP:
-            break
-    return count
+        if is_unread(event, viewer, read_at):
+            page.append(event)
+        if len(page) >= PAGE_SIZE:
+            yield page
+            page = []
+    yield page
 
 
 def mark_read(repositories: Repositories, viewer: PulseViewer, at: datetime | None = None) -> datetime:

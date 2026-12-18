@@ -43,6 +43,7 @@ export const listAllInitiatives = async (
 ): Promise<InitiativeRead[]> => {
   const initiatives: InitiativeRead[] = [];
   let cursor: string | null = null;
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- client-side-aggregate: the initiatives page groups and counts the whole set (PLAT-756)
   do {
     const page = await listInitiatives(
       workspaceId,
