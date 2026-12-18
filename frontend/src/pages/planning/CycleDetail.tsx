@@ -76,7 +76,7 @@ import {
   matchingCycles,
   mergeCycles,
   mergeHistories,
-  readRolledUpCycles,
+  readMatchingCycles,
 } from '../../lib/cycleRollUp';
 import { errorMessage } from '../../lib/errors';
 import { useOptimisticRecord } from '../../lib/optimistic';
@@ -378,16 +378,23 @@ export const CycleDetail: React.FC = () => {
     () => subTeams.map((other) => other.id),
     [subTeams]
   );
+  const ownStart = own?.start_date ?? '';
+  const ownEnd = own?.end_date ?? '';
   const readMatches = useCallback(
     ({ signal }: { signal?: AbortSignal }) =>
-      readRolledUpCycles(workspaceId, teamId, signal),
-    [workspaceId, teamId]
+      readMatchingCycles(
+        workspaceId,
+        teamId,
+        { start_date: ownStart, end_date: ownEnd },
+        signal
+      ),
+    [workspaceId, teamId, ownStart, ownEnd]
   );
   const { data: matchData } = usePolledQuery(readMatches, {
     parse: CycleReadArraySchema,
     intervalMs: POLL_MS,
     enabled: rollUp && own !== undefined,
-    queryKey: ['cycleRollUp', workspaceId, teamId],
+    queryKey: ['cycleRollUp', workspaceId, teamId, ownStart, ownEnd],
     auth,
   });
   const matches = useMemo(

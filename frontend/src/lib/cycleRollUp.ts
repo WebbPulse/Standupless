@@ -15,39 +15,69 @@ import type {
   RollupCounts,
 } from '../types/Api';
 
-/** How many cycles one page of the rolled up list asks for, the most the route allows. */
-const ROLL_UP_PAGE_SIZE = 100;
+/** How many cycles one page of a cycle list asks for, the most the route allows. */
+export const CYCLE_PAGE_SIZE = 100;
 
 /**
- * A parent team's cycles with its visible sub-teams' rolled in, read to the
- * end of the cursor, since the merged list pages by offset over every team's
- * cycles and the newest sit last. Stops on a repeated cursor rather than
- * looping on it.
+ * One page of a team's cycles, newest first, with its visible sub-teams'
+ * rolled in when `rollUp` is set. The route keeps every cycle of one start
+ * date on the same page, so a page rolls up on its own, and the newest page
+ * paints after one request however long the team's history runs.
+ *
+ * @param workspaceId - The workspace the team is in.
+ * @param teamId - The team whose cycles are read.
+ * @param rollUp - Whether to roll in the sub-teams' cycles.
+ * @param cursor - The cursor of the page before, or undefined for the newest.
+ * @param signal - Aborts the read.
+ * @returns The page's cycles, newest first, and the cursor to older ones.
  */
-export const readRolledUpCycles = async (
+export const readCyclePage = (
   workspaceId: string,
   teamId: string,
+  rollUp: boolean,
+  cursor: string | undefined,
+  signal?: AbortSignal
+): Promise<CycleListRead> =>
+  listCycles(
+    workspaceId,
+    {
+      team_id: teamId,
+      order: 'desc',
+      limit: CYCLE_PAGE_SIZE,
+      ...(rollUp ? { include_sub_teams: true } : {}),
+      ...(cursor === undefined ? {} : { cursor }),
+    },
+    signal
+  );
+
+/**
+ * The cycles of a team and its visible sub-teams that cover exactly `cycle`'s
+ * days, which hold the sub-teams' share of it, from one filtered request.
+ *
+ * @param workspaceId - The workspace the team is in.
+ * @param teamId - The parent team.
+ * @param cycle - The parent's cycle whose days are matched.
+ * @param signal - Aborts the read.
+ * @returns Every cycle on those days, the parent's own included.
+ */
+export const readMatchingCycles = async (
+  workspaceId: string,
+  teamId: string,
+  cycle: Pick<CycleRead, 'start_date' | 'end_date'>,
   signal?: AbortSignal
 ): Promise<CycleRead[]> => {
-  const rows: CycleRead[] = [];
-  let cursor: string | null = null;
-  // eslint-disable-next-line webbpulse-perf/no-full-drain -- client-side-aggregate: the roll-up matches every team's cycles by date (PLAT-759)
-  do {
-    const page: CycleListRead = await listCycles(
-      workspaceId,
-      {
-        team_id: teamId,
-        include_sub_teams: true,
-        limit: ROLL_UP_PAGE_SIZE,
-        ...(cursor === null ? {} : { cursor }),
-      },
-      signal
-    );
-    rows.push(...page.cycles);
-    if (page.next_cursor !== null && page.next_cursor === cursor) break;
-    cursor = page.next_cursor;
-  } while (cursor !== null);
-  return rows;
+  const page = await listCycles(
+    workspaceId,
+    {
+      team_id: teamId,
+      include_sub_teams: true,
+      start_date: cycle.start_date,
+      end_date: cycle.end_date,
+      limit: CYCLE_PAGE_SIZE,
+    },
+    signal
+  );
+  return page.cycles;
 };
 
 /** Whether two cycles cover the same days. */
@@ -163,3 +193,61 @@ export const mergeHistories = (
     left.date.localeCompare(right.date)
   );
 };
+
+/**
+ * Older cycle pages joined after the ones held, dropping any cycle already
+ * held, since a poll of the newest page can shift a cycle across the boundary.
+ *
+ * @param held - The cycles already loaded.
+ * @param incoming - The next page's cycles.
+ * @returns Both, each cycle once.
+ */
+export const mergeCyclePages = (
+  held: CycleRead[],
+  incoming: CycleRead[]
+): CycleRead[] => {
+  const seen = new Set(held.map((row) => row.cycle_id));
+  return [...held, ...incoming.filter((row) => !seen.has(row.cycle_id))];
+};
+
+/**
+ * Cycles oldest first by start date, the team and id breaking a tie, the order
+ * the page's groups read in whichever way the pages arrived.
+ *
+ * @param rows - The cycles to order.
+ * @returns A sorted copy.
+ */
+export const byStartDate = (rows: readonly CycleRead[]): CycleRead[] =>
+  [...rows].sort(
+    (left, right) =>
+      left.start_date.localeCompare(right.start_date) ||
+      left.team_id.localeCompare(right.team_id) ||
+      left.cycle_id.localeCompare(right.cycle_id)
+  );
+
+/**
+ * Whether the loaded cycles stop short of the one in view, so the previous
+ * arrow could not yet find its neighbour: no loaded cycle of the team that
+ * steps (not cancelled) starts before it while older pages remain.
+ *
+ * @param rows - The cycles loaded so far.
+ * @param teamId - The team the switcher steps through.
+ * @param cycle - The cycle in view.
+ * @param hasMore - Whether older pages remain.
+ * @returns True when another older page is needed.
+ */
+export const needsOlderCycles = (
+  rows: readonly CycleRead[],
+  teamId: string,
+  cycle: CycleRead,
+  hasMore: boolean
+): boolean =>
+  hasMore &&
+  !rows.some(
+    (row) =>
+      row.team_id === teamId &&
+      row.status !== 'cancelled' &&
+      row.cycle_id !== cycle.cycle_id &&
+      (row.start_date.localeCompare(cycle.start_date) ||
+        row.cycle_id.localeCompare(cycle.cycle_id)) < 0
+  );

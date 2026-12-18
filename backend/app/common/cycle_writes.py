@@ -16,7 +16,7 @@ against today in the team's own timezone, as `team_time` reads it.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import ConditionFailed, encode_start_key
@@ -62,6 +62,31 @@ def with_gaps(bodies: list[CycleRead], cycles: list[Cycle]) -> list[CycleRead]:
     return [body.model_copy(update={"gap_before_days": gaps.get(body.cycle_id)}) for body in bodies]
 
 
+CycleOrder = Literal["asc", "desc"]
+"""Which way a cycle list runs by start date: oldest first or newest first."""
+
+
+def window_whole_dates(merged: list[CycleRead], offset: int, limit: int) -> list[CycleRead]:
+    """The page of `merged` from `offset`, widened so no start date splits across pages.
+
+    A parent team's cycle and its sub-teams' matching cycles share a start date,
+    so keeping each start date on one page lets a caller roll a page up on its own.
+
+    Args:
+        merged: The whole list, in page order.
+        offset: Where the page starts.
+        limit: How many cycles the page asks for.
+
+    Returns:
+        At least `limit` cycles where that many remain, plus any after them that
+        share the last one's start date.
+    """
+    end = min(offset + limit, len(merged))
+    while 0 < end < len(merged) and end > offset and merged[end].start_date == merged[end - 1].start_date:
+        end += 1
+    return merged[offset:end]
+
+
 def list_cycles(
     repositories: Repositories,
     context: AuthzContext,
@@ -71,6 +96,9 @@ def list_cycles(
     cursor: Optional[str],
     limit: int,
     include_sub_teams: bool = False,
+    order: CycleOrder = "asc",
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
 ) -> tuple[list[CycleRead], Optional[str]]:
     """One page of a team's cycles by start date, and the next cursor.
 
@@ -82,10 +110,31 @@ def list_cycles(
     read, as the issue list does, so a private sub-team stays out for anyone
     outside it. That roll-up reads each team's cycles whole, a bounded set a team
     plans by hand, and pages over the merged order.
+
+    A newest-first order, or a `start_date` or `end_date` naming the exact days a
+    cycle must cover, pages over that same whole chain, which the gaps read
+    already costs, so a page needs one request whatever the team's history.
+    Those pages keep every cycle of one start date together.
+
+    Args:
+        repositories: The data access layer.
+        context: The caller.
+        team_id: The team whose cycles are listed.
+        status_filter: Only cycles in this derived status, or every status.
+        cursor: Where the page resumes, from the previous page.
+        limit: How many cycles the page asks for.
+        include_sub_teams: Also list the readable sub-teams' cycles.
+        order: Oldest first or newest first, by start date.
+        start_date: Only cycles starting on this day.
+        end_date: Only cycles ending on this day.
+
+    Returns:
+        The page's cycles and the cursor for the next page, or None at the end.
     """
     require_team_reader(repositories, context, team_id)
     teams = listed_teams(repositories, context, team_id, include_sub_teams=include_sub_teams)
-    if len(teams) == 1:
+    chained = order == "desc" or start_date is not None or end_date is not None
+    if len(teams) == 1 and not chained:
         scope = f"cycles:{context.workspace_id}:{team_id}"
         rows, last_key = repositories.planning.list_cycles(
             context.workspace_id,
@@ -107,12 +156,19 @@ def list_cycles(
         chain = repositories.planning.list_for_roadmap(context.workspace_id, member)
         today = team_today(repositories, context.workspace_id, member).isoformat()
         for body in with_gaps([CycleRead.from_row(row, today, count_unestimated=counted) for row in chain], chain):
-            if status_filter is None or body.status == status_filter:
+            if (
+                (status_filter is None or body.status == status_filter)
+                and (start_date is None or body.start_date == start_date)
+                and (end_date is None or body.end_date == end_date)
+            ):
                 merged.append(body)
-    merged.sort(key=lambda body: (body.start_date, body.team_id, body.cycle_id))
-    scope = f"cycles-rollup:{context.workspace_id}:{team_id}:{status_filter or 'all'}"
+    merged.sort(key=lambda body: (body.start_date, body.team_id, body.cycle_id), reverse=order == "desc")
+    scope = (
+        f"cycles-rollup:{context.workspace_id}:{team_id}:{status_filter or 'all'}"
+        f":{int(include_sub_teams)}:{order}:{start_date or ''}:{end_date or ''}"
+    )
     offset = decode_offset_cursor(cursor, scope)
-    window = merged[offset : offset + limit]
+    window = window_whole_dates(merged, offset, limit)
     next_offset = offset + len(window)
     return window, encode_offset_cursor(next_offset, scope) if next_offset < len(merged) else None
 
