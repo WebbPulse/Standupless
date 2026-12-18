@@ -4,7 +4,10 @@
  * workspace at a time, and is deleted on sign out.
  */
 
+import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openLocalDatabase } from './localStore/database';
+import { localStoreName } from './localStore/names';
 import {
   clearPolledQueryCache,
   createMemoryQueryCacheStore,
@@ -255,6 +258,18 @@ describe('queryPersistence', () => {
       globalThis.localStorage.getItem('standupless.queryCache.v1.namespaces')
     ).toBeNull();
     expect(rememberedWorkspaceId('acme')).toBeNull();
+  });
+
+  it('deletes the local store databases in the same sign out', async () => {
+    const factory = new IDBFactory();
+    vi.stubGlobal('indexedDB', factory);
+    const db = await openLocalDatabase(factory, localStoreName('u-1', 'ws-1'));
+    db.close();
+
+    await clearQueryPersistence(store);
+
+    await expect(factory.databases()).resolves.toEqual([]);
+    vi.unstubAllGlobals();
   });
 
   it('remembers the workspace id a slug resolved to', () => {
