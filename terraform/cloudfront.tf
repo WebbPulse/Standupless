@@ -26,7 +26,8 @@
 # The attachments bucket is listed in both host forms because presigned URLs
 # use the global s3.amazonaws.com host while regional ones may appear in time.
 locals {
-  frontend_prerendered_paths = ["/contact", "/download", "/pricing", "/privacy", "/refunds", "/terms"]
+  frontend_signed_path_patterns = ["/assets/*", "*.png", "*.svg", "*.ico", "*.webmanifest", "/openapi.json"]
+  frontend_prerendered_paths    = ["/contact", "/download", "/pricing", "/privacy", "/refunds", "/terms"]
 
   api_origin      = local.custom_domain ? "https://api.${local.domain_name}" : "https://*.execute-api.${var.aws_region}.amazonaws.com"
   realtime_origin = "wss://*.execute-api.${var.aws_region}.amazonaws.com"
@@ -74,7 +75,7 @@ locals {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.93.0"
+  version = "2.95.0"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"
@@ -120,14 +121,16 @@ module "frontend" {
     origin_request_policy_id_all_viewer_except_host_header = module.staging_access_gate[0].origin_request_policy_id_all_viewer_except_host_header
 
     login_origin_id = "${local.prefix}-access-gate-login"
+
+    unsigned_document_routes = module.staging_access_gate[0].spa_frontend_access_gate.unsigned_document_routes
+    signed_path_patterns     = local.same_origin_api ? local.frontend_signed_path_patterns : []
   } : null
 
   public_paths = [
     "/robots.txt",
     "/sitemap.xml",
     "/email-logo.png",
-    "/.well-known/apple-app-site-association",
-    "/.well-known/assetlinks.json",
+    "/.well-known/*",
   ]
 
   create_dns_records = local.custom_domain
