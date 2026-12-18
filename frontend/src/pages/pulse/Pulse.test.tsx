@@ -759,3 +759,47 @@ describe('the Pulse entry menu', () => {
     expect(screen.queryByText('Project page')).not.toBeInTheDocument();
   });
 });
+
+describe('the Pulse page while its feed loads', () => {
+  it('holds a placeholder and shows no empty state while the feed is pending', async () => {
+    listPulse.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+    const placeholder = screen
+      .getByRole('status', { name: 'Loading Pulse' })
+      .closest('[data-pending]');
+    expect(placeholder).toHaveAttribute('data-pending', 'held');
+    await waitFor(() => {
+      expect(placeholder).toHaveAttribute('data-pending', 'shown');
+    });
+    expect(screen.queryByText(/No updates/)).not.toBeInTheDocument();
+  });
+
+  it('shows a loud error with a retry, not the empty state, and reports the failure', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    listPulse.mockRejectedValueOnce(
+      Object.assign(new Error('Service Unavailable'), { status: 503 })
+    );
+    listPulse.mockResolvedValue(pageOf([]));
+    renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your Pulse.'
+    );
+    expect(screen.queryByText(/No updates/)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(consoleError).toHaveBeenCalledWith(
+        '[standupless] required read failed',
+        { read: 'pulse', message: 'Service Unavailable', status: 503 }
+      );
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(
+      await screen.findByText(
+        'No updates yet. Follow a project or initiative to see its updates here.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+});
