@@ -74,7 +74,7 @@ locals {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.92.0"
+  version = "2.93.0"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"
@@ -87,10 +87,10 @@ module "frontend" {
   viewer_request_function = {
     domain            = local.active_domain
     canonical_host    = "apex"
-    prerendered_paths = local.frontend_prerendered_paths
+    prerendered_paths = local.same_origin_api ? local.frontend_prerendered_paths : null
   }
 
-  api_origin = local.custom_domain ? {
+  api_origin = local.same_origin_api ? {
     domain_name = "api.${local.domain_name}"
   } : null
 
