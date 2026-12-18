@@ -1,8 +1,9 @@
 /**
  * Search across the teams a person can see: issues, projects, initiatives,
- * documents and comments, grouped by kind. The result set is capped rather
- * than paged, because the contract does not mint a cursor over an intersection
- * of posting lists, so this page offers a narrower term instead of a next page.
+ * documents and comments, grouped by kind. The contract does not mint a cursor
+ * over an intersection of posting lists, so a kind tab reads more by asking for
+ * a larger limit as its list end nears view, up to the route's cap, and past
+ * that the page offers a narrower term instead of a next page.
  *
  * The term, team, kind and status filter live in the address, so a search can
  * be shared, survives a reload and comes back on the back button. Typing
@@ -33,6 +34,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -52,6 +54,7 @@ import {
 import { searchAll } from '../../api/views';
 import ProjectStatusGlyph from '../../components/planning/ProjectStatusGlyph';
 import { ErrorAlert } from '../../components/ui/alert';
+import ListEndFoot from '../../components/ui/list-end-foot';
 import Avatar from '../../components/ui/avatar';
 import EmptyState from '../../components/ui/empty-state';
 import Label from '../../components/ui/label';
@@ -97,6 +100,7 @@ import type { StatusLike } from '../../lib/statusAppearance';
 import type {
   MemberRead,
   SearchCommentRead,
+  SearchListRead,
   SearchResultRead,
   SearchType,
   StatusCategory,
@@ -106,8 +110,30 @@ import { useQueryAuth } from '@webbpulse/auth/react';
 import { useTeams } from '../../hooks/useTeams';
 import { SearchReadSchema } from '../../api/schemas.generated';
 
-/** How many hits of each kind the route is asked for, which is also what it caps at. */
+/** How many hits of each kind the first read asks the route for. */
 const RESULT_LIMIT = 50;
+
+/** How many more hits a kind tab asks for each time its list end nears view. */
+const GROW_BY = 50;
+
+/** The most hits of one kind the route answers in one read. */
+const SEARCH_MAX_LIMIT = 200;
+
+/** One kind tab's longer read, held for the search it was made under. */
+interface GrownKind {
+  searchId: string;
+  kind: SearchType;
+  limit: number;
+  rows: Required<SearchListRead>;
+}
+
+/** A kind tab's longer read in flight or failed, for the search it was made under. */
+interface GrowState {
+  searchId: string;
+  kind: SearchType;
+  pending: boolean;
+  error: unknown;
+}
 
 /** How many hits of each kind the All tab lists before offering the kind's own tab. */
 const PREVIEW_LIMIT = 5;
@@ -351,11 +377,41 @@ export const Search: React.FC = () => {
     void navigate(issuePath(slug, deferred.toUpperCase()));
   }, [isKey, navigate, slug, deferred]);
 
-  const results = data?.results ?? [];
-  const projects = data?.projects ?? [];
-  const initiatives = data?.initiatives ?? [];
-  const documents = data?.documents ?? [];
-  const comments = data?.comments ?? [];
+  const searchId = JSON.stringify([
+    workspaceId,
+    deferred,
+    teamId,
+    statusCategory,
+  ]);
+  const searchIdRef = useRef(searchId);
+  useEffect(() => {
+    searchIdRef.current = searchId;
+  }, [searchId]);
+  const [grownKind, setGrownKind] = useState<GrownKind | null>(null);
+  const [growState, setGrowState] = useState<GrowState | null>(null);
+  const grown =
+    grownKind !== null && grownKind.searchId === searchId ? grownKind : null;
+  const growing =
+    growState !== null &&
+    growState.searchId === searchId &&
+    growState.kind === tab
+      ? growState
+      : null;
+
+  /** The hits of one kind, from the longer read when that kind has one. */
+  const rowsOf = <K extends keyof Required<SearchListRead>>(
+    kind: SearchType,
+    field: K
+  ): Required<SearchListRead>[K] | [] =>
+    grown !== null && grown.kind === kind
+      ? grown.rows[field]
+      : (data?.[field] ?? []);
+
+  const results = rowsOf('issues', 'results');
+  const projects = rowsOf('projects', 'projects');
+  const initiatives = rowsOf('initiatives', 'initiatives');
+  const documents = rowsOf('documents', 'documents');
+  const comments = rowsOf('comments', 'comments');
 
   const counts: Record<SearchType, number> = {
     issues: results.length,
@@ -365,6 +421,45 @@ export const Search: React.FC = () => {
     comments: comments.length,
   };
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+
+  /** How many hits of a kind the read it is drawn from asked for. */
+  const limitOf = (kind: SearchType): number =>
+    grown !== null && grown.kind === kind ? grown.limit : RESULT_LIMIT;
+
+  const tabHasMore =
+    tab !== '' &&
+    counts[tab] >= limitOf(tab) &&
+    limitOf(tab) < SEARCH_MAX_LIMIT;
+
+  /** Asks the route for more of the open kind, replacing its rows once they land. */
+  const growTab = (): void => {
+    if (tab === '' || !tabHasMore || growing?.pending === true) return;
+    const kind = tab;
+    const limit = Math.min(limitOf(kind) + GROW_BY, SEARCH_MAX_LIMIT);
+    const startedOn = searchId;
+    setGrowState({ searchId: startedOn, kind, pending: true, error: null });
+    searchAll(workspaceId, deferred, {
+      ...(teamId === '' ? {} : { team_id: teamId }),
+      ...(statusCategory === '' ? {} : { status_category: statusCategory }),
+      type: kind,
+      limit,
+    }).then(
+      (rows) => {
+        if (searchIdRef.current !== startedOn) return;
+        setGrownKind({ searchId: startedOn, kind, limit, rows });
+        setGrowState(null);
+      },
+      (failure: unknown) => {
+        if (searchIdRef.current !== startedOn) return;
+        setGrowState({
+          searchId: startedOn,
+          kind,
+          pending: false,
+          error: failure,
+        });
+      }
+    );
+  };
 
   /** Whether a kind is listed under the current tab. */
   const shows = (kind: SearchType): boolean =>
@@ -594,8 +689,13 @@ export const Search: React.FC = () => {
 
   const showsIssueFilter = tab === '' || tab === 'issues';
   const capped = (Object.keys(counts) as SearchType[]).some(
-    (kind) => shows(kind) && counts[kind] >= RESULT_LIMIT
+    (kind) =>
+      shows(kind) &&
+      counts[kind] >= limitOf(kind) &&
+      (tab === '' || limitOf(kind) >= SEARCH_MAX_LIMIT)
   );
+  const capLimit = tab === '' ? RESULT_LIMIT : limitOf(tab);
+  const tabLabel = TABS.find((option) => option.value === tab)?.label ?? '';
 
   return (
     <WorkspaceShell
@@ -1070,10 +1170,20 @@ export const Search: React.FC = () => {
                 </ul>
               </section>
             )}
+            {tab !== '' && counts[tab] > 0 && (
+              <ListEndFoot
+                hasMore={tabHasMore}
+                isFetching={growing?.pending === true}
+                error={growing?.error ?? null}
+                onLoadMore={growTab}
+                loadedCount={counts[tab]}
+                noun={tabLabel.toLowerCase()}
+              />
+            )}
             {capped && (
               <p className="px-4 py-3 text-xs text-text-faint lg:px-6">
-                Showing the first {RESULT_LIMIT} matches of each kind. Narrow
-                the term to see fewer, more exact ones.
+                Showing the first {capLimit} matches of each kind. Narrow the
+                term to see fewer, more exact ones.
               </p>
             )}
           </>

@@ -11,8 +11,9 @@ exact rather than a relevance guess, so it is answered from
 them, is also looked up as the source key an imported issue was posted under,
 so the key an issue had in the tool it came from still finds it.
 
-Search is not paged. The MVP caps at `limit` and says so; a cursor over an
-intersection of posting lists is a post-MVP decision alongside the OpenSearch one.
+Search is not paged. It caps at `limit`, which a kind tab grows as its list end
+nears view; a cursor over an intersection of posting lists is a post-MVP decision
+alongside the OpenSearch one.
 
 A query matches its last word as a prefix and every other word whole, as
 `SearchQuery` reads it: the prefix is answered by the word posted whole or by
