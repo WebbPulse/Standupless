@@ -19,7 +19,7 @@ variable "environment" {
 }
 
 variable "aws_region" {
-  description = "AWS region holding the SSM parameter with the Stripe Terraform key. The AWS provider is used for nothing but that one read."
+  description = "AWS region holding the SSM parameter with the Stripe Terraform key, in the workspace's own account. The AWS provider is used for nothing but that one read."
   type        = string
   default     = "us-west-2"
 
