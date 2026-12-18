@@ -26,7 +26,7 @@ from app.common.db.dynamo.teams import Team, TeamRepository
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_parents import parents_of
-from app.common.issue_privacy import can_see_issue
+from app.common.issue_privacy import can_see_issue, issue_reader
 from app.common.issue_rules import TRIAGE_STATUS_NAME, load_visible_issue, shown_status_id
 from app.common.issue_rules import not_found as issue_not_found
 from app.common.plan_features import PLAN_FEATURE_UNAVAILABLE
@@ -723,7 +723,8 @@ def summaries_json(
     """
     page = list(rows)
     teams = call.repositories.teams
-    parents = parents_of(call.repositories.issues, teams, call.context.workspace_id, page)
+    readable = issue_reader(call.repositories, call.context)
+    parents = parents_of(call.repositories.issues, teams, call.context.workspace_id, page, readable)
     return [project_summary(summary_json(teams, row, parents.get(row.parent_id or "")), fields) for row in page]
 
 

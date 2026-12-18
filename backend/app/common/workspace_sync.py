@@ -213,7 +213,7 @@ def sync_issue_page(
         for row in current_all(repositories.teams, rows)
         if row.workspace_id == workspace_id and row.team_id == team_id and readable(row)
     ]
-    parents = parents_of(repositories.issues, repositories.teams, workspace_id, kept)
+    parents = parents_of(repositories.issues, repositories.teams, workspace_id, kept, readable)
     return SyncIssuePageRead(
         issues=[SyncIssueRead.from_issue(row, parents.get(row.parent_id) if row.parent_id else None) for row in kept],
         next_cursor=next_cursor,
