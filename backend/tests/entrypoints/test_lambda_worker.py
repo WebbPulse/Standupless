@@ -18,10 +18,29 @@ from fastapi import FastAPI
 from webbpulse.events import register_stream_consumer
 
 from app import lambda_worker
-from app.lambda_worker import Dispatcher, UnknownWorkerAlias, WorkerInvocationFailed, alias_from_arn
+from app.lambda_worker import (
+    Dispatcher,
+    UnknownWorkerAlias,
+    WorkerInvocationFailed,
+    alias_from_arn,
+    is_health_probe,
+)
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 FUNCTION = "arn:aws:lambda:us-west-2:212598081999:function:standupless-staging-events"
+
+
+def _health_event(method: str = "GET", path: str = "/health") -> dict[str, Any]:
+    """The HTTP API payload v2 event the deploy's invoke smoke sends."""
+    return {
+        "version": "2.0",
+        "routeKey": "$default",
+        "rawPath": path,
+        "rawQueryString": "",
+        "headers": {"user-agent": "webbpulse-lambda-api-deploy-smoke"},
+        "requestContext": {"http": {"method": method, "path": path}, "requestId": "smoke"},
+        "isBase64Encoded": False,
+    }
 
 
 @dataclass
@@ -166,3 +185,80 @@ def test_a_real_consumer_answers_an_empty_batch(alias: str) -> None:
     """The real entrypoints build, start and answer through the dispatcher."""
     dispatch = Dispatcher()
     assert dispatch({"Records": []}, Context(f"{FUNCTION}:{alias}")) == {"batchItemFailures": []}
+
+
+@pytest.mark.parametrize(
+    ("event", "probe"),
+    [
+        (_health_event(), True),
+        (_health_event(method="POST"), False),
+        (_health_event(path="/events"), False),
+        ({"Records": [{"eventID": "1"}]}, False),
+        ({"requestContext": {"eventType": "MESSAGE", "routeKey": "$default"}, "body": "{}"}, False),
+        ({**_health_event(), "version": "1.0"}, False),
+        ([], False),
+    ],
+)
+def test_only_the_http_get_health_event_is_a_probe(event: Any, probe: bool) -> None:
+    """Stream, queue, schedule and WebSocket events never look like the smoke."""
+    assert is_health_probe(event) is probe
+
+
+def test_a_health_probe_on_a_routed_alias_starts_its_consumer_and_answers_200() -> None:
+    """The smoke proves the alias's consumer imports and starts, and handles no records."""
+    import json
+
+    seen: List[Any] = []
+    started: List[str] = []
+    dispatch = Dispatcher({"a": "consumer.a"}, lambda module: _recording_app(seen, module, started))
+
+    answer = dispatch(_health_event(), Context(f"{FUNCTION}:a"))
+
+    assert answer["statusCode"] == 200
+    assert json.loads(answer["body"]) == {
+        "status": "healthy",
+        "service": "Standupless worker",
+        "alias": "a",
+        "consumer": "consumer.a",
+    }
+    assert started == ["consumer.a"]
+    assert seen == []
+
+
+@pytest.mark.parametrize(("qualifier", "alias"), [(":live", "live"), ("", None), (":3", None)])
+def test_a_health_probe_on_an_unrouted_qualifier_answers_200_without_a_consumer(
+    qualifier: str, alias: str | None
+) -> None:
+    """The worker's plain alias is a deploy target too, so the smoke reaches it."""
+    import json
+
+    built: List[str] = []
+
+    def load(module: str) -> FastAPI:
+        """Record a build that must not happen."""
+        built.append(module)
+        return FastAPI()
+
+    answer = Dispatcher({"a": "consumer.a"}, load)(_health_event(), Context(f"{FUNCTION}{qualifier}"))
+
+    assert answer["statusCode"] == 200
+    assert json.loads(answer["body"])["alias"] == alias
+    assert json.loads(answer["body"])["consumer"] is None
+    assert built == []
+
+
+def test_a_health_probe_fails_when_the_consumer_cannot_start() -> None:
+    """A consumer that cannot build fails the smoke instead of answering 200."""
+
+    def load(_module: str) -> FastAPI:
+        """Fail like a broken import."""
+        raise ImportError("broken consumer")
+
+    with pytest.raises(ImportError):
+        Dispatcher({"a": "consumer.a"}, load)(_health_event(), Context(f"{FUNCTION}:a"))
+
+
+@pytest.mark.parametrize("alias", ["views-search", "integrations-import"])
+def test_a_real_consumer_answers_the_health_probe(alias: str) -> None:
+    """The real entrypoints build and start through the smoke path."""
+    assert Dispatcher()(_health_event(), Context(f"{FUNCTION}:{alias}"))["statusCode"] == 200
