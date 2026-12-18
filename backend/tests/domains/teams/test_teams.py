@@ -232,6 +232,7 @@ def test_a_team_carries_the_fields_the_frontend_reads(client: TestClient, worksp
         "is_member",
         "retired_key_prefixes",
         "sync_pr_labels",
+        "required_fields",
         "private",
         "parent_team_id",
         "retired_at",
@@ -406,3 +407,24 @@ def test_creating_a_team_past_the_plan_limit_is_refused(
     assert response.status_code == 403
     assert response.json()["error_code"] == PLAN_LIMIT_REACHED
     assert repositories.teams.get_by_key_prefix(workspace, "GEM") is None
+
+
+def test_required_fields_default_empty_and_an_admin_sets_them_in_canonical_order(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """The rule starts off, takes any subset deduplicated into one order, and an empty list turns it off."""
+    make_team(repositories, workspace, TEAM, "APO")
+    sign_in(client, OWNER)
+    path = f"/api/workspaces/{workspace}/teams/{TEAM}"
+
+    before = client.get(path).json()["required_fields"]
+    set_on = client.patch(path, json={"required_fields": ["priority", "project", "priority", "labels"]})
+    unknown = client.patch(path, json={"required_fields": ["milestone"]})
+    cleared = client.patch(path, json={"required_fields": []})
+
+    assert before == []
+    assert set_on.status_code == 200
+    assert set_on.json()["required_fields"] == ["project", "labels", "priority"]
+    assert unknown.status_code == 422
+    assert cleared.json()["required_fields"] == []
+    assert repositories.teams.get(workspace, TEAM).required_fields == []

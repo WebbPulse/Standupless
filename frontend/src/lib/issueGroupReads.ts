@@ -61,6 +61,75 @@ export interface GroupsRead extends GroupedRows {
   syncedAt: string | null;
 }
 
+/** A run of pages of one list read, from page one or from a held cursor. */
+export interface PageRun {
+  issues: OrderedIssueRead[];
+  /** The list's paging after the run. */
+  paging: GroupCursor;
+  /** The delta cursor page one answered, or null when the run began later. */
+  syncedAt: string | null;
+}
+
+/**
+ * Reads a run of a list's pages, from page one or from the cursor held,
+ * stopping at the run's page count or the list's end. Page one's count is
+ * kept for the pages after it, which the server does not count.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param query - The list's filters and sort.
+ * @param from - The paging held, or null to read from page one.
+ * @param pages - How many pages to read.
+ * @param pageSize - The rows a page reads.
+ * @param signal - Aborts the read.
+ * @param onPage - Told the rows read so far after each page but the last.
+ * @returns The rows read and the list's paging after them.
+ */
+export const readPageRun = async (
+  workspaceId: string,
+  query: IssueListFilters,
+  from: GroupCursor | null,
+  pages: number,
+  pageSize: number,
+  signal: AbortSignal,
+  onPage?: (partial: PageRun) => void
+): Promise<PageRun> => {
+  const issues: OrderedIssueRead[] = [];
+  let cursor = from === null ? null : from.cursor;
+  let read = from === null ? 0 : from.pages;
+  let total = from?.total ?? null;
+  let totalIsLowerBound = from?.totalIsLowerBound ?? false;
+  let syncedAt: string | null = null;
+  const run = (): PageRun => ({
+    issues: [...issues],
+    paging: { cursor, pages: read, total, totalIsLowerBound },
+    syncedAt,
+  });
+  // eslint-disable-next-line webbpulse-perf/no-full-drain -- bounded: reads one page when paging on, and on a resync only as many pages as the list already showed, so the rows scrolled to stay (STUP-1143, STUP-1134)
+  for (let count = 0; count < pages; count += 1) {
+    const first = read === 0;
+    if (!first && cursor === null) break;
+    if (count > 0) onPage?.(run());
+    const page = await listIssues(
+      workspaceId,
+      {
+        ...query,
+        limit: pageSize,
+        ...(cursor === null ? {} : { cursor }),
+      },
+      signal
+    );
+    issues.push(...page.issues);
+    cursor = page.next_cursor;
+    read += 1;
+    if (first) {
+      total = page.total ?? null;
+      totalIsLowerBound = page.total_is_lower_bound === true;
+      syncedAt = page.synced_at ?? null;
+    }
+  }
+  return run();
+};
+
 /**
  * Reads a run of one status group's pages, from page one or from the cursor
  * held, stopping at the run's page count or the group's end.
@@ -79,41 +148,37 @@ export const readGroupRun = async (
   pageSize: number,
   signal: AbortSignal
 ): Promise<GroupRun> => {
-  const groupQuery = statusGroupQuery(query, start.statusId, start.closed);
-  const issues: OrderedIssueRead[] = [];
-  let cursor = start.from === null ? null : start.from.cursor;
-  let pages = start.from === null ? 0 : start.from.pages;
-  let total = start.from?.total ?? null;
-  let totalIsLowerBound = start.from?.totalIsLowerBound ?? false;
-  let syncedAt: string | null = null;
-  // eslint-disable-next-line webbpulse-perf/no-full-drain -- bounded: reads one page when paging on, and on a resync only as many pages as the group already showed, so the rows scrolled to stay (STUP-1143)
-  for (let read = 0; read < start.pages; read += 1) {
-    const first = pages === 0;
-    if (!first && cursor === null) break;
-    const page = await listIssues(
-      workspaceId,
-      {
-        ...groupQuery,
-        limit: pageSize,
-        ...(cursor === null ? {} : { cursor }),
-      },
-      signal
-    );
-    issues.push(...page.issues);
-    cursor = page.next_cursor;
-    pages += 1;
-    if (first) {
-      total = page.total ?? null;
-      totalIsLowerBound = page.total_is_lower_bound === true;
-      syncedAt = page.synced_at ?? null;
-    }
-  }
+  const run = await readPageRun(
+    workspaceId,
+    statusGroupQuery(query, start.statusId, start.closed),
+    start.from,
+    start.pages,
+    pageSize,
+    signal
+  );
   return {
     statusId: start.statusId,
-    issues,
-    group: { cursor, pages, total, totalIsLowerBound },
-    syncedAt,
+    issues: run.issues,
+    group: run.paging,
+    syncedAt: run.syncedAt,
   };
+};
+
+/**
+ * Appends a later page run to the rows held: its rows replace any held under
+ * the same id, the rest go after the held rows, in the order read.
+ *
+ * @param held - The rows held.
+ * @param more - The rows just read.
+ * @returns The combined rows.
+ */
+export const withMoreRows = (
+  held: readonly OrderedIssueRead[],
+  more: readonly OrderedIssueRead[]
+): OrderedIssueRead[] => {
+  const fresh = new Map(more.map((issue) => [issue.id, issue]));
+  const kept = held.filter((issue) => !fresh.has(issue.id));
+  return [...kept, ...fresh.values()];
 };
 
 /**
@@ -138,14 +203,13 @@ const earlier = (a: string | null, b: string | null): string | null => {
  * @param run - The run just read.
  * @returns The combined rows and paging.
  */
-export const withGroupRun = (held: GroupedRows, run: GroupRun): GroupedRows => {
-  const fresh = new Map(run.issues.map((issue) => [issue.id, issue]));
-  const kept = held.issues.filter((issue) => !fresh.has(issue.id));
-  return {
-    issues: [...kept, ...fresh.values()],
-    groups: { ...held.groups, [run.statusId]: run.group },
-  };
-};
+export const withGroupRun = (
+  held: GroupedRows,
+  run: GroupRun
+): GroupedRows => ({
+  issues: withMoreRows(held.issues, run.issues),
+  groups: { ...held.groups, [run.statusId]: run.group },
+});
 
 /**
  * Reads every named group at once, the requests sent in the order named, and

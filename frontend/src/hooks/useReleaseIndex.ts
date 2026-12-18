@@ -1,6 +1,7 @@
 /**
- * Every release the reader can see with the issues it carries, so a list
- * groups an issue under each release that shipped it and labels its row.
+ * The releases of a list's teams the reader can see with the issues each
+ * carries, so a list groups an issue under each release that shipped it and
+ * labels its row without reading every team's releases.
  */
 
 import { useCallback, useMemo } from 'react';
@@ -62,24 +63,32 @@ export const releaseContext = (
     ? {}
     : { releases: index.releases, issueReleases: index.byIssue };
 
-/** Reads the workspace's release index while `enabled` holds. */
+/**
+ * Reads the release index of the teams a list shows while `enabled` holds.
+ *
+ * @param workspaceId - The workspace read.
+ * @param teamIds - The teams the list shows; nothing is read while it is empty.
+ * @param enabled - Whether to read at all.
+ * @returns The releases, the release ids per issue and whether the read is pending.
+ */
 export const useReleaseIndex = (
   workspaceId: string,
+  teamIds: readonly string[],
   enabled: boolean
 ): ReleaseIndex => {
   const auth = useQueryAuth();
 
   const read = useCallback(
     ({ signal }: { signal?: AbortSignal }) =>
-      listReleaseIndex(workspaceId, signal),
-    [workspaceId]
+      listReleaseIndex(workspaceId, teamIds, signal),
+    [workspaceId, teamIds]
   );
 
   const { data, isLoading } = usePolledQuery(read, {
     parse: ReleaseIndexReadSchema,
     intervalMs: POLL_MS,
-    enabled: enabled && workspaceId !== '',
-    queryKey: releaseIndexKey(workspaceId),
+    enabled: enabled && workspaceId !== '' && teamIds.length > 0,
+    queryKey: releaseIndexKey(workspaceId, teamIds),
     auth,
   });
 

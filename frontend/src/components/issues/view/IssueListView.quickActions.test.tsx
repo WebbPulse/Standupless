@@ -109,7 +109,6 @@ const renderView = (issues: OrderedIssueRead[]) => {
     issues,
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
   };

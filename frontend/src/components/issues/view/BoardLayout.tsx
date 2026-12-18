@@ -788,6 +788,11 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
               </section>
             );
           })}
+          {env.listLoad !== undefined && (
+            <div className="sticky left-0">
+              <GroupLoadFoot load={env.listLoad} label="this board" />
+            </div>
+          )}
         </div>
       </div>
       {hidden.length + empty.length > 0 && (

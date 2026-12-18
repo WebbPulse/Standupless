@@ -50,6 +50,19 @@ A row stored before the toggle carries no `estimate_extended`, and on these scal
 it reads as extended, so a Fibonacci team keeps offering 13 and 21 as it always did.
 """
 
+RequiredIssueField = Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]
+"""A field a team can require of every issue outside triage."""
+
+REQUIRED_ISSUE_FIELDS: tuple[RequiredIssueField, ...] = (
+    "project",
+    "labels",
+    "estimate",
+    "priority",
+    "assignee",
+    "cycle",
+)
+"""Every field a team can require, in the order refusals name them."""
+
 DEFAULT_TEAM_TIMEZONE = "UTC"
 """The timezone a team that never chose one keeps its cycles in."""
 
@@ -100,6 +113,7 @@ class Team(BaseModel):
     estimate_allow_zero: bool = False
     estimate_count_unestimated: bool = False
     sync_pr_labels: bool = True
+    required_fields: list[RequiredIssueField] = Field(default_factory=list)
     timezone: str = DEFAULT_TEAM_TIMEZONE
     icon_key: str | None = None
     parent_team_id: str | None = None

@@ -144,7 +144,6 @@ const renderView = (withRemove = true) => {
     issues: [issue],
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
     ...(withRemove ? { remove } : {}),

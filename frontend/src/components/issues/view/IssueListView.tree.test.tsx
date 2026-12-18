@@ -101,7 +101,6 @@ const renderView = (
     issues: shown,
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
   };

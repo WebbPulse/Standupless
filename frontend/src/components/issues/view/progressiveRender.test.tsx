@@ -136,7 +136,6 @@ const renderView = (layout: 'list' | 'board') => {
             issues,
             isLoading: false,
             error: null,
-            truncated: false,
             queryKey: ['issues'],
             update,
           }}

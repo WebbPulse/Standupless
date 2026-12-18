@@ -759,6 +759,10 @@ export interface InviteCreatedRead extends InviteRead {
 }
 
 /** One team inside a workspace. */
+/** A field a team can require on every issue outside triage. */
+export type RequiredIssueField =
+  'project' | 'labels' | 'estimate' | 'priority' | 'assignee' | 'cycle';
+
 export interface TeamRead {
   id: string;
   workspace_id: string;
@@ -786,6 +790,8 @@ export interface TeamRead {
   icon_url?: string | null;
   /** Whether linked pull requests carry the labels of this team's issues. */
   sync_pr_labels?: boolean;
+  /** The fields every issue outside triage must have; empty means none. */
+  required_fields?: RequiredIssueField[];
   /** The IANA timezone cycles start, end and roll over at midnight in. */
   timezone?: string;
   /** Whether only team members can see the team and its issues. */
@@ -844,6 +850,8 @@ export interface TeamUpdate {
   timezone?: string | null;
   /** Whether linked pull requests carry the labels of this team's issues. */
   sync_pr_labels?: boolean;
+  /** The fields every issue outside triage must have; an empty list turns the rule off. */
+  required_fields?: RequiredIssueField[];
   /** Turning this on needs the Business plan; turning it off never does. */
   private?: boolean;
   /** A top-level team to sit under, or null to make the team top-level. */
@@ -3059,6 +3067,12 @@ export interface TriageAccept {
   status_id?: string | null;
   comment?: string | null;
   priority?: IssuePriority | null;
+  /** A project to set in the same write, to meet the team's required fields. */
+  project_id?: string | null;
+  /** The labels to set in the same write, replacing the issue's own. */
+  label_ids?: string[] | null;
+  /** An estimate to set in the same write. */
+  estimate?: string | null;
 }
 
 /** Declines a triage issue, with an optional reason kept in its history. */

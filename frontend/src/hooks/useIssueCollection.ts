@@ -44,7 +44,6 @@ import {
   bulkUpdateIssues,
   deleteIssue,
   listIssueDelta,
-  listIssues,
   type IssueListFilters,
   type OrderedIssueRead,
 } from '../api/issues';
@@ -56,10 +55,13 @@ import {
   foldGroupDelta,
   readGroupRun,
   readGroups,
+  readPageRun,
   withGroupRun,
+  withMoreRows,
   type GroupCursor,
   type GroupCursors,
   type GroupStart,
+  type PageRun,
 } from '../lib/issueGroupReads';
 import {
   sortsWithinLoaded,
@@ -81,8 +83,8 @@ import {
 /** How many rows one page reads, the list route's cap. */
 export const PAGE_SIZE = 100;
 
-/** How many rows a view reads before it stops and says it is partial. */
-export const COLLECTION_LIMIT = 500;
+/** The activity key of a list read as one query, apart from any status id. */
+const WHOLE_LIST = '';
 
 /** How often the rows are re-read. */
 const POLL_MS = 30000;
@@ -90,10 +92,14 @@ const POLL_MS = 30000;
 /** How long deltas run before the rows are read in full again, as a safety net. */
 export const RESYNC_MS = 10 * 60 * 1000;
 
-/** One page run of the list route, with whether it stopped at the ceiling. */
+/** The pages of the list route read so far, and where the list's paging stands. */
 interface CollectionRead {
   issues: OrderedIssueRead[];
-  truncated: boolean;
+  /**
+   * The paging of a list read as one query, or null for a list read one
+   * status group at a time, whose groups page apart.
+   */
+  more: GroupCursor | null;
   /** The cursor the next delta sends, or null when the server gave none. */
   syncedAt: string | null;
   /** When the rows were last read in full, in epoch milliseconds. */
@@ -115,7 +121,7 @@ const GroupCursorShape = z.object({
 /** The shape of a {@link CollectionRead} as the polled cache hands it back. */
 const CollectionReadShape = z.object({
   issues: z.array(IssueReadSchema),
-  truncated: z.boolean(),
+  more: GroupCursorShape.nullable(),
   syncedAt: z.string().nullable(),
   fullAt: z.number(),
   etag: z.union([z.string(), z.undefined()]),
@@ -142,8 +148,12 @@ export interface IssueCollection {
   issues: OrderedIssueRead[];
   isLoading: boolean;
   error: unknown;
-  /** True when more rows matched than the view reads. */
-  truncated: boolean;
+  /**
+   * The paging of a list read as one query: its count, and the next page to
+   * read when its foot nears the viewport. Absent for a list read one status
+   * group at a time.
+   */
+  more?: StatusGroupLoad | undefined;
   /**
    * True while the first page is shown and the pages after it are still
    * being read.
@@ -182,60 +192,54 @@ export interface IssueCollection {
 type FirstPageListener = (read: CollectionRead) => void;
 
 /**
- * Reads every page of a query up to the ceiling.
+ * A run of the list's pages as the rows a poll holds.
+ *
+ * @param run - The pages read.
+ * @returns The rows, the list's paging and the delta cursor.
+ */
+const runRead = (run: PageRun): CollectionRead => ({
+  issues: run.issues,
+  more: run.paging,
+  syncedAt: run.syncedAt,
+  fullAt: Date.now(),
+  etag: undefined,
+});
+
+/**
+ * Reads a list as one query: page one, or on a resync as many pages as the
+ * rows held had read, so the rows scrolled to stay. Later pages are read as
+ * the list's foot nears the viewport.
  *
  * @param workspaceId - The workspace the issues belong to.
  * @param query - The list filters and sort.
+ * @param held - The rows read last for this query, or null.
  * @param signal - Aborts the read.
- * @param onFirstPage - Called with the first page when more pages follow, so
- *   a view can draw those rows before the rest land.
- * @returns Every row read, and whether the read stopped at the ceiling.
+ * @param onFirstPage - Called with the rows read so far when more pages of a
+ *   resync follow, so a view can draw them before the rest land.
+ * @returns The rows read and the list's paging.
  */
 const readAll = async (
   workspaceId: string,
   query: IssueListFilters,
+  held: CollectionRead | null,
   signal: AbortSignal,
   onFirstPage?: FirstPageListener
-): Promise<CollectionRead> => {
-  const issues: OrderedIssueRead[] = [];
-  let cursor: string | null = null;
-  let syncedAt: string | null = null;
-  let first = true;
-  // eslint-disable-next-line webbpulse-perf/no-full-drain -- client-side-aggregate: grouped views count and place every row up to COLLECTION_LIMIT, and page one draws first through onFirstPage (PLAT-756)
-  do {
-    const page = await listIssues(
+): Promise<CollectionRead> =>
+  runRead(
+    await readPageRun(
       workspaceId,
-      {
-        ...query,
-        limit: PAGE_SIZE,
-        ...(cursor === null ? {} : { cursor }),
-      },
-      signal
-    );
-    issues.push(...page.issues);
-    cursor = page.next_cursor;
-    if (first) {
-      syncedAt = page.synced_at ?? null;
-      if (cursor !== null && issues.length < COLLECTION_LIMIT) {
-        onFirstPage?.({
-          issues: [...issues],
-          truncated: false,
-          syncedAt,
-          fullAt: Date.now(),
-          etag: undefined,
-        });
-      }
-    }
-    first = false;
-  } while (cursor !== null && issues.length < COLLECTION_LIMIT);
-  return {
-    issues,
-    truncated: cursor !== null,
-    syncedAt,
-    fullAt: Date.now(),
-    etag: undefined,
-  };
-};
+      query,
+      null,
+      Math.max(1, held?.more?.pages ?? 1),
+      PAGE_SIZE,
+      signal,
+      onFirstPage === undefined
+        ? undefined
+        : (partial) => {
+            onFirstPage(runRead(partial));
+          }
+    )
+  );
 
 /**
  * Folds what changed since `held` into it, or answers null when the server
@@ -272,7 +276,9 @@ const readDelta = async (
       held.issues,
       { issues: page.issues, removedIds },
       query.sort ?? 'updated_desc',
-      held.truncated ? COLLECTION_LIMIT : undefined,
+      held.more !== null && held.more.cursor !== null
+        ? held.issues.length
+        : undefined,
       {
         reverse: query.reverse === true,
         completedByRecency: query.completed_by_recency === true,
@@ -385,13 +391,13 @@ const readGroupedCollection = async (
       : (partial) => {
           onFirstPage({
             ...partial,
-            truncated: false,
+            more: null,
             fullAt: Date.now(),
             etag: undefined,
           });
         }
   );
-  return { ...read, truncated: false, fullAt: Date.now(), etag: undefined };
+  return { ...read, more: null, fullAt: Date.now(), etag: undefined };
 };
 
 /**
@@ -426,7 +432,7 @@ const readCollection = async (
       if (signal.aborted) throw cause;
     }
   }
-  return readAll(workspaceId, query, signal, onFirstPage);
+  return readAll(workspaceId, query, held, signal, onFirstPage);
 };
 
 /**
@@ -544,7 +550,7 @@ export const prefetchIssueCollection = (
       };
       const read =
         statusGroups === null
-          ? await readAll(workspaceId, query, signal, onPartial)
+          ? await readAll(workspaceId, query, null, signal, onPartial)
           : await readGroupedCollection(
               workspaceId,
               query,
@@ -771,6 +777,63 @@ export const useIssueCollection = (
     [workspaceId, queryJson, queryKey, markActivity]
   );
 
+  const fetchMore = useCallback(async (): Promise<void> => {
+    const key = JSON.stringify(queryKey);
+    const held =
+      heldRef.current?.key === key
+        ? heldRef.current.read
+        : (getPolledQueryData(queryKey, CollectionReadSchema) ?? null);
+    const from = held?.more ?? null;
+    if (from === null || from.cursor === null) return;
+    if (fetchingRef.current.has(WHOLE_LIST)) return;
+    markActivity(WHOLE_LIST, true, null);
+    try {
+      const run = await readPageRun(
+        workspaceId,
+        JSON.parse(queryJson) as IssueListFilters,
+        from,
+        1,
+        PAGE_SIZE,
+        new AbortController().signal
+      );
+      const current =
+        heldRef.current?.key === key
+          ? heldRef.current.read
+          : getPolledQueryData(queryKey, CollectionReadSchema);
+      if (current?.more === null || current?.more === undefined) {
+        markActivity(WHOLE_LIST, false, null);
+        return;
+      }
+      const next: CollectionRead = {
+        ...current,
+        issues: withMoreRows(current.issues, run.issues),
+        more: run.paging,
+      };
+      heldRef.current = { key, read: next };
+      setPolledQueryData(queryKey, next);
+      markActivity(WHOLE_LIST, false, null);
+    } catch (cause) {
+      markActivity(WHOLE_LIST, false, cause);
+    }
+  }, [workspaceId, queryJson, queryKey, markActivity]);
+
+  const paging = shown?.more ?? null;
+  const more = useMemo((): StatusGroupLoad | undefined => {
+    if (plan !== null || paging === null) return undefined;
+    return {
+      requested: true,
+      total: paging.total,
+      totalIsLowerBound: paging.totalIsLowerBound,
+      loadedCount: issues.length,
+      hasMore: paging.cursor !== null,
+      isFetching: activity.fetching.has(WHOLE_LIST),
+      error: activity.errors.get(WHOLE_LIST) ?? null,
+      fetchNext: () => {
+        void fetchMore();
+      },
+    };
+  }, [plan, paging, issues.length, activity, fetchMore]);
+
   const heldGroups = shown?.groups;
   useEffect(() => {
     if (heldGroups === undefined) return;
@@ -938,7 +1001,7 @@ export const useIssueCollection = (
     issues,
     isLoading: isLoading && shown === undefined,
     error,
-    truncated: shown?.truncated ?? false,
+    more,
     loadingMore,
     queryKey,
     update,
