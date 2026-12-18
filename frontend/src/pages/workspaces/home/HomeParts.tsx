@@ -1,37 +1,23 @@
 /**
  * The pieces the workspace home is drawn from: the section frame and the one
- * line rows for open pull requests, shipped issues, releases, cycles,
- * projects, project updates and inbox notifications, plus the setup
+ * line rows for open pull requests, review requests and inbox
+ * notifications, plus the setup
  * checklist a new workspace sees. Every row takes the same keyboard props an
  * issue row does, so j and k walk the whole page as one list.
  */
 
 import type React from 'react';
 import {
-  LuCalendarRange,
   LuCheck,
   LuChevronRight,
-  LuCircleCheck,
   LuGithub,
-  LuRocket,
   LuUserPlus,
   LuUsers,
 } from 'react-icons/lu';
 import { Link } from 'react-router-dom';
-import ProgressBar from '../../../components/planning/ProgressBar';
-import ProjectHealthGlyph from '../../../components/planning/ProjectHealthGlyph';
-import ProjectStatusGlyph from '../../../components/planning/ProjectStatusGlyph';
-import UpdateDueBadge from '../../../components/planning/UpdateDueBadge';
 import { Kbd } from '../../../components/ui/badge';
 import RelativeTime from '../../../components/ui/relative-time';
-import { useProjectStatuses } from '../../../hooks/useProjectStatuses';
 import { cn } from '@webbpulse/ui';
-import {
-  completionPercent,
-  progressPercent,
-  daysRemainingLabel,
-  shortCountsLabel,
-} from '../../../lib/planningDisplay';
 import {
   ciStateStyle,
   reviewStateStyle,
@@ -39,13 +25,9 @@ import {
 } from '../../../lib/pullRequestStacks';
 import { pullRequestStateStyle } from '../../../lib/pullRequestState';
 import type {
-  CycleRead,
   HomePullRequestItem,
-  HomeShippedItem,
-  HomePulseItem,
   NotificationRead,
-  ProjectRead,
-  ReleaseRead,
+  ReviewItemRead,
 } from '../../../types/Api';
 
 /** The keyboard props every home row takes. */
@@ -143,42 +125,6 @@ export const SectionNote: React.FC<{
   </div>
 );
 
-/** One issue completed this week. */
-export const ShippedRow: React.FC<
-  HomeRowProps & { item: HomeShippedItem; href: string; teamName?: string }
-> = ({ item, href, teamName, isActive, rowRef, onPointerEnter }) => (
-  <li
-    ref={rowRef}
-    aria-current={isActive ? 'true' : undefined}
-    onPointerEnter={onPointerEnter}
-    className={rowClass(isActive)}
-  >
-    <LuCircleCheck
-      className="h-3.5 w-3.5 shrink-0 text-success"
-      aria-hidden="true"
-    />
-    <span className="w-16 shrink-0 truncate text-xs text-text-faint tabular-nums">
-      {item.issue.key}
-    </span>
-    <Link
-      to={href}
-      data-hover="parent"
-      className="min-w-0 flex-1 truncate text-text after:absolute after:inset-0"
-    >
-      {item.issue.title}
-    </Link>
-    {teamName !== undefined && (
-      <span className="hidden shrink-0 text-xs text-text-faint xl:inline">
-        {teamName}
-      </span>
-    )}
-    <RelativeTime
-      value={item.completed_at}
-      className="w-14 shrink-0 text-right text-xs text-text-faint"
-    />
-  </li>
-);
-
 /** One small review or check icon, named for screen readers. */
 const StatusGlyph: React.FC<{ style: StatusStyle | null; kind: string }> = ({
   style,
@@ -246,122 +192,13 @@ export const PullRequestRow: React.FC<
   );
 };
 
-/** One release that reached its team's last stage this week. */
-export const ReleaseRow: React.FC<
-  HomeRowProps & {
-    release: ReleaseRead;
-    href: string | null;
-    teamName: string;
-  }
-> = ({ release, href, teamName, isActive, rowRef, onPointerEnter }) => (
-  <li
-    ref={rowRef}
-    aria-current={isActive ? 'true' : undefined}
-    onPointerEnter={onPointerEnter}
-    className={rowClass(isActive)}
-  >
-    <LuRocket className="h-3.5 w-3.5 shrink-0 text-merged" aria-hidden="true" />
-    {href === null ? (
-      <span className="min-w-0 flex-1 truncate text-text">{release.name}</span>
-    ) : (
-      <Link
-        to={href}
-        data-hover="parent"
-        className="min-w-0 flex-1 truncate text-text after:absolute after:inset-0"
-      >
-        {release.name}
-      </Link>
-    )}
-    <span className="hidden shrink-0 text-xs text-text-faint xl:inline">
-      {teamName}
-    </span>
-    <span className="shrink-0 text-xs whitespace-nowrap text-text-faint tabular-nums">
-      {release.issue_count === 1
-        ? '1 issue'
-        : `${String(release.issue_count)} issues`}
-    </span>
-    {release.current_stage != null && (
-      <RelativeTime
-        value={release.current_stage.reached_at}
-        className="w-14 shrink-0 text-right text-xs text-text-faint"
-      />
-    )}
-  </li>
-);
-
-/** One cycle running now, with its progress. */
-export const CycleRow: React.FC<
-  HomeRowProps & { cycle: CycleRead; href: string | null; teamName: string }
-> = ({ cycle, href, teamName, isActive, rowRef, onPointerEnter }) => {
-  const percent = completionPercent(cycle.counts);
-  const name =
-    cycle.name.trim() !== ''
-      ? cycle.name
-      : `Cycle ${String(cycle.number ?? '')}`.trim();
-  const empty = cycle.counts.total === 0;
-  return (
-    <li
-      ref={rowRef}
-      aria-current={isActive ? 'true' : undefined}
-      onPointerEnter={onPointerEnter}
-      className={
-        empty
-          ? rowClass(isActive)
-          : cn(rowClass(isActive, true), 'flex-col items-stretch gap-1.5')
-      }
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <LuCalendarRange
-          className="h-3.5 w-3.5 shrink-0 text-text-faint"
-          aria-hidden="true"
-        />
-        {href === null ? (
-          <span className="min-w-0 flex-1 truncate font-medium text-text">
-            {name}
-          </span>
-        ) : (
-          <Link
-            to={href}
-            data-hover="parent"
-            className="min-w-0 flex-1 truncate font-medium text-text after:absolute after:inset-0"
-          >
-            {name}
-          </Link>
-        )}
-        <span className="shrink-0 text-xs text-text-faint">{teamName}</span>
-        {empty && (
-          <span className="shrink-0 text-xs whitespace-nowrap text-text-faint">
-            {`No issues · ${daysRemainingLabel(cycle.end_date)}`}
-          </span>
-        )}
-      </div>
-      {!empty && (
-        <>
-          <div className="flex items-center gap-3">
-            <ProgressBar percent={percent} className="flex-1" />
-            <span className="w-9 shrink-0 text-right text-xs text-text-muted tabular-nums">
-              {String(percent)}%
-            </span>
-          </div>
-          <p className="flex gap-2 text-xs text-text-faint">
-            <span className="truncate">{shortCountsLabel(cycle.counts)}</span>
-            <span className="ml-auto shrink-0">
-              {daysRemainingLabel(cycle.end_date)}
-            </span>
-          </p>
-        </>
-      )}
-    </li>
-  );
-};
-
-/** One project in flight: health, name, the stale flag and progress. */
-export const ProjectRow: React.FC<
-  HomeRowProps & { project: ProjectRead; href: string }
-> = ({ project, href, isActive, rowRef, onPointerEnter }) => {
-  const percent = progressPercent(project);
-  const { statusOf } = useProjectStatuses();
-  const status = statusOf(project);
+/** One pull request waiting on the caller's review, opening its first linked issue or the Reviews page. */
+export const ReviewRow: React.FC<
+  HomeRowProps & { item: ReviewItemRead; href: string }
+> = ({ item, href, isActive, rowRef, onPointerEnter }) => {
+  const state = pullRequestStateStyle(item.state);
+  const StateIcon = state.icon;
+  const repo = item.repository_full_name.split('/').pop() ?? '';
   return (
     <li
       ref={rowRef}
@@ -369,67 +206,34 @@ export const ProjectRow: React.FC<
       onPointerEnter={onPointerEnter}
       className={rowClass(isActive)}
     >
-      <ProjectStatusGlyph
-        status={project.status}
-        percent={percent}
-        name={status.name}
-        color={status.color}
+      <StateIcon
+        className={cn('h-3.5 w-3.5 shrink-0', state.colorClass)}
+        aria-label={state.label}
+        role="img"
       />
       <Link
         to={href}
         data-hover="parent"
         className="min-w-0 flex-1 truncate text-text after:absolute after:inset-0"
       >
-        {project.name}
+        {item.title}
       </Link>
-      <UpdateDueBadge project={project} className="relative shrink-0" />
-      {project.health !== null && (
-        <ProjectHealthGlyph health={project.health} />
-      )}
-      <span className="hidden shrink-0 text-right text-xs whitespace-nowrap text-text-faint 2xl:inline">
-        {project.target_date === null
-          ? ''
-          : daysRemainingLabel(project.target_date)}
+      <span className="hidden shrink-0 text-xs text-text-faint xl:inline">
+        {item.author_login}
       </span>
-      <span className="w-9 shrink-0 text-right text-xs text-text-muted tabular-nums">
-        {String(percent)}%
-      </span>
+      <StatusGlyph style={ciStateStyle(item.ci_state, item.state)} kind="ci" />
+      <a
+        href={item.url}
+        target="_blank"
+        rel="noreferrer"
+        className="relative z-10 hidden shrink-0 text-xs text-text-faint tabular-nums hover:text-text sm:inline"
+      >
+        {`${repo}#${String(item.number)}`}
+      </a>
     </li>
   );
 };
 
-/** The newest written update on one project. */
-export const PulseRow: React.FC<
-  HomeRowProps & { item: HomePulseItem; href: string; author: string }
-> = ({ item, href, author, isActive, rowRef, onPointerEnter }) => (
-  <li
-    ref={rowRef}
-    aria-current={isActive ? 'true' : undefined}
-    onPointerEnter={onPointerEnter}
-    className={cn(rowClass(isActive, true), 'flex-col items-stretch gap-1')}
-  >
-    <div className="flex items-center gap-2">
-      <ProjectHealthGlyph health={item.update.health} />
-      <Link
-        to={href}
-        data-hover="parent"
-        className="min-w-0 flex-1 truncate font-medium text-text after:absolute after:inset-0"
-      >
-        {item.project_name}
-      </Link>
-      <RelativeTime
-        value={item.update.created_at}
-        className="shrink-0 text-xs text-text-faint"
-      />
-    </div>
-    <p className="line-clamp-2 text-xs text-text-muted">
-      <span className="text-text-faint">{author}: </span>
-      {item.update.body}
-    </p>
-  </li>
-);
-
-/** What a notification says happened, in a few words. */
 const NOTIFICATION_VERBS: Partial<Record<NotificationRead['kind'], string>> = {
   assigned: 'assigned you',
   mentioned: 'mentioned you',

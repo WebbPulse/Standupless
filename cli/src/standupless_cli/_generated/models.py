@@ -4899,17 +4899,12 @@ class HomePullRequestItem(TypedDict):
     pull_request: PullRequestSummaryEntryRead
 
 
-class HomeShippedItem(TypedDict):
-    completed_at: str
-    completed_by: NotRequired[str | None]
-    issue: AppCommonApiSchemasIssuesIssueRead
-
-
-class HomeShippedRead(TypedDict):
-    count: int
-    items: NotRequired[list[HomeShippedItem]]
-    mine: int
-    since: str
+class HomeRead(TypedDict):
+    focus: HomeFocusRead
+    generated_at: str
+    inbox: HomeInboxRead
+    pull_requests: NotRequired[list[HomePullRequestItem]]
+    today: str
 
 
 class InboxListRead(TypedDict):
@@ -6032,27 +6027,6 @@ class DocumentTemplateListRead(TypedDict):
 class FavoriteListRead(TypedDict):
     favorites: list[FavoriteRead]
     folders: NotRequired[list[FavoriteFolderRead]]
-
-
-class HomePulseItem(TypedDict):
-    project_id: str
-    project_name: str
-    update: ProjectUpdateRead
-
-
-class HomeRead(TypedDict):
-    cycles: NotRequired[list[CycleRead]]
-    focus: HomeFocusRead
-    generated_at: str
-    inbox: HomeInboxRead
-    projects: NotRequired[list[ProjectRead]]
-    projects_total: NotRequired[int]
-    pull_requests: NotRequired[list[HomePullRequestItem]]
-    pulse: NotRequired[list[HomePulseItem]]
-    releases: NotRequired[list[ReleaseRead]]
-    shipped: HomeShippedRead
-    team_ids: list[str]
-    today: str
 
 
 class InitiativeListRead(TypedDict):

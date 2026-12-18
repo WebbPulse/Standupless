@@ -9063,39 +9063,9 @@
         "title": "HomePullRequestItem",
         "type": "object"
       },
-      "HomePulseItem": {
-        "description": "The newest update of one project, named so the line reads without a lookup.",
-        "properties": {
-          "project_id": {
-            "title": "Project Id",
-            "type": "string"
-          },
-          "project_name": {
-            "title": "Project Name",
-            "type": "string"
-          },
-          "update": {
-            "$ref": "#/components/schemas/ProjectUpdateRead"
-          }
-        },
-        "required": [
-          "project_id",
-          "project_name",
-          "update"
-        ],
-        "title": "HomePulseItem",
-        "type": "object"
-      },
       "HomeRead": {
-        "description": "Everything the workspace home draws, read in one request.\n\n`team_ids` is the scope the team sections were read over: the caller's own\nteams, or every team they can see when they belong to none. `pull_requests`\nare the open ones linked to the caller's open assigned issues, and `releases`\nare the scope teams' releases that reached their pipeline's last stage in the\nshipped window, newest first.",
+        "description": "Everything the workspace home draws, read in one request.\n\nEvery section is the caller's own: `focus` is their open assigned work,\n`pull_requests` the open ones linked to it and `inbox` their unread\nnotifications.",
         "properties": {
-          "cycles": {
-            "items": {
-              "$ref": "#/components/schemas/CycleRead"
-            },
-            "title": "Cycles",
-            "type": "array"
-          },
           "focus": {
             "$ref": "#/components/schemas/HomeFocusRead"
           },
@@ -9107,47 +9077,11 @@
           "inbox": {
             "$ref": "#/components/schemas/HomeInboxRead"
           },
-          "projects": {
-            "items": {
-              "$ref": "#/components/schemas/ProjectRead"
-            },
-            "title": "Projects",
-            "type": "array"
-          },
-          "projects_total": {
-            "default": 0,
-            "title": "Projects Total",
-            "type": "integer"
-          },
           "pull_requests": {
             "items": {
               "$ref": "#/components/schemas/HomePullRequestItem"
             },
             "title": "Pull Requests",
-            "type": "array"
-          },
-          "pulse": {
-            "items": {
-              "$ref": "#/components/schemas/HomePulseItem"
-            },
-            "title": "Pulse",
-            "type": "array"
-          },
-          "releases": {
-            "items": {
-              "$ref": "#/components/schemas/ReleaseRead"
-            },
-            "title": "Releases",
-            "type": "array"
-          },
-          "shipped": {
-            "$ref": "#/components/schemas/HomeShippedRead"
-          },
-          "team_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Team Ids",
             "type": "array"
           },
           "today": {
@@ -9158,74 +9092,10 @@
         "required": [
           "generated_at",
           "today",
-          "team_ids",
           "focus",
-          "shipped",
           "inbox"
         ],
         "title": "HomeRead",
-        "type": "object"
-      },
-      "HomeShippedItem": {
-        "description": "One issue that moved into a completed status in the window, and who is credited.",
-        "properties": {
-          "completed_at": {
-            "format": "date-time",
-            "title": "Completed At",
-            "type": "string"
-          },
-          "completed_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Completed By"
-          },
-          "issue": {
-            "$ref": "#/components/schemas/app__common__api__schemas__issues__IssueRead"
-          }
-        },
-        "required": [
-          "issue",
-          "completed_at"
-        ],
-        "title": "HomeShippedItem",
-        "type": "object"
-      },
-      "HomeShippedRead": {
-        "description": "Issues completed on the caller's teams in the window, newest first.",
-        "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/HomeShippedItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "mine": {
-            "title": "Mine",
-            "type": "integer"
-          },
-          "since": {
-            "format": "date-time",
-            "title": "Since",
-            "type": "string"
-          }
-        },
-        "required": [
-          "since",
-          "count",
-          "mine"
-        ],
-        "title": "HomeShippedRead",
         "type": "object"
       },
       "IconCommit": {

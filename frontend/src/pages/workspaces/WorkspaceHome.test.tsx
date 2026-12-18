@@ -2,12 +2,18 @@
  * The workspace home: the setup steps for a workspace with no team, the
  * ask-an-admin note for someone who may not create one, the focus groups and
  * the summary line drawn from the one home read, the focus rows' inline
- * pickers, the side sections, keyboard movement across sections, a warm
- * return that draws without a skeleton, and the per-team lists read beside
- * the home read rather than after it.
+ * pickers, the pull requests, review requests and inbox, keyboard movement
+ * across sections, a warm return that draws without a skeleton, and the home
+ * and per-team lists read beside the team list rather than after it.
  */
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -17,11 +23,11 @@ import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefini
 import type { IssueContextState } from '../../hooks/useIssueContext';
 import type { UseTeamsResult } from '../../hooks/useTeams';
 import type {
-  CycleRead,
   HomeRead,
   IssueRead,
   MemberRead,
-  ProjectRead,
+  ReviewItemRead,
+  ReviewsRead,
   TeamRead,
 } from '../../types/Api';
 import WorkspaceHome from './WorkspaceHome';
@@ -32,6 +38,7 @@ const useTeamsMock = vi.fn<() => UseTeamsResult>();
 const openCreateTeam = vi.fn<() => void>();
 const canCreateTeam = vi.fn<() => boolean>();
 const membersMock = vi.fn<() => MemberRead[]>();
+const reviewsMock = vi.fn<() => ReviewsRead | null>();
 const issueContextTeams =
   vi.fn<(workspaceId: string, teamIds: readonly string[]) => void>();
 const updateIssue =
@@ -117,6 +124,10 @@ vi.mock('../../hooks/useTeams', () => ({
 
 vi.mock('../../hooks/useWorkspaceMembers', () => ({
   useWorkspaceMembers: () => membersMock(),
+}));
+
+vi.mock('../../hooks/useSidebarData', () => ({
+  useReviews: () => reviewsMock(),
 }));
 
 vi.mock('../../hooks/useCreateTeam', () => ({
@@ -221,73 +232,10 @@ const late: IssueRead = {
   due_date: '2026-09-01',
 };
 
-/** An issue that shipped this week. */
-const shipped: IssueRead = {
-  ...issue,
-  id: 'iss-3',
-  key: 'ENG-9',
-  number: 9,
-  title: 'Cache the issue search',
-};
-
-const counts = { todo: 2, in_progress: 1, done: 1, cancelled: 0, total: 4 };
-
-/** The cycle the caller's team is running now. */
-const cycle: CycleRead = {
-  cycle_id: 'cyc-1',
-  workspace_id: 'ws-1',
-  team_id: 'team-1',
-  name: 'Cycle 12',
-  number: 12,
-  start_date: '2026-09-20',
-  end_date: '2026-10-04',
-  goal: null,
-  cancelled: false,
-  status: 'active',
-  counts,
-  created_by: 'user-1',
-  created_at: '2026-09-18T00:00:00Z',
-  updated_at: '2026-09-18T00:00:00Z',
-};
-
-/** A project in flight whose update is overdue. */
-const launch: ProjectRead = {
-  project_id: 'prj-1',
-  workspace_id: 'ws-1',
-  team_id: 'team-1',
-  team_ids: ['team-1'],
-  lead_id: null,
-  start_date: '2026-09-20',
-  name: 'Public launch',
-  description: null,
-  target_date: '2026-10-01',
-  status: 'in_progress',
-  icon: null,
-  color: null,
-  health: 'at_risk',
-  priority: 'none',
-  member_ids: [],
-  counts,
-  update_due_state: 'overdue',
-  next_update_due_at: '2026-09-30T00:00:00Z',
-  created_by: 'user-1',
-  created_at: '2026-09-18T00:00:00Z',
-  updated_at: '2026-09-18T00:00:00Z',
-};
-
-/** The last stage a release reached this week. */
-const production = {
-  stage_id: 'production',
-  name: 'Production',
-  reached_at: '2026-10-08T12:00:00Z',
-  source: 'github_deployment' as const,
-};
-
 /** A home with something in every section. */
 const fullHome = (): HomeRead => ({
   generated_at: '2026-10-09T12:00:00Z',
   today: '2026-10-09',
-  team_ids: ['team-1'],
   focus: {
     open_count: 2,
     truncated: false,
@@ -298,39 +246,6 @@ const fullHome = (): HomeRead => ({
     in_progress: [issue],
     up_next: [],
   },
-  cycles: [cycle],
-  projects: [launch],
-  projects_total: 1,
-  shipped: {
-    since: '2026-10-02T12:00:00Z',
-    count: 3,
-    mine: 1,
-    items: [
-      {
-        issue: shipped,
-        completed_at: '2026-10-08T12:00:00Z',
-        completed_by: 'user-1',
-      },
-    ],
-  },
-  pulse: [
-    {
-      project_id: 'prj-1',
-      project_name: 'Public launch',
-      update: {
-        update_id: 'upd-1',
-        workspace_id: 'ws-1',
-        project_id: 'prj-1',
-        body: 'Slipping a week on the billing page',
-        health: 'at_risk',
-        author_id: 'user-1',
-        created_at: '2026-10-08T12:00:00Z',
-        updated_at: '2026-10-08T12:00:00Z',
-        edited_at: null,
-        can_edit: false,
-      },
-    },
-  ],
   inbox: { unread_count: 4, items: [] },
   pull_requests: [
     {
@@ -344,20 +259,6 @@ const fullHome = (): HomeRead => ({
         review_state: 'approved',
         ci_state: 'failure',
       },
-    },
-  ],
-  releases: [
-    {
-      release_id: 'rel-1',
-      team_id: 'team-1',
-      workspace_id: 'ws-1',
-      name: 'v1.4.0',
-      source: 'github_deployment',
-      issue_count: 3,
-      stages: [production],
-      current_stage: production,
-      created_at: '2026-10-08T12:00:00Z',
-      updated_at: '2026-10-08T12:00:00Z',
     },
   ],
 });
@@ -375,14 +276,47 @@ const quietHome = (): HomeRead => ({
     in_progress: [],
     up_next: [],
   },
-  cycles: [],
-  projects: [],
-  projects_total: 0,
-  shipped: { since: '2026-10-02T12:00:00Z', count: 0, mine: 0, items: [] },
-  pulse: [],
   inbox: { unread_count: 0, items: [] },
   pull_requests: [],
-  releases: [],
+});
+
+/** One pull request on the caller's Reviews list. */
+const reviewItem = (
+  number: number,
+  group: ReviewItemRead['group'],
+  issues: ReviewItemRead['issues'] = []
+): ReviewItemRead => ({
+  repository_id: 'repo-1',
+  repository_full_name: 'acme/web',
+  number,
+  title: `Review me ${String(number)}`,
+  url: `https://github.com/acme/web/pull/${String(number)}`,
+  author_login: 'sam',
+  state: 'open',
+  group,
+  review_state: 'pending',
+  ci_state: 'success',
+  created_at: null,
+  updated_at: null,
+  issues,
+});
+
+/** A Reviews read with one request linked to an issue, one unlinked, and one already approved. */
+const reviews = (): ReviewsRead => ({
+  github_linked: true,
+  counts: { needs_review: 2, changes_requested: 0, approved: 1 },
+  items: [
+    reviewItem(7, 'needs_review', [
+      {
+        issue_id: 'iss-1',
+        key: 'ENG-7',
+        title: issue.title,
+        team_id: 'team-1',
+      },
+    ]),
+    reviewItem(8, 'needs_review'),
+    reviewItem(9, 'approved'),
+  ],
 });
 
 /** One workspace member. */
@@ -422,6 +356,7 @@ beforeEach(() => {
   canCreateTeam.mockReturnValue(true);
   useTeamsMock.mockReturnValue(teamsResult([team]));
   membersMock.mockReturnValue([member('user-1'), member('user-2')]);
+  reviewsMock.mockReturnValue(null);
   getHome.mockResolvedValue(fullHome());
   updateIssue.mockReset();
   updateIssue.mockImplementation((_workspaceId, _issueId, patch) =>
@@ -455,7 +390,6 @@ describe('WorkspaceHome', () => {
       within(steps).getByRole('button', { name: /Create a team/ })
     );
     expect(openCreateTeam).toHaveBeenCalled();
-    expect(getHome).not.toHaveBeenCalled();
   });
 
   it('tells someone with no team who may not create one to ask an admin', () => {
@@ -484,39 +418,14 @@ describe('WorkspaceHome', () => {
     ).toBeVisible();
 
     expect(screen.getByText('1 need attention')).toBeVisible();
-    expect(screen.getByText('3 issues shipped this week')).toBeVisible();
+    expect(screen.queryByText(/shipped this week/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '4 unread' })).toHaveAttribute(
       'href',
       '/w/acme/inbox'
     );
   });
 
-  it('shows shipped work, cycles, projects with the stale flag, and updates', async () => {
-    renderPage();
-
-    const shippedList = await screen.findByRole('list', {
-      name: 'Shipped this week',
-    });
-    expect(
-      within(shippedList).getByText('Cache the issue search')
-    ).toBeVisible();
-
-    const planning = screen.getByRole('complementary', { name: 'Planning' });
-    expect(
-      within(planning).getByRole('link', { name: 'Cycle 12' })
-    ).toHaveAttribute('href', '/w/acme/team/ENG/cycles/cyc-1');
-    const projects = within(planning).getByRole('list', {
-      name: 'Projects in flight',
-    });
-    expect(within(projects).getByText('Public launch')).toBeVisible();
-    expect(within(projects).getByText('Update overdue')).toBeVisible();
-    expect(
-      within(planning).getByText('Slipping a week on the billing page')
-    ).toBeVisible();
-    expect(within(planning).getByText(/Maya Chen/)).toBeVisible();
-  });
-
-  it('lists open pull requests and this week releases', async () => {
+  it('lists open pull requests on the caller work', async () => {
     renderPage();
 
     const prs = await screen.findByRole('list', {
@@ -529,12 +438,28 @@ describe('WorkspaceHome', () => {
       'href',
       'https://github.com/acme/api/pull/42'
     );
+  });
 
-    const releases = screen.getByRole('list', { name: 'Released this week' });
+  it('lists the pull requests waiting on the caller review from the shared Reviews read', async () => {
+    reviewsMock.mockReturnValue(reviews());
+    renderPage();
+
+    const waiting = await screen.findByRole('list', {
+      name: 'Pull requests waiting on your review',
+    });
+    expect(within(waiting).getAllByRole('listitem')).toHaveLength(2);
     expect(
-      within(releases).getByRole('link', { name: 'v1.4.0' })
-    ).toHaveAttribute('href', '/w/acme/team/ENG/releases/rel-1');
-    expect(within(releases).getByText('3 issues')).toBeVisible();
+      within(waiting).getByRole('link', { name: 'Review me 7' })
+    ).toHaveAttribute('href', '/w/acme/issues/ENG-7');
+    expect(
+      within(waiting).getByRole('link', { name: 'Review me 8' })
+    ).toHaveAttribute('href', '/w/acme/reviews');
+    expect(
+      within(waiting).getByRole('link', { name: 'web#8' })
+    ).toHaveAttribute('href', 'https://github.com/acme/web/pull/8');
+    expect(
+      within(waiting).queryByRole('link', { name: 'Review me 9' })
+    ).not.toBeInTheDocument();
   });
 
   it('says so when every section is empty', async () => {
@@ -544,19 +469,16 @@ describe('WorkspaceHome', () => {
     expect(
       await screen.findByText(/Nothing open is assigned to you/)
     ).toBeInTheDocument();
-    expect(
-      screen.getByText('None of your teams has a cycle running.')
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText('No projects are planned or in progress.')
-    ).toBeInTheDocument();
     expect(screen.getByText('You are all caught up.')).toBeInTheDocument();
     expect(
       screen.queryByRole('list', { name: 'Your open pull requests' })
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('list', { name: 'Released this week' })
+      screen.queryByRole('list', {
+        name: 'Pull requests waiting on your review',
+      })
     ).not.toBeInTheDocument();
+    expect(screen.queryByText('Shipped this week')).not.toBeInTheDocument();
   });
 
   it('offers the setup steps beside the home while GitHub is not connected', async () => {
@@ -636,6 +558,23 @@ describe('WorkspaceHome', () => {
       'team-1',
       'team-3',
     ]);
+  });
+
+  it('starts the home read before the team list answers', async () => {
+    useTeamsMock.mockReturnValue({
+      data: null,
+      isLoading: true,
+      error: null,
+      refetch: () => Promise.resolve(),
+      workspaceId: 'ws-1',
+    });
+    getHome.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    expect(screen.getByLabelText('Loading your workspace')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(getHome).toHaveBeenCalled();
+    });
   });
 
   it('draws the last read at once on a return visit', async () => {

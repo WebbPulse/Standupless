@@ -4,7 +4,7 @@
  */
 
 import apiClient from './client';
-import type { HomeFocusRead, HomeRead, HomeShippedRead } from '../types/Api';
+import type { HomeFocusRead, HomeRead } from '../types/Api';
 import { HomeReadSchema } from './schemas.generated';
 
 /** The home route, under the views prefix the gateway already routes. */
@@ -25,7 +25,7 @@ const EMPTY_FOCUS: HomeFocusRead = {
 const list = <T>(value: T[] | undefined | null): T[] =>
   Array.isArray(value) ? value : [];
 
-/** Reads the caller's home, with `tz` deciding what today is for due dates and cycles. */
+/** Reads the caller's home, with `tz` deciding what today is for due dates. */
 export const getHome = async (
   workspaceId: string,
   tz: string,
@@ -37,16 +37,9 @@ export const getHome = async (
   });
   const body = response.data;
   const focus = body?.focus ?? EMPTY_FOCUS;
-  const shipped: HomeShippedRead = body?.shipped ?? {
-    since: '',
-    count: 0,
-    mine: 0,
-    items: [],
-  };
   return {
     generated_at: body?.generated_at ?? '',
     today: body?.today ?? '',
-    team_ids: list(body?.team_ids),
     focus: {
       ...EMPTY_FOCUS,
       ...focus,
@@ -54,17 +47,11 @@ export const getHome = async (
       in_progress: list(focus.in_progress),
       up_next: list(focus.up_next),
     },
-    cycles: list(body?.cycles),
-    projects: list(body?.projects),
-    projects_total: body?.projects_total ?? 0,
-    shipped: { ...shipped, items: list(shipped.items) },
-    pulse: list(body?.pulse),
     inbox: {
       unread_count: body?.inbox?.unread_count ?? 0,
       items: list(body?.inbox?.items),
     },
     pull_requests: list(body?.pull_requests),
-    releases: list(body?.releases),
   };
 };
 

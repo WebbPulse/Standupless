@@ -1,17 +1,27 @@
 /**
  * The home's pure shape: each attention issue sits under its most urgent
  * reason only, and section jumps land on the first row of the next or
- * previous section without running off either end, and the teams whose
+ * previous section without running off either end, only review requests
+ * still waiting on the caller show, and the teams whose
  * lists the rows need are known from the team list before the home read.
  */
 
 import { describe, expect, it } from 'vitest';
-import type { HomeFocusRead, IssueRead, TeamRead } from '../../../types/Api';
+import type {
+  HomeFocusRead,
+  IssueRead,
+  ReviewGroup,
+  ReviewItemRead,
+  ReviewsRead,
+  TeamRead,
+} from '../../../types/Api';
 import {
+  REVIEW_LIMIT,
   contextTeamIds,
   focusGroups,
   greetingFor,
   jumpSection,
+  reviewRequests,
   type HomeNavItem,
 } from './homeModel';
 
@@ -62,7 +72,7 @@ describe('jumpSection', () => {
   const items: HomeNavItem[] = [
     { section: 'focus', id: '1' },
     { section: 'focus', id: '2' },
-    { section: 'cycles', id: '3' },
+    { section: 'reviews', id: '3' },
     { section: 'inbox', id: '4' },
     { section: 'inbox', id: '5' },
   ];
@@ -82,6 +92,55 @@ describe('jumpSection', () => {
     expect(jumpSection(items, -1, 1)).toBe(0);
     expect(jumpSection(items, -1, -1)).toBe(3);
     expect(jumpSection([], -1, 1)).toBe(-1);
+  });
+});
+
+/** One pull request on the Reviews list, numbered `number`, in `group`. */
+const review = (number: number, group: ReviewGroup): ReviewItemRead => ({
+  repository_id: 'r1',
+  repository_full_name: 'acme/api',
+  number,
+  title: `PR ${String(number)}`,
+  url: `https://github.com/acme/api/pull/${String(number)}`,
+  author_login: 'octo',
+  state: 'open',
+  group,
+  review_state: 'pending',
+  ci_state: 'success',
+  created_at: null,
+  updated_at: null,
+  issues: [],
+});
+
+/** A Reviews read holding `items`. */
+const reviewsOf = (items: ReviewItemRead[]): ReviewsRead => ({
+  github_linked: true,
+  counts: { needs_review: 0, changes_requested: 0, approved: 0 },
+  items,
+});
+
+describe('reviewRequests', () => {
+  it('keeps only the pull requests still waiting on the caller, in order', () => {
+    const reviews = reviewsOf([
+      review(1, 'needs_review'),
+      review(2, 'changes_requested'),
+      review(3, 'needs_review'),
+      review(4, 'approved'),
+    ]);
+
+    expect(reviewRequests(reviews).map((item) => item.number)).toEqual([1, 3]);
+  });
+
+  it('lists no more than the limit', () => {
+    const many = Array.from({ length: REVIEW_LIMIT + 3 }, (_, index) =>
+      review(index, 'needs_review')
+    );
+
+    expect(reviewRequests(reviewsOf(many))).toHaveLength(REVIEW_LIMIT);
+  });
+
+  it('is empty before the Reviews read answers', () => {
+    expect(reviewRequests(null)).toEqual([]);
   });
 });
 

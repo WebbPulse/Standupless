@@ -1,11 +1,14 @@
 /**
  * The workspace home: what the signed in person should look at first, read in
- * one request. A greeting carries the day in plain numbers; the main column
- * holds their open work, grouped by what needs attention, what is started and
- * what is next, the open pull requests on that work, then what their teams
- * shipped and released this week; the side column holds
- * the cycles running now, the projects in flight, the latest project updates
- * and the newest unread notifications.
+ * one request that starts beside the team list rather than after it. A
+ * greeting carries the day in plain numbers; the main column holds their open
+ * work, grouped by what needs attention, what is started and what is next,
+ * then the open pull requests on that work; the side column holds the pull
+ * requests waiting on their review and the newest unread notifications.
+ * Team and workspace wide views, such as what shipped, cycles and projects,
+ * live on their own pages, so the home's read never grows with the workspace.
+ * The review requests are the sidebar's own Reviews read, so they cost no
+ * request of their own.
  *
  * The focus rows are the issue list's own rows, so an editor changes the
  * priority, status, labels, estimate, due date or assignee in place, written
@@ -44,6 +47,7 @@ import { useIssueContext } from '../../hooks/useIssueContext';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useOptimisticIssues } from '../../hooks/useOptimisticIssues';
 import { useShortcut } from '../../hooks/useShortcuts';
+import { useReviews } from '../../hooks/useSidebarData';
 import { useTeams } from '../../hooks/useTeams';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceMembers } from '../../hooks/useWorkspaceMembers';
@@ -51,45 +55,37 @@ import { canInviteMembers, canWriteIssues } from '../../lib/capabilities';
 import { errorMessage } from '../../lib/errors';
 import { defaultViewState, type ViewState } from '../../lib/issueView';
 import {
-  cyclePath,
   inboxPath,
   issuePath,
   myIssuesPath,
-  projectPath,
-  projectsPath,
-  releasePath,
-  roadmapPath,
+  reviewsPath,
   settingsPath,
-  teamCyclesPath,
 } from '../../lib/paths';
 import { installationKey } from '../../lib/queryKeys';
 import { estimateOptionsOf } from '../../lib/validation';
-import type { HomeRead, TeamRead } from '../../types/Api';
+import type { HomeRead, ReviewItemRead } from '../../types/Api';
 import {
-  CycleRow,
   GroupHeading,
   HomeSection,
   InboxRow,
   KeyHints,
-  ProjectRow,
   PullRequestRow,
-  PulseRow,
-  ReleaseRow,
+  ReviewRow,
   SectionLink,
   SectionNote,
   SetupChecklist,
-  ShippedRow,
   type SetupStep,
 } from './home/HomeParts';
 import { cachedHome, rememberHome } from './home/homeCache';
 import {
   contextTeamIds,
-  countLabel,
   focusGroups,
   greetingFor,
   jumpSection,
   navItems,
   pullRequestId,
+  reviewId,
+  reviewRequests,
   sectionStarts,
   type HomeNavItem,
 } from './home/homeModel';
@@ -213,7 +209,7 @@ const WorkspaceHome: React.FC = () => {
     error: teamsError,
   } = useTeams();
   const hasTeams = teams !== null && teams.length > 0;
-  const enabled = workspaceId !== '' && hasTeams;
+  const enabled = workspaceId !== '';
 
   const fetchHome = useCallback(
     async ({ signal }: { signal: AbortSignal }): Promise<HomeRead> => {
@@ -251,14 +247,16 @@ const WorkspaceHome: React.FC = () => {
     }
   );
   const github = installation.data?.status ?? null;
+  const reviewsRead = useReviews(workspaceId);
+  const reviews = useMemo(() => reviewRequests(reviewsRead), [reviewsRead]);
 
   const groups = useMemo(
     () => (home === null ? [] : focusGroups(home.focus)),
     [home]
   );
   const items: HomeNavItem[] = useMemo(
-    () => (home === null ? [] : navItems(home, groups)),
-    [home, groups]
+    () => (home === null ? [] : navItems(home, groups, reviews)),
+    [home, groups, reviews]
   );
   const starts = useMemo(() => sectionStarts(items), [items]);
 
@@ -303,32 +301,24 @@ const WorkspaceHome: React.FC = () => {
     [focusRead]
   );
 
-  const memberName = useMemo(() => {
-    const names = new Map(
-      members.map((member) => [
-        member.user_id,
-        member.display_name ?? 'A teammate',
-      ])
-    );
-    for (const person of context.people) {
-      if (!names.has(person.user_id) && person.display_name !== null) {
-        names.set(person.user_id, person.display_name);
-      }
-    }
-    return (id: string) => names.get(id) ?? 'A teammate';
-  }, [members, context.people]);
+  const reviewHref = useCallback(
+    (item: ReviewItemRead): string => {
+      const issue = item.issues[0];
+      return issue === undefined
+        ? reviewsPath(slug)
+        : issuePath(slug, issue.key);
+    },
+    [slug]
+  );
 
   const hrefFor = useCallback(
     (item: HomeNavItem): string | null => {
       if (home === null) return null;
       switch (item.section) {
-        case 'focus':
-        case 'shipped': {
-          const issue =
-            groups
-              .flatMap((group) => group.issues)
-              .find((row) => row.id === item.id) ??
-            home.shipped.items.find((row) => row.issue.id === item.id)?.issue;
+        case 'focus': {
+          const issue = groups
+            .flatMap((group) => group.issues)
+            .find((row) => row.id === item.id);
           return issue === undefined ? null : issuePath(slug, issue.key);
         }
         case 'pull_requests': {
@@ -337,45 +327,15 @@ const WorkspaceHome: React.FC = () => {
           );
           return pr === undefined ? null : issuePath(slug, pr.issue.key);
         }
-        case 'releases': {
-          const release = home.releases.find(
-            (row) => row.release_id === item.id
-          );
-          const team =
-            release === undefined ? undefined : teamById.get(release.team_id);
-          return release === undefined || team === undefined
-            ? null
-            : releasePath(slug, team.key_prefix, release.release_id);
-        }
-        case 'cycles': {
-          const cycle = home.cycles.find((row) => row.cycle_id === item.id);
-          const team =
-            cycle === undefined ? undefined : teamById.get(cycle.team_id);
-          return cycle === undefined || team === undefined
-            ? null
-            : cyclePath(slug, team.key_prefix, cycle.cycle_id);
-        }
-        case 'projects':
-          return projectPath(
-            slug,
-            home.projects.find((row) => row.project_id === item.id) ?? item.id
-          );
-        case 'pulse': {
-          const pulse = home.pulse.find(
-            (row) => row.update.update_id === item.id
-          );
-          return pulse === undefined
-            ? null
-            : projectPath(slug, {
-                project_id: pulse.project_id,
-                name: pulse.project_name,
-              });
+        case 'reviews': {
+          const review = reviews.find((row) => reviewId(row) === item.id);
+          return review === undefined ? null : reviewHref(review);
         }
         case 'inbox':
           return inboxPath(slug);
       }
     },
-    [home, groups, slug, teamById]
+    [home, groups, slug, reviews, reviewHref]
   );
 
   const { activeIndex, setActiveIndex, registerItem } = useListKeyboardNav({
@@ -540,8 +500,6 @@ const WorkspaceHome: React.FC = () => {
     </Button>
   ) : undefined;
 
-  const teamName = (team: TeamRead | undefined) => team?.name ?? 'Team';
-
   function renderSummary(data: HomeRead): React.ReactNode {
     const focus = data.focus;
     const open = data.focus.truncated
@@ -573,14 +531,6 @@ const WorkspaceHome: React.FC = () => {
         node: <span>{String(focus.in_progress_count)} in progress</span>,
       },
       {
-        id: 'shipped',
-        node: (
-          <span>
-            {countLabel(data.shipped.count, 'issue')} shipped this week
-          </span>
-        ),
-      },
-      {
         id: 'inbox',
         node: (
           <Link to={inboxPath(slug)} className="hover:text-text">
@@ -608,13 +558,8 @@ const WorkspaceHome: React.FC = () => {
   function renderBody(data: HomeRead): React.ReactNode {
     const focusStart = starts.get('focus') ?? 0;
     const pullRequestsStart = starts.get('pull_requests') ?? 0;
-    const shippedStart = starts.get('shipped') ?? 0;
-    const releasesStart = starts.get('releases') ?? 0;
-    const cyclesStart = starts.get('cycles') ?? 0;
-    const projectsStart = starts.get('projects') ?? 0;
-    const pulseStart = starts.get('pulse') ?? 0;
+    const reviewsStart = starts.get('reviews') ?? 0;
     const inboxStart = starts.get('inbox') ?? 0;
-    const firstTeam = teams?.[0];
     let focusIndex = focusStart;
 
     return (
@@ -696,74 +641,9 @@ const WorkspaceHome: React.FC = () => {
               </ul>
             </HomeSection>
           )}
-
-          <HomeSection
-            id="home-shipped"
-            title="Shipped this week"
-            count={String(data.shipped.count)}
-            meta={
-              data.shipped.mine > 0 ? (
-                <span className="text-xs text-text-faint">
-                  · {String(data.shipped.mine)} by you
-                </span>
-              ) : undefined
-            }
-          >
-            {data.shipped.items.length === 0 ? (
-              <SectionNote>
-                Nothing has moved to done on your teams in the last seven days.
-              </SectionNote>
-            ) : (
-              <ul aria-label="Shipped this week">
-                {data.shipped.items.map((item, offset) => {
-                  const name = teamById.get(item.issue.team_id)?.name;
-                  return (
-                    <ShippedRow
-                      key={item.issue.id}
-                      item={item}
-                      href={issuePath(slug, item.issue.key)}
-                      {...(name === undefined ? {} : { teamName: name })}
-                      {...rowProps(shippedStart + offset)}
-                    />
-                  );
-                })}
-              </ul>
-            )}
-          </HomeSection>
-
-          {data.releases.length > 0 && (
-            <HomeSection
-              id="home-releases"
-              title="Released this week"
-              count={String(data.releases.length)}
-            >
-              <ul aria-label="Released this week">
-                {data.releases.map((release, offset) => {
-                  const team = teamById.get(release.team_id);
-                  return (
-                    <ReleaseRow
-                      key={release.release_id}
-                      release={release}
-                      teamName={teamName(team)}
-                      href={
-                        team === undefined
-                          ? null
-                          : releasePath(
-                              slug,
-                              team.key_prefix,
-                              release.release_id
-                            )
-                      }
-                      {...rowProps(releasesStart + offset)}
-                    />
-                  );
-                })}
-              </ul>
-            </HomeSection>
-          )}
         </div>
 
-        <aside className="min-w-0 space-y-5" aria-label="Planning">
+        <aside className="min-w-0 space-y-5" aria-label="Waiting on you">
           {showSetup && (
             <SetupChecklist
               steps={setupSteps({
@@ -778,97 +658,22 @@ const WorkspaceHome: React.FC = () => {
             />
           )}
 
-          <HomeSection
-            id="home-cycles"
-            title="Active cycles"
-            count={String(data.cycles.length)}
-            action={<SectionLink to={roadmapPath(slug)}>Roadmap</SectionLink>}
-          >
-            {data.cycles.length === 0 ? (
-              <SectionNote
-                action={
-                  firstTeam === undefined ? undefined : (
-                    <Link
-                      to={teamCyclesPath(slug, firstTeam.key_prefix)}
-                      className="shrink-0 text-accent hover:underline"
-                    >
-                      Plan a cycle
-                    </Link>
-                  )
-                }
-              >
-                None of your teams has a cycle running.
-              </SectionNote>
-            ) : (
-              <ul aria-label="Active cycles">
-                {data.cycles.map((cycle, offset) => {
-                  const team = teamById.get(cycle.team_id);
-                  return (
-                    <CycleRow
-                      key={cycle.cycle_id}
-                      cycle={cycle}
-                      teamName={teamName(team)}
-                      href={
-                        team === undefined
-                          ? null
-                          : cyclePath(slug, team.key_prefix, cycle.cycle_id)
-                      }
-                      {...rowProps(cyclesStart + offset)}
-                    />
-                  );
-                })}
-              </ul>
-            )}
-          </HomeSection>
-
-          <HomeSection
-            id="home-projects"
-            title="Projects"
-            count={String(data.projects_total)}
-            action={
-              <SectionLink to={projectsPath(slug)}>All projects</SectionLink>
-            }
-          >
-            {data.projects.length === 0 ? (
-              <SectionNote
-                action={
-                  <Link
-                    to={projectsPath(slug)}
-                    className="shrink-0 text-accent hover:underline"
-                  >
-                    Start a project
-                  </Link>
-                }
-              >
-                No projects are planned or in progress.
-              </SectionNote>
-            ) : (
-              <ul aria-label="Projects in flight">
-                {data.projects.map((project, offset) => (
-                  <ProjectRow
-                    key={project.project_id}
-                    project={project}
-                    href={projectPath(slug, project)}
-                    {...rowProps(projectsStart + offset)}
-                  />
-                ))}
-              </ul>
-            )}
-          </HomeSection>
-
-          {data.pulse.length > 0 && (
-            <HomeSection id="home-pulse" title="Project updates">
-              <ul aria-label="Project updates">
-                {data.pulse.map((item, offset) => (
-                  <PulseRow
-                    key={item.update.update_id}
+          {reviews.length > 0 && (
+            <HomeSection
+              id="home-reviews"
+              title="Review requests"
+              count={String(reviewsRead?.counts.needs_review ?? reviews.length)}
+              action={
+                <SectionLink to={reviewsPath(slug)}>All reviews</SectionLink>
+              }
+            >
+              <ul aria-label="Pull requests waiting on your review">
+                {reviews.map((item, offset) => (
+                  <ReviewRow
+                    key={reviewId(item)}
                     item={item}
-                    href={projectPath(slug, {
-                      project_id: item.project_id,
-                      name: item.project_name,
-                    })}
-                    author={memberName(item.update.author_id)}
-                    {...rowProps(pulseStart + offset)}
+                    href={reviewHref(item)}
+                    {...rowProps(reviewsStart + offset)}
                   />
                 ))}
               </ul>

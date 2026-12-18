@@ -838,7 +838,7 @@ class TestViewsDomain:
         response = api.get(f"/api/workspaces/{workspace['id']}/views/home", params={"tz": "UTC"})
         assert response.status_code == 200, response.text[:400]
         body = response.json()
-        assert {"focus", "cycles", "projects", "shipped", "pulse", "inbox"} <= set(body)
+        assert {"focus", "inbox", "pull_requests"} <= set(body)
 
     @WRITES
     def test_search_answers_for_the_runs_own_workspace(

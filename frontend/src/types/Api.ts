@@ -6166,28 +6166,6 @@ export interface HomeFocusRead {
   up_next: IssueRead[];
 }
 
-/** One issue completed in the window, and who is credited with it. */
-export interface HomeShippedItem {
-  issue: IssueRead;
-  completed_at: string;
-  completed_by: string | null;
-}
-
-/** Issues completed on the caller's teams in the last week, newest first. */
-export interface HomeShippedRead {
-  since: string;
-  count: number;
-  mine: number;
-  items: HomeShippedItem[];
-}
-
-/** The newest update of one project, named so the line reads without a lookup. */
-export interface HomePulseItem {
-  project_id: string;
-  project_name: string;
-  update: ProjectUpdateRead;
-}
-
 /** One open or draft pull request on an issue assigned to the caller. */
 export interface HomePullRequestItem {
   issue: IssueRead;
@@ -6201,23 +6179,16 @@ export interface HomeInboxRead {
 }
 
 /**
- * Everything the workspace home draws, read in one request. `team_ids` is
- * the scope the team sections cover: the caller's own teams, or every team
- * they can see when they belong to none.
+ * Everything the workspace home draws, read in one request. Every section is
+ * the caller's own: their open assigned work, the open pull requests on it and
+ * their unread notifications.
  */
 export interface HomeRead {
   generated_at: string;
   today: string;
-  team_ids: string[];
   focus: HomeFocusRead;
-  cycles: CycleRead[];
-  projects: ProjectRead[];
-  projects_total: number;
-  shipped: HomeShippedRead;
-  pulse: HomePulseItem[];
   inbox: HomeInboxRead;
   pull_requests: HomePullRequestItem[];
-  releases: ReleaseRead[];
 }
 
 /** The three kinds of record a document can sit under. */

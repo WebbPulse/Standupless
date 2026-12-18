@@ -370,7 +370,7 @@ class PageCase:
 
 
 PAGES: Final = (
-    PageCase("home", lambda ws: f"/w/{ws.slug}", lambda ws: "Shipped this week"),
+    PageCase("home", lambda ws: f"/w/{ws.slug}", lambda ws: "Your focus"),
     PageCase(
         "issue_list",
         lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}",
