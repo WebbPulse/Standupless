@@ -19,8 +19,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  on-main:
+    name: Check the commit is on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the commit is an ancestor of main
+        if: github.event_name == 'push'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::Commit ${SHA} is not on main. Client releases ship only commits that reached main through a staging to main release."
+            exit 1
+          fi
+          echo "Commit ${SHA} is on main."
+
   check:
     name: Check the tag
+    needs: on-main
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
