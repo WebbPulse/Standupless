@@ -2133,7 +2133,7 @@ export const InviteCreatedSchema = z.looseObject({
   expires_at: z.string(),
   invite_id: z.string(),
   invited_by: z.string(),
-  role: z.enum(['admin', 'member', 'guest']),
+  role: z.enum(['admin', 'member', 'guest', 'viewer']),
   token: z.string(),
 });
 
@@ -2167,7 +2167,7 @@ export const InviteReadSchema = z.looseObject({
   expires_at: z.string(),
   invite_id: z.string(),
   invited_by: z.string(),
-  role: z.enum(['admin', 'member', 'guest']),
+  role: z.enum(['admin', 'member', 'guest', 'viewer']),
 });
 
 /** The body the invites list route answers with. */
@@ -2812,7 +2812,7 @@ export const MemberReadSchema = z.looseObject({
   joined_at: z.string(),
   last_active_at: z.string().nullable().default(null),
   previous_handles: z.array(z.string()).default(() => []),
-  role: z.enum(['owner', 'admin', 'member', 'guest', 'app']),
+  role: z.enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app']),
   status: z.enum(['active', 'suspended', 'invited']).default('active'),
   suspended_at: z.string().nullable().default(null),
   suspended_by: z.string().nullable().default(null),
@@ -2848,7 +2848,7 @@ export const MemberProfileReadSchema = z.looseObject({
   display_name: z.string(),
   full_name: z.string().default(''),
   joined_at: z.string(),
-  role: z.enum(['owner', 'admin', 'member', 'guest', 'app']),
+  role: z.enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app']),
   team_ids: z.array(z.string()).default(() => []),
   timezone: z.string().nullable().default(null),
   user_id: z.string(),
@@ -5107,7 +5107,7 @@ export const WorkspaceReadSchema = z.looseObject({
   purge_after: z.string().nullable().default(null),
   retired_slugs: z.array(z.string()).default(() => []),
   role: z
-    .enum(['owner', 'admin', 'member', 'guest', 'app'])
+    .enum(['owner', 'admin', 'member', 'guest', 'viewer', 'app'])
     .nullable()
     .default(null),
   slug: z.string(),

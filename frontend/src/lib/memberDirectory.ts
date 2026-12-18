@@ -36,6 +36,7 @@ export const MEMBER_ROLES: readonly WorkspaceRole[] = [
   'admin',
   'member',
   'guest',
+  'viewer',
 ];
 
 /** Every status, in the order the default sort groups them. */

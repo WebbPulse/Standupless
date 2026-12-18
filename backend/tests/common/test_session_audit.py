@@ -370,3 +370,15 @@ def test_the_audit_cap_never_loosens_the_lockout(
         assert state.locked is (count >= LOCKOUT_THRESHOLD)
 
     assert len(rows(repositories, event="auth.sign_in_failed")) == FAILURES_PER_WINDOW
+
+
+def test_a_viewers_sign_in_is_audited(workspace: str, sessions: SessionService, repositories: Any) -> None:
+    """A read-only viewer's sign-in lands in the log like any member's."""
+    viewer = "01JB0000000000000000000VWR"
+    add_member(repositories, WORKSPACE, viewer, "viewer")
+    make_user(repositories, viewer, "viewer@example.com", "Vi Viewer")
+
+    sessions.start_family(viewer, device="desktop", ip="203.0.113.8", user_agent=CHROME_ON_MAC, amr=("pwd",))
+
+    [event] = rows(repositories, event="session.created")
+    assert event.actor_id == viewer

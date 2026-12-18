@@ -41,7 +41,7 @@ from app.domains.integrations.mcp.toolkit import (
 )
 from app.domains.integrations.mcp.transport import ToolError
 
-ASSIGNABLE_ROLES: tuple[str, ...] = ("admin", "member", "guest")
+ASSIGNABLE_ROLES: tuple[str, ...] = ("admin", "member", "guest", "viewer")
 
 MEMBER_STATUSES: tuple[str, ...] = ("active", "suspended", "invited")
 

@@ -1492,7 +1492,7 @@ class InviteAccept(TypedDict):
 
 class InviteCreate(TypedDict):
     email: str
-    role: Literal["admin", "member", "guest"]
+    role: Literal["admin", "member", "guest", "viewer"]
 
 
 class InviteCreated(TypedDict):
@@ -1915,7 +1915,7 @@ class MediaTokensRead(TypedDict):
 
 class MemberBulkUpdate(TypedDict):
     action: Literal["change_role", "suspend", "reactivate", "remove", "add_to_team"]
-    role: NotRequired[Literal["owner", "admin", "member", "guest"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "viewer"] | None]
     team_id: NotRequired[str | None]
     user_ids: list[str]
 
@@ -1927,7 +1927,7 @@ class MemberCommentRead(TypedDict):
 
 
 class MemberUpdate(TypedDict):
-    role: Literal["owner", "admin", "member", "guest"]
+    role: Literal["owner", "admin", "member", "guest", "viewer"]
 
 
 class MilestoneBlueprint(TypedDict):
@@ -4457,7 +4457,7 @@ class WorkspaceRead(TypedDict):
     project_update_interval_days: NotRequired[int]
     purge_after: NotRequired[str | None]
     retired_slugs: NotRequired[list[str]]
-    role: NotRequired[Literal["owner", "admin", "member", "guest", "app"] | None]
+    role: NotRequired[Literal["owner", "admin", "member", "guest", "viewer", "app"] | None]
     slug: str
     team_creation_permission: NotRequired[Literal["admins", "members"]]
     third_party_app_approvals: NotRequired[bool]
@@ -5323,7 +5323,7 @@ class MemberProfileRead(TypedDict):
     display_name: str
     full_name: NotRequired[str]
     joined_at: str
-    role: Literal["owner", "admin", "member", "guest", "app"]
+    role: Literal["owner", "admin", "member", "guest", "viewer", "app"]
     team_ids: NotRequired[list[str]]
     timezone: NotRequired[str | None]
     user_id: str
@@ -5340,7 +5340,7 @@ class MemberRead(TypedDict):
     joined_at: str
     last_active_at: NotRequired[str | None]
     previous_handles: NotRequired[list[str]]
-    role: Literal["owner", "admin", "member", "guest", "app"]
+    role: Literal["owner", "admin", "member", "guest", "viewer", "app"]
     status: NotRequired[Literal["active", "suspended", "invited"]]
     suspended_at: NotRequired[str | None]
     suspended_by: NotRequired[str | None]

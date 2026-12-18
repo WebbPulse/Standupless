@@ -11682,7 +11682,8 @@
             "enum": [
               "admin",
               "member",
-              "guest"
+              "guest",
+              "viewer"
             ],
             "title": "Role",
             "type": "string"
@@ -15946,7 +15947,8 @@
                   "owner",
                   "admin",
                   "member",
-                  "guest"
+                  "guest",
+                  "viewer"
                 ],
                 "type": "string"
               },
@@ -16067,6 +16069,7 @@
               "admin",
               "member",
               "guest",
+              "viewer",
               "app"
             ],
             "title": "Role",
@@ -16189,6 +16192,7 @@
               "admin",
               "member",
               "guest",
+              "viewer",
               "app"
             ],
             "title": "Role",
@@ -16260,7 +16264,8 @@
               "owner",
               "admin",
               "member",
-              "guest"
+              "guest",
+              "viewer"
             ],
             "title": "Role",
             "type": "string"
@@ -34325,6 +34330,7 @@
                   "admin",
                   "member",
                   "guest",
+                  "viewer",
                   "app"
                 ],
                 "type": "string"
@@ -58696,7 +58702,7 @@
     },
     "/api/workspaces/{workspace_id}/join": {
       "post": {
-        "description": "Join a workspace as a member through an approved email domain.\n\nAnswers 201 for a new membership and 200 for one that already existed, and the\nsame 404 for a workspace that does not exist as for one that does not approve\nthe caller's domain.",
+        "description": "Join a workspace as a member through an approved email domain.\n\nAnswers 201 for a new membership and 200 for one that already existed, and the\nsame 404 for a workspace that does not exist as for one that does not approve\nthe caller's domain. A viewer of the workspace is refused with 403, as every\nwrite of theirs is, rather than answered their unchanged membership.",
         "operationId": "join_workspace_api_workspaces__workspace_id__join_post",
         "parameters": [
           {

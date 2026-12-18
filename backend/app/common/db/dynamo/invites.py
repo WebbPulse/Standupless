@@ -21,13 +21,14 @@ from pydantic import BaseModel, Field
 from webbpulse.dynamodb import Repository, new_ulid, ttl_at
 
 from app.common.db.dynamo.base import as_item, build_repository, delete_partition, utc_now
+from app.common.db.dynamo.memberships import UNBILLED_PERSON_ROLES
 from app.common.db.dynamo.tables import INVITES
 
 TOKEN_INDEX = "token_hash-index"
 
 INVITE_TTL_DAYS = 14
 
-INVITABLE_ROLES: tuple[str, ...] = ("admin", "member", "guest")
+INVITABLE_ROLES: tuple[str, ...] = ("admin", "member", "guest", "viewer")
 
 
 def new_invite_id() -> str:
@@ -140,7 +141,7 @@ class InviteRepository:
             if _as_invite(item).is_expired(now=now):
                 continue
             pending += 1
-            if item.get("role") == "guest":
+            if item.get("role") in UNBILLED_PERSON_ROLES:
                 guests += 1
         return pending, guests
 
