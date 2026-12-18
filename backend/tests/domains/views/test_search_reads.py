@@ -1,9 +1,9 @@
 """Search read budget: the workspace-wide lists one search drains are read no more than needed.
 
 Projects, initiatives and documents are matched in memory, so each list costs a
-read of every row. The document comment hits need the parents the caller reads,
-another read of every team, project and initiative, and that read is made only
-once a document comment posting matches.
+read of every row. The project, initiative, document and document comment hits
+share one read of each list, so a search lists projects and initiatives once
+however many kinds it answers.
 """
 
 from __future__ import annotations
@@ -42,12 +42,10 @@ def planning_queries(calls: DynamoDBReads) -> list[str | None]:
     ]
 
 
-def test_a_search_no_document_comment_answers_skips_the_parents_read(
-    client: TestClient, workspace: str, repositories: Any
-) -> None:
-    """Projects and initiatives are each read for their own hits and the document hits, and no third time.
+def test_a_search_lists_projects_and_initiatives_once(client: TestClient, workspace: str, repositories: Any) -> None:
+    """Project, initiative and document hits share one read of each list.
 
-    The five queries are the projects and initiatives twice each and the documents once.
+    The three queries are the projects, the initiatives and the documents, once each.
     """
     _project(repositories, workspace, PROJECT, TEAM, name="Zephyr rollout")
     _initiative(repositories, workspace, name="Zephyr launch")
@@ -57,14 +55,14 @@ def test_a_search_no_document_comment_answers_skips_the_parents_read(
     assert [row["name"] for row in payload["projects"]] == ["Zephyr rollout"]
     assert [row["name"] for row in payload["initiatives"]] == ["Zephyr launch"]
     queries = planning_queries(calls)
-    assert queries.count(PROJECT_INDEX) == 2, queries
-    assert len(queries) == 5, queries
+    assert queries.count(PROJECT_INDEX) == 1, queries
+    assert len(queries) == 3, queries
 
 
-def test_a_matching_document_comment_still_reads_the_parents_it_is_checked_against(
+def test_a_matching_document_comment_checks_its_parents_without_listing_them_again(
     client: TestClient, workspace: str, repositories: Any
 ) -> None:
-    """A document comment hit pays for the parents read, one more query each of projects and initiatives."""
+    """A document comment hit checks its document against the lists the other hits already read."""
     seed_document(repositories, workspace)
     comment_id = _comment(repositories, workspace, "The zephyr rollout slips a week")
 
@@ -72,5 +70,5 @@ def test_a_matching_document_comment_still_reads_the_parents_it_is_checked_again
 
     assert [hit["comment_id"] for hit in payload["comments"]] == [comment_id]
     queries = planning_queries(calls)
-    assert queries.count(PROJECT_INDEX) == 3, queries
-    assert len(queries) == 7, queries
+    assert queries.count(PROJECT_INDEX) == 1, queries
+    assert len(queries) == 3, queries

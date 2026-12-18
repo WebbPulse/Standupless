@@ -97,6 +97,7 @@ class Context:
         self._initiatives: list[InitiativeRead] | None = None
         self._project_reads: dict[str, ProjectRead] = {}
         self._initiative_reads: dict[str, InitiativeRead] = {}
+        self._cycle_reads: dict[str, CycleRead | None] = {}
         self._me: str | None = settings.host.get("user_id")
 
     def bound_workspace(self) -> WorkspaceRead:
@@ -317,8 +318,13 @@ class Context:
         """Cycle ids for `current`, `none`, an id or a name, across the given teams."""
         if _norm(ref) == "none":
             return ["none"]
+        team_list = list(teams)
+        if _norm(ref) != "current" and looks_like_id(ref):
+            found = self.read_cycle(ref)
+            if found is not None and any(team["id"] == found["team_id"] for team in team_list):
+                return [found["cycle_id"]]
         ids: list[str] = []
-        for team in teams:
+        for team in team_list:
             if _norm(ref) == "current":
                 cycle = self.current_cycle(team["id"])
                 if cycle:
@@ -332,6 +338,28 @@ class Context:
         if not ids:
             raise ResolveError(f"No cycle matches {ref!r}.")
         return ids
+
+    def read_cycle(self, cycle_id: str) -> CycleRead | None:
+        """One cycle by id in a single request, or None when the server has no such cycle.
+
+        Args:
+            cycle_id: The id to read.
+
+        Returns:
+            The cycle, or None when the id names nothing.
+
+        Raises:
+            ApiError: When the read fails for any reason other than a missing cycle.
+        """
+        if cycle_id not in self._cycle_reads:
+            try:
+                self._cycle_reads[cycle_id] = self.client.get_cycle(self.workspace_id, cycle_id)
+            except ApiError as error:
+                if error.status in MISSING_ID_STATUSES:
+                    self._cycle_reads[cycle_id] = None
+                else:
+                    raise
+        return self._cycle_reads[cycle_id]
 
     def cycle_id(self, team_id: str, ref: str) -> str:
         """One cycle in one team, for setting on an issue."""

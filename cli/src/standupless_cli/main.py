@@ -718,10 +718,13 @@ def _describe(context: Context, issue: Issue, comments: list[CommentRead]) -> No
     team_id = issue["team_id"]
     labels = {label["id"]: label["name"] for label in context.labels(team_id)}
     cycle_name = None
-    if issue.get("cycle_id"):
-        cycle_name = next(
-            (c["name"] for c in context.cycles(team_id) if c["cycle_id"] == issue.get("cycle_id")),
-            issue.get("cycle_id"),
+    cycle_id = issue.get("cycle_id")
+    if cycle_id:
+        found = context.read_cycle(cycle_id)
+        cycle_name = (
+            found["name"]
+            if found is not None
+            else next((c["name"] for c in context.cycles(team_id) if c["cycle_id"] == cycle_id), cycle_id)
         )
     project_id = issue.get("project_id")
     project_name = context.project_name(project_id) if project_id else None
@@ -4839,12 +4842,14 @@ def agent_session_view(
     fetch_all: Annotated[bool, typer.Option("--all", help="Fetch every activity, ignoring --limit.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
-    """Show an agent session: its state, plan, links and activities, oldest first."""
+    """Show an agent session: its state, plan, links and its latest activities, oldest of those first."""
     context = _state(ctx).context()
     session = context.client.get_agent_session(context.workspace_id, session_id)
-    activities = context.client.list_agent_activities(
-        context.workspace_id, session_id, limit=None if fetch_all else limit
-    )
+    if fetch_all:
+        activities = context.client.list_agent_activities(context.workspace_id, session_id)
+    else:
+        newest = context.client.list_agent_activities(context.workspace_id, session_id, limit=limit, order="newest")
+        activities = list(reversed(newest))
     if as_json:
         output.print_json({**session, "activities": activities})
         return
@@ -4858,7 +4863,7 @@ def agent_session_view(
     for activity in activities:
         typer.echo(_activity_line(activity))
     if not fetch_all and len(activities) >= limit:
-        output.console.print(f"[dim]Showing the first {limit} activities; pass --all for every one.[/dim]")
+        output.console.print(f"[dim]Showing the latest {limit} activities; pass --all for every one.[/dim]")
 
 
 @session_app.command("activity")
