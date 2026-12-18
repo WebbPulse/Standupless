@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import encode_start_key
@@ -73,6 +73,9 @@ MIRRORED_TYPES: frozenset[AgentActivityType] = frozenset({"response", "elicitati
 
 GUARD_ATTEMPTS = 5
 """How many times opening a session re-reads the guard after losing a race before giving up."""
+
+ActivityOrder = Literal["oldest", "newest"]
+"""The orders a session's activities can be read in, oldest first being the default."""
 
 
 @dataclass(frozen=True)
@@ -566,18 +569,21 @@ def activity_page(
     *,
     cursor: Optional[str] = None,
     limit: int = 50,
+    order: ActivityOrder = "oldest",
 ) -> tuple[list[AgentActivity], Optional[str]]:
-    """One page of a session's activities, oldest first, without the ephemeral ones since replaced.
+    """One page of a session's activities, in the order asked, without the ephemeral ones since replaced.
 
     An ephemeral activity shows only while it is the session's latest; once anything
-    follows it, it stays stored but drops out of the list.
+    follows it, it stays stored but drops out of the list. A newest-first cursor
+    carries its own scope, so a cursor taken in one order starts the other from its top.
 
     Args:
         repositories: The request's repositories.
         context: The caller.
         session_id: The session.
-        cursor: Where the previous page stopped.
+        cursor: Where the previous page of the same order stopped.
         limit: The most stored activities to read.
+        order: `oldest` first, the default, or `newest` first.
 
     Returns:
         The page and the cursor for the next one, `None` at the end.
@@ -587,8 +593,14 @@ def activity_page(
     """
     session = load_session(repositories, context, session_id)
     scope = f"agent-activities:{context.workspace_id}:{session_id}"
+    if order == "newest":
+        scope = f"{scope}:newest"
     page = repositories.agent_sessions.list_activities(
-        context.workspace_id, session_id, limit=limit, start_key=resume_key(cursor, scope)
+        context.workspace_id,
+        session_id,
+        limit=limit,
+        start_key=resume_key(cursor, scope),
+        newest_first=order == "newest",
     )
     rows = [as_activity(item) for item in page.items]
     visible = [row for row in rows if not row.ephemeral or row.activity_id == session.last_activity_id]

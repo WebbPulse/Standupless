@@ -42,7 +42,8 @@ vi.mock('../../api/agentSessions', async () => {
   return {
     ...actual,
     listIssueAgentSessions: () => listIssueAgentSessions(),
-    listAllAgentActivities: () => Promise.resolve([]),
+    listNewestAgentActivities: () =>
+      Promise.resolve({ items: [], next_cursor: null }),
     listWorkspaceAgents: () =>
       Promise.resolve([
         {

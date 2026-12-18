@@ -583,6 +583,24 @@ def test_activities_page_oldest_first_without_superseded_ephemerals(
     assert first["next_cursor"] is not None
 
 
+def test_activities_page_newest_first_on_request(
+    client: TestClient, repositories: Any, workspace: str, agents: Any, issue: Issue
+) -> None:
+    """Newest-first pages read back from the latest activity, and their cursor does not carry into oldest-first."""
+    session = open_as_agent(client, repositories, workspace, issue.issue_id)
+    for body in ("one", "two", "three"):
+        post_activity(client, workspace, session["id"], {"type": "thought", "body": body})
+    url = f"{base(workspace)}/agent-sessions/{session['id']}/activities"
+
+    first = client.get(url, params={"limit": 2, "order": "newest"}).json()
+    rest = client.get(url, params={"limit": 2, "order": "newest", "cursor": first["next_cursor"]}).json()
+    crossed = client.get(url, params={"limit": 2, "cursor": first["next_cursor"]}).json()
+
+    assert [row["content"]["body"] for row in first["items"]] == ["three", "two"]
+    assert [row["content"]["body"] for row in rest["items"]] == ["one"]
+    assert [row["content"]["body"] for row in crossed["items"]] == ["one", "two"]
+
+
 def test_an_unknown_session_is_a_404(client: TestClient, workspace: str) -> None:
     """A session id that names nothing is a 404."""
     as_person(client, MEMBER)
