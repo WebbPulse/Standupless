@@ -9,12 +9,13 @@ feed cursor on the last page must catch a write that lands between pages.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.common import workspace_sync
+from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.planning import Project, ProjectMilestone, milestone_key, project_key
 from tests.domains.helpers import (
     ADMIN,
@@ -320,3 +321,34 @@ def test_the_reference_carries_members_and_answers_304_when_unchanged(
     assert first.json()["etag"] == etag
     assert {OWNER, ADMIN, MEMBER, GUEST} <= {member["user_id"] for member in first.json()["members"]}
     assert second.status_code == 304
+
+
+@pytest.mark.parametrize("revocation", ["suspended", "removed"])
+def test_a_suspended_or_removed_member_is_refused(
+    client: TestClient,
+    workspace: str,
+    statuses: Any,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    revocation: Literal["suspended", "removed"],
+) -> None:
+    """Both bootstrap routes answer the workspace 404, even to a tag or resume cursor issued before the revocation."""
+    monkeypatch.setattr(workspace_sync, "SYNC_PAGE_SIZE", 1)
+    sign_in(client, MEMBER)
+    create_issue(client, workspace, title="One")
+    create_issue(client, workspace, title="Two")
+    etag = client.get(f"/api/workspaces/{workspace}/sync/reference").headers["etag"]
+    cursor = _page(client, workspace, TEAM)["next_cursor"]
+    assert cursor is not None
+
+    if revocation == "suspended":
+        membership = repositories.memberships.get(workspace, MEMBER)
+        repositories.memberships.put(membership.model_copy(update={"suspended_at": utc_now(), "suspended_by": OWNER}))
+    else:
+        repositories.memberships.remove_user(workspace, MEMBER)
+
+    assert client.get(f"/api/workspaces/{workspace}/sync/reference").status_code == 404
+    assert client.get(f"/api/workspaces/{workspace}/sync/reference", headers={"If-None-Match": etag}).status_code == 404
+    issues = f"/api/workspaces/{workspace}/sync/issues"
+    assert client.get(issues, params={"team_id": TEAM, "phase": "active"}).status_code == 404
+    assert client.get(issues, params={"team_id": TEAM, "phase": "active", "cursor": cursor}).status_code == 404
