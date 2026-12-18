@@ -11,6 +11,10 @@ The workspace is seeded through the product's API only, by the staging e2e suite
 as the durable e2e user, and lives under its own slug so no other run sees it or deletes it. `ensure_workspace` is
 idempotent: it finds what already exists by slug, team key and project name, and creates
 only what is missing, so a second run is a cheap no-op and an interrupted run resumes.
+
+Production holds the same shape under a viewer-only durable e2e user that cannot seed it.
+There `find_workspace` reads the workspace and sends no write, and raises when any part of
+the shape is missing rather than creating it.
 """
 
 from __future__ import annotations
@@ -298,6 +302,47 @@ def _workspace(client: Client, slug: str) -> dict[str, object]:
     )
 
 
+def _existing_teams(client: Client, base: str) -> dict[str, str]:
+    """Each team the workspace already holds, id by key prefix.
+
+    Args:
+        client: The signed-in client.
+        base: The workspace's API path.
+
+    Returns:
+        Team ids keyed by key prefix.
+    """
+    return {
+        _text(row, "key_prefix"): _text(row, "id", "team_id")
+        for row in _rows(_body(client.get(f"{base}/teams"), "listing teams"), "teams")
+    }
+
+
+def _existing_projects(client: Client, base: str) -> dict[str, str]:
+    """Each project the workspace already holds, id by name, read across every page.
+
+    Args:
+        client: The signed-in client.
+        base: The workspace's API path.
+
+    Returns:
+        Project ids keyed by name.
+    """
+    existing: dict[str, str] = {}
+    cursor = ""
+    while True:
+        params: dict[str, str | int] = {"limit": PAGE_LIMIT}
+        if cursor:
+            params["cursor"] = cursor
+        page = _body(client.get(f"{base}/projects", params=params), "listing projects")
+        for row in _rows(page, "projects", "items"):
+            existing[_text(row, "name")] = _text(row, "project_id", "id")
+        next_cursor = page.get("next_cursor")
+        if not isinstance(next_cursor, str) or not next_cursor:
+            return existing
+        cursor = next_cursor
+
+
 def _teams(client: Client, base: str) -> dict[str, str]:
     """Each shape team's id by key prefix, creating the missing ones.
 
@@ -308,10 +353,7 @@ def _teams(client: Client, base: str) -> dict[str, str]:
     Returns:
         Team ids keyed by key prefix.
     """
-    existing = {
-        _text(row, "key_prefix"): _text(row, "id", "team_id")
-        for row in _rows(_body(client.get(f"{base}/teams"), "listing teams"), "teams")
-    }
+    existing = _existing_teams(client, base)
     for index in range(len(TEAM_SIZES)):
         key = team_key(index)
         if key in existing:
@@ -394,19 +436,7 @@ def _projects(client: Client, base: str, team_ids: list[str]) -> dict[str, str]:
     Returns:
         Project ids keyed by name.
     """
-    existing: dict[str, str] = {}
-    cursor = ""
-    while True:
-        params: dict[str, str | int] = {"limit": PAGE_LIMIT}
-        if cursor:
-            params["cursor"] = cursor
-        page = _body(client.get(f"{base}/projects", params=params), "listing projects")
-        for row in _rows(page, "projects", "items"):
-            existing[_text(row, "name")] = _text(row, "project_id", "id")
-        next_cursor = page.get("next_cursor")
-        if not isinstance(next_cursor, str) or not next_cursor:
-            break
-        cursor = next_cursor
+    existing = _existing_projects(client, base)
     for index in range(PROJECT_COUNT):
         name = project_name(index)
         if name in existing:
@@ -503,6 +533,70 @@ def ensure_workspace(client: Client, assignee_email: str, *, slug: str = WORKSPA
     projects = _projects(client, base, team_ids)
     triage_enabled = _seed_triage(client, base, team_ids)
     first_project = project_name(0)
+    return ProdScaleWorkspace(
+        workspace_id=workspace_id,
+        slug=_text(workspace, "slug"),
+        team_keys=keys,
+        first_title=issue_title(keys[0], 0),
+        project_id=projects[first_project],
+        project_name=first_project,
+        triage_enabled=triage_enabled,
+        issue_count=total_issue_count(triage_enabled=triage_enabled),
+    )
+
+
+def _triage_is_on(client: Client, base: str, team_id: str) -> bool:
+    """Whether triage is on in a team, read without changing it.
+
+    Args:
+        client: The signed-in client.
+        base: The workspace's API path.
+        team_id: The team.
+
+    Returns:
+        The team's triage setting, or False when the plan refuses triage with a 403.
+    """
+    response = client.get(f"{base}/teams/{team_id}/triage-settings")
+    if response.status_code == 403:
+        return False
+    return _body(response, "reading triage settings").get("enabled") is True
+
+
+def find_workspace(client: Client, *, slug: str = WORKSPACE_SLUG) -> ProdScaleWorkspace:
+    """Read the production-scale workspace without sending a single write.
+
+    A signed-in read-only run uses this in place of `ensure_workspace`, because its user is
+    a viewer that cannot seed and its client refuses every write.
+
+    Args:
+        client: A client signed in as a member of the workspace.
+        slug: The workspace's slug.
+
+    Returns:
+        The workspace.
+
+    Raises:
+        SeedError: When the workspace, one of its teams, or its first project is missing.
+    """
+    listed = _body(client.get("/api/workspaces"), "listing workspaces")
+    workspace = next((row for row in _rows(listed, "workspaces") if row.get("slug") == slug), None)
+    if workspace is None:
+        msg = f"no workspace with slug {slug} is visible to this user; seed it as its owner first"
+        raise SeedError(msg)
+    workspace_id = _text(workspace, "id", "workspace_id")
+    base = f"/api/workspaces/{workspace_id}"
+    teams = _existing_teams(client, base)
+    keys = [team_key(index) for index in range(len(TEAM_SIZES))]
+    missing = [key for key in keys if key not in teams]
+    if missing:
+        msg = f"the workspace {slug} is missing teams {', '.join(missing)}; seed it as its owner first"
+        raise SeedError(msg)
+    first_project = project_name(0)
+    projects = _existing_projects(client, base)
+    if first_project not in projects:
+        msg = f"the workspace {slug} has no project named {first_project}; seed it as its owner first"
+        raise SeedError(msg)
+    triage_enabled = _triage_is_on(client, base, teams[keys[0]])
     return ProdScaleWorkspace(
         workspace_id=workspace_id,
         slug=_text(workspace, "slug"),

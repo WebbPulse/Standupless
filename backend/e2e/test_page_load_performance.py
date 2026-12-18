@@ -30,7 +30,8 @@ from typing import Any, Final
 import pytest
 from page_budget_expectation import unrecorded_budget_reason
 from perf_trace import capture_page_trace, should_trace, trace_paths
-from prod_scale import WORKSPACE_SLUG, ensure_workspace, issue_title
+from prod_scale import WORKSPACE_SLUG, ensure_workspace, find_workspace, issue_title
+from read_only_session import guard_if_read_only
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
@@ -438,18 +439,22 @@ PROD_SCALE_PAGES: Final = tuple(case for case in PAGES if case.name != "triage")
 """Every budgeted page but triage, which needs a paid plan the staging fixture does not have."""
 
 
-def prod_scale_seeded(client: E2EClient, assignee_email: str, *, slug: str = WORKSPACE_SLUG) -> SeededWorkspace:
+def prod_scale_seeded(
+    client: E2EClient, assignee_email: str, *, slug: str = WORKSPACE_SLUG, read_only: bool = False
+) -> SeededWorkspace:
     """The production-scale workspace in the shape the page cases read, seeding what is missing.
 
     Args:
-        client: A client signed in as the workspace's owner.
+        client: A client signed in as the workspace's owner, or as a viewer when `read_only`.
         assignee_email: The owner's email, for the started issues.
         slug: The workspace's slug.
+        read_only: Read the workspace without seeding anything, as a signed-in read-only
+            production run must.
 
     Returns:
         The workspace.
     """
-    seeded = ensure_workspace(client, assignee_email, slug=slug)
+    seeded = find_workspace(client, slug=slug) if read_only else ensure_workspace(client, assignee_email, slug=slug)
     first_team = seeded.team_keys[0]
     teams = client.get(f"/api/workspaces/{seeded.workspace_id}/teams").json().get("teams", [])
     team_id = next(str(team["id"]) for team in teams if team.get("key_prefix") == first_team)
@@ -488,18 +493,25 @@ def prod_scale_credentials(e2e_env: E2EEnvironment) -> Credentials:
 
 
 @pytest.fixture(scope="module")
-def prod_scale_workspace(anon: E2EClient, prod_scale_credentials: Credentials) -> SeededWorkspace:
-    """The production-scale workspace, signed in as its owner through the API.
+def prod_scale_workspace(
+    anon: E2EClient, e2e_env: E2EEnvironment, prod_scale_credentials: Credentials
+) -> SeededWorkspace:
+    """The production-scale workspace, signed in as the durable e2e user through the API.
+
+    On a signed-in read-only run the session's client refuses every write and the workspace
+    is only read, never seeded.
 
     Args:
         anon: The anonymous client, which the login signs in.
+        e2e_env: The run's environment.
         prod_scale_credentials: The durable e2e user.
 
     Returns:
         The workspace.
     """
-    client = login(anon, prod_scale_credentials.email, prod_scale_credentials.password).client
-    return prod_scale_seeded(client, prod_scale_credentials.email)
+    read_only = e2e_env.signs_in_read_only
+    client = login(anon, prod_scale_credentials.email, prod_scale_credentials.password, read_only=read_only).client
+    return prod_scale_seeded(client, prod_scale_credentials.email, read_only=read_only)
 
 
 @pytest.fixture(scope="module")
@@ -512,6 +524,9 @@ def prod_scale_context(
     prod_scale_workspace: SeededWorkspace,
 ) -> Iterator[Any]:
     """One browser context signed in as the durable e2e user, shared by the production-scale cases.
+
+    On a signed-in read-only run the context routes the API through `ReadOnlyRouteGuard`
+    before it signs in, so the page can read and never write.
 
     Args:
         cft_browser: The Chrome for Testing browser.
@@ -528,6 +543,7 @@ def prod_scale_context(
     context = cft_browser.new_context(base_url=e2e_env.web_base_url, viewport={"width": 1440, "height": 900})
     if gate_cookies is not None:
         context.add_cookies(gate_cookies.as_playwright_cookies())
+    guard_if_read_only(context, e2e_env)
     page = context.new_page()
     sign_in(page, login_form, e2e_env, prod_scale_credentials)
     page.close()
@@ -537,6 +553,7 @@ def prod_scale_context(
         context.close()
 
 
+@pytest.mark.e2e_signed_in_read_only
 @pytest.mark.xdist_group("prod-scale")
 @pytest.mark.parametrize("case", PROD_SCALE_PAGES, ids=[case.name for case in PROD_SCALE_PAGES])
 def test_page_load_at_production_scale(
@@ -545,6 +562,7 @@ def test_page_load_at_production_scale(
     prod_scale_workspace: SeededWorkspace,
     page_budget: PageBudgetHarness,
     browser_artifacts_dir: Path,
+    e2e_env: E2EEnvironment,
 ) -> None:
     """Each page is loaded cold several times in the production-scale workspace and recorded.
 
@@ -552,7 +570,8 @@ def test_page_load_at_production_scale(
     result line per load. The shared e2e workflow gate fails the run when the median ready
     time or LCP is over the page's ceiling in `page-budget.json`. After the measured runs,
     one more load of the page is traced into the browser artifacts and never recorded, so
-    the trace cannot move the medians.
+    the trace cannot move the medians. A signed-in read-only production run records no
+    trace, because its context holds a production session.
 
     Args:
         case: The page to open.
@@ -560,6 +579,7 @@ def test_page_load_at_production_scale(
         prod_scale_workspace: The production-scale workspace.
         page_budget: The shared page-load harness.
         browser_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
+        e2e_env: The run's environment.
     """
     path = case.path(prod_scale_workspace)
     marker = case.marker(prod_scale_workspace)
@@ -570,7 +590,7 @@ def test_page_load_at_production_scale(
         name=case.name,
         extra=_workspace_size(prod_scale_workspace),
     )
-    if should_trace(case.name):
+    if should_trace(case.name) and not e2e_env.signs_in_read_only:
         capture_page_trace(
             prod_scale_context.browser,
             prod_scale_context,
