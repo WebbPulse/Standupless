@@ -11,11 +11,21 @@
 import { useEffect } from 'react';
 import type { IssueListFilters } from '../api/issues';
 import type { ViewLayout } from '../api/views';
-import { parseViewState, viewStateQuery } from '../lib/issueView';
+import {
+  parseViewState,
+  viewStateQuery,
+  type ViewState,
+} from '../lib/issueView';
 import { claimSecondaryReads } from '../lib/secondaryReads';
+import {
+  pagesByStatusGroup,
+  statusGroupPlan,
+  viewGroupsByStatus,
+} from '../lib/statusGroupLoading';
 import { teamDefaultState } from '../lib/teamDisplay';
 import { readScopeDisplay, withScopeDisplay } from '../lib/teamIssueScope';
 import { prefetchIssueCollection } from './useIssueCollection';
+import { prefetchTeamConfig } from './useTeamConfig';
 
 /** What the first read of a team's issues is made for. */
 export interface TeamIssuesFirstRead {
@@ -32,21 +42,58 @@ export interface TeamIssuesFirstRead {
 }
 
 /**
- * The query a team page opens with before its display defaults are known: the
- * built-in display for the layout, the remembered display for the preset when
- * the URL sets none of its own, and whatever the URL sets on top.
+ * The display a team page opens with before its display defaults are known:
+ * the built-in display for the layout, the remembered display for the preset
+ * when the URL sets none of its own, and whatever the URL sets on top.
  *
- * @param read - The page's workspace, scope, layout, URL and memory key.
+ * @param read - The page's scope, layout, URL and memory key.
+ * @returns The view state the page opens with.
+ */
+const teamIssuesFirstState = (
+  read: Omit<TeamIssuesFirstRead, 'workspaceId' | 'scopeKey'>
+): ViewState => {
+  const params =
+    withScopeDisplay(read.params, readScopeDisplay(read.displayKey)) ??
+    read.params;
+  return parseViewState(params, teamDefaultState(read.layout, null));
+};
+
+/**
+ * The query a team page opens with before its display defaults are known.
+ *
+ * @param read - The page's scope, layout, URL and memory key.
  * @returns The list filters and sort the page's collection will read.
  */
 export const teamIssuesFirstQuery = (
   read: Omit<TeamIssuesFirstRead, 'workspaceId' | 'scopeKey'>
-): IssueListFilters => {
-  const params =
-    withScopeDisplay(read.params, readScopeDisplay(read.displayKey)) ??
-    read.params;
-  const base = teamDefaultState(read.layout, null);
-  return viewStateQuery(parseViewState(params, base), read.scope);
+): IssueListFilters => viewStateQuery(teamIssuesFirstState(read), read.scope);
+
+/**
+ * Prefetches a team page's first read one status group at a time, as the
+ * page will read it: the team's statuses are read first, from the cache when
+ * it holds them, to plan the groups.
+ *
+ * @param workspaceId - The workspace the team belongs to.
+ * @param scopeKey - The collection scope the page mounts its rows under.
+ * @param teamId - The team whose statuses plan the groups.
+ * @param query - The list filters and sort the page will read.
+ * @returns A promise that settles once the read has.
+ */
+const prefetchStatusGroups = async (
+  workspaceId: string,
+  scopeKey: string,
+  teamId: string,
+  query: IssueListFilters
+): Promise<void> => {
+  const configs = await prefetchTeamConfig(workspaceId);
+  const statuses =
+    configs?.find((config) => config.team_id === teamId)?.statuses ?? [];
+  await prefetchIssueCollection(
+    workspaceId,
+    scopeKey,
+    query,
+    statuses.length > 0 ? statusGroupPlan(query, statuses) : null
+  );
 };
 
 /**
@@ -76,13 +123,25 @@ export const useTeamIssuesPrefetch = (
     ) {
       return;
     }
-    const query = teamIssuesFirstQuery({
+    const state = teamIssuesFirstState({
       scope,
       layout,
       params: new URLSearchParams(search),
       displayKey,
     });
+    const query = viewStateQuery(state, scope);
     claimSecondaryReads();
+    const teamId = query.team_id;
+    if (
+      viewGroupsByStatus(state) &&
+      typeof teamId === 'string' &&
+      pagesByStatusGroup(query)
+    ) {
+      prefetchStatusGroups(workspaceId, scopeKey, teamId, query).catch(
+        () => undefined
+      );
+      return;
+    }
     void prefetchIssueCollection(workspaceId, scopeKey, query);
   }, [workspaceId, scopeKey, scope, layout, search, displayKey]);
 };

@@ -1335,6 +1335,12 @@ export interface IssueListRead {
   removed_ids?: string[];
   /** On a delta read, true when the list must be read in full instead. */
   resync_required?: boolean;
+  /** How many issues the whole list holds, on the first page only; null when unknown. */
+  total?: number | null;
+  /** True when `total` is a floor, shown as "N+", rather than the exact count. */
+  total_is_lower_bound?: boolean;
+  /** The whole list's count per status id, on the first page when known exactly. */
+  status_totals?: Record<string, number> | null;
 }
 
 /** A new issue submission. The key is allocated by the server. */
