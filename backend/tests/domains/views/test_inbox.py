@@ -717,6 +717,10 @@ def test_the_count_splits_unread_and_the_badge_follows_priority(
         "other_unread": 1,
         "priority_inbox": True,
         "badge": 1,
+        "unread_is_lower_bound": False,
+        "priority_unread_is_lower_bound": False,
+        "other_unread_is_lower_bound": False,
+        "badge_is_lower_bound": False,
     }
 
     repositories.users.update(MEMBER, priority_inbox=False)
@@ -777,6 +781,20 @@ def test_the_total_saturates_when_the_tabs_together_pass_the_cap(
     counts = client.get(f"/api/workspaces/{workspace}/inbox/count").json()
 
     assert (counts["unread"], counts["priority_unread"], counts["other_unread"]) == (COUNT_CAP, 60, 60)
+    assert counts["unread_is_lower_bound"] is True
+    assert (counts["priority_unread_is_lower_bound"], counts["other_unread_is_lower_bound"]) == (False, False)
+
+
+def test_counts_under_the_cap_are_exact(client: TestClient, workspace: str, repositories: Any) -> None:
+    """A count below the cap is the real number, so no count is flagged as a floor."""
+    put_notification(repositories, MEMBER, "01N00000000000000000P00001", kind="mentioned", minutes=1)
+
+    sign_in(client, MEMBER)
+    counts = client.get(f"/api/workspaces/{workspace}/inbox/count").json()
+
+    assert counts["unread"] == 1
+    flags = ("unread", "priority_unread", "other_unread", "badge")
+    assert [counts[f"{name}_is_lower_bound"] for name in flags] == [False] * 4
 
 
 def test_a_custom_priority_set_moves_kinds_between_tabs(client: TestClient, workspace: str, repositories: Any) -> None:

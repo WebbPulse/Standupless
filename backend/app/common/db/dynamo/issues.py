@@ -1640,6 +1640,40 @@ class IssueRepository:
             for partition in partitions
         )
 
+    def count_in_statuses(
+        self, workspace_id: str, team_id: str, status_ids: list[str], *, up_to: int, private_only: bool = False
+    ) -> int:
+        """How many live issues of one team sit in the statuses named, counted by DynamoDB up to `up_to`.
+
+        Each status is its own partition of the status index, so this is one
+        `Select=COUNT` key read per status that returns no rows and stops once
+        `up_to` is reached; a status's archived and triage issues sit in other
+        partitions and are never read.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose issues are counted.
+            status_ids: The statuses whose live issues are counted.
+            up_to: Stop once this many are counted.
+            private_only: Count only the private asks among them.
+
+        Returns:
+            The count, at most `up_to`; reaching `up_to` means there may be more.
+        """
+        if not workspace_id or not team_id:
+            return 0
+        found = 0
+        for status_id in dict.fromkeys(status_ids):
+            if found >= up_to:
+                break
+            found += self._repository.count(
+                Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
+                index_name=STATUS_UPDATED_INDEX,
+                filter_expression=Attr("private").eq(True) if private_only else None,
+                up_to=up_to - found,
+            )
+        return min(found, up_to)
+
     def iter_triage(self, workspace_id: str, team_id: str, *, max_items: int = 1000) -> list[Issue]:
         """Every live issue of one team awaiting triage, newest first by `updated_at`."""
         if not workspace_id or not team_id:

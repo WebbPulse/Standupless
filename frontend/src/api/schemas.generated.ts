@@ -1792,10 +1792,14 @@ export const InboxClearResultSchema = z.looseObject({
 /** The unread badge, counted from the sparse index and capped. */
 export const InboxCountReadSchema = z.looseObject({
   badge: z.number().default(0),
+  badge_is_lower_bound: z.boolean().default(false),
   other_unread: z.number().default(0),
+  other_unread_is_lower_bound: z.boolean().default(false),
   priority_inbox: z.boolean().default(true),
   priority_unread: z.number().default(0),
+  priority_unread_is_lower_bound: z.boolean().default(false),
   unread: z.number().default(0),
+  unread_is_lower_bound: z.boolean().default(false),
 });
 
 /** The `InboxListRead` response shape. */
@@ -2576,7 +2580,10 @@ export const IssueSyncListReadSchema = z.looseObject({
   next_cursor: z.string().nullable().default(null),
   removed_ids: z.array(z.string()).default(() => []),
   resync_required: z.boolean().default(false),
+  status_totals: z.record(z.string(), z.number()).nullable().default(null),
   synced_at: z.string().nullable().default(null),
+  total: z.number().nullable().default(null),
+  total_is_lower_bound: z.boolean().default(false),
 });
 
 /** The GitHub issue one issue is synced with. */
@@ -3207,7 +3214,10 @@ export const PullRequestSearchReadSchema = z.looseObject({
 });
 
 /** How many of the caller's "for me" Pulse entries are unread, capped at 99. */
-export const PulseCountReadSchema = z.looseObject({ unread: z.number() });
+export const PulseCountReadSchema = z.looseObject({
+  unread: z.number(),
+  unread_is_lower_bound: z.boolean().default(false),
+});
 
 /** Whether the caller follows a project or initiative in Pulse. */
 export const PulseFollowReadSchema = z.looseObject({

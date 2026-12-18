@@ -1314,10 +1314,14 @@ class InboxClearResult(TypedDict):
 
 class InboxCountRead(TypedDict):
     badge: NotRequired[int]
+    badge_is_lower_bound: NotRequired[bool]
     other_unread: NotRequired[int]
+    other_unread_is_lower_bound: NotRequired[bool]
     priority_inbox: NotRequired[bool]
     priority_unread: NotRequired[int]
+    priority_unread_is_lower_bound: NotRequired[bool]
     unread: NotRequired[int]
+    unread_is_lower_bound: NotRequired[bool]
 
 
 class InboxReadRequest(TypedDict):
@@ -2519,6 +2523,7 @@ class PullRequestSummaryRead(TypedDict):
 
 class PulseCountRead(TypedDict):
     unread: int
+    unread_is_lower_bound: NotRequired[bool]
 
 
 class PulseFollowRead(TypedDict):
@@ -5209,7 +5214,10 @@ class IssueSyncListRead(TypedDict):
     next_cursor: NotRequired[str | None]
     removed_ids: NotRequired[list[str]]
     resync_required: NotRequired[bool]
+    status_totals: NotRequired[dict[str, int] | None]
     synced_at: NotRequired[str | None]
+    total: NotRequired[int | None]
+    total_is_lower_bound: NotRequired[bool]
 
 
 class JiraImportRequest(TypedDict):
