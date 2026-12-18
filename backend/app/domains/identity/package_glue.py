@@ -34,9 +34,13 @@ if TYPE_CHECKING:  # pragma: no cover
     from fastapi import APIRouter
     from webbpulse.identity import IdentityEventSink, LazyCipher
 
+    from app.common.api.dependencies.repositories import Repositories
     from app.common.core.config import Settings
 
 IDENTITY_ROUTER_VERSION = "1.0.0"
+
+SESSION_BOOT_REPOSITORIES = ("memberships", "workspaces")
+"""The repositories the token responses' boot data reads, all within the identity function's read grants."""
 
 OAUTH_SECRET_KEYS = {
     "google": "OAUTH_GOOGLE_CLIENT_SECRET",
@@ -153,6 +157,7 @@ def build_router(settings: "Settings") -> "APIRouter":
     hooks = StanduplessIdentityHooks(
         totp_factors=stores.totp_factors if identity_settings.totp_enabled else None,
         passkeys=stores.passkeys if passkey_second_factor(identity_settings) else None,
+        boot_repositories=session_boot_repositories,
     )
 
     router = build_identity_router(
@@ -178,6 +183,21 @@ def build_router(settings: "Settings") -> "APIRouter":
     audited = APIRouter()
     audited.include_router(router, dependencies=[Depends(capture_request), Depends(capture_consent_request)])
     return audited
+
+
+def session_boot_repositories() -> Repositories:
+    """The read-only bundle the token responses' boot data reads through.
+
+    It carries only `memberships` and `workspaces`, the identity function's read
+    grants, and refuses writes, so the boot payload cannot reach a table the
+    function's IAM policy does not allow or change anything it reads.
+
+    Returns:
+        A new bundle, which builds its repositories only when first read.
+    """
+    from app.common.api.dependencies.repositories import build_bundle
+
+    return build_bundle(SESSION_BOOT_REPOSITORIES, name="identity-session-boot", read_only=SESSION_BOOT_REPOSITORIES)
 
 
 def build_sso_service(identity_settings: Any, hooks: Any, stores: Any) -> Any:
