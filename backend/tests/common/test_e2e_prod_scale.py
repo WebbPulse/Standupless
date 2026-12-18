@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 
 def _load_prod_scale() -> ModuleType:
     """Load `e2e/prod_scale.py` by path, since `e2e/` is not a package on the test path.
@@ -99,6 +101,12 @@ class _FakeApi:
             return _Response(200, {"issues": [{"key": "X-1"}] if has else []})
         if "/imports/" in url:
             return _Response(200, {"status": "completed"})
+        if url.endswith("/issues/triage"):
+            return _Response(200, {"issues": []})
+        if url.endswith("/triage-settings"):
+            if self.triage_status == 403:
+                return _Response(403, {})
+            return _Response(200, {"enabled": True})
         return _Response(404, {})
 
     def post(self, url: str, *, json: object = None) -> _Response:
@@ -149,3 +157,44 @@ def test_ensure_workspace_is_a_no_op_create_on_a_second_run() -> None:
     api.writes.clear()
     ps.ensure_workspace(api, "user@example.test")
     assert [write for write in api.writes if write.startswith("POST")] == []
+
+
+def test_find_workspace_reads_a_seeded_workspace_without_writing() -> None:
+    """A read-only run finds the full shape, including triage, and sends no write."""
+    api = _FakeApi(triage_status=200)
+    seeded = ps.ensure_workspace(api, "owner@example.test")
+    api.writes.clear()
+    found = ps.find_workspace(api)
+    assert api.writes == []
+    assert found == seeded
+    assert found.triage_enabled is True
+
+
+def test_find_workspace_reads_triage_off_when_the_plan_refuses_it() -> None:
+    """A 403 on the triage settings read means triage is off, as the seed records it."""
+    api = _FakeApi()
+    ps.ensure_workspace(api, "owner@example.test")
+    api.writes.clear()
+    found = ps.find_workspace(api)
+    assert api.writes == []
+    assert found.triage_enabled is False
+    assert found.issue_count == ps.total_issue_count(triage_enabled=False)
+
+
+def test_find_workspace_refuses_a_missing_workspace_instead_of_creating_it() -> None:
+    """With no workspace under the slug, the read raises and creates nothing."""
+    api = _FakeApi()
+    with pytest.raises(ps.SeedError, match=ps.WORKSPACE_SLUG):
+        ps.find_workspace(api)
+    assert api.writes == []
+
+
+def test_find_workspace_refuses_a_partial_shape() -> None:
+    """A workspace missing a team is reported by key and left untouched."""
+    api = _FakeApi()
+    ps.ensure_workspace(api, "owner@example.test")
+    api.teams = [team for team in api.teams if team["key_prefix"] != ps.team_key(3)]
+    api.writes.clear()
+    with pytest.raises(ps.SeedError, match=f"missing teams {ps.team_key(3)}"):
+        ps.find_workspace(api)
+    assert api.writes == []
