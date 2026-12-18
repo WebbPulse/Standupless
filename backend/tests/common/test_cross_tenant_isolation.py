@@ -5,10 +5,9 @@ later is covered with no change here. What is local is the seeding, which builds
 resource in a workspace through the API, the bridge from a workspace to the kit's org, and the
 direct tests for routes whose tenant comes from a credential rather than a signed in session.
 
-The kit sends its intruder-workspace probe, the intruder's own workspace in the path with the
-owner's resource ids, only for `org_id` and `org_slug` (PLAT-806). Until Standupless can name
-`workspace_id` there, a second pass seeds each workspace's resources under the other
-workspace's id and keeps the probes that name a resource besides the workspace.
+The kit names `workspace_id` as the tenant path parameter (PLAT-806), so every route naming the
+workspace and a resource is also probed with the intruder's own workspace in the path and the
+owner's resource ids.
 
 Routes whose exemption the kit reads from `openapi_extra` are marked here, on the built app,
 because the marker helpers import pytest and so cannot load in a deployed image (PLAT-811).
@@ -34,11 +33,11 @@ from webbpulse.e2e.isolation import (
     IsolationSeed,
     IsolationSeeding,
     JsonValue,
+    ProbeResult,
     Requester,
     SeededResource,
     Tenant,
     assert_isolated,
-    check_app_isolation,
     isolation_exempt,
     isolation_public,
 )
@@ -120,7 +119,7 @@ QUERY_SCOPED: Final = {
 """Routes that also need a required query parameter, named here, which the kit cannot send (PLAT-813).
 
 With the caller's own workspace in the path they answer 422 before the handler runs, so the
-second pass accepts that, and test_query_scoped_routes_refuse_another_workspaces_resources
+intruder-workspace probe accepts that, and test_query_scoped_routes_refuse_another_workspaces_resources
 sends them with the owner's query values.
 """
 
@@ -142,15 +141,7 @@ SWAPPED_BODIES: Final[dict[tuple[str, str], JsonValue]] = {
         "content": {"type": "thought", "body": "Probe"}
     },
 }
-"""Bodies for routes whose generated body fails validation once the caller passes the workspace check."""
-
-DOMAIN_VERIFY: Final = "/api/workspaces/{workspace_id}/sso/domains/{domain}/verify"
-"""Domain verification, where a domain is a global name rather than a row one workspace owns.
-
-The second pass's generated body for adding a domain lists the other workspace's domain name
-in the caller's own workspace, so verifying it there is the caller's own row and answers 409
-when the TXT record is missing, which the test's DNS stand-in always says.
-"""
+"""Bodies for routes whose generated body fails validation once the caller passes its own workspace check."""
 
 ALIASED: Final[tuple[tuple[str, str, str], ...]] = (
     ("/initiatives/{initiative_id}", "update_id", "initiative_update_id"),
@@ -233,18 +224,6 @@ class _Seeder:
             The ids.
         """
         return IsolationSeeding(params=dict(self.of(tenant).params))
-
-    def under_the_other_workspace(self, tenant: Tenant) -> IsolationSeeding:
-        """The workspace's resource ids with the other workspace's id in the path (PLAT-806).
-
-        Args:
-            tenant: The workspace and its owner's client.
-
-        Returns:
-            The ids, `workspace_id` swapped.
-        """
-        other = next(workspace for workspace in WORKSPACES if workspace != tenant.org.org_id)
-        return IsolationSeeding(params={**self.of(tenant).params, TENANT_PARAM: other})
 
 
 def _seed_workspace(tenant: Tenant) -> _Seeded:
@@ -627,13 +606,50 @@ def _alias_seed(seeder: _Seeder, path: str) -> Callable[[Tenant], SeededResource
 
 
 @pytest.fixture
+def isolation_org_params() -> frozenset[str]:
+    """Name the workspace as the tenant path parameter, so the kit sends its intruder-workspace probe.
+
+    Returns:
+        The tenant path parameters.
+    """
+    return frozenset({TENANT_PARAM})
+
+
+def _as_the_caller(tenant: Tenant) -> SeededResource:
+    """Name the other workspace's owner, who is the caller when this workspace owns the resource.
+
+    Args:
+        tenant: The owning workspace.
+
+    Returns:
+        The caller's user id.
+    """
+    return SeededResource(path_params={"user_id": next(o for o in OWNERS if o != tenant.owner_user_id)})
+
+
+def _fixed_body(value: JsonValue) -> Callable[[SeededResource], JsonValue]:
+    """A body builder answering a fixed body.
+
+    Args:
+        value: The body.
+
+    Returns:
+        The builder.
+    """
+    return lambda _resource: value
+
+
+@pytest.fixture
 def isolation_overrides(isolation_app: FastAPI, seeder: _Seeder) -> tuple[IsolationCase, ...]:
     """Cases for routes the default probe cannot drive.
 
     SCIM and the GitLab receiver answer only to their own bearer secret, so a signed in
     session's 401 is a refusal; their credentials are aimed across workspaces directly below
     and in `tests/domains/integrations/test_gitlab.py`. Favorites and reminders are keyed by
-    a kind the hook cannot answer.
+    a kind the hook cannot answer. The intruder-workspace probe passes the caller's own
+    workspace check, so some routes need a body that validates, self-only routes name the
+    caller, and query scoped routes accept the 422 they answer there.
+    A later case for the same route replaces an earlier one.
 
     Args:
         isolation_app: The application under test.
@@ -666,75 +682,15 @@ def isolation_overrides(isolation_app: FastAPI, seeder: _Seeder) -> tuple[Isolat
         if _aliases(path)
         for method in sorted(methods & {"GET", "POST", "PUT", "PATCH", "DELETE"})
     ]
-    return tuple(cases)
-
-
-def test_no_route_reaches_another_workspaces_resources(isolation_report: IsolationReport) -> None:
-    """Every route, as every workspace's owner on the other's resources, answers 403 or 404 and leaks nothing.
-
-    Args:
-        isolation_report: The kit's findings over the whole application.
-    """
-    assert_isolated(isolation_report)
-
-
-def _names_a_resource(path: str) -> bool:
-    """Whether a route names the workspace and something inside it.
-
-    Args:
-        path: The route's templated path.
-
-    Returns:
-        True when the path holds `workspace_id` and another parameter.
-    """
-    params = {part[1:-1] for part in path.split("/") if part.startswith("{") and part.endswith("}")}
-    return TENANT_PARAM in params and len(params) > 1
-
-
-def _swapped_cases(overrides: tuple[IsolationCase, ...], seeder: _Seeder) -> tuple[IsolationCase, ...]:
-    """The cases for the second pass, where the caller passes its own workspace check.
-
-    Args:
-        overrides: The first pass's cases.
-        seeder: The shared seeder.
-
-    Returns:
-        The first pass's cases, then bodies, self-only probes and the query scoped allowance.
-    """
-
-    def body_of(value: JsonValue) -> Callable[[SeededResource], JsonValue]:
-        """A body builder answering a fixed body.
-
-        Args:
-            value: The body.
-
-        Returns:
-            The builder.
-        """
-        return lambda _resource: value
-
-    def as_the_caller(tenant: Tenant) -> SeededResource:
-        """Name the other workspace's owner, who is the caller when this workspace owns the resource.
-
-        Args:
-            tenant: The owning workspace.
-
-        Returns:
-            The caller's user id.
-        """
-        return SeededResource(path_params={"user_id": next(o for o in OWNERS if o != tenant.owner_user_id)})
-
-    cases = list(overrides)
     cases += [
-        IsolationCase(method=method, path=path, body=body_of(value), seed=_alias_seed(seeder, path))
+        IsolationCase(method=method, path=path, body=_fixed_body(value), seed=_alias_seed(seeder, path))
         for (method, path), value in SWAPPED_BODIES.items()
     ]
     cases += [
-        IsolationCase(method=method, path=path, seed=as_the_caller)
+        IsolationCase(method=method, path=path, seed=_as_the_caller)
         for path in SELF_ONLY
         for method in ("PUT", "DELETE")
     ]
-    cases.append(IsolationCase(method="POST", path=DOMAIN_VERIFY, denied=frozenset({403, 404, 409})))
     cases += [
         IsolationCase(method=method, path=path, denied=frozenset({403, 404, 422}), seed=_alias_seed(seeder, path))
         for method, path in QUERY_SCOPED
@@ -806,35 +762,51 @@ def _read_back(app: FastAPI, owner: Tenant, template: str, path: str, query: Map
     raise AssertionError(f"no route reads {template} back")
 
 
-def test_no_route_reaches_another_workspaces_resources_through_its_own_workspace(
+def _idempotent_delete(result: ProbeResult) -> bool:
+    """Whether a probe is a delete under the intruder's own workspace that answered 204 and leaked nothing.
+
+    Such a delete looks the id up only inside the caller's workspace, so the owner's resource
+    must still be readable afterwards.
+
+    Args:
+        result: One probe.
+
+    Returns:
+        True for such a delete.
+    """
+    return (
+        result.path_org == "intruder" and result.case.method == "DELETE" and result.status == 204 and not result.leaked
+    )
+
+
+def test_no_route_reaches_another_workspaces_resources(
     isolation_app: FastAPI,
     isolation_tenants: tuple[Tenant, ...],
-    isolation_overrides: tuple[IsolationCase, ...],
+    isolation_report: IsolationReport,
     seeder: _Seeder,
 ) -> None:
-    """With its own workspace in the path and the other's resource ids, every route is refused (PLAT-806).
+    """Every route, as every workspace's owner on the other's resources, is refused and leaks nothing.
 
-    An idempotent delete answers 204 here because it looks the id up only inside the caller's
-    workspace, so afterwards the owner must still read every resource such a delete named.
+    Each route naming the workspace and a resource is probed under the owner's workspace and
+    under the intruder's own (PLAT-806). An idempotent delete under the intruder's own workspace
+    answers 204, so afterwards the owner must still read every resource such a delete named.
 
     Args:
         isolation_app: The application under test.
         isolation_tenants: The two workspaces with their owners' clients.
-        isolation_overrides: The cases for routes the default probe cannot drive.
+        isolation_report: The kit's findings over the whole application.
         seeder: The shared seeder.
     """
-    cases = _swapped_cases(isolation_overrides, seeder)
-    report = check_app_isolation(isolation_app, isolation_tenants, seeder.under_the_other_workspace, cases)
-    kept = tuple(result for result in report.results if _names_a_resource(result.case.path))
-    assert len(kept) > 500
-    assert all(result.intruder_org_id in result.path for result in kept if "/workspaces/" in result.path)
-    refused = tuple(
-        result for result in kept if not (result.case.method == "DELETE" and result.status == 204 and not result.leaked)
+    intruder_probes = tuple(result for result in isolation_report.results if result.path_org == "intruder")
+    assert len(intruder_probes) > 700
+    assert all(result.intruder_org_id in result.path for result in intruder_probes if "/workspaces/" in result.path)
+    refused = tuple(result for result in isolation_report.results if not _idempotent_delete(result))
+    assert_isolated(
+        IsolationReport(results=refused, unseeded=isolation_report.unseeded, exemptions=isolation_report.exemptions)
     )
-    assert_isolated(IsolationReport(results=refused, unseeded=report.unseeded, exemptions=report.exemptions))
     owners = {tenant.org.org_id: tenant for tenant in isolation_tenants}
-    for result in kept:
-        if result.case.method == "DELETE" and result.status == 204:
+    for result in isolation_report.results:
+        if _idempotent_delete(result):
             own_path = result.path.replace(result.intruder_org_id, result.owner_org_id)
             _read_back(isolation_app, owners[result.owner_org_id], result.case.path, own_path)
     for tenant in isolation_tenants:
