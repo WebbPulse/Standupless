@@ -88,6 +88,7 @@ locals {
         resources = [
           one(module.staging_access_gate[*].origin_verify_ssm_parameter_arn),
           one(module.staging_access_gate[*].signing_key_ssm_parameter_arn),
+          one(module.staging_access_gate[*].signing_key_pair_id_ssm_parameter_arn),
         ]
       },
       {
