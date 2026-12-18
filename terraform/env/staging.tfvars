@@ -39,5 +39,3 @@ oauth_apple_key_id     = "75F3UUTK3F"
 desktop_handoff_schemes = ["standupless-staging"]
 
 slack_config_role_arn = "arn:aws:iam::147741822161:role/standupless-production-slack-config"
-
-stripe_billing_managed = true
