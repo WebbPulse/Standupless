@@ -46,6 +46,7 @@ from app.common.filter_resolution import resolve_issue_filter, resolve_team_filt
 from app.common.issue_archive import archive_issue, unarchive_issue
 from app.common.issue_descriptions import get_description_version, record_description_version, seal_latest_version
 from app.common.issue_filters import ME, NONE, IssueFilter, estimate_value
+from app.common.issue_group_pages import GROUP_SORTS, group_page, group_status
 from app.common.issue_keyed_reads import keyed_rows
 from app.common.issue_keys import current_all
 from app.common.issue_mentions import record_issue_mentions
@@ -327,7 +328,9 @@ def list_issues(
     spanning a workspace's issues. The `updated_desc` sort, either way round and
     without `completed_by_recency`, merges each team's `ws_team-updated_at-index`
     once that index is marked ready, so a page reads about one page per team; see
-    `updated_page`. Every other sort, and the archive view, walks the teams: each
+    `updated_page`. A list of one team's one live status, a group of a grouped
+    list, pages that status's sort index for the sorts in `GROUP_SORTS`, so its
+    first page is the group's true top; see `group_page`. Every other sort, and the archive view, walks the teams: each
     team is walked through every page up to
     `TEAM_SCAN_BUDGET`, so an old issue a filter matches is found; the cursor is a
     position in that walk and is bound to the filter, so a cursor carried to a
@@ -379,6 +382,28 @@ def list_issues(
         """Whether the caller may read one issue and the filter admits it."""
         return readable(issue) and wanted.matches(issue, categories(issue.team_id) if needs_categories else None)
 
+    grouped = group_status(wanted) if len(teams) == 1 and not include_sub_teams else None
+    if (
+        keyed is None
+        and grouped is not None
+        and sort in GROUP_SORTS
+        and not completed_by_recency
+        and (not GROUP_SORTS[sort].stamped or repositories.issues.status_sort_ready())
+    ):
+        return group_page(
+            repositories,
+            context.workspace_id,
+            teams[0],
+            grouped,
+            sort=sort,
+            reverse=reverse,
+            cursor=cursor,
+            scope=digest_scope(f"group:{scope}"),
+            limit=limit,
+            keep=keep,
+            max_rows=LIST_FILL_BUDGET.rows,
+            seconds=LIST_FILL_BUDGET.seconds,
+        )
     if (
         keyed is None
         and sort in INDEXED_SORTS
