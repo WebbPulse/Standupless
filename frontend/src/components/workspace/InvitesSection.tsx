@@ -46,10 +46,10 @@ export interface InvitesSectionProps {
 const POLL_MS = 30000;
 
 /** The roles an invite may carry. The contract never issues an owner invite. */
-const INVITE_ROLES: InviteRole[] = ['admin', 'member', 'guest'];
+const INVITE_ROLES: InviteRole[] = ['admin', 'member', 'guest', 'viewer'];
 
 /** The roles a member who is not an admin may invite at. */
-const MEMBER_INVITE_ROLES: InviteRole[] = ['member', 'guest'];
+const MEMBER_INVITE_ROLES: InviteRole[] = ['member', 'guest', 'viewer'];
 
 /** The column layout the header and every row share. */
 const COLUMNS =
@@ -182,7 +182,7 @@ export const InvitesSection: React.FC<InvitesSectionProps> = ({
         <p className="text-sm text-text-muted">
           {manages
             ? 'Invites waiting to be accepted, and a form to send another.'
-            : 'Invite someone to this workspace as a member or a guest.'}
+            : 'Invite someone to this workspace as a member, a guest or a read-only viewer.'}
         </p>
       </div>
 

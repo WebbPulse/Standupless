@@ -77,11 +77,33 @@ from app.common.db.dynamo.tables import MEMBERSHIPS
 
 USER_INDEX = "user_id-workspace_id-index"
 
-WorkspaceRole = Literal["owner", "admin", "member", "guest", "app"]
+WorkspaceRole = Literal["owner", "admin", "member", "guest", "viewer", "app"]
 
 TeamRole = Literal["admin", "member"]
 
-WORKSPACE_ROLES: tuple[str, ...] = ("owner", "admin", "member", "guest", "app")
+WORKSPACE_ROLES: tuple[str, ...] = ("owner", "admin", "member", "guest", "viewer", "app")
+
+VIEWER_ROLE = "viewer"
+"""The read-only workspace role: it reads what a member reads, and the server refuses every write it attempts."""
+
+READ_ONLY_ROLES: frozenset[str] = frozenset({VIEWER_ROLE})
+"""Workspace roles whose holders may never write anything in the workspace, whatever their team roles."""
+
+UNBILLED_PERSON_ROLES: frozenset[str] = frozenset({"guest", VIEWER_ROLE})
+"""People's workspace roles that take no paid seat and count against the plan's guest allowance instead."""
+
+
+def is_read_only_role(role: str) -> bool:
+    """Whether a workspace role is refused every write.
+
+    Args:
+        role: A workspace role as stored on a membership.
+
+    Returns:
+        True for the viewer role, False for every role that may write.
+    """
+    return role in READ_ONLY_ROLES
+
 
 APP_ROLE = "app"
 """The workspace role an agent holds: a principal that acts, takes no seat and is counted against the agent cap."""
@@ -552,7 +574,7 @@ class MembershipRepository:
             if item.get("role") == APP_ROLE:
                 continue
             members += 1
-            if item.get("role") == "guest":
+            if item.get("role") in UNBILLED_PERSON_ROLES:
                 guests += 1
         return members, guests
 

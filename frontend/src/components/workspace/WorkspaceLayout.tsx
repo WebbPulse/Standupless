@@ -55,7 +55,11 @@ import { usePublishCustomEmoji } from '../../hooks/useCustomEmojiList';
 import type { CreatePlanningState } from '../../hooks/useCreatePlanning';
 import { useTeam } from '../../hooks/useTeam';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { canCreateTeam, canWriteIssues } from '../../lib/capabilities';
+import {
+  canCreateTeam,
+  canWriteIssues,
+  isReadOnlyRole,
+} from '../../lib/capabilities';
 import { isFeatureOn } from '../../lib/features';
 import { activeTeams } from '../../lib/teamRetirement';
 import { emptyFilters } from '../../lib/issueFilters';
@@ -361,6 +365,7 @@ const WorkspaceOverlays: React.FC = () => {
   const mayCreateInitiative =
     role !== undefined &&
     role !== 'guest' &&
+    !isReadOnlyRole(role) &&
     isFeatureOn(workspace, 'initiatives');
   const createPlanning = useMemo<CreatePlanningState>(
     () => ({

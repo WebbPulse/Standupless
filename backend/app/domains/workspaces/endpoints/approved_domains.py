@@ -15,7 +15,14 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Path, Response, status
 
 from app.common import approved_domains
-from app.common.api.dependencies.authz import AuthzContext, Capability, caller_claims, refuse_delegated_claims, require
+from app.common.api.dependencies.authz import (
+    AuthzContext,
+    Capability,
+    caller_claims,
+    refuse_delegated_claims,
+    refuse_read_only_write,
+    require,
+)
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.api.schemas.approved_domains import (
     ApprovedDomainCreate,
@@ -50,11 +57,15 @@ def join_workspace(
 
     Answers 201 for a new membership and 200 for one that already existed, and the
     same 404 for a workspace that does not exist as for one that does not approve
-    the caller's domain.
+    the caller's domain. A viewer of the workspace is refused with 403, as every
+    write of theirs is, rather than answered their unchanged membership.
     """
     refuse_delegated_claims(claims)
     subject = str(claims.get("sub", "")).strip()
     refuse_deleted_caller(repositories, subject)
+    existing = repositories.memberships.get(workspace_id, subject)
+    if existing is not None:
+        refuse_read_only_write(existing.role)
     member, created = approved_domains.join_by_domain(repositories, subject, workspace_id)
     response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
     return member

@@ -30,12 +30,12 @@ from app.common.db.dynamo.workspaces import (
 from app.common.icons import icon_url
 from app.common.project_cadence import DEFAULT_INTERVAL_DAYS, check_interval
 
-WorkspaceRoleField = Literal["owner", "admin", "member", "guest"]
+WorkspaceRoleField = Literal["owner", "admin", "member", "guest", "viewer"]
 
-MemberRoleField = Literal["owner", "admin", "member", "guest", "app"]
+MemberRoleField = Literal["owner", "admin", "member", "guest", "viewer", "app"]
 """A role as a response renders it: an assignable role, or `app`, which only an agent holds."""
 
-InvitableRoleField = Literal["admin", "member", "guest"]
+InvitableRoleField = Literal["admin", "member", "guest", "viewer"]
 
 BranchFormatField = Literal["key_title", "user_key_title", "key"]
 

@@ -40,6 +40,7 @@ from app.common.db.dynamo.memberships import (
     TEAM_ROLES,
     WORKSPACE_ROLES,
     AuthPolicy,
+    is_read_only_role,
 )
 from app.common.db.dynamo.teams import Team
 from app.common.team_refs import team_not_found
@@ -82,11 +83,22 @@ __all__ = [
     "source_of",
     "tenant_claim_of",
     "require_workspace",
+    "READ_ONLY_ROLE_DETAIL",
+    "refuse_read_only_write",
 ]
 
 NOT_FOUND_DETAIL = {"error_code": "NOT_FOUND", "message": "Resource not found"}
 
 FORBIDDEN_DETAIL = {"error_code": "FORBIDDEN", "message": "Not allowed"}
+
+READ_ONLY_ROLE_DETAIL = {
+    "error_code": "READ_ONLY_ROLE",
+    "message": (
+        "Your role in this workspace is viewer, which can read but not change anything. "
+        "Ask a workspace admin for the member role."
+    ),
+}
+"""The refusal every write gets from a caller whose workspace role is read-only."""
 
 TEAM_ADMIN_REQUIRED_DETAIL = {
     "error_code": "FORBIDDEN",
@@ -190,13 +202,13 @@ class Capability(str, Enum):
 
 
 WORKSPACE_CAPABILITIES: dict[Capability, tuple[str, ...]] = {
-    Capability.WORKSPACE_READ: ("owner", "admin", "member", "guest", "app"),
+    Capability.WORKSPACE_READ: ("owner", "admin", "member", "guest", "viewer", "app"),
     Capability.WORKSPACE_ADMIN: ("owner", "admin"),
     Capability.WORKSPACE_OWNER: ("owner",),
     Capability.TEAM_CREATE: ("owner", "admin", "member"),
     Capability.INVITE_CREATE: ("owner", "admin", "member"),
     Capability.INVITE_REVOKE: ("owner", "admin", "member"),
-    Capability.TEAM_READ: ("owner", "admin", "member", "guest", "app"),
+    Capability.TEAM_READ: ("owner", "admin", "member", "guest", "viewer", "app"),
     Capability.TEAM_ADMIN: ("owner", "admin", "member", "guest", "app"),
     Capability.TEAM_DELETE: ("owner", "admin"),
 }
@@ -212,6 +224,10 @@ their own.
 An agent holds `app`: it reads the workspace and reaches teams the way a member
 does, and a team membership can make it a team admin, but it never creates teams,
 invites people or administers the workspace.
+
+A `viewer` holds the two read capabilities and nothing else. Every write is
+refused for it before any capability is read, by `refuse_read_only_write`, so a
+route that declares a read capability on a write method cannot admit it either.
 """
 
 PERMISSION_SETTINGS: dict[Capability, str] = {
@@ -235,7 +251,13 @@ ADMINS_ONLY_DETAIL = {
 TEAM_SCOPED = frozenset({Capability.TEAM_READ, Capability.TEAM_ADMIN, Capability.TEAM_DELETE})
 """Capabilities that need a team in the path and a guest's membership read."""
 
-IMPLIED_TEAM_ROLE: dict[str, str] = {"owner": "admin", "admin": "admin", "member": "member", "app": "member"}
+IMPLIED_TEAM_ROLE: dict[str, str] = {
+    "owner": "admin",
+    "admin": "admin",
+    "member": "member",
+    "viewer": "member",
+    "app": "member",
+}
 """The team role a workspace role carries without an explicit team membership.
 
 The contract states this mapping for the `role` field on a `Team` response.
@@ -276,6 +298,11 @@ class AuthzContext:
     def within_key_teams(self, team_id: str) -> bool:
         """Whether a team is inside the credential's team restriction, which an unrestricted one always is."""
         return self.key_team_ids is None or team_id in self.key_team_ids
+
+    @property
+    def is_read_only(self) -> bool:
+        """Whether the caller's workspace role is refused every write."""
+        return is_read_only_role(self.role)
 
     @property
     def is_guest(self) -> bool:
@@ -634,7 +661,8 @@ def live_scopes_for(role: str, user_id: str) -> tuple[str, ...]:
 
     `admin` is live only for an owner or an admin, so a credential minted by someone
     later demoted loses it on the next request, and no scope ever reaches past the
-    role the route itself checks.
+    role the route itself checks. A viewer's ceiling is the read scopes alone, so a
+    key a viewer holds can never carry a write scope.
     """
     from app.common.db.dynamo.api_keys import ADMIN_SCOPE, API_KEY_SCOPES, SERVICE_SCOPES, is_service_subject
 
@@ -642,6 +670,8 @@ def live_scopes_for(role: str, user_id: str) -> tuple[str, ...]:
         return SERVICE_SCOPES
     if role not in WORKSPACE_ROLES:
         return ()
+    if is_read_only_role(role):
+        return tuple(scope for scope in API_KEY_SCOPES if scope.endswith(":read"))
     if role in WORKSPACE_CAPABILITIES[Capability.WORKSPACE_ADMIN]:
         return API_KEY_SCOPES
     return tuple(scope for scope in API_KEY_SCOPES if scope != ADMIN_SCOPE)
@@ -1165,6 +1195,8 @@ def require(
 
         role = _membership_role(repositories, workspace_id, user_id, _creator_of(claims))
         _check_auth_policy(repositories, workspace_id, claims, role=role)
+        if request.method not in SAFE_METHODS:
+            refuse_read_only_write(role)
 
         allowed = WORKSPACE_CAPABILITIES[capability]
         if role not in allowed:
@@ -1262,6 +1294,25 @@ def _check_permission_setting(repositories: RepositoryBundle, context: AuthzCont
     if workspace is not None and getattr(workspace, setting) == PermissionLevel.MEMBERS.value:
         return
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ADMINS_ONLY_DETAIL[capability])
+
+
+def refuse_read_only_write(role: str) -> None:
+    """Refuse a write from a caller whose workspace role may only read.
+
+    The one gate every write path shares: `require` calls it for each request whose
+    method is not a safe one, before the declared capability is read, and the MCP
+    endpoint, the chat apps and the GitHub sync call it for their own writes. A
+    viewer's team role, scopes and the route's capability never come into it, so a
+    new write route cannot admit a viewer by declaring a read capability.
+
+    Args:
+        role: The caller's workspace role.
+
+    Raises:
+        HTTPException: A 403 `READ_ONLY_ROLE` for a viewer.
+    """
+    if is_read_only_role(role):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=READ_ONLY_ROLE_DETAIL)
 
 
 def check_capability(

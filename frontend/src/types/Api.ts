@@ -289,7 +289,7 @@ export interface UserPreferencesUpdate {
 }
 
 /** A role held at the workspace level. */
-export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest';
+export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'guest' | 'viewer';
 
 /** A workspace member's role as the members list answers it: an agent holds `app`, which no role picker offers. */
 export type MemberRole = WorkspaceRole | 'app';

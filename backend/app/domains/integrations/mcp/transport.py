@@ -39,6 +39,15 @@ that saw a 403 would reasonably re-run discovery; one that sees this knows its
 token is fine and the tool is out of reach.
 """
 
+READ_ONLY_ROLE = -32004
+"""The code a write tool called by a viewer answers.
+
+Like `INSUFFICIENT_SCOPE` it is application-defined: the token is valid and every
+read tool still answers, but no grant can make a write succeed, because the
+caller's workspace role is read-only. Its data carries `status` 403 and the same
+`READ_ONLY_ROLE` error code a REST write gets.
+"""
+
 
 class ProtocolError(Exception):
     """A JSON-RPC level failure, carrying the code that goes on the wire."""
