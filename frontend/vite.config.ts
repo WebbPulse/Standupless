@@ -5,7 +5,9 @@
  * is shown, the syntax highlighter, which loads with the first code block, the
  * Mermaid diagram renderer, which loads with the first diagram, and KaTeX,
  * which loads with the first equation. Each stays a chunk of its own rather
- * than weighing down every page.
+ * than weighing down every page. The app's own modules a first load needs are
+ * gathered into the entry chunk as one `shell` group, so the pages that load
+ * on demand do not scatter the shell across dozens of small preloaded chunks.
  * After the bundle is written, the public pages are prerendered to static HTML.
  * The dev server proxies `/api` to the backend `VITE_BACKEND` names.
  */
@@ -323,6 +325,11 @@ export default defineConfig(({ mode }) => {
                 name: 'highlight-core',
                 test: HIGHLIGHT_CORE,
                 priority: 3,
+              },
+              {
+                name: 'shell',
+                tags: ['$initial'],
+                priority: 0,
               },
             ],
           },
