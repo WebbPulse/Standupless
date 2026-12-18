@@ -97,7 +97,6 @@ const renderView = (
     issues,
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
     archive,

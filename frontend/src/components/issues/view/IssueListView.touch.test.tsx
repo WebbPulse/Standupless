@@ -128,7 +128,6 @@ const renderView = (state: ViewState = listState()) => {
             issues,
             isLoading: false,
             error: null,
-            truncated: false,
             queryKey: ['issues'],
             update,
           }}

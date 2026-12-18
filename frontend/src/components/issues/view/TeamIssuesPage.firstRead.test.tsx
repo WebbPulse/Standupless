@@ -348,7 +348,7 @@ describe('TeamIssuesPage first read', () => {
     expect(listIssues).toHaveBeenCalledTimes(3);
   });
 
-  it('draws the first page of an ungrouped list while the later pages are still being read', async () => {
+  it('reads only page one of an ungrouped list until its foot asks', async () => {
     getDisplayDefaults.mockResolvedValue(
       TeamDisplayDefaultsReadSchema.parse({
         team_id: TEAM.id,
@@ -356,33 +356,18 @@ describe('TeamIssuesPage first read', () => {
         board_display: null,
       })
     );
-    const later = pending<IssueListRead>();
-    listIssues.mockImplementation((_workspaceId, query) =>
-      query.cursor === undefined
-        ? Promise.resolve({
-            issues: [issueRow('a'), issueRow('b'), issueRow('c')],
-            next_cursor: 'c1',
-            synced_at: '2026-12-17T00:00:00Z',
-          })
-        : later.promise
-    );
+    listIssues.mockResolvedValue({
+      issues: [issueRow('a'), issueRow('b'), issueRow('c')],
+      next_cursor: 'c1',
+      synced_at: '2026-12-17T00:00:00Z',
+    });
     open('?group=none');
 
     expect(await screen.findByText('rows 3')).toBeTruthy();
-    expect(screen.getByText('reading later pages')).toBeTruthy();
-    expect(listIssues.mock.calls.at(-1)?.[1]).toMatchObject({ cursor: 'c1' });
-
-    await act(async () => {
-      later.resolve({
-        issues: [issueRow('d')],
-        next_cursor: null,
-        synced_at: '2026-12-17T00:00:00Z',
-      });
-      await later.promise;
-    });
-
-    expect(await screen.findByText('rows 4')).toBeTruthy();
     expect(screen.queryByText('reading later pages')).toBeNull();
+    expect(
+      listIssues.mock.calls.filter(([, query]) => query.cursor !== undefined)
+    ).toHaveLength(0);
   });
 
   it('reads once more when the team default names another ordering', async () => {

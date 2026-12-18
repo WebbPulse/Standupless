@@ -123,7 +123,6 @@ const renderBoard = (
               issues,
               isLoading: false,
               error: null,
-              truncated: false,
               queryKey: ['issues'],
               update: vi.fn<IssueCollection['update']>(),
             }}
