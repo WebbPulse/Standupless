@@ -615,11 +615,8 @@ locals {
           ]
         })
         team-config = merge(local.lambda_domain_stream_defaults, {
-          stream_arn = module.dynamodb.stream_arns["team_config"]
-          filter_patterns = [
-            jsonencode({ dynamodb = { NewImage = { label_id = { S = [{ exists = true }] } } } }),
-            jsonencode({ eventName = ["REMOVE"], dynamodb = { OldImage = { label_id = { S = [{ exists = true }] } } } }),
-          ]
+          stream_arn      = module.dynamodb.stream_arns["team_config"]
+          filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
         })
       } : {}
     )
