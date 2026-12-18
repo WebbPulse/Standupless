@@ -4175,6 +4175,114 @@ export const SubscribersReadSchema = z.looseObject({
   subscribers: z.array(SubscriberReadSchema),
 });
 
+/** One issue as a local store keeps it: every list field, no description, and its revision. */
+export const SyncIssueReadSchema = z.looseObject({
+  archived_at: z.string().nullable().default(null),
+  assignee_id: z.string().nullable().default(null),
+  blocked_by_open_count: z.number().default(0),
+  blocking_count: z.number().default(0),
+  body_version: z.string().default(''),
+  cancelled_at: z.string().nullable().default(null),
+  completed_at: z.string().nullable().default(null),
+  created_at: z.string(),
+  created_by: z.string(),
+  cycle_added_at: z.string().nullable().default(null),
+  cycle_id: z.string().nullable().default(null),
+  delegate_id: z.string().nullable().default(null),
+  deleted_at: z.string().nullable().default(null),
+  deleted_by: z.string().nullable().default(null),
+  due_date: z.string().nullable().default(null),
+  estimate: z.string().nullable().default(null),
+  external_ref: z.string().nullable().default(null),
+  id: z.string(),
+  in_triage: z.boolean().default(false),
+  key: z.string(),
+  label_ids: z.array(z.string()).default(() => []),
+  number: z.number(),
+  parent_id: z.string().nullable().default(null),
+  parent_key: z.string().nullable().default(null),
+  parent_title: z.string().nullable().default(null),
+  priority: z.enum(['none', 'urgent', 'high', 'medium', 'low']),
+  private: z.boolean().default(false),
+  progress: ProgressReadSchema,
+  project_id: z.string().nullable().default(null),
+  project_milestone_id: z.string().nullable().default(null),
+  pull_request_summary: PullRequestSummaryReadSchema.nullable().default(null),
+  relation_count: z.number().default(0),
+  requester: IssueRequesterReadSchema.nullable().default(null),
+  revision: z.number().default(0),
+  sla_breaches_at: z.string().nullable().default(null),
+  sla_calendar: z.enum(['calendar', 'business_days']).default('calendar'),
+  sla_paused_at: z.string().nullable().default(null),
+  sla_started_at: z.string().nullable().default(null),
+  sla_status: z
+    .enum(['none', 'on_track', 'at_risk', 'breached'])
+    .default('none'),
+  sla_timezone: z.string().nullable().default(null),
+  snoozed_until: z.string().nullable().default(null),
+  sort_order: z.string().nullable().default(null),
+  start_date: z.string().nullable().default(null),
+  started_at: z.string().nullable().default(null),
+  status_changed_at: z.string().nullable().default(null),
+  status_id: z.string(),
+  team_id: z.string(),
+  title: z.string(),
+  updated_at: z.string(),
+  workspace_id: z.string(),
+});
+
+/** One page of a team's issues for a bootstrap. */
+export const SyncIssuePageReadSchema = z.looseObject({
+  issues: z.array(SyncIssueReadSchema),
+  next_cursor: z.string().nullable().default(null),
+  team_cursor: z.string().nullable().default(null),
+});
+
+/** One team as the API returns it, carrying the caller's team role. */
+export const TeamReadSchema = z.looseObject({
+  created_at: z.string(),
+  description: z.string().nullable().default(null),
+  estimate_allow_zero: z.boolean().default(false),
+  estimate_count_unestimated: z.boolean().default(false),
+  estimate_extended: z.boolean().default(false),
+  estimate_scale: z.enum([
+    'off',
+    'exponential',
+    'fibonacci',
+    'linear',
+    'tshirt',
+  ]),
+  icon_url: z.string().nullable().default(null),
+  id: z.string(),
+  is_member: z.boolean().default(false),
+  key_prefix: z.string(),
+  member_count: z.number().default(0),
+  name: z.string(),
+  parent_team_id: z.string().nullable().default(null),
+  private: z.boolean().default(false),
+  retired_at: z.string().nullable().default(null),
+  retired_by: z.string().nullable().default(null),
+  retired_key_prefixes: z.array(z.string()).default(() => []),
+  role: z.enum(['admin', 'member']).nullable().default(null),
+  sync_pr_labels: z.boolean().default(true),
+  timezone: z.string().default('UTC'),
+  updated_at: z.string(),
+  workspace_id: z.string(),
+});
+
+/** The reference data a local store needs beside the issues, filtered to what the caller may read. */
+export const SyncReferenceReadSchema = z.looseObject({
+  cycles: z.array(CycleReadSchema),
+  etag: z.string().default(''),
+  members: z.array(MemberReadSchema),
+  milestones: z.array(MilestoneReadSchema),
+  projects: z.array(ProjectReadSchema),
+  team_labels: z.record(z.string(), z.array(LabelReadSchema)),
+  team_statuses: z.record(z.string(), z.array(StatusReadSchema)),
+  teams: z.array(TeamReadSchema),
+  workspace_labels: z.array(LabelReadSchema),
+});
+
 /** One team member, joined with their user row for display. */
 export const TeamMemberReadSchema = z.looseObject({
   added_at: z.string(),
@@ -4425,38 +4533,6 @@ export const TeamDisplayDefaultsReadSchema = z.looseObject({
   team_id: z.string(),
   updated_at: z.string().nullable().default(null),
   updated_by: z.string().nullable().default(null),
-});
-
-/** One team as the API returns it, carrying the caller's team role. */
-export const TeamReadSchema = z.looseObject({
-  created_at: z.string(),
-  description: z.string().nullable().default(null),
-  estimate_allow_zero: z.boolean().default(false),
-  estimate_count_unestimated: z.boolean().default(false),
-  estimate_extended: z.boolean().default(false),
-  estimate_scale: z.enum([
-    'off',
-    'exponential',
-    'fibonacci',
-    'linear',
-    'tshirt',
-  ]),
-  icon_url: z.string().nullable().default(null),
-  id: z.string(),
-  is_member: z.boolean().default(false),
-  key_prefix: z.string(),
-  member_count: z.number().default(0),
-  name: z.string(),
-  parent_team_id: z.string().nullable().default(null),
-  private: z.boolean().default(false),
-  retired_at: z.string().nullable().default(null),
-  retired_by: z.string().nullable().default(null),
-  retired_key_prefixes: z.array(z.string()).default(() => []),
-  role: z.enum(['admin', 'member']).nullable().default(null),
-  sync_pr_labels: z.boolean().default(true),
-  timezone: z.string().default('UTC'),
-  updated_at: z.string(),
-  workspace_id: z.string(),
 });
 
 /** The body the teams list route answers with. */

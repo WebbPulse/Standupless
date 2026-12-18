@@ -1650,6 +1650,31 @@ class IssueRepository:
             ascending=ascending,
         )
 
+    def list_status_partition(
+        self, partition_key: str, *, limit: int = 200, start_key: Mapping[str, Any] | None = None
+    ) -> Page:
+        """One page of one status index partition, oldest `updated_at` first.
+
+        Takes the partition's hash key as built, so a caller can walk a live column
+        and the team's triage partition alike; a key from `ws_team_status` or
+        `triage_ws_team_status` already carries the workspace and team.
+
+        Args:
+            partition_key: The `ws_team_status` hash key to read.
+            limit: The most rows the page reads.
+            start_key: Where the previous page stopped, or `None` from the start.
+
+        Returns:
+            The page of raw items and the key to resume after, `None` at the end.
+        """
+        return self._repository.query(
+            Key("ws_team_status").eq(partition_key),
+            index_name=STATUS_UPDATED_INDEX,
+            limit=limit,
+            start_key=dict(start_key) if start_key else None,
+            ascending=True,
+        )
+
     def iter_archived_for_status(
         self, workspace_id: str, team_id: str, status_id: str, *, max_items: int = 200
     ) -> list[Issue]:

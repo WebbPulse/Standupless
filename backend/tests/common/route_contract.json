@@ -1338,6 +1338,18 @@
     "path": "/api/workspaces/{workspace_id}/issues/{issue_id}/unarchive"
   },
   {
+    "auth": "workspace:read",
+    "domain": "issues",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/sync/issues"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "issues",
+    "method": "GET",
+    "path": "/api/workspaces/{workspace_id}/sync/reference"
+  },
+  {
     "auth": "internal",
     "domain": "issues",
     "method": "POST",
