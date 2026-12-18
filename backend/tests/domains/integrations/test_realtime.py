@@ -406,6 +406,53 @@ def test_planning_rows_become_their_own_kinds() -> None:
     assert notices_for(other) == []
 
 
+def test_team_config_rows_become_config_notices() -> None:
+    """A status or label edit names its team, a workspace row names none, and a key with no workspace is dropped."""
+    status = record(
+        "MODIFY",
+        {"workspace_id": WORKSPACE, "config_key": f"team#{TEAM}#status#st-1", "name": "A secret name"},
+        {"workspace_id": WORKSPACE, "config_key": f"team#{TEAM}#status#st-1", "name": "Older"},
+        table="team_config",
+    )
+    workspace_label = record(
+        "REMOVE", None, {"workspace_id": WORKSPACE, "config_key": "workspace#label#lb-1"}, table="team_config"
+    )
+    keyless = record("INSERT", {"config_key": f"team#{TEAM}#label#lb-2"}, table="team_config")
+
+    [notice] = notices_for(status)
+    assert (notice.kind, notice.team_id, notice.action) == ("config", TEAM, "updated")
+    assert "secret" not in json.dumps(notice.message())
+    [workspace_notice] = notices_for(workspace_label)
+    assert (workspace_notice.kind, workspace_notice.team_id, workspace_notice.action) == ("config", None, "removed")
+    assert notices_for(keyless) == []
+
+
+def test_a_config_notice_reaches_only_members_who_can_see_the_team(repositories: Any, workspace: str) -> None:
+    """A private team's config edit reaches its members only, and a workspace row reaches every active member."""
+    repositories.memberships.set_team_private(WORKSPACE, OTHER_TEAM, True)
+    add_team_member(repositories, WORKSPACE, OTHER_TEAM, ADMIN, "member")
+    connected(repositories, ("c-member", MEMBER), ("c-admin", ADMIN), ("c-guest", GUEST))
+    sender = FakeSender()
+
+    fanout.fan_out(
+        repositories,
+        [
+            Notice("config", f"team#{OTHER_TEAM}#status#st-1", WORKSPACE, OTHER_TEAM, "updated"),
+            Notice("config", f"team#{TEAM}#label#lb-1", WORKSPACE, TEAM, "created"),
+            Notice("config", "workspace#label#lb-2", WORKSPACE, None, "updated"),
+        ],
+        sender,
+    )
+
+    assert [m["id"] for m in sender.to("c-admin")] == [
+        f"team#{OTHER_TEAM}#status#st-1",
+        f"team#{TEAM}#label#lb-1",
+        "workspace#label#lb-2",
+    ]
+    assert [m["id"] for m in sender.to("c-member")] == [f"team#{TEAM}#label#lb-1", "workspace#label#lb-2"]
+    assert [m["id"] for m in sender.to("c-guest")] == [f"team#{TEAM}#label#lb-1", "workspace#label#lb-2"]
+
+
 def test_a_batch_announces_each_change_once() -> None:
     """Several writes to one issue in a batch become one notice, the last action winning."""
     notices = batch_notices(

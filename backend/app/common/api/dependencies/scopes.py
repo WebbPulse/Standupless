@@ -124,6 +124,7 @@ SYNC_CHANGES_READ = ("issues:read", *SYNC_REFERENCE_READ)
 ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("GET", "/{workspace_id}/sync/reference"): SYNC_REFERENCE_READ,
     ("GET", "/{workspace_id}/sync/issues"): ISSUES_READ,
+    ("POST", "/{workspace_id}/sync/changes"): SYNC_CHANGES_READ,
     ("GET", "/{workspace_id}"): SETTINGS_READ,
     ("PATCH", "/{workspace_id}"): SETTINGS_WRITE_ADMIN,
     ("GET", "/{workspace_id}/slug-availability"): SETTINGS_READ_ADMIN,

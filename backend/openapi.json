@@ -27813,6 +27813,77 @@
         "title": "SubscribersRead",
         "type": "object"
       },
+      "SyncChangesRead": {
+        "description": "One pull of the workspace change feed.\n\n`teams` answers every sent team the caller may still read. `teams_added` are\nreadable teams the client sent no cursor for, `teams_removed` are sent teams it\nmay no longer read, whose local rows it purges. `reference` is the whole\nreference body when its tag differs from the one sent, and `null` otherwise.",
+        "properties": {
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncReferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/SyncTeamChangesRead"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "teams_added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Teams Added",
+            "type": "array"
+          },
+          "teams_removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Teams Removed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams"
+        ],
+        "title": "SyncChangesRead",
+        "type": "object"
+      },
+      "SyncChangesRequest": {
+        "description": "What a local store sends to pull changes: its cursor per team and the reference tag it holds.\n\nA team the caller can no longer read comes back in `teams_removed`, and one\nreadable team missing from `cursors` comes back in `teams_added` for the\nclient to bootstrap. `reference_etag` left out skips the reference check.",
+        "properties": {
+          "cursors": {
+            "additionalProperties": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "description": "The change feed cursor held for each team, by team id.",
+            "maxProperties": 500,
+            "title": "Cursors",
+            "type": "object"
+          },
+          "reference_etag": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `etag` of the reference body the client holds.",
+            "title": "Reference Etag"
+          }
+        },
+        "title": "SyncChangesRequest",
+        "type": "object"
+      },
       "SyncIssuePageRead": {
         "description": "One page of a team's issues for a bootstrap.\n\n`next_cursor` reads the next page of the same phase. The last page carries\n`team_cursor`, the moment to send to the change feed for this team, set from\nwhen the first page was read so a write between pages is never missed.",
         "properties": {
@@ -28406,6 +28477,45 @@
           "members"
         ],
         "title": "SyncReferenceRead",
+        "type": "object"
+      },
+      "SyncTeamChangesRead": {
+        "description": "What changed in one team since its cursor.\n\n`issues` are the changed rows the caller may read, without descriptions.\n`removed_ids` are rows to drop: deleted, trashed, archived, moved to another\nteam or no longer readable. `resync_required` means the cursor is too old or\nthe change too large to carry, and the client bootstraps this team again; the\nother fields are then empty and `cursor` is the one sent.",
+        "properties": {
+          "cursor": {
+            "format": "date-time",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/SyncIssueRead"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "removed_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed Ids",
+            "type": "array"
+          },
+          "resync_required": {
+            "default": false,
+            "title": "Resync Required",
+            "type": "boolean"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "cursor"
+        ],
+        "title": "SyncTeamChangesRead",
         "type": "object"
       },
       "TargetBody": {
@@ -66131,6 +66241,65 @@
         "summary": "Update Workspace Status",
         "tags": [
           "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/sync/changes": {
+      "post": {
+        "description": "What changed in each of the caller's teams since the cursors the client holds.\n\nA read sent as a POST because the cursor map does not fit a query string. A\nsuspended or removed member is refused with 403 before anything is read.\n\nArgs:\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n    body: The cursor per team and the reference tag the client holds.\n\nReturns:\n    Each readable team's changes and next cursor, the team set diff, and the reference when it moved.",
+        "operationId": "pull_sync_changes_api_workspaces__workspace_id__sync_changes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncChangesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncChangesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Pull Sync Changes",
+        "tags": [
+          "issues"
         ]
       }
     },

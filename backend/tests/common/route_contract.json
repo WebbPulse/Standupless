@@ -1340,6 +1340,12 @@
   {
     "auth": "workspace:read",
     "domain": "issues",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/sync/changes"
+  },
+  {
+    "auth": "workspace:read",
+    "domain": "issues",
     "method": "GET",
     "path": "/api/workspaces/{workspace_id}/sync/issues"
   },
