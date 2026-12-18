@@ -3480,6 +3480,59 @@ class SubscribersRead(TypedDict):
     subscribers: list[SubscriberRead]
 
 
+class SyncIssueRead(TypedDict):
+    archived_at: NotRequired[str | None]
+    assignee_id: NotRequired[str | None]
+    blocked_by_open_count: NotRequired[int]
+    blocking_count: NotRequired[int]
+    body_version: NotRequired[str]
+    cancelled_at: NotRequired[str | None]
+    completed_at: NotRequired[str | None]
+    created_at: str
+    created_by: str
+    cycle_added_at: NotRequired[str | None]
+    cycle_id: NotRequired[str | None]
+    delegate_id: NotRequired[str | None]
+    deleted_at: NotRequired[str | None]
+    deleted_by: NotRequired[str | None]
+    due_date: NotRequired[str | None]
+    estimate: NotRequired[str | None]
+    external_ref: NotRequired[str | None]
+    id: str
+    in_triage: NotRequired[bool]
+    key: str
+    label_ids: NotRequired[list[str]]
+    number: int
+    parent_id: NotRequired[str | None]
+    parent_key: NotRequired[str | None]
+    parent_title: NotRequired[str | None]
+    priority: Literal["none", "urgent", "high", "medium", "low"]
+    private: NotRequired[bool]
+    progress: ProgressRead
+    project_id: NotRequired[str | None]
+    project_milestone_id: NotRequired[str | None]
+    pull_request_summary: NotRequired[PullRequestSummaryRead | None]
+    relation_count: NotRequired[int]
+    requester: NotRequired[IssueRequesterRead | None]
+    revision: NotRequired[int]
+    sla_breaches_at: NotRequired[str | None]
+    sla_calendar: NotRequired[Literal["calendar", "business_days"]]
+    sla_paused_at: NotRequired[str | None]
+    sla_started_at: NotRequired[str | None]
+    sla_status: NotRequired[Literal["none", "on_track", "at_risk", "breached"]]
+    sla_timezone: NotRequired[str | None]
+    snoozed_until: NotRequired[str | None]
+    sort_order: NotRequired[str | None]
+    start_date: NotRequired[str | None]
+    started_at: NotRequired[str | None]
+    status_changed_at: NotRequired[str | None]
+    status_id: str
+    team_id: str
+    title: str
+    updated_at: str
+    workspace_id: str
+
+
 class TargetBody(TypedDict):
     id: str
     kind: Literal["schedule", "user"]
@@ -5720,6 +5773,24 @@ class StepBody(TypedDict):
 class StepRead(TypedDict):
     delay_minutes: int
     targets: list[TargetRead]
+
+
+class SyncIssuePageRead(TypedDict):
+    issues: list[SyncIssueRead]
+    next_cursor: NotRequired[str | None]
+    team_cursor: NotRequired[str | None]
+
+
+class SyncReferenceRead(TypedDict):
+    cycles: list[CycleRead]
+    etag: NotRequired[str]
+    members: list[MemberRead]
+    milestones: list[MilestoneRead]
+    projects: list[ProjectRead]
+    team_labels: dict[str, list[LabelRead]]
+    team_statuses: dict[str, list[StatusRead]]
+    teams: list[TeamRead]
+    workspace_labels: list[LabelRead]
 
 
 class TeamListRead(TypedDict):

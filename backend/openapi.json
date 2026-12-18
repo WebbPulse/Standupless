@@ -27813,6 +27813,601 @@
         "title": "SubscribersRead",
         "type": "object"
       },
+      "SyncIssuePageRead": {
+        "description": "One page of a team's issues for a bootstrap.\n\n`next_cursor` reads the next page of the same phase. The last page carries\n`team_cursor`, the moment to send to the change feed for this team, set from\nwhen the first page was read so a write between pages is never missed.",
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/SyncIssueRead"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "team_cursor": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On the last page only: the change feed cursor for this team.",
+            "title": "Team Cursor"
+          }
+        },
+        "required": [
+          "issues"
+        ],
+        "title": "SyncIssuePageRead",
+        "type": "object"
+      },
+      "SyncIssueRead": {
+        "description": "One issue as a local store keeps it: every list field, no description, and its revision.\n\n`body` is never serialized here; a client reads the description through the\nissue route when it opens the issue. `revision` lets the store drop a stale\nwrite that lands after a newer one.",
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "blocked_by_open_count": {
+            "default": 0,
+            "title": "Blocked By Open Count",
+            "type": "integer"
+          },
+          "blocking_count": {
+            "default": 0,
+            "title": "Blocking Count",
+            "type": "integer"
+          },
+          "body_version": {
+            "default": "",
+            "description": "The description's version, sent back as base_body_version when editing it.",
+            "title": "Body Version",
+            "type": "string"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue landed in a cancelled status, null while it is anywhere else.",
+            "title": "Cancelled At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue landed in a completed status, null while it is anywhere else.",
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "cycle_added_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue joined its current cycle, null with no cycle or when the moment is unknown.",
+            "title": "Cycle Added At"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "delegate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who works the issue on the assignee's behalf; the assignee stays accountable.",
+            "title": "Delegate Id"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue was moved to its team's trash, null while it is live.",
+            "title": "Deleted At"
+          },
+          "deleted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The user who moved the issue to the trash.",
+            "title": "Deleted By"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate"
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_triage": {
+            "default": false,
+            "title": "In Triage",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Ids",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "parent_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Key"
+          },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Title"
+          },
+          "priority": {
+            "enum": [
+              "none",
+              "urgent",
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Priority",
+            "type": "string"
+          },
+          "private": {
+            "default": false,
+            "description": "A private ask from a Slack DM or private channel, read only by its requester, its creator and assignee, and the team's explicit members.",
+            "title": "Private",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ProgressRead"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_milestone_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Milestone Id"
+          },
+          "pull_request_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PullRequestSummaryRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relation_count": {
+            "default": 0,
+            "title": "Relation Count",
+            "type": "integer"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueRequesterRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who asked, for an issue Slack or email intake filed on someone's behalf, seat or no seat."
+          },
+          "revision": {
+            "default": 0,
+            "description": "The row's write revision; a higher one is newer.",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sla_breaches_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Breaches At"
+          },
+          "sla_calendar": {
+            "default": "calendar",
+            "description": "The clock the SLA timer runs on: every hour, or business days only.",
+            "enum": [
+              "calendar",
+              "business_days"
+            ],
+            "title": "Sla Calendar",
+            "type": "string"
+          },
+          "sla_paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Paused At"
+          },
+          "sla_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sla Started At"
+          },
+          "sla_status": {
+            "default": "none",
+            "enum": [
+              "none",
+              "on_track",
+              "at_risk",
+              "breached"
+            ],
+            "title": "Sla Status",
+            "type": "string"
+          },
+          "sla_timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timezone whose Saturdays and Sundays a business-days timer skips.",
+            "title": "Sla Timezone"
+          },
+          "snoozed_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snoozed Until"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue first landed in a started status, null until then.",
+            "title": "Started At"
+          },
+          "status_changed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the issue entered its current status, for time in status.",
+            "title": "Status Changed At"
+          },
+          "status_id": {
+            "title": "Status Id",
+            "type": "string"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "workspace_id": {
+            "title": "Workspace Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "team_id",
+          "key",
+          "number",
+          "title",
+          "status_id",
+          "priority",
+          "progress",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SyncIssueRead",
+        "type": "object"
+      },
+      "SyncReferenceRead": {
+        "description": "The reference data a local store needs beside the issues, filtered to what the caller may read.\n\n`etag` is the weak tag of the rest of the body, which the change feed compares\nto tell the client when to refetch it.",
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleRead"
+            },
+            "title": "Cycles",
+            "type": "array"
+          },
+          "etag": {
+            "default": "",
+            "title": "Etag",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/MemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/MilestoneRead"
+            },
+            "title": "Milestones",
+            "type": "array"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRead"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "team_labels": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/LabelRead"
+              },
+              "type": "array"
+            },
+            "title": "Team Labels",
+            "type": "object"
+          },
+          "team_statuses": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/StatusRead"
+              },
+              "type": "array"
+            },
+            "title": "Team Statuses",
+            "type": "object"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/TeamRead"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "workspace_labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Workspace Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams",
+          "team_statuses",
+          "workspace_labels",
+          "team_labels",
+          "projects",
+          "milestones",
+          "cycles",
+          "members"
+        ],
+        "title": "SyncReferenceRead",
+        "type": "object"
+      },
       "TargetBody": {
         "description": "One target: a schedule of the same team, or a workspace member.",
         "properties": {
@@ -65536,6 +66131,144 @@
         "summary": "Update Workspace Status",
         "tags": [
           "teams"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/sync/issues": {
+      "get": {
+        "description": "One page of one team's issues, without descriptions, for a local store's bootstrap.\n\nArgs:\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n    team_id: The team to read; one the caller cannot read is a 404.\n    phase: `active` for triage and open work, `closed` for completed and cancelled work.\n    cursor: The previous page's `next_cursor`.\n\nReturns:\n    The page, its next cursor, and on the last page the team's change feed cursor.",
+        "operationId": "read_sync_issues_api_workspaces__workspace_id__sync_issues_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "enum": [
+                "active",
+                "closed"
+              ],
+              "title": "Phase",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncIssuePageRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Sync Issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/sync/reference": {
+      "get": {
+        "description": "The teams, statuses, labels, projects, milestones, cycles and members the caller may read.\n\nArgs:\n    request: The request, whose `If-None-Match` turns an unchanged answer into a 304.\n    context: The caller, resolved against the workspace in the path.\n    repositories: The request's repository bundle.\n\nReturns:\n    The reference body with its weak ETag, or a 304 when the caller's tag still matches.",
+        "operationId": "read_sync_reference_api_workspaces__workspace_id__sync_reference_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncReferenceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Read Sync Reference",
+        "tags": [
+          "issues"
         ]
       }
     },
