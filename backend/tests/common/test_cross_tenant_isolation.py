@@ -47,8 +47,9 @@ from webbpulse.tenancy.core import Org, OrgId
 
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
+from app.common.db.dynamo.users import User
 from app.common.db.dynamo.workspaces import Plan, Workspace
-from tests.domains.helpers import add_member, make_user, sign_in
+from tests.domains.helpers import add_member, sign_in
 
 pytest_plugins = ["webbpulse.e2e.isolation"]
 
@@ -149,6 +150,18 @@ DOMAIN_VERIFY: Final = "/api/workspaces/{workspace_id}/sso/domains/{domain}/veri
 The second pass's generated body for adding a domain lists the other workspace's domain name
 in the caller's own workspace, so verifying it there is the caller's own row and answers 409
 when the TXT record is missing, which the test's DNS stand-in always says.
+"""
+
+ALIASED: Final[tuple[tuple[str, str, str], ...]] = (
+    ("/initiatives/{initiative_id}", "update_id", "initiative_update_id"),
+    ("/drafts/update-replies/initiatives/", "update_id", "initiative_update_id"),
+    ("/project-labels/", "label_id", "project_label_id"),
+)
+"""Parameters whose name two resources share: a path fragment, the parameter, and the seeded key it means there.
+
+The kit fills a parameter with one value per name, so without these an initiative's update
+would be probed with a project update's id and a project label with an issue label's id, and
+a refusal would prove only that the id does not exist.
 """
 
 SELF_ONLY: Final = ("/api/workspaces/{workspace_id}/documents/{document_id}/subscribers/{user_id}",)
@@ -298,6 +311,7 @@ def _seed_workspace(tenant: Tenant) -> _Seeded:
     )
     put("status_id", create("/statuses", {"name": f"Iso status {suffix}", "category": "started"}), "id")
     put("label_id", create("/labels", {"name": f"Iso label {suffix}", "color": "#112233"}), "id")
+    put("project_label_id", create("/project-labels", {"name": f"Iso plabel {suffix}", "color": "#112233"}), "id")
     put("view_id", create("/views", {"name": f"Iso view {suffix}"}))
     dashboard_id = put("dashboard_id", create("/views/dashboards", {"name": f"Iso dash {suffix}"}))
     put("widget_id", create(f"/views/dashboards/{dashboard_id}/widgets", {}))
@@ -357,10 +371,35 @@ def _seed_workspace(tenant: Tenant) -> _Seeded:
     put("token_hash", create("/share-links", {"target_type": "issue", "target_id": issue_id}))
     put("export_id", create("/exports", {}))
     put("attachment_id", create("/attachments/url", {"issue_id": issue_id, "url": "https://example.com/a"}))
-    create(f"/initiatives/{initiative_id}/updates", {"health": "on_track", "body": f"Iso iu {suffix}"})
+    initiative_update = create(
+        f"/initiatives/{initiative_id}/updates", {"health": "on_track", "body": f"Iso iu {suffix}"}
+    )
+    put("initiative_update_id", initiative_update, key="update_id")
+    for host, update in (
+        (f"/projects/{ids['project_id']}", ids["update_id"]),
+        (f"/initiatives/{initiative_id}", ids["initiative_update_id"]),
+    ):
+        reacted = owner.request("PUT", f"{ws}{host}/updates/{update}/reactions", json={"emoji": "\U0001f44d"})
+        assert reacted.status_code == 200, f"React on {host}: {reacted.status_code} {reacted.text}"
+    create("/favorites", {"kind": "issue", "target_id": issue_id})
     for index, name in enumerate(PLACEHOLDER_PARAMS):
         ids[name] = f"01JB0000000000000000IS{index:02d}X{suffix}"
     ids["domain"] = f"isolation-{letter}.example"
+    create("/approved-domains", {"domain": ids["domain"]})
+    create("/sso/domains", {"domain": ids["domain"]})
+    for path, body in (
+        (f"/drafts/{issue_id}", {"body": f"Iso comment draft {suffix}"}),
+        (f"/drafts/documents/{ids['document_id']}", {"body": f"Iso doc draft {suffix}"}),
+        (f"/drafts/updates/projects/{ids['project_id']}", {"body": f"Iso update draft {suffix}"}),
+        (f"/drafts/updates/initiatives/{initiative_id}", {"body": f"Iso iu draft {suffix}"}),
+        (f"/drafts/update-replies/projects/{ids['project_id']}/{ids['update_id']}", {"body": f"Iso reply {suffix}"}),
+        (
+            f"/drafts/update-replies/initiatives/{initiative_id}/{ids['initiative_update_id']}",
+            {"body": f"Iso ir {suffix}"},
+        ),
+    ):
+        saved = owner.request("PUT", f"{ws}{path}", json=body)
+        assert saved.status_code == 200, f"PUT {path}: {saved.status_code} {saved.text}"
     return _Seeded(params=ids, api_key=str(key["secret"]))
 
 
@@ -454,7 +493,9 @@ def isolation_orgs(repositories: Any) -> tuple[IsolationOrg, ...]:
     orgs: list[IsolationOrg] = []
     for index, (owner, workspace_id) in enumerate(zip(OWNERS, WORKSPACES, strict=True)):
         slug = f"isolation-{'ab'[index]}"
-        make_user(repositories, owner, f"{slug}@example.com", f"Owner {slug}")
+        repositories.users.create(
+            User(id=owner, email=f"owner@{slug}.example", display_name=f"Owner {slug}", email_verified=True)
+        )
         workspace = repositories.workspaces.create(
             Workspace(id=workspace_id, name=f"Isolation {slug}", slug=slug, plan=Plan.BUSINESS.value)
         )
@@ -544,6 +585,47 @@ def _fixed(seeder: _Seeder, kind_param: str, kind: str, id_param: str) -> Callab
     return seed
 
 
+def _aliases(path: str) -> dict[str, str]:
+    """The path parameters a route names by a shared name but means another seeded resource by.
+
+    Args:
+        path: The route's templated path.
+
+    Returns:
+        Each such parameter, mapped to the seeded key holding its resource's id.
+    """
+    return {param: key for fragment, param, key in ALIASED if fragment in path and f"{{{param}}}" in path}
+
+
+def _alias_seed(seeder: _Seeder, path: str) -> Callable[[Tenant], SeededResource] | None:
+    """A case seed naming the resources a route's aliased parameters mean.
+
+    Args:
+        seeder: The shared seeder.
+        path: The route's templated path.
+
+    Returns:
+        The case seed, or None when no parameter of the route is aliased.
+    """
+    aliases = _aliases(path)
+    if not aliases:
+        return None
+
+    def seed(tenant: Tenant) -> SeededResource:
+        """Name the workspace's resources behind the aliased parameters.
+
+        Args:
+            tenant: The owning workspace.
+
+        Returns:
+            The aliased parameters' ids.
+        """
+        params = seeder.of(tenant).params
+        return SeededResource(path_params={param: params[key] for param, key in aliases.items()})
+
+    return seed
+
+
 @pytest.fixture
 def isolation_overrides(isolation_app: FastAPI, seeder: _Seeder) -> tuple[IsolationCase, ...]:
     """Cases for routes the default probe cannot drive.
@@ -578,6 +660,12 @@ def isolation_overrides(isolation_app: FastAPI, seeder: _Seeder) -> tuple[Isolat
         IsolationCase(method="PUT", path=reminders, seed=reminder),
         IsolationCase(method="DELETE", path=reminders, seed=reminder),
     ]
+    cases += [
+        IsolationCase(method=method, path=path, seed=_alias_seed(seeder, path))
+        for _route, path, methods in _routes(isolation_app)
+        if _aliases(path)
+        for method in sorted(methods & {"GET", "POST", "PUT", "PATCH", "DELETE"})
+    ]
     return tuple(cases)
 
 
@@ -603,11 +691,12 @@ def _names_a_resource(path: str) -> bool:
     return TENANT_PARAM in params and len(params) > 1
 
 
-def _swapped_cases(overrides: tuple[IsolationCase, ...]) -> tuple[IsolationCase, ...]:
+def _swapped_cases(overrides: tuple[IsolationCase, ...], seeder: _Seeder) -> tuple[IsolationCase, ...]:
     """The cases for the second pass, where the caller passes its own workspace check.
 
     Args:
         overrides: The first pass's cases.
+        seeder: The shared seeder.
 
     Returns:
         The first pass's cases, then bodies, self-only probes and the query scoped allowance.
@@ -637,7 +726,8 @@ def _swapped_cases(overrides: tuple[IsolationCase, ...]) -> tuple[IsolationCase,
 
     cases = list(overrides)
     cases += [
-        IsolationCase(method=method, path=path, body=body_of(value)) for (method, path), value in SWAPPED_BODIES.items()
+        IsolationCase(method=method, path=path, body=body_of(value), seed=_alias_seed(seeder, path))
+        for (method, path), value in SWAPPED_BODIES.items()
     ]
     cases += [
         IsolationCase(method=method, path=path, seed=as_the_caller)
@@ -646,7 +736,8 @@ def _swapped_cases(overrides: tuple[IsolationCase, ...]) -> tuple[IsolationCase,
     ]
     cases.append(IsolationCase(method="POST", path=DOMAIN_VERIFY, denied=frozenset({403, 404, 409})))
     cases += [
-        IsolationCase(method=method, path=path, denied=frozenset({403, 404, 422})) for method, path in QUERY_SCOPED
+        IsolationCase(method=method, path=path, denied=frozenset({403, 404, 422}), seed=_alias_seed(seeder, path))
+        for method, path in QUERY_SCOPED
     ]
     return tuple(cases)
 
@@ -680,6 +771,41 @@ def _survives(tenant: Tenant, params: Mapping[str, str]) -> None:
         assert params[key] in owner.request("GET", ws + path).text, path
 
 
+def _read_back(app: FastAPI, owner: Tenant, template: str, path: str, query: Mapping[str, str] | None = None) -> str:
+    """Assert the owner still reads the resource a refused delete named, answering what it read.
+
+    The owner GETs the same path when the API serves one, and otherwise the nearest
+    collection above it, which must still list the id in the path's last parameter.
+
+    Args:
+        app: The application under test.
+        owner: The workspace that owns the resource, with its owner's client.
+        template: The delete route's templated path.
+        path: The delete's path with the owner's own workspace id.
+        query: The query parameters the delete took, sent with the read as well.
+
+    Returns:
+        The body the owner read.
+
+    Raises:
+        AssertionError: When the resource is gone, or no route reads it.
+    """
+    readable = {route_path for _route, route_path, methods in _routes(app) if "GET" in methods}
+    template_parts, parts = template.split("/"), path.split("/")
+    if template in readable:
+        response = owner.requester.request("GET", path, params=query)
+        assert response.status_code == 200, f"GET {path}: {response.status_code}"
+        return response.text
+    last = max(index for index, part in enumerate(template_parts) if part.startswith("{"))
+    for end in range(len(template_parts) - 1, 0, -1):
+        if "/".join(template_parts[:end]) in readable:
+            listing = owner.requester.request("GET", "/".join(parts[:end]), params=query)
+            assert listing.status_code == 200, f"GET {'/'.join(parts[:end])}: {listing.status_code}"
+            assert parts[last] in listing.text, f"{path} is gone from {'/'.join(parts[:end])}"
+            return listing.text
+    raise AssertionError(f"no route reads {template} back")
+
+
 def test_no_route_reaches_another_workspaces_resources_through_its_own_workspace(
     isolation_app: FastAPI,
     isolation_tenants: tuple[Tenant, ...],
@@ -689,7 +815,7 @@ def test_no_route_reaches_another_workspaces_resources_through_its_own_workspace
     """With its own workspace in the path and the other's resource ids, every route is refused (PLAT-806).
 
     An idempotent delete answers 204 here because it looks the id up only inside the caller's
-    workspace, so afterwards each workspace's resources must all still be there.
+    workspace, so afterwards the owner must still read every resource such a delete named.
 
     Args:
         isolation_app: The application under test.
@@ -697,7 +823,7 @@ def test_no_route_reaches_another_workspaces_resources_through_its_own_workspace
         isolation_overrides: The cases for routes the default probe cannot drive.
         seeder: The shared seeder.
     """
-    cases = _swapped_cases(isolation_overrides)
+    cases = _swapped_cases(isolation_overrides, seeder)
     report = check_app_isolation(isolation_app, isolation_tenants, seeder.under_the_other_workspace, cases)
     kept = tuple(result for result in report.results if _names_a_resource(result.case.path))
     assert len(kept) > 500
@@ -706,16 +832,22 @@ def test_no_route_reaches_another_workspaces_resources_through_its_own_workspace
         result for result in kept if not (result.case.method == "DELETE" and result.status == 204 and not result.leaked)
     )
     assert_isolated(IsolationReport(results=refused, unseeded=report.unseeded, exemptions=report.exemptions))
+    owners = {tenant.org.org_id: tenant for tenant in isolation_tenants}
+    for result in kept:
+        if result.case.method == "DELETE" and result.status == 204:
+            own_path = result.path.replace(result.intruder_org_id, result.owner_org_id)
+            _read_back(isolation_app, owners[result.owner_org_id], result.case.path, own_path)
     for tenant in isolation_tenants:
         _survives(tenant, seeder.of(tenant).params)
 
 
 def test_query_scoped_routes_refuse_another_workspaces_resources(
-    isolation_tenants: tuple[Tenant, ...], seeder: _Seeder
+    isolation_app: FastAPI, isolation_tenants: tuple[Tenant, ...], seeder: _Seeder
 ) -> None:
     """Routes that need a query parameter refuse the other workspace's ids under either path (PLAT-813).
 
     Args:
+        isolation_app: The application under test.
         isolation_tenants: The two workspaces with their owners' clients.
         seeder: The shared seeder.
     """
@@ -723,13 +855,19 @@ def test_query_scoped_routes_refuse_another_workspaces_resources(
     ids = seeder.of(owner).params
     seeder.of(intruder)
     for (method, template), query in QUERY_SCOPED.items():
+        values = {**ids, **{param: ids[key] for param, key in _aliases(template).items()}}
+        params = {query: values.get(query, "\U0001f44d")}
+        own_path = template
+        for name, value in values.items():
+            own_path = own_path.replace(f"{{{name}}}", value)
+        before = _read_back(isolation_app, owner, template, own_path, params) if method == "DELETE" else ""
         for workspace in (owner.org.org_id, intruder.org.org_id):
-            path = template.replace("{workspace_id}", workspace)
-            for name, value in ids.items():
-                path = path.replace(f"{{{name}}}", value)
-            response = intruder.requester.request(method, path, params={query: ids.get(query, "\U0001f44d")})
+            path = own_path.replace(owner.org.org_id, workspace)
+            response = intruder.requester.request(method, path, params=params)
             assert response.status_code in {403, 404}, f"{method} {path}: {response.status_code} {response.text}"
             assert owner.org.name not in response.text
+        if method == "DELETE":
+            assert _read_back(isolation_app, owner, template, own_path, params) == before, own_path
     _survives(owner, ids)
 
 
