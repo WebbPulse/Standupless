@@ -124,6 +124,11 @@ export interface IssueViewEnv {
    * read whole and a group counts the rows it holds.
    */
   groupLoad?: ((groupKey: string) => StatusGroupLoad | undefined) | undefined;
+  /**
+   * The paging of a list read as one query, whose foot reads its next page.
+   * Unset for a list read one status group at a time.
+   */
+  listLoad?: StatusGroupLoad | undefined;
 }
 
 /** The view's shared state. Null outside an issue view. */
