@@ -7,7 +7,9 @@ count per status for the group headers. A list over a team whose counts are not
 seeded yet, narrowed only by status, is counted by DynamoDB on each status
 partition with `Select=COUNT`, bounded, and flagged as a floor past the bound.
 Every other filter combination has no count to read, so its total is the first
-page's own size, flagged as a floor while more pages follow. None of these reads
+page's own size, flagged as a floor while more pages follow. A list that fits on
+its first page is its own exact total, and when its filter is such a scope its
+per-status counts are tallied from that page, so no count is read at all. None of these reads
 scans a table or walks a partition's rows.
 
 Private asks are counted apart. A reader who is not an explicit member of a
@@ -17,7 +19,7 @@ team's private asks and becomes a floor.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Optional
@@ -27,6 +29,7 @@ from webbpulse.listing import ListTotal
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.counters import IssueCounts, IssueCountScope, scope_count_key, team_count_key
+from app.common.db.dynamo.issues import Issue
 from app.common.issue_filters import IssueFilter, build_issue_filter
 from app.common.issue_rules import TRIAGE_STATUS_ID
 from app.common.sub_teams import listed_teams
@@ -45,7 +48,8 @@ class IssueListTotal:
     Attributes:
         total: The list's total, exact or a floor.
         status_totals: The exact count per status id, when the total is exact
-            and came from the maintained counts; `None` otherwise.
+            and came from the maintained counts or from a first page holding the
+            whole list; `None` otherwise.
     """
 
     total: ListTotal
@@ -249,7 +253,7 @@ def issue_list_total(
     team_id: Optional[str],
     include_sub_teams: bool,
     subscribed: bool,
-    loaded: int,
+    loaded: Sequence[Issue],
     has_more: bool,
 ) -> IssueListTotal:
     """The total an issue list's first page carries, from the cheapest source that can answer it.
@@ -261,18 +265,18 @@ def issue_list_total(
         team_id: The team the list is scoped to, or `None` for every visible team.
         include_sub_teams: Whether the named team's sub-teams are rolled in.
         subscribed: Whether the list keeps only the caller's subscriptions.
-        loaded: How many issues the first page holds.
+        loaded: The issues the first page holds.
         has_more: Whether a further page follows it.
 
     Returns:
         The total, and the per-status counts when they are exact.
     """
-    fallback = IssueListTotal(total=ListTotal.from_loaded(loaded, has_more=has_more))
-    if not has_more:
-        return fallback
+    fallback = IssueListTotal(total=ListTotal.from_loaded(len(loaded), has_more=has_more))
     scope = None if subscribed or include_sub_teams else _scope_of(wanted, context.user_id)
     if scope is None:
         return fallback
+    if not has_more:
+        return IssueListTotal(total=fallback.total, status_totals=dict(Counter(issue.status_id for issue in loaded)))
     workspace_id = context.workspace_id
     teams = listed_teams(repositories, context, team_id, named=frozenset())
     if not teams:

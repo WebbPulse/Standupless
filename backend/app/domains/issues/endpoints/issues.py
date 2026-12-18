@@ -367,7 +367,7 @@ def list_issues(
             team_id=team_id,
             include_sub_teams=include_sub_teams,
             subscribed=subscribed,
-            loaded=len(rows),
+            loaded=rows,
             has_more=next_cursor is not None,
         )
         body.total = counted.total.count
