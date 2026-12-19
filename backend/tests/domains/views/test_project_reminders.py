@@ -3,9 +3,9 @@
 The properties held are that a due project's lead gets one reminder when an
 update comes due and one more when it goes overdue, however many passes run,
 even after deleting it; that exempt statuses, an off cadence, no lead, a lead
-who cannot see the project and a long stale due date get none; that posting an
-update starts a new due date for both stages; and that the due hook hears each
-due date once.
+who cannot see the project, an archived project and a long stale due date
+get none; that posting an update starts a new due date for both stages; and
+that the due hook hears each due date once.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ from tests.domains.views.test_notify_consumer import flush_digests, inbox_of
 
 PROJECT_ID = "01JB000000000000000000PRJR"
 
+ARCHIVED_PROJECT_ID = "01JB000000000000000000PRJA"
+
 CREATED = datetime(2026, 9, 1, 9, 0, tzinfo=timezone.utc)
 
 DUE = CREATED + timedelta(days=7)
@@ -59,7 +61,7 @@ def heard() -> Iterator[list[ProjectUpdateDue]]:
     unregister_update_due_listener(events.append)
 
 
-def _project(repositories: Any, workspace: str, **fields: Any) -> Project:
+def _project(repositories: Any, workspace: str, project_id: str = PROJECT_ID, **fields: Any) -> Project:
     """Store one in progress project led by `MEMBER`, made at `CREATED`."""
     values: dict[str, Any] = {
         "team_ids": [TEAM],
@@ -70,7 +72,7 @@ def _project(repositories: Any, workspace: str, **fields: Any) -> Project:
         "created_at": CREATED,
     }
     values.update(fields)
-    project = Project(workspace_id=workspace, planning_key=project_key(PROJECT_ID), project_id=PROJECT_ID, **values)
+    project = Project(workspace_id=workspace, planning_key=project_key(project_id), project_id=project_id, **values)
     return repositories.planning.create_project(project)
 
 
@@ -270,6 +272,17 @@ def test_exempt_statuses_are_never_reminded(repositories: Any, workspace: str, s
     run_reminders(repositories, DUE + timedelta(hours=1))
 
     assert _reminders(repositories, workspace, MEMBER) == []
+
+
+def test_archived_projects_are_never_reminded(repositories: Any, workspace: str) -> None:
+    """A due archived project is skipped while a due live one is still reminded."""
+    _project(repositories, workspace, project_id=ARCHIVED_PROJECT_ID, name="Old launch", archived_at=CREATED)
+    _project(repositories, workspace)
+
+    summary = run_reminders(repositories, DUE + timedelta(hours=1))
+
+    assert (summary.due, summary.notified) == (1, 1)
+    assert [row["project_id"] for row in _reminders(repositories, workspace, MEMBER)] == [PROJECT_ID]
 
 
 def test_an_off_cadence_is_never_reminded(repositories: Any, workspace: str) -> None:
