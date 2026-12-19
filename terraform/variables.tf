@@ -320,9 +320,3 @@ variable "slack_config_role_arn" {
     error_message = "slack_config_role_arn must be an IAM role ARN."
   }
 }
-
-variable "stripe_billing_managed" {
-  description = "Whether this root still reads the restricted Stripe Terraform key from the /<prefix>/stripe/terraform-api-key SecureString parameter to configure the Stripe provider. The Stripe objects moved to the terraform/stripe root and its own workspaces (STUP-1010); this root only needs the provider while its removed block forgets them from state, and loses the read, the provider and this variable once both environments have applied that."
-  type        = bool
-  default     = false
-}

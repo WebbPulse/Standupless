@@ -4175,6 +4175,56 @@ export const SubscribersReadSchema = z.looseObject({
   subscribers: z.array(SubscriberReadSchema),
 });
 
+/** One team as the API returns it, carrying the caller's team role. */
+export const TeamReadSchema = z.looseObject({
+  created_at: z.string(),
+  description: z.string().nullable().default(null),
+  estimate_allow_zero: z.boolean().default(false),
+  estimate_count_unestimated: z.boolean().default(false),
+  estimate_extended: z.boolean().default(false),
+  estimate_scale: z.enum([
+    'off',
+    'exponential',
+    'fibonacci',
+    'linear',
+    'tshirt',
+  ]),
+  icon_url: z.string().nullable().default(null),
+  id: z.string(),
+  is_member: z.boolean().default(false),
+  key_prefix: z.string(),
+  member_count: z.number().default(0),
+  name: z.string(),
+  parent_team_id: z.string().nullable().default(null),
+  private: z.boolean().default(false),
+  required_fields: z
+    .array(
+      z.enum(['project', 'labels', 'estimate', 'priority', 'assignee', 'cycle'])
+    )
+    .default(() => []),
+  retired_at: z.string().nullable().default(null),
+  retired_by: z.string().nullable().default(null),
+  retired_key_prefixes: z.array(z.string()).default(() => []),
+  role: z.enum(['admin', 'member']).nullable().default(null),
+  sync_pr_labels: z.boolean().default(true),
+  timezone: z.string().default('UTC'),
+  updated_at: z.string(),
+  workspace_id: z.string(),
+});
+
+/** The reference data a local store needs beside the issues, filtered to what the caller may read. */
+export const SyncReferenceReadSchema = z.looseObject({
+  cycles: z.array(CycleReadSchema),
+  etag: z.string().default(''),
+  members: z.array(MemberReadSchema),
+  milestones: z.array(MilestoneReadSchema),
+  projects: z.array(ProjectReadSchema),
+  team_labels: z.record(z.string(), z.array(LabelReadSchema)),
+  team_statuses: z.record(z.string(), z.array(StatusReadSchema)),
+  teams: z.array(TeamReadSchema),
+  workspace_labels: z.array(LabelReadSchema),
+});
+
 /** One issue as a local store keeps it: every list field, no description, and its revision. */
 export const SyncIssueReadSchema = z.looseObject({
   archived_at: z.string().nullable().default(null),
@@ -4231,61 +4281,28 @@ export const SyncIssueReadSchema = z.looseObject({
   workspace_id: z.string(),
 });
 
+/** What changed in one team since its cursor. */
+export const SyncTeamChangesReadSchema = z.looseObject({
+  cursor: z.string(),
+  issues: z.array(SyncIssueReadSchema).default(() => []),
+  removed_ids: z.array(z.string()).default(() => []),
+  resync_required: z.boolean().default(false),
+  team_id: z.string(),
+});
+
+/** One pull of the workspace change feed. */
+export const SyncChangesReadSchema = z.looseObject({
+  reference: SyncReferenceReadSchema.nullable().default(null),
+  teams: z.array(SyncTeamChangesReadSchema),
+  teams_added: z.array(z.string()).default(() => []),
+  teams_removed: z.array(z.string()).default(() => []),
+});
+
 /** One page of a team's issues for a bootstrap. */
 export const SyncIssuePageReadSchema = z.looseObject({
   issues: z.array(SyncIssueReadSchema),
   next_cursor: z.string().nullable().default(null),
   team_cursor: z.string().nullable().default(null),
-});
-
-/** One team as the API returns it, carrying the caller's team role. */
-export const TeamReadSchema = z.looseObject({
-  created_at: z.string(),
-  description: z.string().nullable().default(null),
-  estimate_allow_zero: z.boolean().default(false),
-  estimate_count_unestimated: z.boolean().default(false),
-  estimate_extended: z.boolean().default(false),
-  estimate_scale: z.enum([
-    'off',
-    'exponential',
-    'fibonacci',
-    'linear',
-    'tshirt',
-  ]),
-  icon_url: z.string().nullable().default(null),
-  id: z.string(),
-  is_member: z.boolean().default(false),
-  key_prefix: z.string(),
-  member_count: z.number().default(0),
-  name: z.string(),
-  parent_team_id: z.string().nullable().default(null),
-  private: z.boolean().default(false),
-  required_fields: z
-    .array(
-      z.enum(['project', 'labels', 'estimate', 'priority', 'assignee', 'cycle'])
-    )
-    .default(() => []),
-  retired_at: z.string().nullable().default(null),
-  retired_by: z.string().nullable().default(null),
-  retired_key_prefixes: z.array(z.string()).default(() => []),
-  role: z.enum(['admin', 'member']).nullable().default(null),
-  sync_pr_labels: z.boolean().default(true),
-  timezone: z.string().default('UTC'),
-  updated_at: z.string(),
-  workspace_id: z.string(),
-});
-
-/** The reference data a local store needs beside the issues, filtered to what the caller may read. */
-export const SyncReferenceReadSchema = z.looseObject({
-  cycles: z.array(CycleReadSchema),
-  etag: z.string().default(''),
-  members: z.array(MemberReadSchema),
-  milestones: z.array(MilestoneReadSchema),
-  projects: z.array(ProjectReadSchema),
-  team_labels: z.record(z.string(), z.array(LabelReadSchema)),
-  team_statuses: z.record(z.string(), z.array(StatusReadSchema)),
-  teams: z.array(TeamReadSchema),
-  workspace_labels: z.array(LabelReadSchema),
 });
 
 /** One team member, joined with their user row for display. */

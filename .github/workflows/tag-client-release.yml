@@ -11,12 +11,14 @@ on:
           - cli
           - desktop
           - mobile
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: tag-client-release-${{ inputs.client }}
+  group: tag-client-release-${{ inputs.client || 'mobile' }}
   cancel-in-progress: false
 
 jobs:
@@ -44,9 +46,67 @@ jobs:
           fi
           echo "Commit ${SHA} is on main."
 
-  tag:
-    name: Tag ${{ inputs.client }}
+  plan:
+    name: Choose the ${{ inputs.client || 'mobile' }} tag
     needs: on-main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Read the client version
+        id: version
+        env:
+          CLIENT: ${{ inputs.client || 'mobile' }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$CLIENT" in
+            cli)
+              VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"])')"
+              ;;
+            desktop)
+              VERSION="$(node -p "require('./${CLIENT}/package.json').version")"
+              ;;
+            mobile)
+              FLAGS=()
+              if [ "$EVENT" = "push" ]; then
+                FLAGS=(--require-release-merge)
+              fi
+              DECISION="$(python3 -I scripts/next_mobile_tag.py --sha "$SHA" --staging-ref origin/staging ${FLAGS[@]+"${FLAGS[@]}"})"
+              echo "$DECISION"
+              TAG="$(sed -n 's/^tag=//p' <<<"$DECISION")"
+              if [ -z "$TAG" ]; then
+                echo "::notice::No mobile tag for ${SHA}: $(sed -n 's/^reason=//p' <<<"$DECISION")"
+              fi
+              echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            *)
+              echo "::error::Unknown client '${CLIENT}'."
+              exit 1
+              ;;
+          esac
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${CLIENT} version '${VERSION}' is not X.Y.Z."
+            exit 1
+          fi
+          echo "tag=${CLIENT}-v${VERSION}" >> "$GITHUB_OUTPUT"
+
+  tag:
+    name: Tag ${{ needs.plan.outputs.tag }}
+    needs: plan
+    if: needs.plan.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-tag
@@ -62,35 +122,6 @@ jobs:
             echo "::error::Client release tags are cut only from main or staging, not '${REF}'."
             exit 1
           fi
-
-      - name: Check out the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Read the client version
-        id: version
-        env:
-          CLIENT: ${{ inputs.client }}
-        run: |
-          set -euo pipefail
-          case "$CLIENT" in
-            cli)
-              VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"])')"
-              ;;
-            desktop | mobile)
-              VERSION="$(node -p "require('./${CLIENT}/package.json').version")"
-              ;;
-            *)
-              echo "::error::Unknown client '${CLIENT}'."
-              exit 1
-              ;;
-          esac
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::${CLIENT} version '${VERSION}' is not X.Y.Z."
-            exit 1
-          fi
-          echo "tag=${CLIENT}-v${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Check the release tag App credentials
         env:
@@ -124,7 +155,7 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag }}
           SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail

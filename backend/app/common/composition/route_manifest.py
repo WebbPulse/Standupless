@@ -227,6 +227,7 @@ ROUTE_TEMPLATES: Mapping[str, Tuple[str, ...]] = {
         "/api/workspaces/{workspace_id}/issues/{issue_id}/triage/duplicate",
         "/api/workspaces/{workspace_id}/issues/{issue_id}/triage/snooze",
         "/api/workspaces/{workspace_id}/issues/{issue_id}/unarchive",
+        "/api/workspaces/{workspace_id}/sync/changes",
         "/api/workspaces/{workspace_id}/sync/issues",
         "/api/workspaces/{workspace_id}/sync/reference",
         "/events",

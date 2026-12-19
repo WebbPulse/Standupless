@@ -121,12 +121,13 @@ def index_attributes(row: "Activity") -> dict[str, str]:
 
 TOMBSTONE_KIND = "deleted"
 
-TOMBSTONE_RETENTION = timedelta(days=1)
-"""How long a deleted issue's tombstone is kept for list delta polling.
+TOMBSTONE_RETENTION = timedelta(days=30)
+"""How long a deleted or moved issue's tombstone is kept for delta polling and the sync feed.
 
-A client resyncs its whole list far more often than this, and a delta asked for
-from before the retention window is told to resync rather than trusted, so an
-older tombstone could never be read.
+A local store's cursor can be days old when a laptop was closed over a holiday,
+and a delta asked for from before the retention window is told to resync rather
+than trusted, so an older tombstone could never be read. Pruning reads only the
+expired rows, oldest first, so a longer window costs storage and not write work.
 """
 
 TOMBSTONE_PRUNE_BATCH = 25

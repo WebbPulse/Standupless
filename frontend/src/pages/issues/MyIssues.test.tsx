@@ -18,8 +18,9 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../api/issues';
 import ShortcutProvider from '../../components/shortcuts/ShortcutProvider';
 import { PeekProvider } from '../../components/workspace/PeekPane';
@@ -37,6 +38,10 @@ import type {
   WorkspaceRead,
 } from '../../types/Api';
 import MyIssues, { ACTIVITY_EMPTY } from './MyIssues';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+} from '../../test/intersection';
 import { teamConfigsFrom } from '../../test/teamConfigs';
 
 const listMemberIssues =
@@ -306,6 +311,10 @@ const rowIds = (): string[] =>
   Array.from(document.querySelectorAll('[data-row-id]')).map(
     (node) => node.getAttribute('data-row-id') ?? ''
   );
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   listMemberIssues.mockReset();
@@ -578,6 +587,24 @@ describe('my issues', () => {
       expect(
         screen.getByRole('checkbox', { name: 'Select WEB-4' })
       ).not.toBeChecked();
+    });
+  });
+
+  it('reads the next activity page only once the pager is on screen', async () => {
+    installFakeIntersectionObserver();
+    listMemberIssues
+      .mockResolvedValueOnce({ ...myActivity, next_cursor: 'cur-2' })
+      .mockResolvedValueOnce({ activity: [], next_cursor: null });
+    renderPage('/w/mine/issues?tab=activity');
+
+    await waitFor(() => {
+      expect(rowIds()).toHaveLength(2);
+    });
+    await waitForListEndTrigger();
+    expect(listMemberIssues).toHaveBeenCalledTimes(1);
+    await reachListEnd();
+    await waitFor(() => {
+      expect(listMemberIssues).toHaveBeenCalledTimes(2);
     });
   });
 

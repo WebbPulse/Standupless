@@ -5,9 +5,11 @@ and what happened to it. It carries no field of the row, so a connection that
 receives it learns nothing it could not already read, and the visibility check
 before a send is about the team alone.
 
-Issues, comments, cycles, projects and initiatives are announced. Everything else
-the stream carries, project and initiative updates, documents, customers and
-labels among them, stays on polling. A row a bulk import wrote is skipped, so an
+Issues, comments, cycles, projects and initiatives are announced, and so is any
+team config row, a status, label, override or team setting, as a `config` notice
+so a local store re-reads its reference data. Everything else the stream carries,
+project and initiative updates, documents and customers among them, stays on
+polling. A row a bulk import wrote is skipped, so an
 import of thousands of issues does not push thousands of notices, and a comment
 on a document is skipped because it belongs to no team the check could use.
 """
@@ -23,8 +25,12 @@ from webbpulse.events import deserialize_image, source_table
 from app.common.bulk_import import from_bulk_import
 from app.common.core.config import settings
 from app.common.db.dynamo.planning import CYCLE, INITIATIVE, PROJECT
+from app.common.db.dynamo.team_config import TEAM_KEY_PREFIX, TRIAGE_PREFIX
 
-NoticeKind = Literal["issue", "comment", "cycle", "project", "initiative"]
+WORKSPACE_KEY_PREFIX = "workspace#"
+"""The sort key prefix of the `team_config` rows every team in a workspace inherits."""
+
+NoticeKind = Literal["issue", "comment", "cycle", "project", "initiative", "config"]
 
 ACTIONS: dict[str, str] = {"INSERT": "created", "MODIFY": "updated", "REMOVE": "removed"}
 """The word a client reads for each stream event name."""
@@ -35,8 +41,8 @@ class Notice:
     """One change worth telling a client about.
 
     `team_id` is the team that decides who may read it, or `None` for a project,
-    which may sit in several teams named by `team_ids`, and for an initiative with
-    no lead team. `initiative` marks the one kind a guest never sees.
+    which may sit in several teams named by `team_ids`, for an initiative with no
+    lead team, and for a workspace config row every team inherits. `initiative` marks the one kind a guest never sees.
     """
 
     kind: NoticeKind
@@ -125,6 +131,42 @@ def _planning_notices(record: Mapping[str, Any], action: str) -> list[Notice]:
     return []
 
 
+def _config_audience(image: Mapping[str, Any], config_key: str) -> tuple[bool, str | None]:
+    """Who a `team_config` row's notice may reach: `(True, team)` for a team row, `(True, None)` for a workspace row.
+
+    The team is read from the row's own `team_id`, falling back to a `team#<id>#...` or `triage#<id>` key, so a
+    team row stored under another key shape is never mistaken for a workspace row. Only the known
+    `workspace#...` shapes are workspace-wide; any other key without a team is dropped.
+
+    Args:
+        image: The row as the stream recorded it.
+        config_key: The row's sort key.
+
+    Returns:
+        Whether the row may be told at all, and the team whose readers alone may hear it.
+    """
+    team_id = _text(image, "team_id")
+    for prefix in (TEAM_KEY_PREFIX, TRIAGE_PREFIX):
+        if not team_id and config_key.startswith(prefix):
+            team_id = config_key[len(prefix) :].split("#", 1)[0]
+    if team_id:
+        return True, team_id
+    return config_key.startswith(WORKSPACE_KEY_PREFIX), None
+
+
+def _config_notices(record: Mapping[str, Any], action: str) -> list[Notice]:
+    """A team config change, told to its team, or to the whole workspace for a known workspace row."""
+    new, old = _images(record)
+    image = new or old
+    workspace_id, config_key = _text(image, "workspace_id"), _text(image, "config_key")
+    if not workspace_id or not config_key:
+        return []
+    tellable, team_id = _config_audience(image, config_key)
+    if not tellable:
+        return []
+    return [Notice("config", config_key, workspace_id, team_id, action)]
+
+
 def notices_for(record: Mapping[str, Any]) -> list[Notice]:
     """The notices one stream record becomes, empty for a record no client hears."""
     if from_bulk_import(record):
@@ -140,6 +182,8 @@ def notices_for(record: Mapping[str, Any]) -> list[Notice]:
         return _comment_notices(record, action)
     if physical == table_name("planning", prefix):
         return _planning_notices(record, action)
+    if physical == table_name("team_config", prefix):
+        return _config_notices(record, action)
     return []
 
 

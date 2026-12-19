@@ -43,7 +43,3 @@ provider "aws" {
     keys = ["awsApplication"]
   }
 }
-
-provider "stripe" {
-  api_key = one(ephemeral.aws_ssm_parameter.stripe_terraform_api_key[*].value)
-}
