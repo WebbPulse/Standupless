@@ -29,8 +29,8 @@ locals {
   frontend_signed_path_patterns = ["/assets/*", "*.png", "*.svg", "*.ico", "*.webmanifest", "/openapi.json"]
   frontend_prerendered_paths    = ["/contact", "/download", "/pricing", "/privacy", "/refunds", "/terms"]
 
-  api_origin      = local.custom_domain ? "https://api.${local.domain_name}" : "https://*.execute-api.${var.aws_region}.amazonaws.com"
-  realtime_origin = "wss://*.execute-api.${var.aws_region}.amazonaws.com"
+  api_origin       = local.custom_domain ? "https://api.${local.domain_name}" : "https://*.execute-api.${var.aws_region}.amazonaws.com"
+  realtime_origins = local.realtime_custom_domain ? ["wss://${local.realtime_host}"] : ["wss://*.execute-api.${var.aws_region}.amazonaws.com"]
 
   attachments_bucket_origins = [
     "https://${module.attachments_bucket.bucket_id}.s3.amazonaws.com",
@@ -101,7 +101,7 @@ module "frontend" {
     content_security_policy = {
       mode        = "enforce"
       script_src  = local.frontend_inline_script_hashes
-      connect_src = concat([local.api_origin, local.realtime_origin], local.attachments_bucket_origins)
+      connect_src = concat([local.api_origin], local.realtime_origins, local.attachments_bucket_origins)
       img_src     = concat(["blob:", local.api_origin, "https://avatars.githubusercontent.com"], local.attachments_bucket_origins, local.link_favicon_origins, local.slack_avatar_origins)
       media_src   = concat(["blob:", local.api_origin], local.attachments_bucket_origins)
       frame_src   = local.video_embed_origins
