@@ -893,6 +893,18 @@ class TeamWorkflow(BaseModel):
     labels: list[Label]
 
 
+class WorkspaceWorkflows(BaseModel):
+    """Several teams' effective statuses and labels beside the workspace's own, from one resolution.
+
+    `workspace` is what a team with no rows of its own and no parent resolves to:
+    every workspace status and label as an inheriting team sees it, untouched by
+    any override.
+    """
+
+    workspace: TeamWorkflow
+    teams: dict[str, TeamWorkflow]
+
+
 @dataclass
 class _WorkflowRows:
     """One team's stored workflow rows, grouped out of a workspace read."""
@@ -1357,6 +1369,20 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
     def list_workflows(self, workspace_id: str, team_ids: Sequence[str]) -> dict[str, TeamWorkflow]:
         """Several teams' effective statuses and labels, hidden ones included, from three workspace queries.
 
+        Args:
+            workspace_id: The workspace the teams belong to.
+            team_ids: The teams to resolve. A team with no rows resolves to the
+                workspace statuses and labels alone.
+
+        Returns:
+            Each named team's `TeamWorkflow`, keyed by team id, as
+            `list_workspace_workflows` resolves it.
+        """
+        return self.list_workspace_workflows(workspace_id, team_ids).teams
+
+    def list_workspace_workflows(self, workspace_id: str, team_ids: Sequence[str]) -> WorkspaceWorkflows:
+        """Several teams' effective statuses and labels and the workspace's own, from three workspace queries.
+
         Every team's rows share the workspace partition, so one query under the
         `team#` prefix reads them all at once, with the workspace statuses and
         labels read beside it. The read count therefore stays the same however
@@ -1372,11 +1398,13 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
                 workspace statuses and labels alone.
 
         Returns:
-            Each named team's `TeamWorkflow`, keyed by team id, in the order each
-            list would read through `list_statuses` and `list_labels`.
+            The workspace's statuses and labels as a team that overrides none of
+            them sees them, and each named team's `TeamWorkflow`, keyed by team
+            id, in the order each list would read through `list_statuses` and
+            `list_labels`. Both are empty when no team is named.
         """
         if not workspace_id or not team_ids:
-            return {}
+            return WorkspaceWorkflows(workspace=TeamWorkflow(statuses=[], labels=[]), teams={})
         team_items, workspace_statuses, workspace_labels = gather_reads(
             [
                 partial(self._query_workflow_rows, workspace_id),
@@ -1409,7 +1437,11 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
                     parent.overrides["label"] if parent and inherited_labels else {},
                 ),
             )
-        return resolved
+        workspace = TeamWorkflow(
+            statuses=effective_statuses("", [], [], inherited_statuses, {}, {}),
+            labels=effective_labels("", [], [], inherited_labels, {}, {}),
+        )
+        return WorkspaceWorkflows(workspace=workspace, teams=resolved)
 
     def _query_workflow_rows(self, workspace_id: str) -> list[Mapping[str, Any]]:
         """Every row under the `team#` prefix that could be a status, label, override or parent pointer."""
