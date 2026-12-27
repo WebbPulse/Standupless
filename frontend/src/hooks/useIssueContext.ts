@@ -10,19 +10,16 @@
  * team's status.
  *
  * Projects are read once for the whole workspace and split by team, rather
- * than once per team. The first page resolves the context after one request,
- * and the pages after it fill in behind it, so nothing on the page waits on
+ * than once per team, and only the first page of them: the pickers open on it
+ * and find the rest by name through the server, and a list resolves the
+ * projects its rows carry by id (`useProjectsById`), so nothing reads
  * every project in the workspace.
  */
 
 import { useCallback, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { invalidateQueries, usePolledQuery } from '@webbpulse/api-client/react';
-import { z } from 'zod';
-import {
-  ProjectListReadSchema,
-  ProjectReadSchema,
-} from '../api/schemas.generated';
+import { ProjectListReadSchema } from '../api/schemas.generated';
 import { listProjects } from '../api/planning';
 import { useSharedValue } from './useSharedValue';
 import { useTeamConfig } from './useTeamConfig';
@@ -34,7 +31,7 @@ import type { ReadState } from '../lib/readState';
 import { labelColorFor } from '../lib/propertyOptions';
 import { withGroupNames } from '../lib/labelGroups';
 import { labelsKey, teamConfigKey } from '../lib/queryKeys';
-import { PROJECTS_PAGE_LIMIT, listProjectsAfter } from './useWorkspaceProjects';
+import { PROJECTS_PAGE_LIMIT } from './useWorkspaceProjects';
 import { showErrorToast } from '../lib/toast';
 import type {
   CycleRead,
@@ -57,9 +54,6 @@ interface TeamLists {
   cycles: CycleRead[];
 }
 
-/** Checks the polled projects after the first page. */
-const ProjectReadArraySchema = z.array(ProjectReadSchema);
-
 /** An empty first page, standing in for one whose read failed. */
 const NO_PROJECTS: ProjectListRead = { projects: [], next_cursor: null };
 
@@ -78,15 +72,6 @@ export interface IssueContextState {
   /** Creates a label in a team and refreshes the lists. */
   createLabel: (teamId: string, name: string) => Promise<LabelRead | null>;
 }
-
-/** A settled read, or an empty list when that one read failed. */
-const orEmpty = async <T>(read: Promise<T[]>): Promise<T[]> => {
-  try {
-    return await read;
-  } catch {
-    return [];
-  }
-};
 
 /**
  * The first page of the workspace's projects, or an empty one when the read
@@ -110,21 +95,6 @@ const firstProjectsPage = async (
   } catch {
     return NO_PROJECTS;
   }
-};
-
-/**
- * Joins the first page of projects to the ones read after it, each once.
- *
- * @param first - The first page's projects.
- * @param rest - The projects read after it.
- * @returns Every project, the first page first.
- */
-const joinProjects = (
-  first: readonly ProjectRead[],
-  rest: readonly ProjectRead[]
-): ProjectRead[] => {
-  const seen = new Set(first.map((project) => project.project_id));
-  return [...first, ...rest.filter((project) => !seen.has(project.project_id))];
 };
 
 /**
@@ -188,10 +158,10 @@ const merge = (
 
 /**
  * Reads the lists for the given teams. Statuses, labels, people and cycles
- * come from the shared team config read and projects from the workspace's,
- * so the rows' appearance never waits on the projects. Both are kept in the
- * device copy of the workspace's reads, so a reload paints the last known
- * lists and the polls refresh them in place.
+ * come from the shared team config read and projects from the first page of
+ * the workspace's, so the rows' appearance never waits on the projects. Both
+ * are kept in the device copy of the workspace's reads, so a reload paints the
+ * last known lists and the polls refresh them in place.
  */
 export const useIssueContext = (
   workspaceId: string,
@@ -220,42 +190,7 @@ export const useIssueContext = (
     }
   );
 
-  const restCursor = firstPage.data?.next_cursor ?? null;
-  const restKey = useMemo(
-    () =>
-      [
-        'issue-context',
-        workspaceId,
-        'projects-after',
-        restCursor ?? '',
-      ] as const,
-    [workspaceId, restCursor]
-  );
-  const rest = usePolledQuery(
-    ({ signal }) =>
-      restCursor === null
-        ? Promise.resolve([])
-        : orEmpty(listProjectsAfter(workspaceId, '', restCursor, signal)),
-    {
-      parse: ProjectReadArraySchema,
-      intervalMs: POLL_MS,
-      enabled: enabled && restCursor !== null,
-      queryKey: restKey,
-      auth,
-    }
-  );
-
-  const joined = useMemo(
-    () =>
-      firstPage.data === null
-        ? null
-        : joinProjects(
-            firstPage.data.projects,
-            restCursor === null ? [] : (rest.data ?? [])
-          ),
-    [firstPage.data, rest.data, restCursor]
-  );
-  const projectData = useSharedValue(joined);
+  const projectData = useSharedValue(firstPage.data?.projects ?? null);
   const data = useMemo(
     () =>
       config.teams.length === 0 && config.isLoading

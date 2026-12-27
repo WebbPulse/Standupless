@@ -3949,6 +3949,14 @@ export interface ProjectListQuery {
   sort?: ProjectSortField;
   /** Lists archived projects too, which the list leaves out by default. */
   include_archived?: boolean;
+  /**
+   * Only these projects, at most 100, archived ones included, in the order
+   * named and with no next cursor. Takes no cursor, customer or dependency
+   * filter.
+   */
+  ids?: string[];
+  /** Only the projects whose name contains this, case ignored. */
+  q?: string;
   cursor?: string;
   limit?: number;
 }

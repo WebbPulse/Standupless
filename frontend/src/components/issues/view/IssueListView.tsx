@@ -74,6 +74,7 @@ import {
   usePublishIssueSubject,
 } from '../../../hooks/useIssueSubject';
 import type { IssueContextState } from '../../../hooks/useIssueContext';
+import { useProjectsById, withProjects } from '../../../hooks/useProjectLookup';
 import { usePeekIssue } from '../../../hooks/usePeekIssue';
 import { useQuickActions } from '../../../hooks/useQuickActions';
 import { useShortcut } from '../../../hooks/useShortcuts';
@@ -409,15 +410,25 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     () => (byParent ? parentsIn(loaded) : undefined),
     [byParent, loaded]
   );
+  const rowProjectIds = useMemo(
+    () => loaded.map((issue) => issue.project_id),
+    [loaded]
+  );
+  const rowProjects = useProjectsById(
+    workspaceId,
+    rowProjectIds,
+    listContext.projects
+  );
   const context = useMemo(
     () => ({
       ...listContext,
+      projects: withProjects(listContext.projects, rowProjects),
       ...(parents === undefined ? {} : { parents }),
       ...(byCustomer && customerRequests !== undefined
         ? { customerRequests: customerRequests.byIssue }
         : {}),
     }),
-    [parents, byCustomer, listContext, customerRequests?.byIssue]
+    [parents, byCustomer, listContext, rowProjects, customerRequests?.byIssue]
   );
 
   const [ownFolds, toggleOwnFold] = useStoredSet(undefined);
