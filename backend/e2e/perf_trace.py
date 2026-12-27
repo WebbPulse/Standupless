@@ -11,7 +11,8 @@ The files go under `page-traces/` in the browser artifacts directory, which the 
 workflow uploads. The Chrome trace opens in the DevTools Performance panel or in Perfetto.
 The HAR file is built from the browser's resource timing and carries no headers, cookies,
 bodies or query values. The Chrome trace records only `TRACE_CATEGORIES`, with no
-screenshots and no network log, and `sanitize_trace` rewrites it before it is kept: every
+screenshots and no network log. It is recorded in a temporary directory, and only the copy
+`sanitize_trace` produces is written to the artifacts directory: every
 header, cookie and body field is dropped, and every URL loses its user info, query values
 and fragment. The artifacts are public, so no token, OAuth code or state, or presigned
 signature can reach them.
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -182,14 +184,15 @@ def sanitize_trace(node: object) -> object:
     return node
 
 
-def sanitize_trace_file(path: Path) -> None:
-    """Rewrite a Chrome trace file in place through `sanitize_trace`.
+def sanitize_trace_file(source: Path, destination: Path) -> None:
+    """Write a copy of a Chrome trace file passed through `sanitize_trace`.
 
     Args:
-        path: The trace JSON file.
+        source: The raw trace JSON file.
+        destination: Where the sanitized copy goes.
     """
-    document = json.loads(path.read_text(encoding="utf-8"))
-    path.write_text(json.dumps(sanitize_trace(document), separators=(",", ":")), encoding="utf-8")
+    document = json.loads(source.read_text(encoding="utf-8"))
+    destination.write_text(json.dumps(sanitize_trace(document), separators=(",", ":")), encoding="utf-8")
 
 
 class ResponseLike(Protocol):
@@ -468,6 +471,9 @@ def capture_page_trace(
 ) -> None:
     """Run one traced load and write its sanitized Chrome trace and its HAR file.
 
+    The raw trace stays in a temporary directory, so a trace that cannot be parsed never
+    reaches `paths`.
+
     Args:
         browser: The browser the context belongs to, which records the Chrome trace.
         context: The signed-in context the load runs in.
@@ -480,15 +486,17 @@ def capture_page_trace(
     context.on("requestfinished", recorder.on_finished)
     context.on("requestfailed", recorder.on_failed)
     started_ms = clock() * 1000
-    browser.start_tracing(path=str(paths.trace), screenshots=False, categories=list(TRACE_CATEGORIES))
-    try:
-        report = load()
-    finally:
-        browser.stop_tracing()
-        context.remove_listener("requestfinished", recorder.on_finished)
-        context.remove_listener("requestfailed", recorder.on_failed)
-        if paths.trace.exists():
-            sanitize_trace_file(paths.trace)
+    with tempfile.TemporaryDirectory() as private_dir:
+        raw_trace = Path(private_dir) / paths.trace.name
+        browser.start_tracing(path=str(raw_trace), screenshots=False, categories=list(TRACE_CATEGORIES))
+        try:
+            report = load()
+        finally:
+            browser.stop_tracing()
+            context.remove_listener("requestfinished", recorder.on_finished)
+            context.remove_listener("requestfailed", recorder.on_failed)
+            if raw_trace.exists():
+                sanitize_trace_file(raw_trace, paths.trace)
     paths.har.write_text(
         json.dumps(recorder.document(started_ms=started_ms, ready_ms=report.ready_ms)), encoding="utf-8"
     )
