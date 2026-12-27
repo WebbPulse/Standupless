@@ -179,6 +179,8 @@ def list_projects(
     label_id: Optional[list[str]] = None,
     include_archived: bool = False,
     properties: Optional[ProjectPropertyFilter] = None,
+    ids: Optional[list[str]] = None,
+    name_query: Optional[str] = None,
 ) -> tuple[list[ProjectRead], Optional[str]]:
     """One page of the workspace's projects the caller can see, and the next cursor.
 
@@ -206,7 +208,15 @@ def list_projects(
     `status_filter` names a project status, a team's included, or a category to keep
     every status in it, the legacy `done` included. `properties` holds the
     health, priority, member, date and update age filters, update age measured
-    back from now.
+    back from now. `name_query` keeps the projects whose name contains it, case
+    ignored, so a picker finds any project without reading them all.
+
+    `ids` instead answers the named projects the caller can see, at most
+    `MAX_BY_ID_READ` of them, archived ones included, in the order named and
+    with no next cursor. It is one batched read by key, for resolving the
+    projects a page of issues points at. The row filters still apply, but a
+    cursor, a customer filter or sort, or a dependency filter is refused with it,
+    since those order or narrow a list rather than a set of named rows.
 
     Once the project order index is whole, a page reads only what it answers: the
     order index for the default list, and with a customer or dependency filter the
@@ -225,6 +235,8 @@ def list_projects(
         require_initiative_access(context)
     if sort is not None and sort not in PROJECT_SORTS:
         raise unprocessable(f"Unknown project sort: {sort}")
+    wanted_ids = _wanted_ids(ids, cursor, sort, customer_id, customer_id_not, is_blocked, is_blocking)
+    needle = name_query.strip().casefold() if name_query is not None else ""
     wanted_customers = customer_values(customer_id)
     wanted_labels = label_values(label_id)
     unwanted_customers = customer_values(customer_id_not)
@@ -242,10 +254,13 @@ def list_projects(
         initiative_id=initiative_id,
         wanted_labels=wanted_labels,
         properties=properties if properties is not None and properties.active else None,
-        include_archived=include_archived,
+        include_archived=include_archived or wanted_ids is not None,
         now=utc_now(),
+        name_query=needle or None,
     )
     default_days = workspace_interval(repositories.workspaces, context.workspace_id)
+    if wanted_ids is not None:
+        return _projects_by_id(repositories, context, listed, default_days, wanted_ids), None
     narrowed = f"{team_id}:subs" if include_sub_teams and team_id is not None else team_id or "all"
     customers = f"{customer_scope(wanted_customers)}!{customer_scope(unwanted_customers)}"
     scope = (
@@ -259,6 +274,8 @@ def list_projects(
         scope = f"{scope}:{listed.properties.scope()}"
     if include_archived:
         scope = f"{scope}:archived"
+    if listed.name_query is not None:
+        scope = f"{scope}:q={listed.name_query}"
     if is_blocked is not None or is_blocking is not None:
         scope = f"{scope}:{_flag_scope(is_blocked)}{_flag_scope(is_blocking)}"
     if sort not in CUSTOMER_SORTS and repositories.planning.project_order_ready():
@@ -343,6 +360,7 @@ class _ProjectFilter:
         properties: The active health, priority, member, date and update age filters, or `None`.
         include_archived: Whether archived projects are listed.
         now: The instant update age filters measure back from.
+        name_query: Text a listed project's name contains, casefolded, or `None` for any name.
     """
 
     visible: set[str]
@@ -354,6 +372,7 @@ class _ProjectFilter:
     properties: Optional[ProjectPropertyFilter]
     include_archived: bool
     now: datetime
+    name_query: Optional[str] = None
 
     def keeps(self, row: Project, teams: list[str]) -> bool:
         """Whether a project the caller can see passes every row filter.
@@ -374,6 +393,8 @@ class _ProjectFilter:
         if self.initiative_id is not None and self.initiative_id not in row.initiative_ids:
             return False
         if not label_match(self.wanted_labels, row.label_ids):
+            return False
+        if self.name_query is not None and self.name_query not in row.name.casefold():
             return False
         return self.properties is None or self.properties.matches(row, self.now)
 
@@ -422,6 +443,29 @@ def _keyed_project_page(
     rows, last_key = repositories.planning.page_projects(
         context.workspace_id, limit=limit, start_key=start_key, keep=listed.accepts
     )
+    window = _page_bodies(repositories, context, listed, default_days, rows)
+    return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+
+
+def _page_bodies(
+    repositories: Repositories,
+    context: AuthzContext,
+    listed: _ProjectFilter,
+    default_days: int,
+    rows: list[Project],
+) -> list[ProjectRead]:
+    """The bodies of one page's projects, with their visible dependencies and milestone markers.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        listed: The row filters of this call, for the teams the caller can see.
+        default_days: The workspace's project update interval, for each body.
+        rows: The page's projects, in the order they are answered.
+
+    Returns:
+        One body per row, in the rows' order.
+    """
     window_ids = {row.project_id for row in rows}
     dependencies = _page_dependencies(repositories, context.workspace_id, window_ids, listed.visible)
     markers = milestone_markers(repositories, context.workspace_id, window_ids)
@@ -431,7 +475,78 @@ def _keyed_project_page(
         body = with_dependencies(body, dependencies)
         body.milestone_markers = markers.get(row.project_id, [])
         window.append(body)
-    return window, encode_start_key(last_key, scope=scope) if last_key is not None else None
+    return window
+
+
+MAX_BY_ID_READ = 100
+"""The most projects one by-id list call may name, one batched read by key."""
+
+
+def _wanted_ids(
+    ids: Optional[list[str]],
+    cursor: Optional[str],
+    sort: Optional[str],
+    customer_id: Optional[list[str]],
+    customer_id_not: Optional[list[str]],
+    is_blocked: Optional[bool],
+    is_blocking: Optional[bool],
+) -> Optional[list[str]]:
+    """The distinct project ids a by-id list call names, in the order named, or `None` for a plain list.
+
+    Args:
+        ids: The `ids` parameter as sent, or `None` when it was left out.
+        cursor: The call's cursor, which a by-id read has no use for.
+        sort: The call's sort, which only the default order may accompany.
+        customer_id: The call's customer filter.
+        customer_id_not: The call's excluded customers.
+        is_blocked: The call's blocked filter.
+        is_blocking: The call's blocking filter.
+
+    Returns:
+        The ids to read, or `None` when the call names none.
+
+    Raises:
+        HTTPException: A 422 when it names too many, or combines `ids` with a
+            cursor, a customer filter or sort, or a dependency filter.
+    """
+    if ids is None:
+        return None
+    wanted = list(dict.fromkeys(project_id for project_id in ids if project_id))
+    if len(wanted) > MAX_BY_ID_READ:
+        raise unprocessable(f"ids names at most {MAX_BY_ID_READ} projects")
+    paged = cursor is not None or sort in CUSTOMER_SORTS
+    narrowed = bool(customer_id or customer_id_not) or is_blocked is not None or is_blocking is not None
+    if paged or narrowed:
+        raise unprocessable("ids takes no cursor, customer filter or sort, or dependency filter")
+    return wanted
+
+
+def _projects_by_id(
+    repositories: Repositories,
+    context: AuthzContext,
+    listed: _ProjectFilter,
+    default_days: int,
+    project_ids: list[str],
+) -> list[ProjectRead]:
+    """The named projects the caller can see that pass the row filters, in the order named.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        listed: The row filters of this call, archived projects let through.
+        default_days: The workspace's project update interval, for each body.
+        project_ids: The distinct ids to read.
+
+    Returns:
+        The projects found, an unknown or hidden id left out.
+    """
+    found = {
+        row.project_id: row
+        for row in repositories.planning.get_projects(context.workspace_id, project_ids)
+        if listed.accepts(row)
+    }
+    rows = [found[project_id] for project_id in project_ids if project_id in found]
+    return _page_bodies(repositories, context, listed, default_days, rows)
 
 
 CANDIDATE_READ_LIMIT = 200
