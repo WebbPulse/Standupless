@@ -1,5 +1,5 @@
 locals {
-  realtime_enabled = local.domain_functions_enabled
+  realtime_enabled = local.backend_enabled
 
   realtime_stage = var.environment
 
@@ -7,7 +7,7 @@ locals {
 
   realtime_host = "realtime.${local.domain_name}"
 
-  realtime_management_url = local.realtime_enabled ? "https://${aws_apigatewayv2_api.realtime[0].id}.execute-api.${var.aws_region}.amazonaws.com/${local.realtime_stage}" : ""
+  realtime_management_url = !local.realtime_enabled ? "" : local.realtime_custom_domain ? "https://${local.realtime_host}" : "https://${aws_apigatewayv2_api.realtime[0].id}.execute-api.${var.aws_region}.amazonaws.com/${local.realtime_stage}"
 
   realtime_two_way_routes = ["heartbeat", "presence"]
 
@@ -21,10 +21,12 @@ resource "aws_apigatewayv2_api" "realtime" {
   description                = "Standupless ${var.environment} change notices over WebSocket"
   protocol_type              = "WEBSOCKET"
   route_selection_expression = "$request.body.action"
+
+  disable_execute_api_endpoint = local.realtime_custom_domain
 }
 
 resource "aws_apigatewayv2_integration" "realtime" {
-  count = local.realtime_enabled ? 1 : 0
+  count = local.realtime_enabled && local.image_functions_enabled ? 1 : 0
 
   api_id                    = aws_apigatewayv2_api.realtime[0].id
   integration_type          = "AWS_PROXY"
@@ -40,7 +42,7 @@ resource "aws_apigatewayv2_route" "realtime" {
 
   api_id                              = aws_apigatewayv2_api.realtime[0].id
   route_key                           = each.key
-  target                              = "integrations/${aws_apigatewayv2_integration.realtime[0].id}"
+  target                              = local.image_functions_enabled ? "integrations/${aws_apigatewayv2_integration.realtime[0].id}" : null
   route_response_selection_expression = contains(local.realtime_two_way_routes, each.key) ? "$default" : null
 }
 
@@ -76,7 +78,7 @@ resource "aws_apigatewayv2_stage" "realtime" {
 }
 
 resource "aws_lambda_permission" "realtime" {
-  count = local.realtime_enabled ? 1 : 0
+  count = local.realtime_enabled && local.image_functions_enabled ? 1 : 0
 
   statement_id  = "AllowRealtimeWebSocketInvoke"
   action        = "lambda:InvokeFunction"

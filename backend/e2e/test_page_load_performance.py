@@ -29,9 +29,11 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from first_row import RowPage, wait_for_first_row
 from page_budget_expectation import unrecorded_budget_reason
 from perf_trace import capture_page_trace, should_trace, trace_paths
-from seeded_workspace import SeededWorkspace, find_seeded_workspace
+from read_only_session import guard_if_read_only
+from seeded_workspace import POWER_USER_SHAPE, PRODUCTION_FIXTURE_SHAPE, SeededWorkspace, find_seeded_workspace
 from webbpulse.e2e import Credentials, E2EEnvironment
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
@@ -117,8 +119,8 @@ def _identifier(body: dict[str, Any], *names: str) -> str:
     pytest.fail(f"no identifier among {names} in keys {sorted(body)}")
 
 
-def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str) -> tuple[str, str]:
-    """A generic-preset CSV of `count` issues and the title of its first row.
+def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str) -> str:
+    """A generic-preset CSV of `count` issues.
 
     Every third issue is assigned to the run's user and in progress, so the home page has a
     focus list that spans every team, and
@@ -131,7 +133,7 @@ def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str
         assignee_email: The run user's email.
 
     Returns:
-        The CSV text and the first row's title.
+        The CSV text.
     """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -149,7 +151,7 @@ def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str
                 str((index % 5) + 1),
             ]
         )
-    return buffer.getvalue(), f"Perf {team_key} issue 0000"
+    return buffer.getvalue()
 
 
 def _await_import(api: Any, workspace_id: str, import_id: str) -> None:
@@ -214,14 +216,13 @@ def seeded_workspace(
         labels = [f"perf-label-{index:02d}" for index in range(label_count)]
         team_ids: list[str] = []
         team_keys: list[str] = []
-        first_titles: dict[str, str] = {}
         for index in range(teams):
             key = f"P{chr(ord('A') + index)}"
             team = _created(api.post(f"{base}/teams", json={"name": f"{prefix}perf {key}", "key_prefix": key}), "team")
             team_ids.append(_identifier(team, "id", "team_id"))
             team_keys.append(key)
         for team_id, key in zip(team_ids, team_keys, strict=True):
-            text, first = _issue_csv(key, per_team, labels, credentials.email)
+            text = _issue_csv(key, per_team, labels, credentials.email)
             job = _created(
                 api.post(
                     f"{base}/imports",
@@ -230,7 +231,6 @@ def seeded_workspace(
                 "import",
             )
             _await_import(api, workspace_id, _identifier(job, "import_id"))
-            first_titles[key] = first
 
         project_ids: list[str] = []
         for index in range(project_count):
@@ -261,7 +261,6 @@ def seeded_workspace(
             workspace_id=workspace_id,
             slug=str(workspace.get("slug") or slug),
             team_keys=team_keys,
-            first_titles=first_titles,
             detail_key=detail_key,
             detail_title=detail_title,
             project_id=project_ids[0],
@@ -335,12 +334,13 @@ class PageCase:
     Attributes:
         name: The page's name in the report.
         path: Builds the route from the seeded workspace.
-        marker: Builds the text whose appearance means the page is usable.
+        marker: Builds the exact text whose appearance means the page is usable, or a
+            callable that returns once the page shows its first real rows.
     """
 
     name: str
     path: Callable[[SeededWorkspace], str]
-    marker: Callable[[SeededWorkspace], str]
+    marker: Callable[[SeededWorkspace], str | Callable[[RowPage], None]]
 
 
 PAGES: Final = (
@@ -348,13 +348,13 @@ PAGES: Final = (
     PageCase(
         "issue_list",
         lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}",
-        lambda ws: ws.first_titles[ws.team_keys[0]],
+        lambda ws: wait_for_first_row(ws.slug, ws.team_keys[0]),
     ),
     PageCase("issue_detail", lambda ws: f"/w/{ws.slug}/issues/{ws.detail_key}", lambda ws: ws.detail_title),
     PageCase(
         "board",
         lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}/board",
-        lambda ws: ws.first_titles[ws.team_keys[0]],
+        lambda ws: wait_for_first_row(ws.slug, ws.team_keys[0]),
     ),
     PageCase("project", lambda ws: f"/w/{ws.slug}/projects/{ws.project_id}", lambda ws: ws.project_name),
     PageCase(
@@ -428,18 +428,25 @@ def prod_scale_credentials(e2e_env: E2EEnvironment) -> Credentials:
 
 
 @pytest.fixture(scope="module")
-def prod_scale_workspace(anon: E2EClient, prod_scale_credentials: Credentials) -> SeededWorkspace:
-    """The production-scale workspace, signed in as its owner through the API.
+def prod_scale_workspace(
+    anon: E2EClient, e2e_env: E2EEnvironment, prod_scale_credentials: Credentials
+) -> SeededWorkspace:
+    """The production-scale workspace, signed in as the durable e2e user through the API.
+
+    On a signed-in read-only run the session's client refuses every write and the workspace
+    is only read: the production fixture, in place of the staging power-user workspace.
 
     Args:
         anon: The anonymous client, which the login signs in.
+        e2e_env: The run's environment.
         prod_scale_credentials: The durable e2e user.
 
     Returns:
         The workspace.
     """
-    client = login(anon, prod_scale_credentials.email, prod_scale_credentials.password).client
-    return find_seeded_workspace(client)
+    read_only = e2e_env.signs_in_read_only
+    client = login(anon, prod_scale_credentials.email, prod_scale_credentials.password, read_only=read_only).client
+    return find_seeded_workspace(client, shape=PRODUCTION_FIXTURE_SHAPE if read_only else POWER_USER_SHAPE)
 
 
 @pytest.fixture(scope="module")
@@ -452,6 +459,9 @@ def prod_scale_context(
     prod_scale_workspace: SeededWorkspace,
 ) -> Iterator[Any]:
     """One browser context signed in as the durable e2e user, shared by the production-scale cases.
+
+    On a signed-in read-only run the context routes the API through `ReadOnlyRouteGuard`
+    before it signs in, so the page can read and never write.
 
     Args:
         cft_browser: The Chrome for Testing browser.
@@ -468,6 +478,7 @@ def prod_scale_context(
     context = cft_browser.new_context(base_url=e2e_env.web_base_url, viewport={"width": 1440, "height": 900})
     if gate_cookies is not None:
         context.add_cookies(gate_cookies.as_playwright_cookies())
+    guard_if_read_only(context, e2e_env)
     page = context.new_page()
     sign_in(page, login_form, e2e_env, prod_scale_credentials)
     page.close()
@@ -477,6 +488,7 @@ def prod_scale_context(
         context.close()
 
 
+@pytest.mark.e2e_signed_in_read_only
 @pytest.mark.xdist_group("prod-scale")
 @pytest.mark.parametrize("case", PROD_SCALE_PAGES, ids=[case.name for case in PROD_SCALE_PAGES])
 def test_page_load_at_production_scale(
@@ -485,6 +497,7 @@ def test_page_load_at_production_scale(
     prod_scale_workspace: SeededWorkspace,
     page_budget: PageBudgetHarness,
     browser_artifacts_dir: Path,
+    e2e_env: E2EEnvironment,
 ) -> None:
     """Each page is loaded cold several times in the production-scale workspace and recorded.
 
@@ -492,7 +505,8 @@ def test_page_load_at_production_scale(
     result line per load. The shared e2e workflow gate fails the run when the median ready
     time or LCP is over the page's ceiling in `page-budget.json`. After the measured runs,
     one more load of the page is traced into the browser artifacts and never recorded, so
-    the trace cannot move the medians.
+    the trace cannot move the medians. A signed-in read-only production run records no
+    trace, because its context holds a production session.
 
     Args:
         case: The page to open.
@@ -500,6 +514,7 @@ def test_page_load_at_production_scale(
         prod_scale_workspace: The production-scale workspace.
         page_budget: The shared page-load harness.
         browser_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
+        e2e_env: The run's environment.
     """
     path = case.path(prod_scale_workspace)
     marker = case.marker(prod_scale_workspace)
@@ -510,7 +525,7 @@ def test_page_load_at_production_scale(
         name=case.name,
         extra=_workspace_size(prod_scale_workspace),
     )
-    if should_trace(case.name):
+    if should_trace(case.name) and not e2e_env.signs_in_read_only:
         capture_page_trace(
             prod_scale_context.browser,
             prod_scale_context,

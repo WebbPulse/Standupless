@@ -39,7 +39,9 @@
  * the public and sign in pages, the workspace list and home, and the team
  * issue list, board, issue and my issues pages. Every other page is a
  * `lazyPage` that loads its own chunk on first visit, and a few likely next
- * pages are prefetched once the first view has loaded and gone quiet.
+ * pages are prefetched once the first view has loaded and gone quiet. A lazy
+ * page under `/w/:slug` suspends inside the workspace layout's content area,
+ * so the sidebar stays on screen while its chunk loads.
  *
  * The `p/:keyPrefix` paths were what teams lived under before they were called
  * teams. They stay as redirects rather than being removed, because they are in
@@ -47,9 +49,10 @@
  */
 
 import type React from 'react';
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { lazyPage, prefetchWhenIdle } from './lib/lazyPage';
+import Spinner from './components/ui/spinner';
 import GuestRoute from './components/routes/GuestRoute';
 import ProtectedRoute from './components/routes/ProtectedRoute';
 import LegacyTeamRedirect from './components/routes/LegacyTeamRedirect';
@@ -433,10 +436,18 @@ const AppRoutes: React.FC = () => (
   </Routes>
 );
 
-/** Maps every path this application serves onto its page. */
+/**
+ * Maps every path this application serves onto its page. The root boundary
+ * shows the page spinner for a lazy page outside the workspace while its chunk
+ * loads; pages under `/w/:slug` suspend inside the workspace layout instead.
+ */
 const App: React.FC = () => {
   useEffect(() => prefetchWhenIdle(LIKELY_NEXT_PAGES), []);
-  return <AppRoutes />;
+  return (
+    <Suspense fallback={<Spinner />}>
+      <AppRoutes />
+    </Suspense>
+  );
 };
 
 export default App;

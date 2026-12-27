@@ -22,7 +22,7 @@ from app.common.db.dynamo.comments import as_comment_item, build_comment
 from app.common.db.dynamo.counters import NEXT_NUMBER_ATTRIBUTE, USED_ATTRIBUTE, issue_counter_key, plan_usage_key
 from app.common.db.dynamo.issues import CHANGED_AT, Issue, as_issue_item, issue_key, serialize_datetime
 from app.common.db.dynamo.memberships import Membership, team_member_key, workspace_member_key
-from app.common.db.dynamo.planning import Project, as_project_item, project_key
+from app.common.db.dynamo.planning import Project, ProjectStatus, as_project_item, project_key
 from app.common.db.dynamo.tables import (
     ACTIVITY,
     COMMENTS,
@@ -57,6 +57,9 @@ BASE_TIME: Final = datetime(2025, 12, 1, tzinfo=timezone.utc)
 
 ISSUE_STEP: Final = timedelta(minutes=15)
 """The time between one team's consecutive issues."""
+
+PROJECT_STATUS: Final[ProjectStatus] = "in_progress"
+"""The status every seeded project sits in, typed so a value the read schema rejects fails the type check."""
 
 PRIORITIES: Final[tuple[str, ...]] = ("none", "urgent", "high", "medium", "low")
 """The priorities issues cycle through."""
@@ -570,7 +573,7 @@ def team_rows(profile: Profile, owner_id: str, index: int) -> Iterator[Row]:
                     project_id=project_id,
                     team_ids=[team_id],
                     name=f"{shape.key_prefix} project {number:03d}",
-                    status="started",
+                    status=PROJECT_STATUS,
                     created_by=owner_id,
                     created_at=BASE_TIME,
                     updated_at=BASE_TIME,

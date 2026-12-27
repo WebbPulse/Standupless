@@ -1,6 +1,6 @@
 /**
  * The issue context's projects: the first page resolves the context after one
- * request, and the pages after it fill in behind it rather than holding it up.
+ * request, and no page after it is read.
  */
 
 import { renderHook, waitFor } from '@testing-library/react';
@@ -95,42 +95,26 @@ beforeEach(() => {
 });
 
 describe('useIssueContext projects', () => {
-  it('resolves from the first page while the next is still in flight', async () => {
-    let finishRest: (page: ProjectListRead) => void = () => undefined;
-    listProjects.mockImplementation((_workspaceId, query) =>
-      query.cursor === 'c1'
-        ? new Promise<ProjectListRead>((resolve) => {
-            finishRest = resolve;
-          })
-        : Promise.resolve({
-            projects: [projectOf('a'), projectOf('b')],
-            next_cursor: 'c1',
-          })
-    );
+  it('reads only the first page even when more follow it', async () => {
+    listProjects.mockResolvedValue({
+      projects: [projectOf('a'), projectOf('b')],
+      next_cursor: 'c1',
+    });
 
     const { result } = renderHook(() => useIssueContext('ws-1', ['team-1']));
 
     await waitFor(() => {
       expect(idsOf(result.current.context.projects)).toEqual(['a', 'b']);
     });
-    expect(listProjects.mock.calls[0]?.[1]).toEqual({
-      limit: PROJECTS_PAGE_LIMIT,
-    });
-
-    finishRest({
-      projects: [projectOf('b'), projectOf('c')],
-      next_cursor: null,
-    });
-
-    await waitFor(() => {
-      expect(idsOf(result.current.context.projects)).toEqual(['a', 'b', 'c']);
-    });
     expect(idsOf(result.current.forTeam('team-1').projects)).toEqual([
       'a',
       'b',
-      'c',
     ]);
-    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(listProjects.mock.calls[0]?.[1]).toEqual({
+      limit: PROJECTS_PAGE_LIMIT,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listProjects).toHaveBeenCalledTimes(1);
   });
 
   it('makes one request when the workspace fits the first page', async () => {
@@ -145,20 +129,5 @@ describe('useIssueContext projects', () => {
       expect(idsOf(result.current.context.projects)).toEqual(['a']);
     });
     expect(listProjects).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the first page when a later page fails', async () => {
-    listProjects.mockImplementation((_workspaceId, query) =>
-      query.cursor === 'c1'
-        ? Promise.reject(new Error('boom'))
-        : Promise.resolve({ projects: [projectOf('a')], next_cursor: 'c1' })
-    );
-
-    const { result } = renderHook(() => useIssueContext('ws-1', ['team-1']));
-
-    await waitFor(() => {
-      expect(listProjects).toHaveBeenCalledTimes(2);
-    });
-    expect(idsOf(result.current.context.projects)).toEqual(['a']);
   });
 });

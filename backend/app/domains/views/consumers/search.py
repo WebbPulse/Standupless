@@ -9,8 +9,10 @@ that was never indexed.
 An issue is posted under at most `TERM_CAP` words and `PREFIX_CAP` word
 prefixes, title terms first, with stopwords left out. Terms that leave the text are also deleted from the wider
 `legacy_terms` set, so postings written before the cap and the stopwords existed
-are cleaned up as their issue is edited or removed, without a backfill. Each
-posting is a single put: nothing is read before a write.
+are cleaned up as their issue is edited or removed, without a backfill. An edit's
+postings go in batched writes, and nothing is read before a write. A batch stops
+starting records once the invocation's deadline nears and hands the rest back for
+retry, so a slow batch never times out and redoes the records it had finished.
 
 Idempotency needs nothing extra. Writing a term is a put of a row whose whole
 content is its key and deleting one tolerates absence, so replaying a record
@@ -28,12 +30,13 @@ from __future__ import annotations
 import logging
 from typing import Any, Mapping
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from webbpulse.events import deserialize_image, register_stream_consumer
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.composition.consumers import CONSUMERS
 from app.common.db.dynamo.search_index import DOCUMENT_COMMENTS, comment_doc, comment_terms, issue_terms, legacy_terms
+from app.common.stream_deadline import Expiring, capture_deadline, current_deadline, handle_records_until
 from app.common.trash_stream import live_view
 
 _log = logging.getLogger(__name__)
@@ -205,14 +208,34 @@ def build_router(repositories: Repositories | None = None) -> APIRouter:
     """The search consumer's router, mounted at the root with no API prefix.
 
     Unprefixed for the same reason the notify consumer is: the adapter posts to its
-    own pass-through path, outside `/api`.
+    own pass-through path, outside `/api`. The router's dependency captures the
+    invocation's deadline, so a batch stops short of the function timeout.
     """
     bundle = repositories if repositories is not None else _GRANT.bundle()
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(capture_deadline)])
 
-    def consume(record: Mapping[str, Any]) -> None:
-        """Handle one record against this domain's bundle."""
-        handle_record(bundle, record)
+    def consume(event: Mapping[str, Any]) -> Mapping[str, list[dict[str, str]]]:
+        """Handle one batch against this domain's bundle, until the deadline."""
+        return handle_batch(bundle, event, current_deadline())
 
-    register_stream_consumer(router, consume, log_event="views.search.batch")
+    register_stream_consumer(router, consume, per_record=False, log_event="views.search.batch")
     return router
+
+
+def handle_batch(
+    repositories: Repositories, event: Mapping[str, Any], deadline: Expiring
+) -> dict[str, list[dict[str, str]]]:
+    """Handle one stream batch record by record, stopping once `deadline` has expired.
+
+    Args:
+        repositories: The consumer's repository bundle.
+        event: The Lambda event carrying the batch's `Records`.
+        deadline: Checked before each record; once expired, every record not yet
+            handled is returned for retry rather than started.
+
+    Returns:
+        The `ReportBatchItemFailures` envelope naming failed and unstarted records.
+    """
+    return handle_records_until(
+        event, lambda record: handle_record(repositories, record), deadline, log_event="views.search.batch"
+    )

@@ -13,13 +13,17 @@
  * and the open workspace, and shows the offline notice while the connection
  * is down.
  *
+ * Its content area is the one Suspense boundary every lazy page under
+ * `/w/:slug` suspends to. It stays mounted across page changes, so a page
+ * whose chunk is still loading never takes the sidebar with it.
+ *
  * Keeping these above the pages means a `g` pressed on one page completes on
  * the next, a palette opened anywhere is the same palette, and a dialog opened
  * from the sidebar does not close because the page underneath re-rendered.
  */
 
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
   clearPolledQueryCache,
@@ -98,6 +102,7 @@ import CreatePlanningHost, {
 import DesktopInboxReporter from '../desktop/DesktopInboxReporter';
 import MobilePushRegistrar from '../mobile/MobilePushRegistrar';
 import OfflineBanner from '../ui/offline-banner';
+import { SkeletonRows } from '../ui/skeleton';
 import { Toaster } from '../ui/toast';
 import CustomizeSidebarDialog from './CustomizeSidebarDialog';
 import LeaveWorkspaceProvider from './LeaveWorkspaceProvider';
@@ -256,6 +261,19 @@ const useWorkspaceSwitchCacheClear = (workspaceId: string): void => {
 const WorkspaceRouteError: React.FC<RouteErrorFallbackProps> = (props) => (
   <WorkspaceShell title="Something went wrong">
     <RouteErrorState {...props} />
+  </WorkspaceShell>
+);
+
+/**
+ * What the content area shows while a page's chunk loads with no earlier page
+ * to keep on screen, as on a direct load: the workspace frame with placeholder
+ * rows, so the sidebar is there from the first paint. A navigation from a page
+ * already drawn keeps that page instead, because the router runs it as a
+ * transition and this boundary stays mounted across page changes.
+ */
+const WorkspacePageLoading: React.FC = () => (
+  <WorkspaceShell flush>
+    <SkeletonRows label="Loading page" />
   </WorkspaceShell>
 );
 
@@ -445,7 +463,9 @@ const WorkspaceOverlays: React.FC = () => {
                     <Toaster />
                     <OfflineBanner />
                     <RouteErrorBoundary fallback={WorkspaceRouteError}>
-                      <Outlet />
+                      <Suspense fallback={<WorkspacePageLoading />}>
+                        <Outlet />
+                      </Suspense>
                     </RouteErrorBoundary>
 
                     {workspace !== null && (

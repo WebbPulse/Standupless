@@ -163,7 +163,7 @@ module "github_actions_role" {
     local.slack_config_assume_policy_statements,
   )
 
-  lambda_image_deploy = local.domain_functions_enabled ? {
+  lambda_image_deploy = local.image_functions_enabled ? {
     function_arns = local.lambda_deploy_function_arns
   } : null
 

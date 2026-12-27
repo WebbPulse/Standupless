@@ -77,4 +77,77 @@ describe('useScopeDisplayMemory', () => {
     expect(loading.result.current[0].has('layout')).toBe(false);
     expect(localStorage.getItem(active)).toBe('layout=board');
   });
+
+  it('reports the URL unsettled until the remembered display is laid in', () => {
+    localStorage.setItem(active, 'layout=board');
+    const seen: { settled: boolean; layout: string | null }[] = [];
+
+    renderHook(
+      () => {
+        const settled = useScopeDisplayMemory(active);
+        const [params] = useSearchParams();
+        seen.push({ settled, layout: params.get('layout') });
+      },
+      {
+        wrapper: ({ children }: { children: React.ReactNode }) => (
+          <MemoryRouter initialEntries={['/w/mine/team/ENG?scope=active']}>
+            {children}
+          </MemoryRouter>
+        ),
+      }
+    );
+
+    expect(seen.filter((render) => render.settled)).not.toHaveLength(0);
+    expect(
+      seen.every((render) => render.settled === (render.layout === 'board'))
+    ).toBe(true);
+  });
+
+  it('stays settled when the display is cleared after the restore', () => {
+    localStorage.setItem(active, 'layout=board');
+    const seen: boolean[] = [];
+    const view = renderHook(
+      () => {
+        seen.push(useScopeDisplayMemory(active));
+        return useSearchParams();
+      },
+      {
+        wrapper: ({ children }: { children: React.ReactNode }) => (
+          <MemoryRouter initialEntries={['/w/mine/team/ENG?scope=active']}>
+            {children}
+          </MemoryRouter>
+        ),
+      }
+    );
+    const restored = seen.length;
+
+    act(() => {
+      const [params, setParams] = view.result.current;
+      const next = new URLSearchParams(params);
+      next.delete('layout');
+      setParams(next);
+    });
+
+    expect(view.result.current[0].has('layout')).toBe(false);
+    expect(seen.slice(restored)).not.toContain(false);
+  });
+
+  it('is settled at once when nothing is remembered or no key is given', () => {
+    const seen: boolean[] = [];
+    renderHook(
+      () => {
+        seen.push(useScopeDisplayMemory(active));
+        seen.push(useScopeDisplayMemory(undefined));
+      },
+      {
+        wrapper: ({ children }: { children: React.ReactNode }) => (
+          <MemoryRouter initialEntries={['/w/mine/team/ENG?scope=active']}>
+            {children}
+          </MemoryRouter>
+        ),
+      }
+    );
+
+    expect(seen).not.toContain(false);
+  });
 });

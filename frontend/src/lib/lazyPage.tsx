@@ -1,17 +1,20 @@
 /**
  * Route-level code splitting. A page built with `lazyPage` lives in a chunk of
  * its own, so the entry chunk every visit parses holds only the shell and the
- * pages a first load lands on. The page shows the page-level spinner while its
- * chunk loads, and `preload` fetches the chunk ahead of a visit.
+ * pages a first load lands on. A page has no loading boundary of its own: it
+ * suspends to the nearest stable one above it, the workspace layout's content
+ * area or the app's root, so the frame around it stays mounted and a
+ * navigation, which the router runs as a transition, keeps the current page
+ * on screen until the next one can draw. `preload` fetches the chunk ahead of
+ * a visit.
  *
  * `prefetchWhenIdle` warms the chunks a person is likely to open next, one at
  * a time, only after the page has loaded and a quiet delay has passed, so the
  * prefetch never competes with the first view's own reads on a slow link.
  */
 
-import { lazy, Suspense, type ComponentType } from 'react';
+import { lazy, type ComponentType } from 'react';
 import type React from 'react';
-import Spinner from '../components/ui/spinner';
 
 /** A module whose default export is a page that takes no props. */
 export interface PageModule {
@@ -25,8 +28,10 @@ export type LazyPage = React.FC & {
 };
 
 /**
- * Builds a page that loads on demand. A load that fails is forgotten, so the
- * next render or preload tries again instead of repeating the failure.
+ * Builds a page that loads on demand. Until its chunk is in, rendering it
+ * suspends to the nearest Suspense boundary above. A load that fails is
+ * forgotten, so the next render or preload tries again instead of repeating
+ * the failure.
  *
  * @param load - Imports the page's module, as `() => import('./Page')`.
  * @returns The page, with a `preload` that shares the same load.
@@ -41,11 +46,7 @@ export const lazyPage = (load: () => Promise<PageModule>): LazyPage => {
     return pending;
   };
   const Loaded = lazy(preload);
-  const Page: React.FC = () => (
-    <Suspense fallback={<Spinner />}>
-      <Loaded />
-    </Suspense>
-  );
+  const Page: React.FC = () => <Loaded />;
   return Object.assign(Page, { preload });
 };
 

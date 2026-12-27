@@ -5,11 +5,11 @@ locals {
 
   slack_events_integration = local.slack_events_routed ? "integrations-slack-events" : "integrations"
 
-  routed_lambda_functions = concat(local.routed_lambda_domains, local.slack_events_routed ? ["integrations-slack-events"] : [])
+  routed_lambda_functions = local.image_functions_enabled ? concat(local.routed_lambda_domains, local.slack_events_routed ? ["integrations-slack-events"] : []) : []
 
   routed_lambda_domains = [
     for name in local.routed_lambda_domains_declared : name
-    if contains(keys(local.lambda_domains), name)
+    if contains(keys(local.lambda_domain_catalog), name) && (local.image_functions_enabled || contains(local.backend_routed_domains, name))
   ]
 
   lambda_domain_path_prefixes = {
@@ -380,7 +380,7 @@ module "api" {
     signing_public_keys = module.identity.signing_public_keys_pem
   } : null
 
-  identity_jwt_depends_on = local.identity_jwt_native_enforced ? [module.lambda_domain["identity"].function_arn, module.lambda_domain["identity"].version] : []
+  identity_jwt_depends_on = local.identity_jwt_native_enforced && local.image_functions_enabled ? [module.lambda_domain["identity"].function_arn, module.lambda_domain["identity"].version] : []
 
   domain_name        = local.custom_domain ? "api.${local.domain_name}" : null
   certificate_arn    = module.api_certificate.certificate_arn

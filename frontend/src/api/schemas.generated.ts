@@ -2576,6 +2576,7 @@ export const IssueReminderListReadSchema = z.looseObject({
 
 /** The issue list route's body: a page, plus the cursor a polling client resumes from. */
 export const IssueSyncListReadSchema = z.looseObject({
+  group_totals: z.record(z.string(), z.number()).nullable().default(null),
   issues: z.array(IssueReadSchema),
   next_cursor: z.string().nullable().default(null),
   removed_ids: z.array(z.string()).default(() => []),

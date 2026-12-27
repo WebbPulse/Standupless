@@ -455,12 +455,21 @@ class SearchIndexRepository:
         """Write the terms an edit added and delete the ones it took away.
 
         Only the difference is written, so editing one word of a long body costs two
-        rows rather than a rewrite of the issue's whole term set.
+        rows rather than a rewrite of the issue's whole term set. Both sides go in
+        `BatchWriteItem` chunks of 25 with unprocessed items retried, rather than one
+        request per term, which kept a new issue's few hundred postings from fitting a
+        stream batch inside the consumer's timeout. A term on both sides is written,
+        as it was when deletes ran before puts.
         """
-        for term in sorted(set(departed)):
-            self.remove(workspace_id, team_id, term, issue_id)
-        for term in sorted(set(appeared)):
-            self.add(workspace_id, team_id, term, issue_id)
+        partition = search_partition(workspace_id, team_id)
+        added = sorted(set(appeared))
+        removed = sorted(set(departed) - set(added))
+        if removed:
+            self._repository.delete_many(
+                [{"ws_team": partition, "term_doc": term_doc(term, issue_id)} for term in removed]
+            )
+        if added:
+            self._repository.put_many([{"ws_team": partition, "term_doc": term_doc(term, issue_id)} for term in added])
 
     def delete_team_page(self, workspace_id: str, team_id: str, *, limit: int = 100) -> int:
         """Remove one page of a team's postings and its marker, returning how many went.

@@ -1,8 +1,11 @@
 /**
  * The local store across tabs: one leader bootstraps into IndexedDB, the other
  * tabs follow its broadcasts, leadership passes on close without a second
- * bootstrap, a schema bump discards the old database, a wipe closes every tab,
- * and eviction under a small budget drops closed work before open work.
+ * bootstrap, a schema bump discards the old database, another person's
+ * database is deleted at start-up, a wipe closes every tab,
+ * eviction under a small budget drops closed work before open work, the
+ * leader keeps the store current from the change feed, and two tabs editing
+ * one issue converge on the server's row.
  */
 
 import { IDBFactory } from 'fake-indexeddb';
@@ -11,12 +14,23 @@ import {
   ChannelHub,
   FakeLocks,
   FakeSource,
+  FakeTriggers,
+  syncChanges,
   syncIssue,
+  syncReference,
   type FakeTeam,
 } from '../../test/localStore';
 import { openLocalDatabase } from './database';
 import { LOCAL_STORE_SCHEMA_VERSION, localStoreName } from './names';
-import { LocalStore, type LocalStoreOptions } from './store';
+import { PULL_FALLBACK_DOWN_MS } from './puller';
+import type { IssueRead } from '../../types/Api';
+import {
+  LocalStore,
+  type IssueWriteTransport,
+  type LocalStoreOptions,
+} from './store';
+import { StoreMessageSchema, type SyncIssue } from './types';
+import type { IssueFieldPatch } from './writes';
 import { wipeLocalStores } from './wipe';
 
 const USER = 'user-1';
@@ -82,6 +96,18 @@ const storedIssueIds = async (): Promise<string[]> => {
   const snapshot = await db.read();
   db.close();
   return snapshot.issues.map((issue) => issue.id).sort();
+};
+
+/**
+ * Reads the description keys the database holds, through a connection of its own.
+ *
+ * @returns The keys of the descriptions stored, sorted.
+ */
+const storedBodyKeys = async (): Promise<string[]> => {
+  const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+  const snapshot = await db.read();
+  db.close();
+  return snapshot.bodies.map((entry) => entry.key).sort();
 };
 
 beforeEach(() => {
@@ -267,6 +293,35 @@ describe('LocalStore schema and wipe', () => {
     expect(store.mirror.issues.has('stale')).toBe(false);
   });
 
+  it('deletes another person’s database at start-up and keeps this person’s other workspaces', async () => {
+    const otherName = localStoreName('other-user', WS);
+    const other = await openLocalDatabase(factory, otherName);
+    await other.write({ putIssues: [syncIssue('theirs', 'eng')] });
+    other.close();
+    const elsewhere = localStoreName(USER, 'ws-2');
+    (await openLocalDatabase(factory, elsewhere)).close();
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    const names = (await factory.databases()).map((info) => info.name);
+    expect(names).not.toContain(otherName);
+    expect(names).toContain(elsewhere);
+    expect(names).toContain(localStoreName(USER, WS));
+    expect(store.mirror.issues.has('theirs')).toBe(false);
+  });
+
+  it('leaves a second tab of the same person open at start-up', async () => {
+    const first = await openTab({ tabId: 'a' });
+    await first.whenIdle();
+    const second = await openTab({ tabId: 'b' });
+    await second.whenIdle();
+
+    expect(first.mirror.issues.size).toBe(4);
+    expect(second.mirror.issues.size).toBe(4);
+    expect(first.leading).toBe(true);
+  });
+
   it('closes every tab’s store and deletes its database on a wipe', async () => {
     const leader = await openTab({ tabId: 'a' });
     const follower = await openTab({ tabId: 'b' });
@@ -339,6 +394,408 @@ describe('LocalStore bodies', () => {
 
     await vi.waitFor(() => {
       expect(leader.readBody('e1', 'v1')).toBe('From follower');
+    });
+  });
+});
+
+describe('LocalStore change pull', () => {
+  const CURSOR = '2026-12-18T00:00:00Z';
+
+  it('sends the cursor held for each team and the reference tag', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    await store.pull();
+
+    expect(source.changeCalls).toEqual([
+      {
+        cursors: { eng: `${CURSOR}#eng`, ops: `${CURSOR}#ops` },
+        reference_etag: 'etag-1',
+      },
+    ]);
+  });
+
+  it('applies changed and removed rows, advances the cursor and tells the followers', async () => {
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b' });
+    await leader.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c2',
+            issues: [syncIssue('e1', 'eng', { revision: 2, title: 'Moved' })],
+            removed_ids: ['e2'],
+          },
+          { team_id: 'ops', cursor: 'c2-ops' },
+        ],
+      })
+    );
+
+    await leader.pull();
+    await vi.waitFor(() => {
+      expect(follower.mirror.issues.has('e2')).toBe(false);
+    });
+
+    expect(leader.mirror.issues.get('e1')?.title).toBe('Moved');
+    expect(follower.mirror.issues.get('e1')?.title).toBe('Moved');
+    expect(await storedIssueIds()).toEqual(['e1', 'e3', 'o1']);
+    expect(leader.mirror.teams.get('eng')?.cursor).toBe('c2');
+    await leader.pull();
+    expect(source.changeCalls[1]?.cursors).toEqual({
+      eng: 'c2',
+      ops: 'c2-ops',
+    });
+  });
+
+  it('never lets a stale delta row overwrite a newer one', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c2',
+            issues: [syncIssue('e1', 'eng', { revision: 5, title: 'New' })],
+          },
+        ],
+      }),
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c3',
+            issues: [syncIssue('e1', 'eng', { revision: 4, title: 'Old' })],
+          },
+        ],
+      })
+    );
+
+    await store.pull();
+    await store.pull();
+
+    expect(store.mirror.issues.get('e1')?.title).toBe('New');
+    expect(store.mirror.issues.get('e1')?.revision).toBe(5);
+  });
+
+  it('applies every change made during a gap exactly once across overlapping re-reads', async () => {
+    const triggers = new FakeTriggers(false);
+    const store = await openTab({ triggers });
+    await store.whenIdle();
+    const gap = [
+      syncIssue('e1', 'eng', { revision: 2, title: 'First' }),
+      syncIssue('n1', 'eng', { revision: 1, title: 'Created' }),
+    ];
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c2', issues: gap }],
+      }),
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c3',
+            issues: [
+              ...gap,
+              syncIssue('e3', 'eng', { revision: 2, title: 'Later' }),
+            ],
+          },
+        ],
+      })
+    );
+    const posted = hub.posted.length;
+
+    triggers.setHealthy(true);
+    await store.whenIdle();
+    await store.pull();
+
+    const upserted = hub.posted.slice(posted).flatMap(({ message }) => {
+      const parsed = StoreMessageSchema.safeParse(message);
+      return parsed.success &&
+        parsed.data.type === 'change' &&
+        parsed.data.change.kind === 'issues'
+        ? parsed.data.change.upsert.map((row) => row.id)
+        : [];
+    });
+    expect(upserted.sort()).toEqual(['e1', 'e3', 'n1']);
+    expect(store.mirror.issues.get('e1')?.title).toBe('First');
+    expect(store.mirror.issues.get('n1')?.title).toBe('Created');
+    expect(store.mirror.teams.get('eng')?.cursor).toBe('c3');
+  });
+
+  it('purges every row, description and the cursor of a team it can no longer read', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.rememberBody('o1', 'v1', 'Ops secret');
+    await store.rememberBody('e1', 'v1', 'Eng note');
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c2' }],
+        teams_removed: ['ops'],
+      })
+    );
+
+    await store.pull();
+
+    expect(store.mirror.issuesOfTeam('ops')).toEqual([]);
+    expect(store.mirror.teams.has('ops')).toBe(false);
+    expect(store.mirror.meta?.access).toEqual(['eng']);
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3']);
+    expect(store.readBody('o1', 'v1')).toBeNull();
+    expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('bootstraps a team it can newly read and replaces the reference', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    source.teams['new'] = { active: [syncIssue('n1', 'new')], closed: [] };
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'c2' },
+          { team_id: 'ops', cursor: 'c2' },
+        ],
+        teams_added: ['new'],
+        reference: syncReference(['eng', 'ops', 'new'], 'etag-2'),
+      })
+    );
+
+    await store.pull();
+
+    expect(store.mirror.issuesOfTeam('new').map((issue) => issue.id)).toEqual([
+      'n1',
+    ]);
+    expect(store.mirror.teams.get('new')?.cursor).toBe(`${CURSOR}#new`);
+    expect(store.mirror.reference?.etag).toBe('etag-2');
+    expect(store.mirror.meta).toMatchObject({
+      reference_etag: 'etag-2',
+      access: ['eng', 'ops', 'new'],
+    });
+  });
+
+  it('bootstraps only the team the feed asks to resync, dropping rows the gap removed', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.requestClosed('eng');
+    const team = source.teams['eng'];
+    if (team === undefined) throw new Error('eng is missing');
+    team.active = [
+      syncIssue('e1', 'eng', { revision: 3 }),
+      syncIssue('e4', 'eng'),
+    ];
+    const opsPagesBefore = source.pageCalls.filter((call) =>
+      call.startsWith('ops:')
+    ).length;
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'stale', resync_required: true },
+          { team_id: 'ops', cursor: 'c2' },
+        ],
+      })
+    );
+
+    await store.pull();
+
+    expect(
+      store.mirror
+        .issuesOfTeam('eng')
+        .map((issue) => issue.id)
+        .sort()
+    ).toEqual(['e1', 'e4']);
+    expect(store.mirror.issuesOfTeam('ops')).toHaveLength(1);
+    expect(store.mirror.teams.get('eng')).toMatchObject({
+      cursor: `${CURSOR}#eng`,
+      completeness: 'active',
+    });
+    expect(
+      source.pageCalls.filter((call) => call.startsWith('ops:'))
+    ).toHaveLength(opsPagesBefore);
+  });
+
+  it('shows a change within one fallback interval while the socket is down', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const triggers = new FakeTriggers(false);
+      const store = await openTab({ triggers });
+      await store.whenIdle();
+      source.feed.push(
+        syncChanges({
+          teams: [
+            {
+              team_id: 'eng',
+              cursor: 'c2',
+              issues: [
+                syncIssue('e1', 'eng', { revision: 2, title: 'Polled' }),
+              ],
+            },
+          ],
+        })
+      );
+
+      await vi.advanceTimersByTimeAsync(PULL_FALLBACK_DOWN_MS);
+      await store.whenIdle();
+
+      expect(store.mirror.issues.get('e1')?.title).toBe('Polled');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pulls only in the leading tab', async () => {
+    const leader = await openTab({ tabId: 'a', triggers: new FakeTriggers() });
+    const follower = await openTab({
+      tabId: 'b',
+      triggers: new FakeTriggers(),
+    });
+    await leader.whenIdle();
+    await follower.pull();
+
+    expect(source.changeCalls).toHaveLength(1);
+  });
+});
+
+describe('LocalStore issue edits', () => {
+  /** The issue rows a fake server holds, written by each PATCH in the order it arrives. */
+  class FakeIssueServer {
+    private readonly rows = new Map<string, SyncIssue>();
+    private writes = 0;
+
+    /**
+     * Builds the server over the rows the store bootstraps.
+     *
+     * @param initial - The rows it starts with.
+     */
+    constructor(initial: readonly SyncIssue[]) {
+      for (const row of initial) this.rows.set(row.id, row);
+    }
+
+    /**
+     * Writes a patch, queues the new row on the change feed, and answers it.
+     *
+     * @param issueId - The issue.
+     * @param patch - The fields written.
+     * @returns The row as written, without its revision.
+     */
+    send = (issueId: string, patch: IssueFieldPatch): Promise<IssueRead> => {
+      const held = this.rows.get(issueId);
+      if (held === undefined) return Promise.reject(new Error('missing'));
+      this.writes += 1;
+      const row: SyncIssue = {
+        ...held,
+        ...patch,
+        revision: held.revision + 1,
+        updated_at: `2026-12-20T00:0${String(this.writes)}:00Z`,
+      };
+      this.rows.set(issueId, row);
+      source.feed.push(
+        syncChanges({
+          teams: [
+            {
+              team_id: row.team_id,
+              cursor: `c-${String(this.writes)}`,
+              issues: [row],
+            },
+          ],
+        })
+      );
+      const { revision: _revision, ...answer } = row;
+      return Promise.resolve({ ...answer, body: null });
+    };
+
+    /**
+     * The row as the server holds it now.
+     *
+     * @param issueId - The issue.
+     * @returns The row.
+     */
+    row(issueId: string): SyncIssue | undefined {
+      return this.rows.get(issueId);
+    }
+  }
+
+  /**
+   * The write transport over a fake server, collecting notices.
+   *
+   * @param server - The server.
+   * @param notices - Where notices go.
+   * @returns The transport.
+   */
+  const transport = (
+    server: FakeIssueServer,
+    notices: string[] = []
+  ): IssueWriteTransport => ({
+    send: server.send,
+    isOnline: () => true,
+    notify: (message) => {
+      notices.push(message);
+    },
+  });
+
+  it('converges two tabs editing the same issue on the server’s final row', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const leader = await openTab({ tabId: 'a', writes: transport(server) });
+    const follower = await openTab({ tabId: 'b', writes: transport(server) });
+    await leader.whenIdle();
+
+    const fromLeader = leader.writeIssue('e1', { priority: 'urgent' });
+    const fromFollower = follower.writeIssue('e1', {
+      priority: 'high',
+      assignee_id: 'user-2',
+    });
+    expect(leader.mirror.visibleIssue('e1')?.priority).toBe('urgent');
+    expect(follower.mirror.visibleIssue('e1')?.priority).toBe('high');
+    expect(await fromLeader).toMatchObject({ ok: true });
+    expect(await fromFollower).toMatchObject({ ok: true });
+
+    const final = server.row('e1');
+    await vi.waitFor(async () => {
+      await leader.whenIdle();
+      expect(follower.mirror.issues.get('e1')).toEqual(final);
+    });
+    expect(final).toMatchObject({ priority: 'high', assignee_id: 'user-2' });
+    expect(leader.mirror.visibleIssue('e1')).toEqual(final);
+    expect(follower.mirror.visibleIssue('e1')).toEqual(final);
+    expect(leader.mirror.overlayCount).toBe(0);
+    expect(follower.mirror.overlayCount).toBe(0);
+  });
+
+  it('has the leader pull when another tab’s edit is written', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b', writes: transport(server) });
+    await leader.whenIdle();
+
+    await follower.writeIssue('e2', { estimate: '3' });
+
+    await vi.waitFor(() => {
+      expect(source.changeCalls).toHaveLength(1);
+    });
+    await leader.whenIdle();
+    expect(leader.mirror.issues.get('e2')?.estimate).toBe('3');
+  });
+
+  it('takes edits only of issues it holds, and none once closed', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const store = await openTab({ writes: transport(server) });
+    await store.whenIdle();
+
+    expect(store.holdsIssue('e1')).toBe(true);
+    expect(store.holdsIssue('elsewhere')).toBe(false);
+    store.close();
+    expect(store.holdsIssue('e1')).toBe(false);
+  });
+
+  it('answers unheld when it takes no edits', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(await store.writeIssue('e1', { priority: 'urgent' })).toEqual({
+      ok: false,
+      reason: 'unheld',
     });
   });
 });

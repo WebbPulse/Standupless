@@ -412,4 +412,31 @@ describe('TeamIssuesPage first read', () => {
     });
     expect(startedReads()[0]?.sort).toBe('created_desc');
   });
+
+  it('sends no read for the URL the remembered display rewrites', async () => {
+    globalThis.localStorage.setItem(
+      `${SCOPE_DISPLAY_STORAGE_PREFIX}team-1:list:active`,
+      'order=created_desc'
+    );
+    const defaults = pending<TeamDisplayDefaultsRead>();
+    getDisplayDefaults.mockReturnValue(defaults.promise);
+    open('?scope=active');
+
+    await waitFor(() => {
+      expect(listIssues).toHaveBeenCalled();
+    });
+
+    defaults.resolve(
+      TeamDisplayDefaultsReadSchema.parse({
+        team_id: TEAM.id,
+        list_display: null,
+        board_display: null,
+      })
+    );
+
+    expect(await screen.findByText('rows 0')).toBeTruthy();
+    expect(
+      new Set(listIssues.mock.calls.map(([, query]) => query.sort))
+    ).toEqual(new Set(['created_desc']));
+  });
 });

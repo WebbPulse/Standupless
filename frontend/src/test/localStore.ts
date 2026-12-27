@@ -1,16 +1,25 @@
 /**
  * Test doubles for the local store: a lock manager that grants one holder at
  * a time per name, broadcast channels that deliver between tabs in memory,
- * and a sync source that serves fixed teams a page at a time and counts every
- * call, so a test can tell a bootstrap from a second one.
+ * and a sync source that serves fixed teams a page at a time, answers change
+ * pulls from a scripted feed, pull triggers a test fires by hand, and counts every call, so a test can tell a
+ * bootstrap from a second one.
  */
 
 import {
+  SyncChangesReadSchema,
   SyncIssueReadSchema,
   SyncReferenceReadSchema,
 } from '../api/schemas.generated';
-import type { SyncIssuePage, SyncPhase, SyncReference } from '../api/sync';
+import type {
+  SyncChanges,
+  SyncChangesRequest,
+  SyncIssuePage,
+  SyncPhase,
+  SyncReference,
+} from '../api/sync';
 import type { LockManagerLike } from '../lib/localStore/leader';
+import type { PullTriggers } from '../lib/localStore/puller';
 import type { SyncSource } from '../lib/localStore/store';
 import type { ChannelLike, SyncIssue } from '../lib/localStore/types';
 import { ROW_STAMPS, ROW_TIMES } from './apiRows';
@@ -179,6 +188,15 @@ export const syncReference = (
     etag,
   });
 
+/**
+ * One change feed answer, with every field the server defaults filled in.
+ *
+ * @param answer - The fields to set.
+ * @returns The parsed answer.
+ */
+export const syncChanges = (answer: Record<string, unknown>): SyncChanges =>
+  SyncChangesReadSchema.parse({ teams: [], ...answer });
+
 /** One team's issues as a fake source serves them. */
 export interface FakeTeam {
   active: SyncIssue[];
@@ -191,6 +209,10 @@ export class FakeSource implements SyncSource {
   referenceCalls = 0;
   /** Every page read, as `team:phase:cursor`. */
   readonly pageCalls: string[] = [];
+  /** Every change pull, as sent. */
+  readonly changeCalls: SyncChangesRequest[] = [];
+  /** The change feed answers still to serve, in order; once empty, a pull answers no change. */
+  readonly feed: SyncChanges[] = [];
 
   /**
    * Builds the source.
@@ -236,5 +258,121 @@ export class FakeSource implements SyncSource {
       next_cursor: last ? null : String(end),
       team_cursor: last ? `2026-12-18T00:00:00Z#${teamId}` : null,
     });
+  }
+
+  /**
+   * Answers one change pull with the next scripted answer, or with every sent
+   * team unchanged once the script runs out.
+   *
+   * @param request - The cursors and reference tag sent.
+   * @returns The answer.
+   */
+  changes(request: SyncChangesRequest): Promise<SyncChanges> {
+    this.changeCalls.push(request);
+    const next = this.feed.shift();
+    if (next !== undefined) return Promise.resolve(next);
+    return Promise.resolve(
+      syncChanges({
+        teams: Object.entries(request.cursors).map(([teamId, cursor]) => ({
+          team_id: teamId,
+          cursor,
+        })),
+      })
+    );
+  }
+}
+
+/** Pull triggers a test fires by hand: notices, socket health and page visibility. */
+export class FakeTriggers implements PullTriggers {
+  private healthy: boolean;
+  private readonly notices = new Set<() => void>();
+  private readonly health = new Set<() => void>();
+  private readonly visibility = new Set<(visible: boolean) => void>();
+
+  /**
+   * Builds the triggers.
+   *
+   * @param healthy - Whether the socket starts open.
+   */
+  constructor(healthy = true) {
+    this.healthy = healthy;
+  }
+
+  /** How many listeners are subscribed, across every trigger. */
+  get listenerCount(): number {
+    return this.notices.size + this.health.size + this.visibility.size;
+  }
+
+  /**
+   * Subscribes to notices.
+   *
+   * @param listener - Called once per notice.
+   * @returns Unsubscribes.
+   */
+  subscribeNotices(listener: () => void): () => void {
+    this.notices.add(listener);
+    return () => {
+      this.notices.delete(listener);
+    };
+  }
+
+  /**
+   * Subscribes to health changes.
+   *
+   * @param listener - Called after each change.
+   * @returns Unsubscribes.
+   */
+  subscribeHealth(listener: () => void): () => void {
+    this.health.add(listener);
+    return () => {
+      this.health.delete(listener);
+    };
+  }
+
+  /**
+   * Whether the socket is open.
+   *
+   * @returns The health set last.
+   */
+  isHealthy(): boolean {
+    return this.healthy;
+  }
+
+  /**
+   * Subscribes to visibility changes.
+   *
+   * @param listener - Called with whether the page is shown.
+   * @returns Unsubscribes.
+   */
+  subscribeVisibility(listener: (visible: boolean) => void): () => void {
+    this.visibility.add(listener);
+    return () => {
+      this.visibility.delete(listener);
+    };
+  }
+
+  /** Delivers one notice. */
+  notice(): void {
+    for (const listener of [...this.notices]) listener();
+  }
+
+  /**
+   * Opens or drops the socket.
+   *
+   * @param healthy - Whether it is open now.
+   */
+  setHealthy(healthy: boolean): void {
+    if (this.healthy === healthy) return;
+    this.healthy = healthy;
+    for (const listener of [...this.health]) listener();
+  }
+
+  /**
+   * Hides or shows the page.
+   *
+   * @param visible - Whether it is shown now.
+   */
+  setVisible(visible: boolean): void {
+    for (const listener of [...this.visibility]) listener(visible);
   }
 }
