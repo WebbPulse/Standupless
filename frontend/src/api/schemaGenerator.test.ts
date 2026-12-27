@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { generateApiSchemas, type Json } from './schemaGenerator';
+import { codeLiteral, generateApiSchemas, type Json } from './schemaGenerator';
 
 /**
  * A JSON response body that refers to one component.
@@ -152,5 +152,49 @@ describe('generateApiSchemas', () => {
     expect(() => generateApiSchemas([])).toThrow(
       'The OpenAPI document is not an object'
     );
+  });
+  it('escapes hostile strings in every literal it writes', () => {
+    const hostile = '"); alert(1); //</script>\u2028*/';
+    const source = generateApiSchemas({
+      paths: { '/evil': { get: { responses: answers('Evil') } } },
+      components: {
+        schemas: {
+          Evil: {
+            type: 'object',
+            required: ['kind', 'tag'],
+            properties: {
+              [hostile]: { type: 'string', default: hostile },
+              kind: { enum: [hostile] },
+              tag: { const: hostile },
+            },
+          },
+        },
+      },
+    });
+    const escaped = codeLiteral(hostile);
+    expect(source).toContain(`${escaped}: z.string().default(${escaped})`);
+    expect(source).toContain(`kind: z.enum([${escaped}])`);
+    expect(source).toContain(`tag: z.literal(${escaped})`);
+    expect(source).not.toContain('</script>');
+    expect(source).not.toContain('\u2028');
+    expect(source).not.toContain('//');
+  });
+
+  it('refuses a component name that does not make an identifier', () => {
+    expect(() =>
+      generateApiSchemas({
+        paths: { '/evil': { get: { responses: answers('a;alert(1)') } } },
+        components: { schemas: { 'a;alert(1)': { type: 'string' } } },
+      })
+    ).toThrow('Component "a;alert(1)" does not make an identifier');
+  });
+});
+
+describe('codeLiteral', () => {
+  it('writes a literal that reads back as the same value', () => {
+    const value: Json = { a: ['</script>', '\u2028\u2029', 'x/y', 1, null] };
+    const literal = codeLiteral(value);
+    expect(literal).not.toMatch(/[<>/\u2028\u2029]/);
+    expect(JSON.parse(literal)).toEqual(value);
   });
 });
