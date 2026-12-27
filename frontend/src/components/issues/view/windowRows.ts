@@ -226,25 +226,59 @@ export const usePinnedFocus = (
 };
 
 /**
- * Scrolls a pinned row into view once it is drawn, so focus moved past the
- * window by the keyboard lands on a visible row.
+ * Scrolls a pinned row into view when the focus moves to it from elsewhere,
+ * so focus moved past the window by the keyboard lands on a visible row. A
+ * row the reader scrolls away from keeps the focus and is still drawn, but the
+ * view stays where the reader took it.
  *
  * @param node - The list element.
+ * @param ids - The list's row ids, in order.
+ * @param range - The window, or null when every row is drawn.
  * @param id - The pinned row's id, or null.
  */
 export const useRevealPinned = (
   node: HTMLElement | null,
+  ids: readonly string[],
+  range: RowRange | null,
   id: string | null
 ): void => {
+  const store = useContext(RowFocusContext);
+  const drawn = useRef({ ids, range });
+  const unseen = useRef(store?.focusedId() ?? null);
+
   useLayoutEffect(() => {
-    if (node === null || id === null) return;
+    drawn.current = { ids, range };
+  });
+
+  useLayoutEffect(() => {
+    if (store === null) return undefined;
+    let last = store.focusedId();
+    return store.subscribe(() => {
+      const next = store.focusedId();
+      if (next === last) return;
+      last = next;
+      const { ids: held, range: shown } = drawn.current;
+      const index = next === null ? -1 : held.indexOf(next);
+      const outside =
+        shown !== null &&
+        index >= 0 &&
+        (index < shown.start || index >= shown.end);
+      unseen.current = outside ? next : null;
+    });
+  }, [store]);
+
+  useLayoutEffect(() => {
+    if (node === null || range === null) return;
+    const wanted = unseen.current;
+    unseen.current = null;
+    if (id === null || id !== wanted) return;
     const row = node.querySelector<HTMLElement>(
       `[data-row-id="${CSS.escape(id)}"]`
     );
     if (typeof row?.scrollIntoView === 'function') {
       row.scrollIntoView({ block: 'nearest' });
     }
-  }, [node, id]);
+  }, [node, range, id]);
 };
 
 /**

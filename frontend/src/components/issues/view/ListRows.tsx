@@ -1102,7 +1102,12 @@ const Rows: React.FC<{
   const view = useRowWindow(drawn.length, windowed);
   const ids = drawn.map((row) => row.issue.id);
   const pinned = usePinnedFocus(ids, view.range);
-  useRevealPinned(view.node, pinned === null ? null : (ids[pinned] ?? null));
+  useRevealPinned(
+    view.node,
+    ids,
+    view.range,
+    pinned === null ? null : (ids[pinned] ?? null)
+  );
   const pieces = windowPieces(view.range, drawn.length, pinned);
   return (
     <>
