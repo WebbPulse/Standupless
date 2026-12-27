@@ -18,9 +18,12 @@ the way new ones are.
 Runs are add-only by default: a stray posting is counted as a skipped removal and
 left in place, and a document whose rewrite would take a posting away is counted
 and left alone. `--remove-stray` counts the stray postings as removals instead.
-The index is read after the items, so a posting of an item created in between
-looks stray, and removing it deletes a live search entry. A real run with
-`--remove-stray` is therefore refused until STUP-1214 lifts that.
+The index is read after the items, so a posting of an item created or edited in
+between looks stray. Each issue or comment about to lose postings is therefore
+read again first, strongly consistently, and a posting it still calls for is
+kept and counted. The removal itself is a transaction that checks the item still
+reads the same, so an edit landing after that read keeps the postings too. A real
+run with `--remove-stray` stays refused until STUP-1214 lifts that.
 
 Idempotent: a posting is a row whose whole content is its key, so a second run
 finds nothing to add. An issue in the trash is wanted under no postings of its
@@ -35,8 +38,8 @@ Usage, from backend/:
     python scripts/reindex_issue_search.py --stage staging --dry-run
     python scripts/reindex_issue_search.py --stage staging
 
-`--workspace <id>` limits the run. `--explain` adds the added, removed and skipped
-postings counted by doc and term kind. It prints counts only, never ids or text.
+`--workspace <id>` limits the run. `--explain` adds the added, removed, skipped
+and kept postings counted by doc and term kind. It prints counts only, never ids or text.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ import subprocess
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
@@ -67,6 +71,8 @@ class Tally:
     added: int = 0
     removed: int = 0
     removals_skipped: int = 0
+    kept_on_reread: int = 0
+    kept_on_conflict: int = 0
     documents: int = 0
     documents_changed: int = 0
     documents_skipped: int = 0
@@ -118,10 +124,136 @@ def term_kind(term: str) -> str:
 
 
 def change_reason(direction: str, term: str, doc: str, want: set[str]) -> str:
-    """One added, removed or skipped posting's bucket for `--explain`: doc kind, wanted or not, term kind."""
+    """One added, removed, skipped or kept posting's bucket for `--explain`: doc kind, wanted or not, term kind."""
     doc_kind = "comment" if "#" in doc else "issue"
     wanted = "wanted" if want else "unwanted"
     return f"{direction} {doc_kind}:{wanted}:{term_kind(term)}"
+
+
+@dataclass(frozen=True)
+class Reread:
+    """One issue or comment as it stands now, and what must stay true for its stray postings to go."""
+
+    terms: set[str]
+    """The terms it should be posted under, empty when it is gone, trashed or in another team."""
+
+    checks: list[dict[str, Any]]
+    """Transaction actions that fail once anything the terms were worked out from has changed."""
+
+
+ISSUE_SOURCE = ("team_id", "deleted_at", "title", "key", "body", "external_ref")
+"""The issue attributes that decide its postings."""
+
+COMMENT_SOURCE = ("team_id", "body")
+"""The comment attributes that decide its postings."""
+
+
+def unchanged(key_name: str, item: Mapping[str, Any] | None, names: Sequence[str]) -> Any:
+    """The condition that a row still reads as it was read.
+
+    Args:
+        key_name: A key attribute of the row, which only a stored row has.
+        item: The row as read, or `None` when it was absent.
+        names: The attributes that must not have changed.
+
+    Returns:
+        A boto3 condition: still absent, or still there with every named attribute the same.
+    """
+    from boto3.dynamodb.conditions import Attr
+
+    if item is None:
+        return Attr(key_name).not_exists()
+    condition: Any = Attr(key_name).exists()
+    for name in names:
+        condition = condition & (Attr(name).eq(item[name]) if name in item else Attr(name).not_exists())
+    return condition
+
+
+def reread_item(workspace_id: str, team_id: str, doc: str) -> Reread:
+    """Read one issue or comment again, strongly consistently, for the postings it calls for now.
+
+    A comment is filed under its issue's team, or under its own row's team when
+    the issue is gone, as the consumer files it.
+
+    Args:
+        workspace_id: The workspace the item is in.
+        team_id: The team whose partition holds the postings.
+        doc: The posting id, an issue id or a comment and issue id pair.
+
+    Returns:
+        The terms it should have in that team, and the checks a removal must carry.
+    """
+    from app.common.db.dynamo import tables
+    from app.common.db.dynamo.base import build_repository
+    from app.common.db.dynamo.comments import ws_issue
+    from app.common.db.dynamo.search_index import comment_terms, issue_terms, split_comment_doc
+
+    pair = split_comment_doc(doc)
+    issues = build_repository(tables.ISSUES)
+    issue_key = {"workspace_id": workspace_id, "issue_id": pair[1] if pair is not None else doc}
+    issue = issues.get(issue_key, consistent=True)
+    if pair is None:
+        checks = [issues.condition_check(issue_key, condition=unchanged("issue_id", issue, ISSUE_SOURCE))]
+        if issue is None or issue.get("team_id") != team_id or issue.get("deleted_at") not in (None, ""):
+            return Reread(set(), checks)
+        return Reread(issue_terms(issue), checks)
+    comments = build_repository(tables.COMMENTS)
+    comment_key = {"ws_issue": ws_issue(workspace_id, pair[1]), "comment_id": pair[0]}
+    comment = comments.get(comment_key, consistent=True)
+    checks = [
+        issues.condition_check(issue_key, condition=unchanged("issue_id", issue, ("team_id",))),
+        comments.condition_check(comment_key, condition=unchanged("comment_id", comment, COMMENT_SOURCE)),
+    ]
+    if comment is None or (issue or comment).get("team_id") != team_id:
+        return Reread(set(), checks)
+    return Reread(comment_terms(comment), checks)
+
+
+def remove_postings(
+    workspace_id: str, team_id: str, doc: str, terms: set[str], checks: Sequence[Mapping[str, Any]]
+) -> set[str]:
+    """Remove one item's postings, each batch in a transaction that fails if the item changed.
+
+    A posting row holds nothing but its key, so the condition is on the issue and
+    comment rows the terms came from. The first refused batch ends the removal,
+    since the later ones carry the same checks.
+
+    Args:
+        workspace_id: The workspace the item is in.
+        team_id: The team whose partition holds the postings.
+        doc: The posting id.
+        terms: The stray terms to remove.
+        checks: The transaction actions that hold the item to what was read.
+
+    Returns:
+        The terms removed; the rest were kept because the item changed or stayed contended.
+
+    Raises:
+        TransactionCanceled: When a transaction failed for any other reason.
+    """
+    from webbpulse.dynamodb import TRANSACT_WRITE_LIMIT, TransactionCanceled, retry_transaction
+
+    from app.common.db.dynamo import tables
+    from app.common.db.dynamo.base import build_repository
+    from app.common.db.dynamo.search_index import search_partition, term_doc
+
+    index = build_repository(tables.SEARCH_INDEX)
+    partition = search_partition(workspace_id, team_id)
+    ordered = sorted(terms)
+    size = TRANSACT_WRITE_LIMIT - len(checks)
+    removed: set[str] = set()
+    for start in range(0, len(ordered), size):
+        batch = ordered[start : start + size]
+        deletes = [index.delete_action({"ws_team": partition, "term_doc": term_doc(term, doc)}) for term in batch]
+        actions = [*checks, *deletes]
+        try:
+            retry_transaction(partial(index.transact_write, actions))
+        except TransactionCanceled as error:
+            if error.conditional_check_failed or error.transaction_conflict:
+                break
+            raise
+        removed.update(batch)
+    return removed
 
 
 def reconcile_team(
@@ -135,6 +267,9 @@ def reconcile_team(
     remove_stray: bool,
 ) -> None:
     """Add one team's missing postings and, only when asked, remove its stray ones.
+
+    A stray posting is removed only after its issue or comment is read again and
+    no longer calls for it, and only if that item is still unchanged at the delete.
 
     Args:
         repositories: The repositories to read from and write to.
@@ -153,19 +288,36 @@ def reconcile_team(
         have = held.get(doc, set())
         appeared = want - have
         stray = have - want
-        departed = stray if remove_stray else set[str]()
-        skipped = stray - departed
+        kept: set[str] = set()
+        departed: set[str] = set()
+        conflicted: set[str] = set()
+        if remove_stray and stray:
+            current = reread_item(workspace_id, team_id, doc)
+            kept = stray & current.terms
+            departed = stray - kept
+            if departed and not dry_run:
+                removed = remove_postings(workspace_id, team_id, doc, departed, current.checks)
+                conflicted = departed - removed
+                departed = removed
+        skipped = set[str]() if remove_stray else stray
         tally.added += len(appeared)
         tally.removed += len(departed)
         tally.removals_skipped += len(skipped)
-        for direction, terms in (("added", appeared), ("removed", departed), ("skipped", skipped)):
+        tally.kept_on_reread += len(kept)
+        tally.kept_on_conflict += len(conflicted)
+        for direction, terms in (
+            ("added", appeared),
+            ("removed", departed),
+            ("skipped", skipped),
+            ("kept", kept | conflicted),
+        ):
             for term in terms:
                 tally.reasons[change_reason(direction, term, doc, want)] += 1
         if not appeared and not departed:
             continue
         tally.docs_changed += 1
-        if not dry_run:
-            repositories.search_index.apply(workspace_id, team_id, doc, appeared=appeared, departed=departed)
+        if appeared and not dry_run:
+            repositories.search_index.apply(workspace_id, team_id, doc, appeared=appeared, departed=())
 
 
 def reterm_documents(repositories: Any, workspace_id: str, tally: Tally, *, dry_run: bool, remove_stray: bool) -> None:
@@ -407,7 +559,8 @@ def main(argv: Optional[Sequence[str]] = None, *, git: GitRunner = run_git) -> i
         ("dry-run " if arguments.dry_run else "")
         + f"workspaces={len(workspaces)} teams={tally.teams} issues={tally.issues} comments={tally.comments}"
         + f" docs_changed={tally.docs_changed} postings_added={tally.added} postings_removed={tally.removed}"
-        + f" postings_removal_skipped={tally.removals_skipped}"
+        + f" postings_removal_skipped={tally.removals_skipped} postings_kept_on_reread={tally.kept_on_reread}"
+        + f" postings_kept_on_conflict={tally.kept_on_conflict}"
         + f" documents={tally.documents} documents_changed={tally.documents_changed}"
         + f" documents_skipped={tally.documents_skipped}"
     )
