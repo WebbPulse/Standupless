@@ -8,13 +8,15 @@ key and a delete tolerates absence.
 
 from __future__ import annotations
 
+import json
+import time
 from typing import Any
 
 import pytest
 from boto3.dynamodb.conditions import Key
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from webbpulse.http import REQUEST_CONTEXT_HEADER
+from webbpulse.http import LAMBDA_CONTEXT_HEADER, REQUEST_CONTEXT_HEADER
 
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.issues import Issue
@@ -32,7 +34,8 @@ from app.common.db.dynamo.search_index import (
     ranked_terms,
     tokenize,
 )
-from app.domains.views.consumers.search import build_router, handle_record
+from app.common.stream_deadline import RESERVE_SECONDS
+from app.domains.views.consumers.search import build_router, handle_batch, handle_record
 from tests.domains.helpers import OWNER
 from tests.domains.views.conftest import TEAM, WORKSPACE
 
@@ -586,3 +589,95 @@ def test_purging_a_trashed_issue_writes_nothing(dynamo_tables: None, repositorie
     handle_record(repositories, _record("REMOVE", old=trashed))
 
     assert held_terms(repositories) == []
+
+
+class _Countdown:
+    """A deadline that expires on its `allowed + 1`th check."""
+
+    def __init__(self, allowed: int) -> None:
+        """Allow `allowed` checks to pass before every later one reports expired."""
+        self._left = allowed
+
+    def expired(self) -> bool:
+        """Whether this check is past the allowance."""
+        self._left -= 1
+        return self._left < 0
+
+
+def _issue_record(issue_id: str, title: str, sequence_number: str) -> "dict[str, Any]":
+    """One INSERT record for an issue in the test team."""
+    return _record(
+        "INSERT",
+        new=_image(workspace_id=WORKSPACE, team_id=TEAM, issue_id=issue_id, title=title),
+        event_id=f"event-{sequence_number}",
+        sequence_number=sequence_number,
+    )
+
+
+def test_a_deadline_mid_batch_returns_only_the_unfinished_records(dynamo_tables: None, repositories: Any) -> None:
+    """Records not started before the deadline come back for retry; finished ones are not redone."""
+    records = [
+        _issue_record("01ISSUEFIRST", "Repair the widget", "101"),
+        _issue_record("01ISSUESECOND", "Polish the gadget", "102"),
+        _issue_record("01ISSUETHIRD", "Sand the gizmo", "103"),
+    ]
+
+    envelope = handle_batch(repositories, {"Records": records}, _Countdown(1))
+
+    assert envelope == {"batchItemFailures": [{"itemIdentifier": "102"}, {"itemIdentifier": "103"}]}
+    assert postings(repositories, "widget") == ["01ISSUEFIRST"]
+    assert postings(repositories, "gadget") == []
+    assert postings(repositories, "gizmo") == []
+
+
+def test_a_batch_inside_its_deadline_reports_nothing(dynamo_tables: None, repositories: Any) -> None:
+    """With time to spare every record is handled and none is returned."""
+    records = [
+        _issue_record("01ISSUEFIRST", "Repair the widget", "101"),
+        _issue_record("01ISSUESECOND", "Polish the gadget", "102"),
+    ]
+
+    envelope = handle_batch(repositories, {"Records": records}, _Countdown(10))
+
+    assert envelope == {"batchItemFailures": []}
+    assert postings(repositories, "gadget") == ["01ISSUESECOND"]
+
+
+def test_the_events_route_honours_the_lambda_deadline_header(dynamo_tables: None, repositories: Any) -> None:
+    """A deadline inside the reserve, as the adapter forwards it, starts no record."""
+    app = FastAPI()
+    app.include_router(build_router(repositories))
+    deadline_ms = int((time.time() + RESERVE_SECONDS / 2) * 1000)
+    with TestClient(app) as consumer:
+        response = consumer.post(
+            "/events",
+            json={"Records": [_issue_record(ISSUE, "Repair the widget", "101")]},
+            headers={LAMBDA_CONTEXT_HEADER: json.dumps({"request_id": "r", "deadline": deadline_ms})},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "101"}]}
+    assert postings(repositories, "widget") == []
+
+
+def test_a_new_issue_posts_in_batches_rather_than_a_put_per_term(
+    dynamo_tables: None, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Indexing an issue never falls back to one PutItem per term."""
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("the consumer wrote a single posting")
+
+    monkeypatch.setattr(repositories.search_index._repository, "put", refuse)
+    monkeypatch.setattr(repositories.search_index._repository, "delete", refuse)
+
+    handle_record(
+        repositories,
+        _record(
+            "INSERT",
+            new=_image(workspace_id=WORKSPACE, team_id=TEAM, issue_id=ISSUE, title="Repair the widget"),
+        ),
+    )
+    monkeypatch.undo()
+
+    assert postings(repositories, "widget") == [ISSUE]
