@@ -14,6 +14,10 @@
  * priority, status, labels, estimate, due date or assignee in place, written
  * optimistically over the home read until the next poll catches up.
  *
+ * The rows draw as soon as the home read answers, without waiting on the
+ * team config behind their statuses, labels and people, which fill in where
+ * the rows already stand once it lands.
+ *
  * The whole page is one keyboard list: j and k move row by row across every
  * section, Shift+J and Shift+K jump between sections and Enter opens the row.
  * The last read is kept in memory, so a return visit draws at once.
@@ -37,6 +41,7 @@ import { IssueListRow } from '../../components/issues/view/ListRows';
 import { Kbd } from '../../components/ui/badge';
 import Button from '../../components/ui/button';
 import EmptyState from '../../components/ui/empty-state';
+import { LoadError } from '../../components/ui/load-error';
 import ReadGate from '../../components/ui/read-gate';
 import { SkeletonRows } from '../../components/ui/skeleton';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
@@ -725,22 +730,28 @@ const WorkspaceHome: React.FC = () => {
     );
   }
 
-  const bodyRead = homeRead.status === 'ready' ? contextRead : homeRead;
   const body =
-    home === null || bodyRead.status !== 'ready' ? (
+    home === null || homeRead.status !== 'ready' ? (
       <ReadGate
-        read={bodyRead}
+        read={homeRead}
         placeholder={<SkeletonRows count={8} label="Loading your home" />}
-        errorMessage={
-          homeRead.status === 'error'
-            ? errorMessage(homeQuery.error, 'Could not load your home.')
-            : "Couldn't load the statuses, labels and members of your teams."
-        }
+        errorMessage={errorMessage(
+          homeQuery.error,
+          'Could not load your home.'
+        )}
       >
         {null}
       </ReadGate>
     ) : (
-      renderBody(home)
+      <>
+        {contextRead.status === 'error' && (
+          <LoadError
+            message="Couldn't load the statuses, labels and members of your teams."
+            onRetry={contextRead.retry}
+          />
+        )}
+        {renderBody(home)}
+      </>
     );
 
   return (
