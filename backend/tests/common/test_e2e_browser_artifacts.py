@@ -1,9 +1,9 @@
-"""The e2e suite must not leave gate cookies in the directory CI uploads publicly.
+"""A failing e2e case's trace reaches the directory CI uploads publicly, without credentials.
 
-The shared e2e workflow uploads `e2e-browser-artifacts` from a public repository, and a
-Playwright trace records the signed staging gate cookies. These tests run the real
-`e2e/conftest.py` and the plugin's real `context` fixture over a fake browser in a
-subprocess, then look at what a failing case left behind.
+The shared e2e workflow uploads `e2e-browser-artifacts` from a public repository, and a raw
+Playwright trace holds the signed staging gate cookies and the session's tokens. These tests
+run the real `e2e/conftest.py` and the plugin's real `context` fixture over a fake browser
+in a subprocess, then read what a failing case left behind.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,9 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 E2E_DIR = BACKEND_DIR / "e2e"
 UPLOADED_DIR_NAME = "e2e-browser-artifacts"
-COOKIE_VALUE = "signed-gate-cookie-value"
+GATE_VALUES = ("gate-policy-value", "gate-signature-value", "gate-key-pair-value")
+BEARER_VALUE = "session-bearer-value"
+REDACTED = b"[redacted]"
 
 PROBE = f'''
 """A failing case on the plugin's `context`, over a fake browser."""
@@ -30,18 +33,25 @@ from pathlib import Path
 
 import pytest
 
+GATE_VALUES = {GATE_VALUES!r}
+
 
 class Tracing:
-    """Tracing that writes a gate cookie into every trace it saves."""
+    """Tracing that records the gate cookies and a bearer token, as Playwright does."""
 
     def start(self, **options: bool) -> None:
         """Accept the plugin's tracing options."""
 
     def stop(self, path: str | None = None) -> None:
-        """Write a trace holding the cookie when given a path."""
+        """Write a raw trace holding the credentials when given a path."""
         if path is not None:
+            headers = [
+                dict(name="Cookie", value="; ".join(f"gate{{i}}={{v}}" for i, v in enumerate(GATE_VALUES))),
+                dict(name="Authorization", value="Bearer {BEARER_VALUE}"),
+            ]
+            event = dict(type="resource-snapshot", snapshot=dict(request=dict(headers=headers)))
             with zipfile.ZipFile(path, "w") as archive:
-                archive.writestr("trace.network", json.dumps(dict(cookie="{COOKIE_VALUE}")))
+                archive.writestr("trace.network", json.dumps(event))
 
 
 class Context:
@@ -75,7 +85,7 @@ class Browser:
 class Cookies:
     """Stand-in for the minted gate cookies."""
 
-    policy = signature = key_pair_id = "{COOKIE_VALUE}"
+    policy, signature, key_pair_id = GATE_VALUES
 
     def as_playwright_cookies(self) -> list[dict[str, object]]:
         """Return no cookies, since the fake context ignores them."""
@@ -100,7 +110,7 @@ def test_failing_case(context: Context) -> None:
 
 
 def test_published_dir(published_artifacts_dir: Path) -> None:
-    """Sanitized files still go where CI uploads from."""
+    """Sanitized performance traces go where CI uploads from."""
     assert published_artifacts_dir.resolve() == Path("{UPLOADED_DIR_NAME}").resolve()
 '''
 """A failing case on the plugin's `context`, and the directory sanitized files go to."""
@@ -143,8 +153,8 @@ def probe_run(tmp_path: Path) -> tuple[Path, str]:
     return suite, completed.stdout + completed.stderr
 
 
-def test_a_failing_case_leaves_its_trace_outside_the_uploaded_directory(probe_run: tuple[Path, str]) -> None:
-    """The trace is still written for a local reader, but not where CI uploads from.
+def test_a_failing_case_uploads_its_trace_without_credentials(probe_run: tuple[Path, str]) -> None:
+    """The one trace kept is in the uploaded directory, with every credential replaced.
 
     Args:
         probe_run: The probe's working directory and output.
@@ -153,5 +163,9 @@ def test_a_failing_case_leaves_its_trace_outside_the_uploaded_directory(probe_ru
     assert "1 failed, 1 passed" in output, output
     traces = list(suite.parent.rglob("*-trace.zip"))
     assert len(traces) == 1, output
-    assert not traces[0].is_relative_to(suite), traces
-    assert list((suite / UPLOADED_DIR_NAME).rglob("*")) == []
+    assert traces[0].parent == suite / UPLOADED_DIR_NAME
+    with zipfile.ZipFile(traces[0]) as archive:
+        content = b"".join(archive.read(name) for name in archive.namelist())
+    assert REDACTED in content
+    for value in (*GATE_VALUES, BEARER_VALUE):
+        assert value.encode() not in content
