@@ -11,7 +11,12 @@
  * carrying no credential at all.
  */
 
-import { createApiClient, type ApiClient } from '@webbpulse/api-client';
+import {
+  ApiError,
+  ApiNetworkError,
+  createApiClient,
+  type ApiClient,
+} from '@webbpulse/api-client';
 import { appConfig } from '../config/app';
 import apiClient from './client';
 import type {
@@ -69,17 +74,14 @@ export const shareLinksPath = (workspaceId: string): string =>
 export const shareLinkPath = (workspaceId: string, tokenHash: string): string =>
   `${shareLinksPath(workspaceId)}/${tokenHash}`;
 
-/** The route a share token resolves its target on. */
-export const sharedTargetPath = (token: string): string =>
-  `/shared/${encodeURIComponent(token)}`;
+/** The route a share token resolves its target on. The token goes in the body. */
+export const SHARED_TARGET_PATH = '/shared/target';
 
-/** The route a share token reads its one issue from. */
-export const sharedIssuePath = (token: string): string =>
-  `${sharedTargetPath(token)}/issue`;
+/** The route a share token reads its one issue from. The token goes in the body. */
+export const SHARED_ISSUE_PATH = '/shared/issue';
 
-/** The route a share token pages its one view from. */
-export const sharedViewPath = (token: string): string =>
-  `${sharedTargetPath(token)}/view`;
+/** The route a share token pages its one view from. The token goes in the body. */
+export const SHARED_VIEW_PATH = '/shared/view';
 
 type QueryBag = Record<string, string | number | boolean | undefined>;
 
@@ -178,6 +180,44 @@ export const revokeShareLink = async (
   await apiClient.delete(shareLinkPath(workspaceId, tokenHash));
 };
 
+/** How many times a share read is tried again after a failure that may pass. */
+const SHARED_READ_RETRIES = 2;
+
+/** The wait before the first retry, in milliseconds. Each later one doubles. */
+const SHARED_READ_RETRY_MS = 300;
+
+/**
+ * Runs one share read, trying again after a network failure, a 429 or a 5xx. The
+ * client only retries a `GET` by itself. These are reads sent as a `POST` to
+ * keep the token out of the address, so repeating one is safe.
+ *
+ * @param read - Sends the request.
+ * @param signal - Aborts the read, after which nothing is tried again.
+ * @param attempt - How many tries have already failed.
+ * @returns The first answer that arrives.
+ * @throws The last failure, or at once a refusal that a retry cannot change.
+ */
+const retryingRead = async <T>(
+  read: () => Promise<T>,
+  signal?: AbortSignal,
+  attempt = 0
+): Promise<T> => {
+  try {
+    return await read();
+  } catch (error) {
+    const passing =
+      error instanceof ApiNetworkError ||
+      (error instanceof ApiError &&
+        (error.status === 429 || error.status >= 500));
+    if (!passing || attempt >= SHARED_READ_RETRIES || signal?.aborted === true)
+      throw error;
+    await new Promise((resolve) => {
+      setTimeout(resolve, SHARED_READ_RETRY_MS * 2 ** attempt);
+    });
+    return retryingRead(read, signal, attempt + 1);
+  }
+};
+
 /**
  * Resolves a share token to what it points at. A token that does not resolve,
  * has expired or was revoked answers the same 404 in all three cases, so the
@@ -187,9 +227,14 @@ export const getSharedTarget = async (
   token: string,
   signal?: AbortSignal
 ): Promise<SharedTargetRead> => {
-  const response = await anonymousClient.get<SharedTargetRead>(
-    sharedTargetPath(token),
-    { ...signalOptions(signal), parse: SharedTargetSchema }
+  const response = await retryingRead(
+    () =>
+      anonymousClient.post<SharedTargetRead>(
+        SHARED_TARGET_PATH,
+        { token },
+        { ...signalOptions(signal), parse: SharedTargetSchema }
+      ),
+    signal
   );
   return response.data;
 };
@@ -199,9 +244,14 @@ export const getSharedIssue = async (
   token: string,
   signal?: AbortSignal
 ): Promise<SharedIssueRead> => {
-  const response = await anonymousClient.get<SharedIssueRead>(
-    sharedIssuePath(token),
-    { ...signalOptions(signal), parse: SharedIssueSchema }
+  const response = await retryingRead(
+    () =>
+      anonymousClient.post<SharedIssueRead>(
+        SHARED_ISSUE_PATH,
+        { token },
+        { ...signalOptions(signal), parse: SharedIssueSchema }
+      ),
+    signal
   );
   return response.data;
 };
@@ -215,9 +265,14 @@ export const listSharedViewIssues = async (
   query: { cursor?: string; limit?: number } = {},
   signal?: AbortSignal
 ): Promise<SharedViewPageRead> => {
-  const response = await anonymousClient.get<SharedViewPageRead>(
-    sharedViewPath(token),
-    { ...listOptions({ ...query }, signal), parse: SharedViewPageSchema }
+  const response = await retryingRead(
+    () =>
+      anonymousClient.post<SharedViewPageRead>(
+        SHARED_VIEW_PATH,
+        { token, ...query },
+        { ...signalOptions(signal), parse: SharedViewPageSchema }
+      ),
+    signal
   );
   const body = response.data;
   return {

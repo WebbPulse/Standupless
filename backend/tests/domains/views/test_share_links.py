@@ -35,7 +35,7 @@ def test_a_member_shares_an_issue_and_sees_the_token_once(
     assert created.status_code == 201, created.text
     body = created.json()
     assert body["token"]
-    assert body["url"].endswith(f"/shared/{body['token']}")
+    assert body["url"].endswith(f"/shared#{body['token']}")
     assert body["title"] == "A shared issue"
 
     listed = client.get(f"/api/workspaces/{workspace}/share-links")

@@ -9,8 +9,9 @@
  * not a platform admin with the same 404 as a path this application does not
  * serve, which the page renders as not found.
  *
- * `/shared/:token` sits outside both, because a reader holding a share token
- * has no session to protect and no workspace slug to resolve. Putting it inside
+ * `/shared` sits outside both, because a reader holding a share token has no
+ * session to protect and no workspace slug to resolve. `/shared/:token` is the
+ * address of links sent before the token moved to the fragment. Putting it inside
  * either would make an anonymous read depend on who was asking.
  *
  * Every page under `/w/:slug` sits inside the pathless `WorkspaceLayout`
@@ -262,6 +263,7 @@ const AppRoutes: React.FC = () => (
       </Route>
     </Route>
 
+    <Route path="/shared" element={<SharedView />} />
     <Route path="/shared/:token" element={<SharedView />} />
 
     <Route path="/verify-email" element={<VerifyEmail />} />

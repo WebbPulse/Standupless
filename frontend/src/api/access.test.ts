@@ -7,7 +7,8 @@
  * live backend, so each is pinned here.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@webbpulse/api-client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   apiKeyPath,
   apiKeysPath,
@@ -22,9 +23,6 @@ import {
   revokeShareLink,
   shareLinkPath,
   shareLinksPath,
-  sharedIssuePath,
-  sharedTargetPath,
-  sharedViewPath,
 } from './access';
 import type {
   ApiKeyCreatedRead,
@@ -48,10 +46,12 @@ const del = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
  * which runs before an ordinary `const` in this file is initialised.
  */
 const anon = vi.hoisted(() => ({
-  get: vi.fn<(path: string, options?: unknown) => Promise<unknown>>(),
+  post: vi.fn<
+    (path: string, body?: unknown, options?: unknown) => Promise<unknown>
+  >(),
   created: vi.fn<(options: Record<string, unknown>) => void>(),
 }));
-const anonGet = anon.get;
+const anonPost = anon.post;
 
 vi.mock('./client', () => ({
   default: {
@@ -64,11 +64,13 @@ vi.mock('./client', () => ({
   isApiErrorWithStatus: () => false,
 }));
 
-vi.mock('@webbpulse/api-client', () => ({
+vi.mock('@webbpulse/api-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@webbpulse/api-client')>()),
   createApiClient: (options: Record<string, unknown>) => {
     anon.created(options);
     return {
-      get: (path: string, opts?: unknown) => anon.get(path, withoutParse(opts)),
+      post: (path: string, body?: unknown, opts?: unknown) =>
+        anon.post(path, body, withoutParse(opts)),
     };
   },
 }));
@@ -119,7 +121,7 @@ const link: ShareLinkRead = {
 const createdLink: ShareLinkCreatedRead = {
   ...link,
   token: TOKEN,
-  url: `https://standupless.dev/shared/${TOKEN}`,
+  url: `https://standupless.dev/shared#${TOKEN}`,
 };
 
 /** What a token resolves to. */
@@ -158,7 +160,7 @@ beforeEach(() => {
   get.mockReset();
   post.mockReset();
   del.mockReset();
-  anonGet.mockReset();
+  anonPost.mockReset();
 });
 
 describe('the access route paths', () => {
@@ -172,16 +174,6 @@ describe('the access route paths', () => {
     expect(shareLinkPath(WS, 'hash-1')).toBe(
       '/workspaces/ws-1/share-links/hash-1'
     );
-  });
-
-  it('puts the anonymous reads outside the workspace prefix', () => {
-    expect(sharedTargetPath(TOKEN)).toBe('/shared/shr_abcdef');
-    expect(sharedIssuePath(TOKEN)).toBe('/shared/shr_abcdef/issue');
-    expect(sharedViewPath(TOKEN)).toBe('/shared/shr_abcdef/view');
-  });
-
-  it('escapes a token that would otherwise change the path', () => {
-    expect(sharedTargetPath('a/b')).toBe('/shared/a%2Fb');
   });
 });
 
@@ -286,29 +278,101 @@ describe('the anonymous share reads', () => {
   });
 
   it('never touches the authenticated client', async () => {
-    anonGet.mockResolvedValue({ data: target });
+    anonPost.mockResolvedValue({ data: target });
 
     await getSharedTarget(TOKEN);
 
-    expect(anonGet).toHaveBeenCalledWith('/shared/shr_abcdef', undefined);
-    expect(get).not.toHaveBeenCalled();
+    expect(anonPost).toHaveBeenCalledWith(
+      '/shared/target',
+      { token: TOKEN },
+      undefined
+    );
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('reads the one issue a token resolves to', async () => {
-    anonGet.mockResolvedValue({ data: issue });
+    anonPost.mockResolvedValue({ data: issue });
 
     await expect(getSharedIssue(TOKEN)).resolves.toEqual(issue);
-    expect(anonGet).toHaveBeenCalledWith('/shared/shr_abcdef/issue', undefined);
+    expect(anonPost).toHaveBeenCalledWith(
+      '/shared/issue',
+      { token: TOKEN },
+      undefined
+    );
   });
 
   it('pages a shared view and defaults a missing cursor to null', async () => {
-    anonGet.mockResolvedValue({ data: { issues: [] } });
+    anonPost.mockResolvedValue({ data: { issues: [] } });
 
     await expect(
       listSharedViewIssues(TOKEN, { cursor: 'c1', limit: 50 })
     ).resolves.toEqual({ issues: [], next_cursor: null });
-    expect(anonGet).toHaveBeenCalledWith('/shared/shr_abcdef/view', {
-      query: { cursor: 'c1', limit: 50 },
+    expect(anonPost).toHaveBeenCalledWith(
+      '/shared/view',
+      { token: TOKEN, cursor: 'c1', limit: 50 },
+      undefined
+    );
+  });
+
+  it('never puts the token in the path', async () => {
+    anonPost.mockResolvedValue({ data: { issues: [] } });
+
+    await getSharedTarget(TOKEN);
+    await getSharedIssue(TOKEN);
+    await listSharedViewIssues(TOKEN);
+
+    const paths = anonPost.mock.calls.map(([path]) => path);
+    expect(paths).toHaveLength(3);
+    expect(paths.join(' ')).not.toContain(TOKEN);
+  });
+});
+
+describe('a share read that fails', () => {
+  /** One refusal with the given status. */
+  const refusal = (status: number): ApiError =>
+    new ApiError({
+      status,
+      statusText: '',
+      body: null,
+      url: '/shared/target',
+      method: 'POST',
     });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('is tried again after a server failure', async () => {
+    anonPost.mockRejectedValueOnce(refusal(503));
+    anonPost.mockResolvedValueOnce({ data: target });
+
+    const read = getSharedTarget(TOKEN);
+    await vi.runAllTimersAsync();
+
+    await expect(read).resolves.toEqual(target);
+    expect(anonPost).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after two retries', async () => {
+    anonPost.mockRejectedValue(refusal(503));
+
+    const settled = expect(getSharedTarget(TOKEN)).rejects.toMatchObject({
+      status: 503,
+    });
+    await vi.runAllTimersAsync();
+
+    await settled;
+    expect(anonPost).toHaveBeenCalledTimes(3);
+  });
+
+  it('is not tried again when the link does not resolve', async () => {
+    anonPost.mockRejectedValue(refusal(404));
+
+    await expect(getSharedTarget(TOKEN)).rejects.toMatchObject({ status: 404 });
+    expect(anonPost).toHaveBeenCalledTimes(1);
   });
 });

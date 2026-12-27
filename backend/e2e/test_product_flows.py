@@ -2367,7 +2367,7 @@ class TestShareLinks:
         link = _created(api.post(path, json={"target_type": "issue", "target_id": share_issue["id"]}), "share token")
         revoke = track(f"{path}/{link['token_hash']}")
         token = link["token"]
-        assert link["url"].endswith(f"/shared/{token}")
+        assert link["url"].endswith(f"/shared#{token}")
 
         listed = api.get(path, params={"target_type": "issue", "target_id": share_issue["id"]})
         assert listed.status_code == 200, listed.text[:400]

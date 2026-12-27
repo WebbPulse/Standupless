@@ -64,9 +64,12 @@ def _share_url(token: str) -> str:
     Composed here rather than in the client so the settings page does not have to
     know the frontend origin, which differs between staging and production and
     would otherwise be a second place that mapping lives.
+
+    The token sits in the fragment, which a browser never sends, so opening the
+    link writes it to no access log, span or referrer.
     """
     base = str(getattr(settings, "FRONTEND_URL", "") or "").rstrip("/")
-    return f"{base}/shared/{token}" if base else f"/shared/{token}"
+    return f"{base}/shared#{token}"
 
 
 def _listed_url() -> str:
