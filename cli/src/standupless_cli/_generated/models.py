@@ -2996,6 +2996,16 @@ class ShareLinkRead(TypedDict):
     url: str
 
 
+class ShareTokenBody(TypedDict):
+    token: str
+
+
+class ShareViewBody(TypedDict):
+    cursor: NotRequired[str | None]
+    limit: NotRequired[int]
+    token: str
+
+
 class SharedComment(TypedDict):
     author_name: str
     body: str

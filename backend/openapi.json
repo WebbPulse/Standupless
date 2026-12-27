@@ -25035,6 +25035,54 @@
         "title": "ShareLinkRead",
         "type": "object"
       },
+      "ShareTokenBody": {
+        "description": "The body an anonymous read takes: the share token, kept out of the address.",
+        "properties": {
+          "token": {
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShareTokenBody",
+        "type": "object"
+      },
+      "ShareViewBody": {
+        "description": "The body `POST /api/shared/view` takes: the share token and which page to read.",
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "token": {
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShareViewBody",
+        "type": "object"
+      },
       "SharedComment": {
         "description": "One comment on a shared issue.\n\n`author_name` is a display name and never a user id or an email, so a share\ncannot be used to harvest the membership of the workspace it came from.",
         "properties": {
@@ -37853,10 +37901,137 @@
         ]
       }
     },
+    "/api/shared/issue": {
+      "post": {
+        "description": "The one issue the token in the body names, with its comments.",
+        "operationId": "read_shared_issue_api_shared_issue_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedIssue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Read Shared Issue",
+        "tags": [
+          "shared"
+        ]
+      }
+    },
+    "/api/shared/target": {
+      "post": {
+        "description": "What the token in the body resolves to: its kind, title, team and workspace name.",
+        "operationId": "read_shared_target_api_shared_target_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedTarget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Read Shared Target",
+        "tags": [
+          "shared"
+        ]
+      }
+    },
+    "/api/shared/view": {
+      "post": {
+        "description": "One page of the issues the token in the body lists.",
+        "operationId": "read_shared_view_api_shared_view_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareViewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedViewPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Read Shared View",
+        "tags": [
+          "shared"
+        ]
+      }
+    },
     "/api/shared/{token}": {
       "get": {
-        "description": "What one token resolves to, and the minimum needed to render a heading.\n\nLoaded first by the public page so the client knows which of the two follow-up\nreads to make. It answers names rather than ids, so learning that a token is\nvalid teaches nothing that can be spent on another route.",
-        "operationId": "read_shared_target_api_shared__token__get",
+        "deprecated": true,
+        "description": "The same answer as `POST /api/shared/target`, for a page loaded before it existed.",
+        "operationId": "read_shared_target_by_path_api_shared__token__get",
         "parameters": [
           {
             "in": "path",
@@ -37891,7 +38066,7 @@
             "description": "Request validation failed."
           }
         },
-        "summary": "Read Shared Target",
+        "summary": "Read Shared Target By Path",
         "tags": [
           "shared"
         ]
@@ -37899,8 +38074,9 @@
     },
     "/api/shared/{token}/issue": {
       "get": {
-        "description": "The one issue a token names, with its comments.\n\nA token for a view answers the shared 404 rather than a 400, so the two kinds of\ntoken are indistinguishable to someone probing with a guessed value.",
-        "operationId": "read_shared_issue_api_shared__token__issue_get",
+        "deprecated": true,
+        "description": "The same answer as `POST /api/shared/issue`, for a page loaded before it existed.",
+        "operationId": "read_shared_issue_by_path_api_shared__token__issue_get",
         "parameters": [
           {
             "in": "path",
@@ -37935,7 +38111,7 @@
             "description": "Request validation failed."
           }
         },
-        "summary": "Read Shared Issue",
+        "summary": "Read Shared Issue By Path",
         "tags": [
           "shared"
         ]
@@ -37943,8 +38119,9 @@
     },
     "/api/shared/{token}/view": {
       "get": {
-        "description": "One page of the issues a shared view or filter selects, inside its one team.\n\nThe team comes off the link rather than off the view, so a view edited to\npoint somewhere else after the link was minted still reads the team the\nshare was published against. That is what keeps a share's blast radius fixed at\nthe moment a person decided to publish it.\n\nA saved view's link applies the view's live filter and sort, so the reader sees\nwhat the view shows its team. A filter link replays the snapshot it was minted\nwith. Either way only issues the filter selects are listed, and a filter whose\nteam no longer agrees with the link's answers the 404 rather than widening.",
-        "operationId": "read_shared_view_api_shared__token__view_get",
+        "deprecated": true,
+        "description": "The same answer as `POST /api/shared/view`, for a page loaded before it existed.",
+        "operationId": "read_shared_view_by_path_api_shared__token__view_get",
         "parameters": [
           {
             "in": "path",
@@ -38007,7 +38184,7 @@
             "description": "Request validation failed."
           }
         },
-        "summary": "Read Shared View",
+        "summary": "Read Shared View By Path",
         "tags": [
           "shared"
         ]
