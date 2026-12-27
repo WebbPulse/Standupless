@@ -609,9 +609,19 @@ def _require_target_writer(repositories: Repositories, context: AuthzContext, ta
         raise forbidden()
 
 
-def _names(repositories: Repositories, context: AuthzContext) -> dict[str, str]:
-    """Every customer's name by id, from one query."""
-    return {row.customer_id: row.name for row in repositories.customers.list_customers(context.workspace_id)}
+def _names(repositories: Repositories, context: AuthzContext, requests: Iterable[CustomerRequest]) -> dict[str, str]:
+    """The names of just the customers `requests` name, by id, from a batch read by key.
+
+    Args:
+        repositories: The repository bundle.
+        context: The caller.
+        requests: The requests whose customers to name.
+
+    Returns:
+        Each named customer still stored, its name by id.
+    """
+    customers = repositories.customers.get_many(context.workspace_id, (row.customer_id for row in requests))
+    return {customer_id: customer.name for customer_id, customer in customers.items()}
 
 
 def _newest_first(rows: list[CustomerRequestRead]) -> list[CustomerRequestRead]:
@@ -628,7 +638,7 @@ def list_target_requests(
     requests = repositories.customers.list_for_target(context.workspace_id, target.kind, target.target_id)
     if not requests:
         return []
-    names = _names(repositories, context)
+    names = _names(repositories, context, requests)
     can_edit = _writer_check(repositories, context)(target)
     return _newest_first(
         [

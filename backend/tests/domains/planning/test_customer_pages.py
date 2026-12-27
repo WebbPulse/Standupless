@@ -241,3 +241,28 @@ def test_a_search_refuses_a_cursor(
     response = client.get(url, params={"q": "customer", "cursor": cursor})
 
     assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("kind", ["issue", "project"])
+def test_a_target_panel_names_its_customers_without_reading_every_customer(
+    client: TestClient, issues_client: TestClient, repositories: Any, workspace: str, kind: str
+) -> None:
+    """An issue or project panel names its requests' customers by key and costs the same reads however many exist."""
+    issue_id, project_id = _targets(client, issues_client, workspace)
+    target_id = issue_id if kind == "issue" else project_id
+    url = f"{_base(workspace)}/{kind}s/{target_id}/customer-requests"
+    _seed(repositories, workspace, 2, issue_id, project_id)
+    for index in range(20):
+        repositories.customers.create(Customer(workspace_id=workspace, name=f"Other {index:03d}", created_by=OWNER))
+    with pytest.MonkeyPatch.context() as patch:
+        small_calls = _count_reads(patch)
+        small = client.get(url)
+    for index in range(20, 60):
+        repositories.customers.create(Customer(workspace_id=workspace, name=f"Other {index:03d}", created_by=OWNER))
+    with pytest.MonkeyPatch.context() as patch:
+        large_calls = _count_reads(patch)
+        large = client.get(url)
+
+    assert small.status_code == large.status_code == 200, large.text
+    assert sorted(row["customer_name"] for row in large.json()["requests"]) == ["Customer 000", "Customer 001"]
+    assert len(large_calls) == len(small_calls)
