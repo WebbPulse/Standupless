@@ -123,6 +123,7 @@ jobs:
       live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       terraform-timeout-minutes: 45
       enforce-page-budget: false
+      page-budget-config: page-budget.production.json
       read-only-signed-in: true
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}

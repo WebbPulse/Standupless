@@ -1,0 +1,22 @@
+{
+  "runs": 5,
+  "pages": {
+    "home": {"max_ready_ms": 5542, "max_lcp_ms": 5438, "report_only": true},
+    "issue_list": {"max_ready_ms": 6577, "max_lcp_ms": 4792, "report_only": true},
+    "issue_detail": {"max_ready_ms": 5808, "max_lcp_ms": 5201, "report_only": true},
+    "board": {"max_ready_ms": 6710, "max_lcp_ms": 4814, "report_only": true},
+    "project": {"max_ready_ms": 6668, "max_lcp_ms": 6538, "report_only": true}
+  },
+  "baseline": {
+    "run_id": 52167000161,
+    "runner": "ubuntu-latest",
+    "date": "2026-12-27",
+    "pages": {
+      "home": {"ready_ms": 5038, "lcp_ms": 4944, "inp_ms": null},
+      "issue_list": {"ready_ms": 5979, "lcp_ms": 4356, "inp_ms": null},
+      "issue_detail": {"ready_ms": 5280, "lcp_ms": 4728, "inp_ms": null},
+      "board": {"ready_ms": 6100, "lcp_ms": 4376, "inp_ms": null},
+      "project": {"ready_ms": 6062, "lcp_ms": 5944, "inp_ms": null}
+    }
+  }
+}
