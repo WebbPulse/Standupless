@@ -21,6 +21,11 @@
  * leaves archived issues out, as restoring does in the archive view. Every
  * landed change and archive is recorded for undo, and an undo lays the old
  * values over the rows the same way until the re-read catches up.
+ *
+ * With the local store open and holding the list's teams, a query it can
+ * decide exactly is answered from the store instead, with no network read at
+ * all: regrouping and resorting are then instant, and closed groups the store
+ * has not read yet are marked incomplete until they load.
  */
 
 import {
@@ -72,6 +77,10 @@ import {
 export type { StatusGroupLoad } from '../lib/statusGroupLoading';
 import { useRealtimePollMs } from '../lib/polling';
 import { useLiveQueryKey } from '../lib/realtime';
+import {
+  useLocalIssues,
+  type LocalIssues,
+} from '../lib/localStore/useLocalIssues';
 import { recordArchive, recordDelete } from '../lib/issueUndo';
 import { showErrorToast } from '../lib/toast';
 import {
@@ -607,6 +616,42 @@ const countByStatus = (
 };
 
 /**
+ * Each status group's load for a list answered by the local store: every
+ * group is loaded except a closed one the store has not read yet, which
+ * reports no count and more to load until it lands.
+ *
+ * @param plan - The list's status groups.
+ * @param local - The store's answer.
+ * @param issues - The rows shown.
+ * @returns The loads by status id.
+ */
+const localGroupLoads = (
+  plan: StatusGroupPlan,
+  local: LocalIssues,
+  issues: readonly OrderedIssueRead[]
+): Map<string, StatusGroupLoad> => {
+  const counts = countByStatus(issues);
+  const loads = new Map<string, StatusGroupLoad>();
+  for (const statusId of [...plan.active, ...plan.deferred]) {
+    const pending = local.closedPendingStatuses.has(statusId);
+    const loadedCount = counts.get(statusId) ?? 0;
+    loads.set(statusId, {
+      requested: !pending || local.loadingStatuses.has(statusId),
+      total: pending ? null : loadedCount,
+      totalIsLowerBound: false,
+      loadedCount,
+      hasMore: pending,
+      isFetching: local.loadingStatuses.has(statusId),
+      error: null,
+      fetchNext: () => {
+        if (pending) local.loadClosed(statusId);
+      },
+    });
+  }
+  return loads;
+};
+
+/**
  * Reads the issues a query matches and writes changes to them optimistically.
  * `scope` names what the rows belong to, such as a team or a view, and is
  * part of the read's key.
@@ -643,7 +688,9 @@ export const useIssueCollection = (
   const heldRef = useRef<HeldRead | null>(null);
   const [firstPage, setFirstPage] = useState<HeldRead | null>(null);
   const intervalMs = useRealtimePollMs(POLL_MS);
-  useLiveQueryKey(queryKey, enabled && workspaceId !== '');
+  const local = useLocalIssues(workspaceId, query, enabled, byStatusGroup);
+  const fromServer = enabled && workspaceId !== '' && local === null;
+  useLiveQueryKey(queryKey, fromServer);
 
   const { data, isLoading, error } = usePolledQuery(
     async ({ signal }) => {
@@ -678,7 +725,7 @@ export const useIssueCollection = (
     {
       parse: CollectionReadSchema,
       intervalMs,
-      enabled: enabled && workspaceId !== '',
+      enabled: fromServer,
       queryKey,
       auth,
     }
@@ -691,13 +738,13 @@ export const useIssueCollection = (
   const early =
     firstPage?.key === serializedKey ? firstPage.read : prefetchedFirstPage;
   const shown = data ?? early ?? (options.holdRows === true ? last : undefined);
-  const loadingMore = !landed && early !== undefined;
-  const read = shown?.issues;
+  const loadingMore = local === null && !landed && early !== undefined;
+  const read = local?.issues ?? shown?.issues;
   const {
     issues: overlaid,
     update,
     layOver,
-  } = useOptimisticIssues(workspaceId, read, queryKey);
+  } = useOptimisticIssues(workspaceId, read, queryKey, local?.store ?? null);
   const issues = useMemo(
     () => overlaid.filter((issue) => !hidden.has(issue.id)),
     [overlaid, hidden]
@@ -819,7 +866,7 @@ export const useIssueCollection = (
 
   const paging = shown?.more ?? null;
   const more = useMemo((): StatusGroupLoad | undefined => {
-    if (plan !== null || paging === null) return undefined;
+    if (local !== null || plan !== null || paging === null) return undefined;
     return {
       requested: true,
       total: paging.total,
@@ -832,7 +879,7 @@ export const useIssueCollection = (
         void fetchMore();
       },
     };
-  }, [plan, paging, issues.length, activity, fetchMore]);
+  }, [local, plan, paging, issues.length, activity, fetchMore]);
 
   const heldGroups = shown?.groups;
   useEffect(() => {
@@ -845,6 +892,7 @@ export const useIssueCollection = (
   const groups = useMemo(():
     ReadonlyMap<string, StatusGroupLoad> | undefined => {
     if (plan === null) return undefined;
+    if (local !== null) return localGroupLoads(plan, local, issues);
     const counts = countByStatus(issues);
     const loads = new Map<string, StatusGroupLoad>();
     for (const statusId of [...plan.active, ...plan.deferred]) {
@@ -867,7 +915,7 @@ export const useIssueCollection = (
       });
     }
     return loads;
-  }, [plan, issues, heldGroups, activity, fetchGroup]);
+  }, [plan, local, issues, heldGroups, activity, fetchGroup]);
 
   const remove = useCallback(
     async (ids: readonly string[]): Promise<void> => {
@@ -999,8 +1047,8 @@ export const useIssueCollection = (
 
   return {
     issues,
-    isLoading: isLoading && shown === undefined,
-    error,
+    isLoading: local === null && isLoading && shown === undefined,
+    error: local === null ? error : null,
     more,
     loadingMore,
     queryKey,
@@ -1010,7 +1058,9 @@ export const useIssueCollection = (
     archivedOnly,
     groups,
     sortedWithinLoaded:
-      plan === null ? undefined : sortsWithinLoaded(query.sort),
+      plan === null
+        ? undefined
+        : local === null && sortsWithinLoaded(query.sort),
   };
 };
 

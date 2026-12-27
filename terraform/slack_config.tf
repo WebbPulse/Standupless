@@ -4,7 +4,7 @@ locals {
 
   slack_config_role_name = "${local.prefix}-slack-config"
 
-  slack_config_role_arn = local.slack_config_enabled ? "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.slack_config_role_name}" : var.slack_config_role_arn
+  slack_config_role_arn = local.slack_config_enabled ? "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.slack_config_role_name}" : null
 
   slack_config_assume_policy_statements = local.slack_config_role_arn == null ? [] : [
     {

@@ -8,7 +8,7 @@ at the key the presign call named, as the icon tests do.
 from __future__ import annotations
 
 import io
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import urlparse
 
 import pytest
@@ -202,6 +202,33 @@ def test_a_file_that_is_another_format_than_it_claims_is_refused(
     )
     response = client.post(BASE, json={"name": "liar", "upload_id": upload_id})
     assert response.status_code == 422
+
+
+def test_only_allowlisted_decoders_parse_an_upload(
+    client: TestClient, bucket: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PNG header over garbage is tried by the PNG decoder alone, never by TGA, SPIDER or the rest."""
+    Image.init()
+    tried: list[str] = []
+    for plugin_format, (factory, accept) in list(Image.OPEN.items()):
+        monkeypatch.setitem(Image.OPEN, plugin_format, (_recording(factory, plugin_format, tried), accept))
+    sign_in(client, MEMBER)
+    response = _add(client, bucket, "garbled", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+    assert response.status_code == 422
+    assert response.json()["error_code"] == "INVALID_IMAGE"
+    assert tried == ["PNG"]
+    assert _versions(bucket, f"icons/emoji/{WORKSPACE}/") == []
+
+
+def _recording(factory: Callable[..., Any], plugin_format: str, tried: list[str]) -> Callable[..., Any]:
+    """Wrap a Pillow decoder factory so every attempt to parse with it is noted."""
+
+    def attempt(fp: Any, filename: Any = None) -> Any:
+        """Note the decoder's format, then let it parse."""
+        tried.append(plugin_format)
+        return factory(fp, filename)
+
+    return attempt
 
 
 def test_names_are_unique_per_workspace(client: TestClient, bucket: Any, workspace: str) -> None:

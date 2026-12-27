@@ -1,7 +1,8 @@
 /**
  * The change socket client: reading notices, mapping them to query keys,
  * matching prefixes against the live keys, gathering a burst into one flush,
- * reconnecting with backoff, the heartbeat, and the shared health flag.
+ * reconnecting with backoff, the heartbeat, the shared health flag, and the
+ * notice subscription the local store pulls on.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ import {
   noticeTargets,
   parseNotice,
   subscribeRealtimeHealth,
+  subscribeRealtimeNotices,
   trackLiveKey,
   type ChangeNotice,
   type SocketLike,
@@ -92,6 +94,12 @@ describe('parseNotice', () => {
     });
   });
 
+  it('reads a team config notice', () => {
+    expect(parseNotice(wire({ kind: 'config', id: 'status#s1' }))?.kind).toBe(
+      'config'
+    );
+  });
+
   it('takes a missing team as null', () => {
     expect(parseNotice(wire({ kind: 'project', team_id: null }))?.teamId).toBe(
       null
@@ -163,6 +171,12 @@ describe('noticeTargets', () => {
       parseNotice(wire({ kind: 'initiative', id: 'ini-1' }))!
     );
     expect(targets.keys).toContainEqual(['initiative', WS, 'ini-1']);
+  });
+
+  it('leaves a config notice to the local store and marks no query', () => {
+    expect(
+      noticeTargets(parseNotice(wire({ kind: 'config', id: 'status#s1' }))!)
+    ).toEqual({ keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] });
   });
 });
 
@@ -374,6 +388,23 @@ describe('RealtimeConnection', () => {
     latest().open();
     latest().deliver({ action: 'pong', connected: false });
     expect(sockets[0]!.closed?.code).toBe(4000);
+  });
+
+  it('hands every notice for its workspace to the notice listeners', async () => {
+    const heard: ChangeNotice[] = [];
+    const unsubscribe = subscribeRealtimeNotices((notice) => {
+      heard.push(notice);
+    });
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire());
+    latest().deliver(wire({ kind: 'config', id: 'label#l1' }));
+    latest().deliver(wire({ workspace_id: 'other' }));
+    unsubscribe();
+    latest().deliver(wire());
+
+    expect(heard.map((notice) => notice.kind)).toEqual(['issue', 'config']);
   });
 
   it('reports health while open and stops cleanly', async () => {

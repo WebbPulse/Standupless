@@ -133,9 +133,11 @@ def _resized(image: Any, image_format: str) -> bytes:
 def process_emoji_image(owner: IconOwner, key: str) -> None:
     """Decode one committed emoji upload, refuse a bad one, and shrink a large one in place.
 
-    The type is checked against what Pillow actually decodes, the pixel count and
-    frame count are bounded before any frame is decoded, and an image already
-    within `EMOJI_SIZE` is left byte for byte as uploaded.
+    Pillow is offered only the allowlisted formats, so bytes it cannot read as one
+    of them are refused without any other decoder parsing them. The type is
+    checked against what Pillow actually decodes, the pixel count and frame
+    count are bounded before any frame is decoded, and an image already within
+    `EMOJI_SIZE` is left byte for byte as uploaded.
     """
     from PIL import Image, UnidentifiedImageError
 
@@ -150,7 +152,7 @@ def process_emoji_image(owner: IconOwner, key: str) -> None:
     if len(body) > MAX_EMOJI_BYTES:
         raise _invalid(owner, key, f"Custom emoji are limited to {MAX_EMOJI_BYTES} bytes", "UPLOAD_TOO_LARGE")
     try:
-        with Image.open(io.BytesIO(body)) as image:
+        with Image.open(io.BytesIO(body), formats=list(EMOJI_CONTENT_TYPES.values())) as image:
             if image.format != expected:
                 raise _invalid(owner, key, "The file is not the image type it claims to be")
             width, height = image.size
