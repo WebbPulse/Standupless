@@ -744,7 +744,7 @@ export const useIssueCollection = (
     issues: overlaid,
     update,
     layOver,
-  } = useOptimisticIssues(workspaceId, read, queryKey);
+  } = useOptimisticIssues(workspaceId, read, queryKey, local?.store ?? null);
   const issues = useMemo(
     () => overlaid.filter((issue) => !hidden.has(issue.id)),
     [overlaid, hidden]

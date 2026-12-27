@@ -761,6 +761,17 @@ describe('LocalStore issue edits', () => {
     expect(leader.mirror.issues.get('e2')?.estimate).toBe('3');
   });
 
+  it('takes edits only of issues it holds, and none once closed', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const store = await openTab({ writes: transport(server) });
+    await store.whenIdle();
+
+    expect(store.holdsIssue('e1')).toBe(true);
+    expect(store.holdsIssue('elsewhere')).toBe(false);
+    store.close();
+    expect(store.holdsIssue('e1')).toBe(false);
+  });
+
   it('answers unheld when it takes no edits', async () => {
     const store = await openTab();
     await store.whenIdle();

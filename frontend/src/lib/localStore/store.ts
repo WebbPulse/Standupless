@@ -390,6 +390,18 @@ export class LocalStore {
   }
 
   /**
+   * Whether {@link LocalStore.writeIssue} takes an edit of this issue now.
+   *
+   * @param issueId - The issue.
+   * @returns True while the store is open, takes edits, and holds the issue.
+   */
+  holdsIssue(issueId: string): boolean {
+    return (
+      this.writer !== null && !this.closed && this.mirror.issues.has(issueId)
+    );
+  }
+
+  /**
    * Edits an issue the store holds: the edit shows at once in this tab's
    * reads, is written through the issue's PATCH route, and is taken back with
    * a notice when the server refuses it or cannot be reached.
