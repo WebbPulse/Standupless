@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { StatusRead } from '../types/Api';
+import { FOCUS_FIELD } from './focusGrouping';
 import {
   countedKeysOf,
   listGroupCount,
@@ -26,6 +27,19 @@ describe('withGroupTotals', () => {
     expect(
       withGroupTotals({ team_id: 't' }, { layout: 'list', groupBy: 'project' })
     ).toEqual({ team_id: 't', totals_by: 'project' });
+  });
+
+  it('asks for Focus counts, which the server also pages in section order', () => {
+    expect(
+      withGroupTotals(
+        { assignee_id: 'me' },
+        { layout: 'list', groupBy: FOCUS_FIELD }
+      )
+    ).toEqual({ assignee_id: 'me', totals_by: 'focus' });
+  });
+
+  it('keys a Focus group by its section', () => {
+    expect(countedKeysOf(FOCUS_FIELD, 'urgent', STATUSES)).toEqual(['urgent']);
   });
 
   it('leaves other groupings alone', () => {

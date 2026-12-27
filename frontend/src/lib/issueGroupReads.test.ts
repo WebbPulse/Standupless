@@ -289,6 +289,40 @@ describe('readPageRun', () => {
     expect(run.paging.unread).toEqual({ 'user-1': 18, none: 9 });
   });
 
+  it('keeps the Focus section counts, less the rows read in each section the server named', async () => {
+    listIssues
+      .mockResolvedValueOnce({
+        issues: [issue('a', 'todo'), issue('b', 'doing')],
+        next_cursor: 'c1',
+        total: 12,
+        total_is_lower_bound: false,
+        group_totals: { urgent: 2, sla: 1, active: 9 },
+        focus_sections: { a: 'urgent', b: 'urgent' },
+      })
+      .mockResolvedValueOnce({
+        issues: [issue('c', 'todo'), issue('d', 'todo')],
+        next_cursor: 'c2',
+        focus_sections: { c: 'sla', d: 'active' },
+      });
+
+    const run = await readPageRun(
+      'ws-1',
+      { assignee_id: 'me', totals_by: 'focus' },
+      null,
+      2,
+      2,
+      signal
+    );
+
+    expect(listIssues).toHaveBeenLastCalledWith('ws-1', {
+      assignee_id: 'me',
+      totals_by: 'focus',
+      limit: 2,
+      cursor: 'c1',
+    });
+    expect(run.paging.unread).toEqual({ urgent: 0, sla: 0, active: 8 });
+  });
+
   it('keys status counts by status id, triage rows under triage', async () => {
     listIssues.mockResolvedValueOnce({
       issues: [issue('a', 'todo'), { ...issue('b', 'todo'), in_triage: true }],
