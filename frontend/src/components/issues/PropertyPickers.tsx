@@ -77,6 +77,7 @@ import type {
 import Avatar from '../ui/avatar';
 import { Combobox, type ComboboxOption } from '../ui/combobox';
 import { PriorityGlyph } from '../ui/glyphs';
+import { Skeleton } from '../ui/skeleton';
 import { StatusIcon } from '../ui/StatusIcon';
 import MilestoneGlyph from '../planning/MilestoneGlyph';
 import { Popover, type PopoverTriggerProps } from '../ui/popover';
@@ -368,6 +369,8 @@ export interface AssigneePickerProps extends PickerBaseProps {
   onChange: (userId: string | null) => void;
   /** Lists the signed in person first, marked as such. */
   currentUserId?: string;
+  /** True while the assignee is set but the people are still being read. */
+  loading?: boolean;
 }
 
 /**
@@ -381,6 +384,7 @@ export const AssigneePicker: React.FC<AssigneePickerProps> = ({
   value,
   onChange,
   currentUserId,
+  loading = false,
   ...base
 }) => {
   const variant = base.variant ?? 'rail';
@@ -429,6 +433,8 @@ export const AssigneePicker: React.FC<AssigneePickerProps> = ({
       icon={
         value === null ? (
           <LuCircleDashed className="h-3.5 w-3.5" />
+        ) : loading ? (
+          <Skeleton className="h-4 w-4 rounded-full" />
         ) : (
           <Avatar
             name={current === undefined ? '?' : personLabel(current)}
@@ -441,7 +447,9 @@ export const AssigneePicker: React.FC<AssigneePickerProps> = ({
       text={
         value === null
           ? emptyText(variant, 'Assignee', 'No assignee')
-          : personLabel(current)
+          : loading
+            ? 'Loading assignee'
+            : personLabel(current)
       }
       empty={value === null}
     />
