@@ -1507,7 +1507,7 @@ def _held_issue(repositories: Any, github: FakeGitHub) -> tuple[Any, Any]:
 
 
 @pytest.mark.parametrize("digits", ["1" * 20, "1" * 4301])
-def test_a_status_linking_an_oversized_job_id_does_not_stop_the_release(
+def test_a_lone_oversized_job_id_holds_the_release_until_the_last_recheck(
     repositories: Any,
     installed: str,
     github: FakeGitHub,
@@ -1515,26 +1515,36 @@ def test_a_status_linking_an_oversized_job_id_does_not_stop_the_release(
     rechecks: list[dict[str, Any]],
     digits: str,
 ) -> None:
-    """A job id too long to be one reads as no Actions job, and the commit's real job still decides."""
+    """A job id too long to be one is not a deploy from elsewhere: it is held, and never released."""
+    _held_issue(repositories, github)
+    run.deployments = [(100, "success", digits)]
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(THIRD))
+
+    assert _releases(repositories) == []
+    assert len(rechecks) == 1
+
+    last = {**rechecks[0]["payload"]["body"], "attempt": RECHECK_ATTEMPTS_MAX}
+    handle_deployment_recheck(repositories, WORKSPACE, last)
+
+    assert _releases(repositories) == []
+    assert len(rechecks) == 1
+
+
+@pytest.mark.parametrize("digits", ["1" * 20, "1" * 4301])
+def test_an_oversized_job_id_beside_a_finished_job_holds_the_release(
+    repositories: Any,
+    installed: str,
+    github: FakeGitHub,
+    run: FakeRun,
+    rechecks: list[dict[str, Any]],
+    digits: str,
+) -> None:
+    """Another job's passing run does not vouch for the one that cannot be read."""
     _held_issue(repositories, github)
     run.deployments = [(101, "success", digits), (100, "success", 1000)]
     run.jobs = {1000: ("deploy / Resolve", 7)}
     run.suites = {7: ("completed", "success")}
-
-    handle_deployment_status(repositories, WORKSPACE, _delivery(THIRD))
-
-    assert len(_releases(repositories)) == 1
-    assert rechecks == []
-
-
-def test_an_oversized_job_id_does_not_settle_a_running_deploy(
-    repositories: Any, installed: str, github: FakeGitHub, run: FakeRun, rechecks: list[dict[str, Any]]
-) -> None:
-    """One unreadable status leaves the verdict to the commit's real job, whose unfinished run holds the release."""
-    _held_issue(repositories, github)
-    run.deployments = [(101, "success", "1" * 4301), (100, "success", 1000)]
-    run.jobs = {1000: ("deploy / Resolve", 7)}
-    run.suites = {7: ("in_progress", None)}
 
     handle_deployment_status(repositories, WORKSPACE, _delivery(THIRD))
 
