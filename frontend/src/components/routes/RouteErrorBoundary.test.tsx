@@ -69,6 +69,26 @@ describe('RouteErrorBoundary', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('draws the Standupless fallback rather than the shared default copy', () => {
+    failure = new Error('Render failed');
+    renderBoundary();
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('This page could not be shown');
+    expect(alert).toHaveTextContent(
+      'Something went wrong while showing this page.'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Reload page' })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Something went wrong')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'This page failed to load. Try again, or go to another page.'
+      )
+    ).not.toBeInTheDocument();
+  });
+
   it('names what failed, so a screenshot of the error can be traced', () => {
     failure = new TypeError(
       "Cannot read properties of undefined (reading 'name')"

@@ -12,7 +12,7 @@
  */
 
 import { isChunkLoadError } from '@webbpulse/app-shell';
-import { RouteErrorBoundary as SharedRouteErrorBoundary } from '@webbpulse/app-shell/react-router';
+import { LeanRouteErrorBoundary } from '@webbpulse/app-shell/react-router/lean';
 import type React from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -82,7 +82,7 @@ const ReloadingScreen: React.FC = () => (
 );
 
 /**
- * Styles the shared route error boundary for Standupless: the cold start
+ * Styles the shared lean route error boundary for Standupless: the cold start
  * screen while a chunk reload is on its way, the given fallback otherwise,
  * and a reset whenever the address changes.
  *
@@ -96,7 +96,7 @@ export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({
 }) => {
   const { pathname } = useLocation();
   return (
-    <SharedRouteErrorBoundary
+    <LeanRouteErrorBoundary
       resetKey={pathname}
       reloadingFallback={<ReloadingScreen />}
       {...(reloadForChunk === undefined
@@ -105,7 +105,7 @@ export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({
       fallback={({ error, retry }) => <Fallback error={error} retry={retry} />}
     >
       {children}
-    </SharedRouteErrorBoundary>
+    </LeanRouteErrorBoundary>
   );
 };
 

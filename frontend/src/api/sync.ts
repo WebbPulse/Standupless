@@ -1,13 +1,15 @@
 /**
- * The workspace sync routes a local store bootstraps from: the reference data
- * every issue row resolves against, and one team's issues a page at a time,
- * without their descriptions. Every answer is parsed against its schema, since
+ * The workspace sync routes a local store bootstraps from and keeps current
+ * with: the reference data every issue row resolves against, one team's
+ * issues a page at a time, without their descriptions, and the change feed
+ * read by per-team cursor. Every answer is parsed against its schema, since
  * what comes back is written to the device as it is.
  */
 
 import type { z } from 'zod';
 import apiClient from './client';
 import {
+  SyncChangesReadSchema,
   SyncIssuePageReadSchema,
   SyncReferenceReadSchema,
 } from './schemas.generated';
@@ -17,6 +19,15 @@ export type SyncReference = z.infer<typeof SyncReferenceReadSchema>;
 
 /** One page of one team's issues, with its next cursor and, last, the team's change feed cursor. */
 export type SyncIssuePage = z.infer<typeof SyncIssuePageReadSchema>;
+
+/** One pull of the workspace change feed: each team's changes and cursor, the team set diff, and the reference when it moved. */
+export type SyncChanges = z.infer<typeof SyncChangesReadSchema>;
+
+/** What a change pull sends: the cursor held for each team and the reference tag held. */
+export interface SyncChangesRequest {
+  cursors: Record<string, string>;
+  reference_etag?: string;
+}
 
 /** Which half of a team's issues a page reads: open work, or completed and cancelled work. */
 export type SyncPhase = 'active' | 'closed';
@@ -102,4 +113,38 @@ export const getSyncIssuePage = async (
     }
   );
   return SyncIssuePageReadSchema.parse(response.data);
+};
+
+/**
+ * The route a workspace's change feed is pulled from.
+ *
+ * @param workspaceId - The workspace to read.
+ * @returns The route.
+ */
+export const syncChangesPath = (workspaceId: string): string =>
+  `${syncPath(workspaceId)}/changes`;
+
+/**
+ * Pulls what changed in each team since the cursors the store holds.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param request - The cursor per team, and the reference tag held.
+ * @param signal - Cancels the read.
+ * @returns Each team's changes and next cursor, the team set diff, and the reference when it moved.
+ * @throws ApiError when the server refuses the read.
+ */
+export const pullSyncChanges = async (
+  workspaceId: string,
+  request: SyncChangesRequest,
+  signal?: AbortSignal
+): Promise<SyncChanges> => {
+  const response = await apiClient.post<SyncChanges>(
+    syncChangesPath(workspaceId),
+    request,
+    {
+      parse: SyncChangesReadSchema,
+      ...(signal === undefined ? {} : { signal }),
+    }
+  );
+  return SyncChangesReadSchema.parse(response.data);
 };
