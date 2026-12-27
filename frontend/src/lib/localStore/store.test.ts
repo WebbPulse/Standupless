@@ -3,8 +3,9 @@
  * tabs follow its broadcasts, leadership passes on close without a second
  * bootstrap, a schema bump discards the old database, another person's
  * database is deleted at start-up, a wipe closes every tab,
- * eviction under a small budget drops closed work before open work, and the
- * leader keeps the store current from the change feed.
+ * eviction under a small budget drops closed work before open work, the
+ * leader keeps the store current from the change feed, and two tabs editing
+ * one issue converge on the server's row.
  */
 
 import { IDBFactory } from 'fake-indexeddb';
@@ -22,8 +23,14 @@ import {
 import { openLocalDatabase } from './database';
 import { LOCAL_STORE_SCHEMA_VERSION, localStoreName } from './names';
 import { PULL_FALLBACK_DOWN_MS } from './puller';
-import { LocalStore, type LocalStoreOptions } from './store';
-import { StoreMessageSchema } from './types';
+import type { IssueRead } from '../../types/Api';
+import {
+  LocalStore,
+  type IssueWriteTransport,
+  type LocalStoreOptions,
+} from './store';
+import { StoreMessageSchema, type SyncIssue } from './types';
+import type { IssueFieldPatch } from './writes';
 import { wipeLocalStores } from './wipe';
 
 const USER = 'user-1';
@@ -631,5 +638,136 @@ describe('LocalStore change pull', () => {
     await follower.pull();
 
     expect(source.changeCalls).toHaveLength(1);
+  });
+});
+
+describe('LocalStore issue edits', () => {
+  /** The issue rows a fake server holds, written by each PATCH in the order it arrives. */
+  class FakeIssueServer {
+    private readonly rows = new Map<string, SyncIssue>();
+    private writes = 0;
+
+    /**
+     * Builds the server over the rows the store bootstraps.
+     *
+     * @param initial - The rows it starts with.
+     */
+    constructor(initial: readonly SyncIssue[]) {
+      for (const row of initial) this.rows.set(row.id, row);
+    }
+
+    /**
+     * Writes a patch, queues the new row on the change feed, and answers it.
+     *
+     * @param issueId - The issue.
+     * @param patch - The fields written.
+     * @returns The row as written, without its revision.
+     */
+    send = (issueId: string, patch: IssueFieldPatch): Promise<IssueRead> => {
+      const held = this.rows.get(issueId);
+      if (held === undefined) return Promise.reject(new Error('missing'));
+      this.writes += 1;
+      const row: SyncIssue = {
+        ...held,
+        ...patch,
+        revision: held.revision + 1,
+        updated_at: `2026-12-20T00:0${String(this.writes)}:00Z`,
+      };
+      this.rows.set(issueId, row);
+      source.feed.push(
+        syncChanges({
+          teams: [
+            {
+              team_id: row.team_id,
+              cursor: `c-${String(this.writes)}`,
+              issues: [row],
+            },
+          ],
+        })
+      );
+      const { revision: _revision, ...answer } = row;
+      return Promise.resolve({ ...answer, body: null });
+    };
+
+    /**
+     * The row as the server holds it now.
+     *
+     * @param issueId - The issue.
+     * @returns The row.
+     */
+    row(issueId: string): SyncIssue | undefined {
+      return this.rows.get(issueId);
+    }
+  }
+
+  /**
+   * The write transport over a fake server, collecting notices.
+   *
+   * @param server - The server.
+   * @param notices - Where notices go.
+   * @returns The transport.
+   */
+  const transport = (
+    server: FakeIssueServer,
+    notices: string[] = []
+  ): IssueWriteTransport => ({
+    send: server.send,
+    isOnline: () => true,
+    notify: (message) => {
+      notices.push(message);
+    },
+  });
+
+  it('converges two tabs editing the same issue on the server’s final row', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const leader = await openTab({ tabId: 'a', writes: transport(server) });
+    const follower = await openTab({ tabId: 'b', writes: transport(server) });
+    await leader.whenIdle();
+
+    const fromLeader = leader.writeIssue('e1', { priority: 'urgent' });
+    const fromFollower = follower.writeIssue('e1', {
+      priority: 'high',
+      assignee_id: 'user-2',
+    });
+    expect(leader.mirror.visibleIssue('e1')?.priority).toBe('urgent');
+    expect(follower.mirror.visibleIssue('e1')?.priority).toBe('high');
+    expect(await fromLeader).toMatchObject({ ok: true });
+    expect(await fromFollower).toMatchObject({ ok: true });
+
+    const final = server.row('e1');
+    await vi.waitFor(async () => {
+      await leader.whenIdle();
+      expect(follower.mirror.issues.get('e1')).toEqual(final);
+    });
+    expect(final).toMatchObject({ priority: 'high', assignee_id: 'user-2' });
+    expect(leader.mirror.visibleIssue('e1')).toEqual(final);
+    expect(follower.mirror.visibleIssue('e1')).toEqual(final);
+    expect(leader.mirror.overlayCount).toBe(0);
+    expect(follower.mirror.overlayCount).toBe(0);
+  });
+
+  it('has the leader pull when another tab’s edit is written', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b', writes: transport(server) });
+    await leader.whenIdle();
+
+    await follower.writeIssue('e2', { estimate: '3' });
+
+    await vi.waitFor(() => {
+      expect(source.changeCalls).toHaveLength(1);
+    });
+    await leader.whenIdle();
+    expect(leader.mirror.issues.get('e2')?.estimate).toBe('3');
+  });
+
+  it('answers unheld when it takes no edits', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(await store.writeIssue('e1', { priority: 'urgent' })).toEqual({
+      ok: false,
+      reason: 'unheld',
+    });
   });
 });

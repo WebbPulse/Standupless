@@ -2,7 +2,8 @@
  * Which list queries the local store answers, and with which rows: every
  * filter it decides matches the server's meaning, a query it cannot decide
  * exactly answers null, and closed work it has not read is named as pending
- * so a list never shows it as complete.
+ * so a list never shows it as complete. Rows are read with this tab's
+ * pending edits laid over them.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -84,6 +85,17 @@ describe('readLocalIssues', () => {
     expect(read?.issues.map((issue) => issue.id)).toEqual(['1']);
     expect(read?.issues[0]?.body).toBeNull();
     expect(read?.issues[0]).not.toHaveProperty('revision');
+  });
+
+  it('filters on the edits laid over a row, not the row stored', () => {
+    hold([syncIssue('1', 'eng'), syncIssue('2', 'eng')]);
+    mirror.overlay('edit-1', '1', { status_id: 'eng-doing' });
+
+    expect(ids({ team_id: 'eng', status_id: 'eng-doing' })).toEqual(['1']);
+    expect(ids({ team_id: 'eng', status_id: 'eng-todo' })).toEqual(['2']);
+
+    mirror.drop('edit-1');
+    expect(ids({ team_id: 'eng', status_id: 'eng-doing' })).toEqual([]);
   });
 
   it('reads several named teams together', () => {

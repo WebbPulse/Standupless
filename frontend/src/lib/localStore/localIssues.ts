@@ -259,7 +259,8 @@ const listRow = (issue: SyncIssue): OrderedIssueRead => {
 };
 
 /**
- * Answers a list's query from the mirror.
+ * Answers a list's query from the mirror, with this tab's pending edits laid
+ * over the rows.
  *
  * @param mirror - The store's in-memory copy.
  * @param query - The list's query.
@@ -308,7 +309,7 @@ export const readLocalIssues = (
   }
 
   const issues = teams.flatMap((teamId) =>
-    mirror.issuesOfTeam(teamId).filter(test).map(listRow)
+    mirror.visibleIssuesOfTeam(teamId).filter(test).map(listRow)
   );
   return { issues, closedPendingTeams, closedPendingStatuses };
 };
