@@ -91,6 +91,7 @@ import {
   writeViewState,
   type ViewState,
 } from '../../lib/issueView';
+import { withGroupTotals } from '../../lib/groupTotals';
 import { teamCyclesPath } from '../../lib/paths';
 import { cyclesKey } from '../../lib/queryKeys';
 import {
@@ -531,7 +532,7 @@ export const CycleDetail: React.FC = () => {
   const collection = useIssueCollection(
     workspaceId,
     `cycle:${teamId}:${cycleIds.join(',')}`,
-    viewStateQuery(state, issueQuery),
+    withGroupTotals(viewStateQuery(state, issueQuery), state),
     workspaceId !== '' && issuesEnabled
   );
 

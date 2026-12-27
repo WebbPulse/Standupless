@@ -104,6 +104,12 @@ import { ParentPrefix, SubIssueProgressChip, TreeGuides } from './SubIssueCues';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import GroupLoadFoot from './GroupLoadFoot';
 import { groupLoadCount } from '../../../lib/statusGroupLoading';
+import {
+  countedKeysOf,
+  listGroupCount,
+  topGroupField,
+} from '../../../lib/groupTotals';
+import { formatCount } from '@webbpulse/api-client';
 import { useCoarsePointer } from '../../../hooks/useCoarsePointer';
 import { useSwipeActions } from '../../../hooks/useSwipeActions';
 import { useLatestCallback } from '../../../hooks/useLatestCallback';
@@ -126,7 +132,9 @@ export interface IssueSection {
  * total estimate when the view's group header asks for it, and a customer's
  * request count when the group carries one. A status group read one page at
  * a time counts from its total, "N+" while the total is a floor, and shows no
- * count before it has been read.
+ * count before it has been read. A group of a list read as one query counts
+ * its rows held plus the ones page one counted but no page has read yet, and
+ * reads "N+" while pages remain for a grouping page one does not count.
  */
 export const GroupFigure: React.FC<{
   issues: readonly OrderedIssueRead[];
@@ -139,13 +147,31 @@ export const GroupFigure: React.FC<{
     groupKey === undefined || env.state.groupHeader === 'estimate'
       ? undefined
       : env.groupLoad?.(groupKey);
+  const listLoad =
+    load === undefined &&
+    groupKey !== undefined &&
+    env.state.groupHeader !== 'estimate'
+      ? env.listLoad
+      : undefined;
   const figure =
-    load === undefined
-      ? groupFigure(issues, env.state.groupHeader, {
-          scaleFor: env.scaleFor,
-          countsUnestimated: env.countsUnestimated,
-        })
-      : groupLoadCount(load);
+    load !== undefined
+      ? groupLoadCount(load)
+      : listLoad !== undefined && groupKey !== undefined
+        ? formatCount(
+            listGroupCount(
+              listLoad,
+              countedKeysOf(
+                topGroupField(env.state),
+                groupKey,
+                env.context.statuses
+              ),
+              issues.length
+            )
+          )
+        : groupFigure(issues, env.state.groupHeader, {
+            scaleFor: env.scaleFor,
+            countsUnestimated: env.countsUnestimated,
+          });
   return (
     <>
       {figure !== null && (
