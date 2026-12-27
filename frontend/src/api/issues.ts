@@ -104,7 +104,7 @@ export const ME = 'me';
 export const NONE = 'none';
 
 /** The groupings whose per-group counts a list's page one can carry. */
-export type ListGroupTotalsBy = 'assignee' | 'project';
+export type ListGroupTotalsBy = 'assignee' | 'project' | 'focus';
 
 /** The customer filter value that keeps rows with a request marked important. */
 export const IMPORTANT_CUSTOMER = 'important';
@@ -364,6 +364,9 @@ const readIssuePage = (body: IssueListRead | undefined): IssueListRead => ({
   ...(body?.group_totals === undefined
     ? {}
     : { group_totals: body.group_totals }),
+  ...(body?.focus_sections === undefined
+    ? {}
+    : { focus_sections: body.focus_sections }),
 });
 
 /**

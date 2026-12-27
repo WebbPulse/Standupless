@@ -11,6 +11,7 @@
 import type { CountState } from '@webbpulse/api-client';
 import type { IssueListFilters, ListGroupTotalsBy } from '../api/issues';
 import type { StatusRead } from '../types/Api';
+import { FOCUS_FIELD } from './focusGrouping';
 import { statusGroupKey, type GroupField, type ViewState } from './issueView';
 import type { StatusGroupLoad } from './statusGroupLoading';
 import { TRIAGE_GROUP_KEY } from './triageStatus';
@@ -32,15 +33,19 @@ export const topGroupField = (
 
 /**
  * The grouping a list's page one is asked to count per group, for the
- * groupings the server keeps counts by beyond status.
+ * groupings the server counts beyond status: assignee and project from its
+ * count slices, and Focus, which the server also pages section by section so
+ * rows only ever arrive in or below the section being read.
  *
  * @param field - The field the view's top-level groups are drawn by.
  * @returns The grouping to ask for, or undefined for none.
  */
 export const groupTotalsBy = (
   field: GroupField
-): ListGroupTotalsBy | undefined =>
-  field === 'assignee' || field === 'project' ? field : undefined;
+): ListGroupTotalsBy | undefined => {
+  if (field === 'assignee' || field === 'project') return field;
+  return field === FOCUS_FIELD ? 'focus' : undefined;
+};
 
 /**
  * A list's query with its page one asked to count the view's groups.

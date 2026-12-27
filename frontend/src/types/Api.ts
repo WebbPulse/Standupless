@@ -1372,9 +1372,12 @@ export interface IssueListRead {
   status_totals?: Record<string, number> | null;
   /**
    * The whole list's count per assignee or project id named by `totals_by`,
-   * `none` for issues with neither, on the first page when known exactly.
+   * `none` for issues with neither, on the first page when known exactly;
+   * with `totals_by=focus`, the count per Focus section.
    */
   group_totals?: Record<string, number> | null;
+  /** With `totals_by=focus`, the Focus section each issue on the page landed in, by issue id. */
+  focus_sections?: Record<string, string> | null;
 }
 
 /** A new issue submission. The key is allocated by the server. */
