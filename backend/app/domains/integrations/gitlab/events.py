@@ -178,9 +178,7 @@ def handle(repositories: Repositories, payload: Mapping[str, Any], event_at: dat
 
     node = node_id(connection.instance_url, project_id, iid)
     pr_updated_ms = source_millis(_updated_at(attributes, event_at))
-    found = linking.extract(
-        prefixes, branch=branch, title=title, body=description, promotion=linking.is_promotion_branch(branch)
-    )
+    found = linking.extract(prefixes, branch=branch, title=title, body=description)
     issues = _resolve_issues(repositories, workspace_id, found)
     issues = {key: issue for key, issue in issues.items() if issue.team_id in reachable}
 

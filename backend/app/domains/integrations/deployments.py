@@ -54,7 +54,7 @@ from app.common.core.config import settings
 from app.common.db.dynamo.github import RELEASE_SOURCE_DEPLOYMENTS, CompareResult, GithubRepository, IssueLink
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.releases import PipelineStage, Release
-from app.common.issue_key_search import commit_subject, own_keys
+from app.common.issue_key_search import commit_subject
 from app.common.planning_rules import unprocessable
 
 _log = logging.getLogger(__name__)
@@ -253,7 +253,8 @@ class _GitHub:
             if pull is None:
                 result.append((commit_sha, message))
                 continue
-            result.append((commit_sha, _with_pull_keys(message, pull.title, pull.head_ref)))
+            subject, _, rest = message.partition("\n")
+            result.append((commit_sha, f"{subject} {pull.title} {pull.head_ref}\n{rest}".rstrip("\n")))
         return result
 
     def _remember_stored(self, numbers: list[int]) -> None:
@@ -332,27 +333,6 @@ def _version_for(github: _GitHub, pull: Any, sha: str, ref: str | None) -> str |
     if pull is not None and github_deployments.promotion_name(pull) is not None:
         return None
     return github.version_tag(sha, ref)
-
-
-def _with_pull_keys(message: str, title: str, head_ref: str) -> str:
-    """A commit message whose subject opens with the keys its pull request names as its own.
-
-    Those are every key the branch names and the keys that open the title or end
-    it in brackets, so they count as a subject key does. The rest of the title
-    follows them, where a key it only mentions moves nothing.
-
-    Args:
-        message: The commit message, whose subject names no key.
-        title: The pull request's title.
-        head_ref: The pull request's head branch.
-
-    Returns:
-        The message with the pull request's keys and title joined to its subject line.
-    """
-    keys = [match.group(0) for match in _KEY_LIKE.finditer(f"{head_ref} {own_keys(title)}")]
-    subject, _, rest = message.partition("\n")
-    lead = f"{', '.join(keys)}: " if keys else ""
-    return f"{lead}{subject} {title}\n{rest}".rstrip("\n")
 
 
 def _pull_number(message: str) -> int | None:

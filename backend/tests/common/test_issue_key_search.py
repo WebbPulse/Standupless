@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from typing import Sequence
 
 import pytest
 
@@ -96,47 +95,3 @@ def test_a_long_whitespace_run_after_a_key_is_scanned_in_linear_time(tail: str) 
     assert referenced == {("team-a", 2): "refs"}
     assert related == {("team-a", 3): "relates to"}
     assert elapsed < 0.5
-
-
-def _moving(
-    *, title: str = "", body: str = "", commit_messages: Sequence[str] = (), promotion: bool = False
-) -> set[str]:
-    """The keys `extract` says move for these pull request sources."""
-    found = extract(PREFIXES, title=title, body=body, commit_messages=commit_messages, promotion=promotion)
-    return {row.key for row in found if row.moves_status}
-
-
-@pytest.mark.parametrize(
-    ("title", "moving"),
-    [
-        ("ABC-1: Allowlist a rule until XYZ-2", {"ABC-1"}),
-        ("ABC-1 ABC-2: Add export", {"ABC-1", "ABC-2"}),
-        ("[ABC-1, XYZ-2] Ship both", {"ABC-1", "XYZ-2"}),
-        ("Fix login (ABC-1)", {"ABC-1"}),
-        ("Fix login after XYZ-2 (ABC-1)", {"ABC-1"}),
-        ("Fix login after XYZ-2", set()),
-    ],
-)
-def test_only_the_keys_a_title_names_as_its_own_move(title: str, moving: set[str]) -> None:
-    """A key later in a title is mentioned in passing and links without moving (STUP-1245, FLAG-112)."""
-    assert _moving(title=title) == moving
-    assert {row.key for row in extract(PREFIXES, title=title)} >= moving
-
-
-def test_a_squash_subject_follows_the_title_rule() -> None:
-    """A squash commit repeats the title, so a key mentioned later in it moves nothing at release either."""
-    assert _moving(commit_messages=["ABC-1: Allowlist a rule until XYZ-2 (#103)"]) == {"ABC-1"}
-
-
-def test_a_closing_word_still_moves_a_key_the_title_only_mentions() -> None:
-    """`Fixes` is said on purpose, wherever the key sits."""
-    assert _moving(title="ABC-1: Tidy up", body="Fixes XYZ-2") == {"ABC-1", "XYZ-2"}
-
-
-def test_a_release_title_moves_every_key_it_lists() -> None:
-    """A release's title lists what it ships, and a merge commit of a release repeats it."""
-    assert _moving(title="Release 2026-12-16: ABC-1 home perf, XYZ-2 trust", promotion=True) == {"ABC-1", "XYZ-2"}
-    assert _moving(commit_messages=["Merge pull request #88 from acme/release/2026-12-17-e24b\n\nShip ABC-1"]) == {
-        "ABC-1"
-    }
-    assert _moving(commit_messages=["Merge pull request #12 from acme/abc-9-x\n\nShip ABC-1"]) == set()
