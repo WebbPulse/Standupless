@@ -65,6 +65,22 @@ describe('describeActivity', () => {
     );
   });
 
+  it('says a release shipped every linked pull request but Refs held the issue', () => {
+    expect(
+      text({
+        actor_id: 'github',
+        actor_kind: 'github',
+        field: 'release_held',
+        to: 'acme/app#90',
+      })
+    ).toBe(
+      'released every linked pull request in acme/app#90, held open by Refs'
+    );
+    expect(text({ field: 'release_held', to: null })).toBe(
+      'released every linked pull request, held open by Refs'
+    );
+  });
+
   it('names both statuses of a move', () => {
     expect(text({ field: 'status_id', from: 'st-todo', to: 'st-doing' })).toBe(
       'changed the status from Todo to In Progress'

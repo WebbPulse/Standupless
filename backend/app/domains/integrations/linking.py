@@ -12,13 +12,16 @@ As in Linear, only a key in the branch name, in the title, in a commit's subject
 line, or right after a magic word moves an issue's status. A key the body or a
 commit's body mentions in passing still links the pull request to the issue, and
 moves nothing. A key named after a contributing word such as `Refs` or `Updates`
-moves as the pull request opens but never on its merge, which only a closing word
-may trigger. A key named after `Relates to` or `Related to` only links.
+moves as the pull request opens but never finishes the issue on its merge. A key
+named after `Relates to` or `Related to` only links.
 
-Only a closing word finishes an issue. A bare key, in a branch, a title or a
-commit's subject, moves its issue forward through the team's rules but never into
-a completed status, because every pull request of a multi-part change carries the
-key and only the one that says `Fixes` ends the work.
+A closing word finishes an issue, and so does a key the pull request names bare in
+its branch or title, as Linear treats an ID there: its merge may take a team's
+stored rule into a completed status, directly or when a release ships it. A key in
+a commit's subject alone moves its issue forward but never finishes it. `Refs`
+holds the key on merge even when the title or branch also carries it, because it
+is how a pull request says it is only part of the work. Either way, the issue
+finishes only once every pull request linked to it has shipped.
 """
 
 from __future__ import annotations
@@ -57,16 +60,27 @@ def cited_pull_number(message: str) -> int | None:
 def link_closes(link: Any) -> bool | None:
     """Whether a merged pull request's link closed its issue, or `None` when the row cannot say.
 
-    Only a closing word closes. A bare key or one named after `Refs` links the
-    pull request without finishing the issue, since every slice of a multi-part
-    change carries the key. A row written before the hold was stored and with no
-    closing word carries no answer, so the caller falls back to the commit text.
+    A closing word closes, and so does a key the pull request named bare in its
+    branch or title: a link that moves its issue, does not hold it and records
+    `names_bare`. A key named only in a commit's subject moves without closing, a
+    key named after `Refs` holds, and one named after a related word only links.
+    A row written before the hold was stored and with no closing word carries no
+    answer, so the caller falls back to the commit text; one written before
+    `names_bare` was stored closes only through its closing word.
+
+    Args:
+        link: The stored link of a merged pull request.
+
+    Returns:
+        True when the link closed its issue, False when it held or only linked
+        it, and None when the row predates the stored hold.
     """
     if getattr(link, "magic_word", None):
         return True
-    if getattr(link, "holds_on_merge", None) is None:
+    holds = getattr(link, "holds_on_merge", None)
+    if holds is None:
         return None
-    return False
+    return not holds and bool(getattr(link, "moves_status", True)) and bool(getattr(link, "names_bare", None))
 
 
 def commit_closing_words(prefixes: Mapping[str, Any], commit_messages: Sequence[str]) -> dict[tuple[str, int], str]:

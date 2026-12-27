@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -477,6 +478,9 @@ def _handle_pull_request(
             _settle_merge(repositories, workspace_id, body, node_id, pr_updated_ms, state)
             raise
     found = linking.extract(prefixes, branch=branch, title=title, body=pr_body, commit_messages=commit_messages)
+    carried = _cited_keys(repositories, workspace_id, prefixes, repository_id, commit_messages)
+    named = {row.key for row in found}
+    found.extend(row for key, (row, _messages) in carried.items() if key not in named)
     if not found:
         _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=False)
         pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, [])
@@ -499,12 +503,15 @@ def _handle_pull_request(
     pr_summary = pr_status.summary(tracked)
     promoted_words: dict[str, str | None] = {}
     promoted_quiet: set[str] = set()
+    promoted_bare: set[str] = set()
     commit_words = linking.commit_closing_words(prefixes, commit_messages)
+    cited = {number for number in map(linking.cited_pull_number, commit_messages) if number is not None}
+    direct = linking.extract(prefixes, branch=branch, title=title, body=pr_body) if trigger == "pr_merged" else []
+    direct_bare = {row.key for row in direct if _bare(row)}
     if trigger == "pr_merged" and commit_messages:
-        direct = linking.extract(prefixes, branch=branch, title=title, body=pr_body)
-        bare = {row.key for row in direct if _bare(row)}
+        bare = direct_bare
         held = {row.key for row in direct if _held(row)}
-        promoted_words, promoted_quiet = _promoted_holds(
+        promoted_words, promoted_quiet, promoted_bare = _promoted_holds(
             repositories,
             workspace_id,
             prefixes,
@@ -513,6 +520,7 @@ def _handle_pull_request(
             direct_keys={row.key for row in direct} - bare - held,
             held_keys=held,
             commit_messages=commit_messages,
+            carried={key: messages for key, (_row, messages) in carried.items()},
             repository_id=repository_id,
             repository_full_name=str(repository.get("full_name", "")),
             node_id=node_id,
@@ -532,18 +540,22 @@ def _handle_pull_request(
             stale = True
             continue
         settled = previous if after_merge else None
+        closes_bare = False
         if settled is not None:
             closing_word = settled.magic_word
             holds = settled.holds_on_merge
             moves = settled.moves_status
+            closes_bare = bool(settled.names_bare)
         elif key in promoted_words:
             closing_word = promoted_words[key]
-            holds = closing_word is None
-            moves = (match.moves_status and key not in promoted_quiet) or closing_word is not None
+            closes_bare = closing_word is None and key in promoted_bare
+            holds = closing_word is None and not closes_bare
+            moves = (match.moves_status and key not in promoted_quiet) or closing_word is not None or closes_bare
         else:
             closing_word = _closing_word(match, commit_words)
             holds = match.holds_on_merge
             moves = match.moves_status and key not in promoted_quiet
+            closes_bare = closing_word is None and not holds and moves and key in direct_bare
         issue_trigger = trigger if moves else None
         newly_moving = previous is None or not previous.moves_status
         if moves and newly_moving and issue_trigger is None:
@@ -570,6 +582,9 @@ def _handle_pull_request(
                 magic_word=closing_word,
                 moves_status=moves,
                 holds_on_merge=holds,
+                names_bare=closes_bare,
+                release_noted=previous.release_noted if previous is not None else False,
+                close_deferred=previous.close_deferred if previous is not None else False,
                 applied_status_id=previous.applied_status_id if previous is not None else None,
                 comment_id=previous.comment_id if previous is not None else None,
                 check_run_id=previous.check_run_id if previous is not None else None,
@@ -589,19 +604,55 @@ def _handle_pull_request(
             stale = True
             continue
 
+        work = (
+            _linked_work(
+                repositories,
+                workspace_id,
+                issue,
+                node_id=node_id,
+                base_branch=base_branch,
+                head_branch=branch,
+                pr_updated_ms=pr_updated_ms,
+                repository_id=repository_id,
+                repository_full_name=str(repository.get("full_name", "")),
+                cited=cited,
+            )
+            if issue_trigger == "pr_merged"
+            else None
+        )
+        verdict = work or LinkedWork(shipped=True)
+        closes = verdict.shipped and (closing_word is not None or verdict.closes_word)
+        closes_by_name = verdict.shipped and (closes_bare or verdict.closes_bare)
+        held = bool(holds) and not (closes or closes_by_name)
+        if work is not None and not work.shipped and (closing_word is not None or closes_bare):
+            repositories.github.update_link(workspace_id, link_id, close_deferred=True)
+        if work is not None and (closes or closes_by_name):
+            for deferred in work.deferred:
+                repositories.github.update_link(workspace_id, deferred, close_deferred=False)
         if issue_trigger is not None:
             applied = _apply_transition(
                 repositories,
                 workspace_id,
                 issue,
                 issue_trigger,
-                closes=closing_word is not None,
-                holds=bool(holds),
+                closes=closes,
+                closes_bare=closes_by_name,
+                holds=held,
                 base_branch=base_branch,
                 event_at=event_at,
             )
             if applied is not None:
                 repositories.github.update_link(workspace_id, link_id, applied_status_id=applied)
+        if work is not None and work.shipped and held and (match.holds_on_merge or work.held):
+            _note_release_hold(
+                repositories,
+                workspace_id,
+                issue,
+                link_id=link_id,
+                base_branch=base_branch,
+                pull_request=f"{repository.get('full_name', '')}#{pull_request.get('number', '')}",
+                event_at=event_at,
+            )
 
     if tracked is not None:
         pr_status.propagate(repositories, workspace_id, tracked)
@@ -696,32 +747,40 @@ def _promoted_holds(
     direct_keys: set[str],
     held_keys: set[str],
     commit_messages: Sequence[str],
+    carried: Mapping[str, Sequence[str]],
     repository_id: str,
     repository_full_name: str,
     node_id: str,
-) -> tuple[dict[str, str | None], set[str]]:
+) -> tuple[dict[str, str | None], set[str], set[str]]:
     """The closing word for each key a merge's commits name, judged by the pull requests that shipped it.
 
     A promotion names the work it ships through the commits it carries, and a
-    squash commit's title repeats the key of a pull request that may only have said
-    `Refs` or named it bare. So a commit that cites a merged pull request of this
-    repository linking the issue closes it only as that link did: with a closing
-    word. A commit citing no such link, or a link written before the hold was
-    stored, closes only when its own text says a closing word for the key. A key
-    the promotion itself names after a closing, `Refs` or related word in its
-    branch, title or body is left to the text, as before; one it names bare is
-    judged by its commits, so a release titled after the work finishes it only
-    when a pull request it ships did. A key it holds with `Refs` is judged only by
-    the shipped links its commits cite, so a release whose footer lists every key
-    it carries still finishes the issues a shipped pull request fixed, while an
-    uncited commit's own closing word never outvotes that `Refs`. Answers only for
-    the keys it judged, `None` for a key nothing closed.
+    squash commit's title repeats the key of a pull request that may only have
+    said `Refs` or named it bare. So a commit that cites a merged pull request of
+    this repository linking the issue closes it only as that link did: with a
+    closing word, or by naming the key bare in its branch or title. A commit
+    citing no such link, or a link written before the hold was stored, closes
+    only when its own text says a closing word for the key. A key the promotion
+    itself names after a closing, `Refs` or related word in its branch, title or
+    body is left to the text, as before; one it names bare is judged by its
+    commits, so a release titled after the work finishes it only when a pull
+    request it ships would have. A key it holds with `Refs` is judged only by the
+    shipped links its commits cite, so a release whose footer lists every key it
+    carries still finishes the issues a shipped pull request closed, while an
+    uncited commit's own closing word never outvotes that `Refs`. A commit also
+    names every key its cited pull request linked, as `carried` says, so a key
+    that pull request named only in its branch is judged as one in its title.
 
-    Also answers the keys to keep still: those whose every commit cites a shipped
-    link that never moved its issue, as one that only said `Relates to`.
+    Returns:
+        The closing word of each key it judged, `None` for a key no word closed;
+        the keys to keep still, whose every commit cites a shipped link that never
+        moved its issue, as one that only said `Relates to`; and the judged keys
+        no closing word finished that a shipped link named bare, which close as a
+        bare key does.
     """
     words: dict[str, str | None] = {}
     quiet: set[str] = set()
+    bare: set[str] = set()
     by_ident = {(row.team_id, row.number): row for row in found}
     naming: dict[str, list[str]] = {}
     for message in commit_messages:
@@ -729,6 +788,10 @@ def _promoted_holds(
             match = by_ident.get((row.team_id, row.number))
             if match is not None and match.key not in direct_keys and match.key in issues:
                 naming.setdefault(match.key, []).append(message)
+    for key, messages in carried.items():
+        if key not in direct_keys and key in issues:
+            listed = naming.setdefault(key, [])
+            listed.extend(message for message in messages if message not in listed)
     for key, messages in naming.items():
         match = next(row for row in found if row.key == key)
         ident = (match.team_id, match.number)
@@ -737,6 +800,7 @@ def _promoted_holds(
         )
         judged = False
         word: str | None = None
+        named_bare = False
         still = True
         for message in messages:
             number = linking.cited_pull_number(message)
@@ -749,14 +813,63 @@ def _promoted_holds(
                 judged = True
                 if verdict and link is not None:
                     word = word or link.magic_word
+                    named_bare = named_bare or not link.magic_word
             if link is None or getattr(link, "magic_word", None) or getattr(link, "moves_status", True):
                 still = False
         if not judged:
             continue
         words[key] = word
+        if word is None and named_bare:
+            bare.add(key)
         if still:
             quiet.add(key)
-    return words, quiet
+    return words, quiet, bare
+
+
+def _cited_keys(
+    repositories: Repositories,
+    workspace_id: str,
+    prefixes: Mapping[str, Any],
+    repository_id: str,
+    commit_messages: Sequence[str],
+) -> dict[str, tuple[linking.FoundKey, list[str]]]:
+    """The keys the merged pull requests a merge's commits cite had linked, with the commits citing each.
+
+    A squash commit's title repeats a pull request's title but not its branch, so
+    a key that pull request named only in its branch reaches a release through the
+    pull request's own links rather than through the commit's text. Only teams in
+    `prefixes` are searched, which keeps a team the author cannot reach out, and
+    only links that moved their issue are carried: a key the pull request merely
+    mentioned in its body or named after a related word links nothing to the
+    release.
+
+    Args:
+        repositories: The repositories, for pull request state and link rows.
+        workspace_id: The workspace the delivery resolved to.
+        prefixes: Each reachable team's key prefixes.
+        repository_id: The repository the merge belongs to.
+        commit_messages: The merge's commit messages.
+
+    Returns:
+        Each key with the moving key row it is linked as and the commits citing it.
+    """
+    citing: dict[int, list[str]] = {}
+    for message in commit_messages:
+        number = linking.cited_pull_number(message)
+        if number is not None:
+            citing.setdefault(number, []).append(message)
+    if not citing or not repository_id:
+        return {}
+    carried: dict[str, tuple[linking.FoundKey, list[str]]] = {}
+    for state in repositories.github.get_pr_states(workspace_id, [(repository_id, number) for number in citing]):
+        if not state.node_id:
+            continue
+        for link in repositories.github.list_links_for_pr(workspace_id, state.node_id):
+            if link.detached or link.pr_state != "merged" or not link.moves_status:
+                continue
+            for row in find_keys(link.issue_key, prefixes):
+                carried.setdefault(row.key, (row, []))[1].extend(citing.get(state.pr_number, []))
+    return carried
 
 
 def _merged_links_by_number(
@@ -1069,6 +1182,7 @@ def _apply_transition(
     event_at: datetime,
     base_branch: str = "",
     holds: bool = False,
+    closes_bare: bool = False,
     actor_kind: str = GITHUB,
     source: str = GITHUB,
 ) -> str | None:
@@ -1091,6 +1205,11 @@ def _apply_transition(
     an abandoned pull request's `pr_closed` rule included, so a pull request that
     only references the issue never drags it back along the release path. An issue
     in a retired team is never moved.
+
+    `closes_bare` is a link that finishes the issue only because the pull request
+    named its key bare in its branch or title: it may take a stored rule into a
+    completed status as a closing word does, but never the default rule, which
+    only a closing word fires on merge.
 
     `actor_kind` and `source` attribute the move, GitHub's by default; a GitLab
     merge request moves an issue as the system, since GitLab is not a change
@@ -1120,7 +1239,9 @@ def _apply_transition(
 
     if not target or target == issue.status_id:
         return None
-    if not closes and linking.completes(next((row for row in statuses if row.status_id == target), None)):
+    if not (closes or closes_bare) and linking.completes(
+        next((row for row in statuses if row.status_id == target), None)
+    ):
         _log.info(
             "Skipped a transition into a completed status for a link that does not close the issue.",
             extra={"event": "integrations.transition_not_closing_skipped"},
@@ -1170,6 +1291,192 @@ def _closing_pull_request_merged(repositories: Repositories, workspace_id: str, 
         if not link.detached and link.pr_state == "merged" and linking.link_closes(link) is True:
             return True
     return False
+
+
+RELEASE_HELD_FIELD = "release_held"
+"""The activity field a merge records when it ships every linked pull request but `Refs` holds the issue."""
+
+
+@dataclass(frozen=True)
+class LinkedWork:
+    """What the issue's other linked pull requests say once a merge has shipped.
+
+    Attributes:
+        shipped: Whether no other pull request carrying the issue's work is still
+            open or merged but unshipped.
+        closes_word: Whether a merge whose close waited on unshipped work said a closing word.
+        closes_bare: Whether a merge whose close waited on unshipped work named the key
+            bare in its branch or title.
+        held: Whether another merged link held the issue with `Refs`.
+        deferred: The links whose close waited on unshipped work, which this merge
+            finishes once it ships everything.
+    """
+
+    shipped: bool
+    closes_word: bool = False
+    closes_bare: bool = False
+    held: bool = False
+    deferred: tuple[str, ...] = ()
+
+
+def _linked_work(
+    repositories: Repositories,
+    workspace_id: str,
+    issue: Any,
+    *,
+    node_id: str,
+    base_branch: str,
+    head_branch: str,
+    pr_updated_ms: int,
+    repository_id: str,
+    repository_full_name: str,
+    cited: set[int],
+) -> LinkedWork:
+    """Whether every other pull request carrying the issue's work has shipped with this merge, and what they said.
+
+    A link that only mentions or relates to the issue, a detached one and an
+    abandoned pull request carry no work and are passed over. An open or draft
+    one has not shipped. A merged one has shipped when it merged into this same
+    branch, when this merge's commits cite it from this repository, or when this
+    merge or an earlier one linked to the issue, from its base branch into this
+    one in its repository, came after it, as a release carrying a branch's whole
+    history does. A row that predates the stored base branch counts as shipped.
+
+    The index lists the links, and each is then read again strongly consistent,
+    so of several pull requests a native stack merges at once, the delivery that
+    runs last sees the others merged. The links whose own close waited because
+    other work had not shipped are returned too, so the merge that ships the last
+    outstanding pull request finishes the issue they would have closed. Only a
+    close that actually waited counts: a closing word whose merge already had
+    its chance never finishes an issue somebody moved since, so a later `Refs`
+    merge leaves a reopened issue open.
+
+    Args:
+        repositories: The repositories, for the issue's links and statuses.
+        workspace_id: The workspace the delivery resolved to.
+        issue: The issue whose links are read.
+        node_id: This pull request's node id, whose own links are left out.
+        base_branch: The branch this pull request merged into.
+        head_branch: The branch this pull request merged from.
+        pr_updated_ms: This pull request's `updated_at` at the merge, in epoch milliseconds.
+        repository_id: This pull request's repository id.
+        repository_full_name: This pull request's repository, for rows with no id.
+        cited: The pull request numbers this merge's commits cite.
+
+    Returns:
+        Whether the work shipped, and how the other merged links would close it.
+    """
+    page = repositories.github.list_links_for_issue(workspace_id, issue.issue_id, limit=200)
+    listed = [IssueLink.model_validate(dict(item)) for item in page.items]
+    links = [
+        link
+        for link in repositories.github.get_links(workspace_id, [link.link_id for link in listed])
+        if link.issue_id == issue.issue_id and not link.detached
+    ]
+    others = [link for link in links if not link.link_id.startswith(f"{node_id}#")]
+
+    def same_repository(link: IssueLink, other_id: str, other_name: str) -> bool:
+        """Whether a link belongs to the repository named by id, or by name for a row with no id."""
+        if link.repository_id and other_id:
+            return link.repository_id == other_id
+        return link.repository_full_name == other_name
+
+    def released_later(link: IssueLink) -> bool:
+        """Whether an earlier merge from the link's base branch into `base_branch` came after the link merged."""
+        return any(
+            release.pr_state == "merged"
+            and release.base_ref == base_branch
+            and (not release.head_ref or release.head_ref == link.base_ref)
+            and same_repository(release, link.repository_id, link.repository_full_name)
+            and release.pr_updated_ms >= link.pr_updated_ms
+            for release in others
+            if release is not link
+        )
+
+    def has_shipped(link: IssueLink) -> bool:
+        """Whether one merged link's work reached `base_branch` by this merge."""
+        if not link.base_ref or link.base_ref == base_branch:
+            return True
+        here = same_repository(link, repository_id, repository_full_name)
+        if here and link.pr_number in cited:
+            return True
+        if here and head_branch == link.base_ref and pr_updated_ms >= link.pr_updated_ms:
+            return True
+        return released_later(link)
+
+    working = [link for link in others if link.moves_status and link.pr_state != "closed"]
+    shipped = all(link.pr_state == "merged" and has_shipped(link) for link in working)
+    merged = [link for link in working if link.pr_state == "merged"]
+    deferred = [link for link in merged if link.close_deferred]
+    return LinkedWork(
+        shipped=shipped,
+        closes_word=shipped and any(link.magic_word for link in deferred),
+        closes_bare=shipped and any(not link.magic_word and linking.link_closes(link) is True for link in deferred),
+        held=any(link.holds_on_merge and not link.magic_word for link in merged),
+        deferred=tuple(link.link_id for link in deferred),
+    )
+
+
+def _note_release_hold(
+    repositories: Repositories,
+    workspace_id: str,
+    issue: Any,
+    *,
+    link_id: str,
+    base_branch: str,
+    pull_request: str,
+    event_at: datetime,
+) -> bool:
+    """Record on the issue that a merge shipped all its linked work but `Refs` held it open.
+
+    Written only when the team's merge rule for `base_branch` would have taken the
+    issue into a completed status and the issue is not finished already, so an
+    issue held on staging stays quiet and one held at release says why it did not
+    close. The merge's link is marked first, so a redelivered webhook records
+    nothing a second time.
+
+    Args:
+        repositories: The repositories, for the team, its rules and the activity.
+        workspace_id: The workspace the delivery resolved to.
+        issue: The issue the merge names.
+        link_id: The merge's link to the issue, which carries the mark.
+        base_branch: The branch the pull request merged into.
+        pull_request: The pull request as `owner/repo#number`, shown on the entry.
+        event_at: When the merge was raised, which a later hand edit outranks.
+
+    Returns:
+        Whether the entry was recorded.
+    """
+    if is_retired(repositories.teams.get(workspace_id, issue.team_id)):
+        return False
+    if not linking.may_apply(getattr(issue, "updated_at", None), event_at):
+        return False
+    statuses = repositories.team_config.list_statuses(workspace_id, issue.team_id)
+    stored = repositories.team_config.list_transitions(workspace_id, issue.team_id)
+    rule = linking.select_rule(effective_transitions(issue.team_id, stored, statuses), "pr_merged", base_branch)
+    by_id = {status.status_id: status for status in statuses}
+    if rule is None or not linking.completes(by_id.get(rule.status_id)):
+        return False
+    current = by_id.get(issue.status_id)
+    if current is not None and current.category in linking.FINISHED_CATEGORIES:
+        return False
+    if not repositories.github.claim_release_note(workspace_id, link_id):
+        return False
+    repositories.activity.record(
+        build_activity(
+            workspace_id,
+            issue.team_id,
+            issue.issue_id,
+            GITHUB,
+            "field_changed",
+            actor_kind=GITHUB,
+            source=GITHUB,
+            field=RELEASE_HELD_FIELD,
+            from_value=None,
+            to_value=pull_request,
+        )
+    )
+    return True
 
 
 def _held_merge_may_take(rule: Any, statuses: Sequence[Any]) -> bool:

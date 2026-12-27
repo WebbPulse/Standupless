@@ -567,20 +567,28 @@ def test_a_commit_names_the_pull_request_it_came_from(message: str, number: int 
 
 
 @pytest.mark.parametrize(
-    ("magic_word", "moves_status", "holds_on_merge", "closes"),
+    ("magic_word", "moves_status", "holds_on_merge", "names_bare", "closes"),
     [
-        ("fixes", True, True, True),
-        (None, True, False, False),
-        (None, True, True, False),
-        (None, False, False, False),
-        (None, True, None, None),
+        ("fixes", True, True, None, True),
+        (None, True, False, True, True),
+        (None, True, False, False, False),
+        (None, True, False, None, False),
+        (None, True, True, False, False),
+        (None, False, False, False, False),
+        (None, True, None, None, None),
     ],
 )
 def test_a_merged_link_says_whether_it_closed_its_issue(
-    magic_word: str | None, moves_status: bool, holds_on_merge: bool | None, closes: bool | None
+    magic_word: str | None,
+    moves_status: bool,
+    holds_on_merge: bool | None,
+    names_bare: bool | None,
+    closes: bool | None,
 ) -> None:
-    """Only a closing word closes; a bare or held key does not, and a row from before the hold cannot say."""
-    link = SimpleNamespace(magic_word=magic_word, moves_status=moves_status, holds_on_merge=holds_on_merge)
+    """A closing word or a title or branch key closes; a commit-only, held or related key does not."""
+    link = SimpleNamespace(
+        magic_word=magic_word, moves_status=moves_status, holds_on_merge=holds_on_merge, names_bare=names_bare
+    )
 
     assert linking.link_closes(link) == closes
 
