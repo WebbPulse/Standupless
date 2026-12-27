@@ -42880,7 +42880,7 @@
     },
     "/api/workspaces/{workspace_id}/customers": {
       "get": {
-        "description": "The workspace's customers, each with its visible request count.\n\nWith no `limit` or `cursor`, every customer by name; with either, one page in\nthe order customers were added and the cursor for the next.",
+        "description": "One page of the workspace's customers, each with its visible request count.\n\nCustomers come in the order they were added, `limit` at a time with the\ncursor for the next page, and the list default when `limit` is left out.\n`q` instead answers the first `limit` customers by name whose name or a\ndomain contains it, case ignored, with no cursor, so a picker finds any\ncustomer through the server; it refuses a cursor.",
         "operationId": "list_all_customers_api_workspaces__workspace_id__customers_get",
         "parameters": [
           {
@@ -42925,6 +42925,23 @@
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           }
         ],
@@ -43020,7 +43037,7 @@
     },
     "/api/workspaces/{workspace_id}/customers/requests": {
       "get": {
-        "description": "The requests whose issue or project the caller can see.\n\nWith no `limit` or `cursor`, every request newest first, which a list grouped\nby customer reads to place each issue under every customer that asked for it;\nwith either, one page grouped by customer and the cursor for the next.\nDeclared before `/customers/{customer_id}` so `requests` is not swallowed as\nan id.",
+        "description": "One page of the requests whose issue or project the caller can see.\n\nRequests come grouped by customer, `limit` at a time with the cursor for the\nnext page, and the list default when `limit` is left out. Declared before\n`/customers/{customer_id}` so `requests` is not swallowed as an id.",
         "operationId": "list_all_requests_api_workspaces__workspace_id__customers_requests_get",
         "parameters": [
           {

@@ -5,6 +5,7 @@
  * again under its customer, and edited, moved and removed through its customer.
  */
 
+import { readAllPages } from '@webbpulse/api-client';
 import apiClient from './client';
 import type {
   CustomerCreate,
@@ -99,17 +100,103 @@ const targetPath = (
     ? issueCustomerRequestsPath(workspaceId, targetId)
     : projectCustomerRequestsPath(workspaceId, targetId);
 
-/** Lists every customer of the workspace, by name. */
+/** The most rows one page of a customer list holds, the route's own bound. */
+export const CUSTOMER_PAGE_LIMIT = 100;
+
+/** What one read of the customer list asks for. */
+export interface CustomerPageQuery {
+  /** The `next_cursor` a previous page answered, or none for the first page. */
+  cursor?: string;
+  /** The page size, at most {@link CUSTOMER_PAGE_LIMIT}. */
+  limit: number;
+  /** Text a customer's name or domain contains, for a search instead of a page. */
+  q?: string;
+}
+
+/** One page of customers and the cursor of the next. */
+export interface CustomerPage {
+  customers: CustomerRead[];
+  next_cursor: string | null;
+}
+
+/** One page of requests and the cursor of the next. */
+export interface CustomerRequestPage {
+  requests: CustomerRequestRead[];
+  next_cursor: string | null;
+}
+
+/**
+ * The query string of one customer list read, without the parts left unset.
+ *
+ * @param query - The page asked for.
+ * @returns The parameters to send.
+ */
+const pageParams = (
+  query: CustomerPageQuery
+): Record<string, string | number> => ({
+  limit: query.limit,
+  ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+  ...(query.q === undefined ? {} : { q: query.q }),
+});
+
+/**
+ * Reads one page of the workspace's customers, in the order they were added,
+ * or with `q` the first customers by name whose name or domain contains it.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param query - The cursor, page size and search text.
+ * @param signal - Aborts the read.
+ * @returns The customers and the cursor of the next page, null at the end.
+ */
+export const listCustomerPage = async (
+  workspaceId: string,
+  query: CustomerPageQuery,
+  signal?: AbortSignal
+): Promise<CustomerPage> => {
+  const response = await apiClient.get<CustomerListRead>(
+    customersApiPath(workspaceId),
+    {
+      ...signalOptions(signal),
+      query: pageParams(query),
+      parse: CustomerListReadSchema,
+    }
+  );
+  const body = response.data;
+  return {
+    customers: Array.isArray(body?.customers) ? body.customers : [],
+    next_cursor: body?.next_cursor ?? null,
+  };
+};
+
+/**
+ * Reads every customer of the workspace a page at a time, for a surface that
+ * names customers by id and so needs the whole set. A list view pages with
+ * {@link listCustomerPage} instead.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param signal - Aborts the read between pages.
+ * @returns Every customer, by name.
+ */
 export const listCustomers = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<CustomerRead[]> => {
-  const response = await apiClient.get<CustomerListRead>(
-    customersApiPath(workspaceId),
-    { ...signalOptions(signal), parse: CustomerListReadSchema }
-  );
-  const body = response.data;
-  return Array.isArray(body?.customers) ? body.customers : [];
+  const rows = await readAllPages<CustomerRead>({
+    reason: 'completeness-critical',
+    ...signalOptions(signal),
+    fetchPage: async (cursor, context) => {
+      const page = await listCustomerPage(
+        workspaceId,
+        {
+          limit: CUSTOMER_PAGE_LIMIT,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        context.signal
+      );
+      return { items: page.customers, nextCursor: page.next_cursor };
+    },
+  });
+  return [...rows].sort((left, right) => left.name.localeCompare(right.name));
 };
 
 /** Reads one customer with its visible request count. */
@@ -187,16 +274,64 @@ export const listCustomerRequests = async (
   return requestRows(response.data);
 };
 
-/** Lists every request the caller can see across customers, newest first. */
+/**
+ * Reads one page of the requests the caller can see, grouped by customer.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param query - The cursor and page size.
+ * @param signal - Aborts the read.
+ * @returns The requests and the cursor of the next page, null at the end.
+ */
+export const listWorkspaceRequestPage = async (
+  workspaceId: string,
+  query: Omit<CustomerPageQuery, 'q'>,
+  signal?: AbortSignal
+): Promise<CustomerRequestPage> => {
+  const response = await apiClient.get<CustomerRequestListRead>(
+    workspaceCustomerRequestsPath(workspaceId),
+    {
+      ...signalOptions(signal),
+      query: pageParams(query),
+      parse: CustomerRequestListReadSchema,
+    }
+  );
+  return {
+    requests: requestRows(response.data),
+    next_cursor: response.data?.next_cursor ?? null,
+  };
+};
+
+/**
+ * Reads every request the caller can see across customers a page at a time,
+ * for a list grouped by customer that places each issue under every customer
+ * that asked for it.
+ *
+ * @param workspaceId - The workspace to read.
+ * @param signal - Aborts the read between pages.
+ * @returns Every visible request, newest first.
+ */
 export const listWorkspaceRequests = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<CustomerRequestRead[]> => {
-  const response = await apiClient.get<CustomerRequestListRead>(
-    workspaceCustomerRequestsPath(workspaceId),
-    { ...signalOptions(signal), parse: CustomerRequestListReadSchema }
+  const rows = await readAllPages<CustomerRequestRead>({
+    reason: 'client-side-aggregate',
+    ...signalOptions(signal),
+    fetchPage: async (cursor, context) => {
+      const page = await listWorkspaceRequestPage(
+        workspaceId,
+        {
+          limit: CUSTOMER_PAGE_LIMIT,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+        context.signal
+      );
+      return { items: page.requests, nextCursor: page.next_cursor };
+    },
+  });
+  return [...rows].sort((left, right) =>
+    right.created_at.localeCompare(left.created_at)
   );
-  return requestRows(response.data);
 };
 
 /** Lists the requests naming one issue or project, newest first. */

@@ -30,6 +30,7 @@ const navigate = vi.fn();
 const listInitiatives =
   vi.fn<() => Promise<{ initiatives: InitiativeRead[] }>>();
 const listCustomers = vi.fn<() => Promise<CustomerRead[]>>();
+const customerQueries = vi.fn<(query: { q?: string; limit: number }) => void>();
 const listProjects = vi.fn<() => Promise<{ projects: ProjectRead[] }>>();
 const listCycles = vi.fn<() => Promise<{ cycles: CycleRead[] }>>();
 const listViews = vi.fn<() => Promise<SavedViewDisplayRead[]>>();
@@ -46,7 +47,26 @@ vi.mock('../../api/initiatives', () => ({
 }));
 
 vi.mock('../../api/customers', () => ({
-  listCustomers: () => listCustomers(),
+  CUSTOMER_PAGE_LIMIT: 100,
+  listCustomerPage: async (
+    _w: string,
+    query: { q?: string; limit: number }
+  ) => {
+    customerQueries(query);
+    const rows = await listCustomers();
+    const needle = query.q?.toLowerCase();
+    return {
+      customers:
+        needle === undefined
+          ? rows
+          : rows.filter(
+              (row) =>
+                row.name.toLowerCase().includes(needle) ||
+                row.domains.some((domain) => domain.includes(needle))
+            ),
+      next_cursor: null,
+    };
+  },
 }));
 
 vi.mock('../../api/documents', () => ({
@@ -245,6 +265,22 @@ describe('a typed term', () => {
     await user.click(within(group).getByRole('option', { name: /Acme Corp/ }));
 
     expect(navigate).toHaveBeenCalledWith('/w/mine/customers/cus-1');
+  });
+
+  it('finds a customer through the server rather than a full list', async () => {
+    customerQueries.mockClear();
+    listCustomers.mockResolvedValue([customer('cus-301', 'Zeta Labs')]);
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'zeta');
+
+    const group = await screen.findByRole('group', { name: 'Customers' });
+    expect(
+      within(group).getByRole('option', { name: /Zeta Labs/ })
+    ).toBeInTheDocument();
+    expect(customerQueries).toHaveBeenCalledWith({ q: 'zeta', limit: 20 });
+    expect(
+      customerQueries.mock.calls.every(([query]) => query.q !== undefined)
+    ).toBe(true);
   });
 
   it('lists a matching project and opens it', async () => {
