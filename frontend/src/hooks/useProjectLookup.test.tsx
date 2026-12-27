@@ -24,6 +24,7 @@ import {
   clearProjectReads,
   readProjectsById,
   useProjectChoices,
+  useProjectMatches,
   useProjectSearch,
   useProjectsById,
   withProjects,
@@ -257,6 +258,31 @@ describe('useProjectSearch', () => {
 
     expect(result.current).toEqual([]);
     expect(listProjects).not.toHaveBeenCalled();
+  });
+});
+
+describe('useProjectMatches', () => {
+  it('says a search is pending until the typed text is answered', async () => {
+    vi.useFakeTimers();
+    listProjects.mockResolvedValue({
+      projects: [projectOf('Zebra')],
+      next_cursor: null,
+    });
+
+    const { result, rerender } = renderHook(
+      ({ query }: { query: string }) => useProjectMatches('ws-1', query),
+      { initialProps: { query: '' } }
+    );
+    expect(result.current).toEqual({ projects: [], isSearching: false });
+
+    rerender({ query: 'zeb' });
+    expect(result.current.isSearching).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PROJECT_SEARCH_DELAY_MS);
+    });
+    expect(result.current.isSearching).toBe(false);
+    expect(idsOf(result.current.projects)).toEqual(['Zebra']);
   });
 });
 

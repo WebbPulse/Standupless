@@ -141,7 +141,8 @@ import {
   useCustomerSearch,
 } from '../../hooks/useCustomerPages';
 import { useInitiatives } from '../../hooks/useInitiatives';
-import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
+import { useProjectMatches, withProjects } from '../../hooks/useProjectLookup';
+import { usePagedWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
 import type { PalettePicker } from '../../hooks/useCommandPalette';
 import { isFeatureOn } from '../../lib/features';
 import { LOG_OUT_KEYS } from '../../lib/logOut';
@@ -745,10 +746,19 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
     }
   );
 
-  const { projects } = useWorkspaceProjects(
+  const { projects: firstProjects } = usePagedWorkspaceProjects(
     workspaceId,
     '',
-    searching || page === 'projects'
+    page === 'projects'
+  );
+  const { projects: foundProjects, isSearching: projectsSearching } =
+    useProjectMatches(workspaceId, deferred, searching || page === 'projects');
+  const projects = useMemo(
+    () =>
+      page === 'projects'
+        ? withProjects(firstProjects, foundProjects)
+        : foundProjects,
+    [page, firstProjects, foundProjects]
   );
 
   const { data: cycleList } = usePolledQuery(
@@ -2135,7 +2145,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const empty =
     page === 'root' && deferred !== '' && !isKey && !indexable
       ? `Type at least ${String(MIN_TERM)} characters to search.`
-      : isLoading && enabled
+      : (isLoading && enabled) || (page === 'projects' && projectsSearching)
         ? 'Searching'
         : page === 'template' && (templateList?.templates.length ?? 0) === 0
           ? 'This team has no templates yet.'

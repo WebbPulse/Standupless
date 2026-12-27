@@ -197,6 +197,14 @@ export const useProjectsById = (
   return enabled ? (found.data ?? NO_PROJECTS) : NO_PROJECTS;
 };
 
+/** What {@link useProjectMatches} hands back. */
+export interface ProjectMatches {
+  /** The matches of the latest search, empty while the text is blank. */
+  projects: ProjectRead[];
+  /** Whether the search for the text now typed is still to land. */
+  isSearching: boolean;
+}
+
 /**
  * The projects whose name contains the typed text, read through the server
  * once typing pauses, so a picker finds any project without holding them all.
@@ -204,13 +212,13 @@ export const useProjectsById = (
  * @param workspaceId - The workspace to search; an empty id searches nothing.
  * @param query - The typed text; blank searches nothing.
  * @param enabled - Whether the picker is a project picker at all.
- * @returns The matches of the latest search, empty while the text is blank.
+ * @returns The matches and whether a search is pending.
  */
-export const useProjectSearch = (
+export const useProjectMatches = (
   workspaceId: string,
   query: string,
   enabled = true
-): ProjectRead[] => {
+): ProjectMatches => {
   const needle = enabled && workspaceId !== '' ? query.trim() : '';
   const [settled, setSettled] = useState('');
   useEffect(() => {
@@ -239,10 +247,29 @@ export const useProjectSearch = (
       queryKey: searchKey,
     }
   );
-  return needle === '' || settled === ''
-    ? NO_PROJECTS
-    : (search.data?.projects ?? NO_PROJECTS);
+  return {
+    projects:
+      needle === '' || settled === ''
+        ? NO_PROJECTS
+        : (search.data?.projects ?? NO_PROJECTS),
+    isSearching: needle !== '' && (settled !== needle || search.isLoading),
+  };
 };
+
+/**
+ * The matches of {@link useProjectMatches} alone, for a picker that does not
+ * say when a search is pending.
+ *
+ * @param workspaceId - The workspace to search; an empty id searches nothing.
+ * @param query - The typed text; blank searches nothing.
+ * @param enabled - Whether the picker is a project picker at all.
+ * @returns The matches of the latest search, empty while the text is blank.
+ */
+export const useProjectSearch = (
+  workspaceId: string,
+  query: string,
+  enabled = true
+): ProjectRead[] => useProjectMatches(workspaceId, query, enabled).projects;
 
 /**
  * The workspace the view is in, or an empty id outside one.
