@@ -153,3 +153,4 @@ tmp/
 playwright-report/
 test-results/
 .playwright-mcp/
+backend/page-budget.gate.json
