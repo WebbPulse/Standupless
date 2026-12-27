@@ -45,7 +45,8 @@ from __future__ import annotations
 
 import heapq
 import re
-from typing import Callable, Iterator, Optional
+from datetime import datetime
+from typing import Callable, Iterator, Optional, Protocol, TypeVar
 
 from fastapi import APIRouter, Depends, Path, Query
 
@@ -55,17 +56,33 @@ from app.common.api.dependencies.scopes import PROJECTS_READ
 from app.common.api.schemas.documents import DocumentSummaryRead
 from app.common.date_resolution import read_resolution
 from app.common.db.dynamo.issues import Issue
+from app.common.db.dynamo.planning import Initiative, Project
 from app.common.db.dynamo.search_index import (
     DOCUMENT_COMMENTS,
+    INITIATIVE_NAME,
+    INITIATIVE_TEXT,
+    PLANNING,
+    PROJECT_NAME,
+    PROJECT_TEXT,
+    PostingMatch,
     SearchQuery,
     comment_term,
     parse_query,
+    planning_clauses,
     ref_term,
     split_comment_doc,
+    take_posted,
     truncate_body,
 )
 from app.common.db.dynamo.team_config import Status
-from app.common.documents import Parent, WorkspaceRows, readable_parents, search_documents
+from app.common.documents import (
+    PageParents,
+    Parent,
+    WorkspaceRows,
+    readable_parents,
+    search_documents,
+    search_posted_documents,
+)
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_privacy import can_see_issue
@@ -100,6 +117,34 @@ SNIPPET_LENGTH = 180
 """The longest excerpt a comment hit carries, ellipses aside."""
 
 IssuePredicate = Callable[[Issue], bool]
+
+
+class _Updated(Protocol):
+    """A hit that carries when it was last updated."""
+
+    @property
+    def updated_at(self) -> datetime:
+        """When the row was last updated."""
+        ...
+
+
+class _Named(Protocol):
+    """A planning row search matches on its name and description."""
+
+    @property
+    def name(self) -> str:
+        """The row's name."""
+        ...
+
+    @property
+    def description(self) -> str | None:
+        """The row's description, when it has one."""
+        ...
+
+
+Read = TypeVar("Read", bound=_Updated)
+
+Named = TypeVar("Named", bound=_Named)
 
 KEY_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,5})-(\d+)$")
 """What counts as an issue key typed into the search box.
@@ -245,6 +290,16 @@ def _matching_ids(
             yield issue_id
 
 
+def _planning_match(repositories: Repositories, workspace_id: str) -> PostingMatch:
+    """Posting ids in the workspace's planning slot matching every clause, newest first."""
+
+    def match(clauses: list[list[str]]) -> Iterator[str]:
+        """The planning posting ids matching some clauses."""
+        return _matching_ids(repositories, workspace_id, [PLANNING], clauses)
+
+    return match
+
+
 def _first_hits(
     repositories: Repositories,
     context: AuthzContext,
@@ -354,21 +409,95 @@ def _document_hits(
     query: SearchQuery,
     limit: int,
     rows: WorkspaceRows,
+    posted: tuple[PostingMatch, PageParents] | None,
 ) -> list[DocumentSummaryRead]:
     """Documents matching the query, for a workspace-wide search by a caller who may read projects.
 
     A search narrowed to one team skips them, since a document belongs to a
     project or an initiative rather than a team, and a key without the projects
-    scope never sees them.
+    scope never sees them. With `posted`, they come from their postings, each
+    checked against the parents read for the hits.
     """
     if team_id or not _reads_projects(context):
         return []
+    if posted is not None:
+        match, parents = posted
+        return search_posted_documents(repositories, context, query, limit, match, parents)
     return search_documents(repositories, context, query, limit, rows)
 
 
 def _name_first(name: str, query: SearchQuery) -> bool:
     """Whether the name alone matches the query, which ranks a hit ahead of a description match."""
     return query.matches_text(name)
+
+
+def _project_read(project: Project, shown: list[str]) -> SearchProjectRead:
+    """One project hit as the search answers it, showing only the teams the caller sees."""
+    return SearchProjectRead(
+        project_id=project.project_id,
+        name=project.name,
+        status=project.status,
+        status_id=project.effective_status_id,
+        health=project.health,
+        icon=project.icon,
+        color=project.color,
+        lead_id=project.lead_id,
+        team_ids=shown,
+        target_date=project.target_date,
+        target_date_resolution=read_resolution(project.target_date, project.target_date_resolution),
+        updated_at=project.updated_at,
+    )
+
+
+def _initiative_read(initiative: Initiative) -> SearchInitiativeRead:
+    """One initiative hit as the search answers it."""
+    return SearchInitiativeRead(
+        initiative_id=initiative.initiative_id,
+        name=initiative.name,
+        status=initiative.status,
+        health=initiative.health,
+        owner_id=initiative.owner_id,
+        target_date=initiative.target_date,
+        target_date_resolution=read_resolution(initiative.target_date, initiative.target_date_resolution),
+        updated_at=initiative.updated_at,
+    )
+
+
+def _name_ranked(hits: list[tuple[Read, bool]], limit: int) -> list[Read]:
+    """Hits with name matches first, then the most recently updated, at most `limit`."""
+    hits.sort(key=lambda hit: (not hit[1], -hit[0].updated_at.timestamp()))
+    return [read for read, _ in hits[:limit]]
+
+
+def _named_posted(
+    match: PostingMatch,
+    query: SearchQuery,
+    limit: int,
+    namespaces: tuple[str, str],
+    fetch: Callable[[list[str]], dict[str, Named]],
+    keep: Callable[[Named], bool],
+) -> list[Named]:
+    """Rows matching the query from their postings: name matches walked first, the description to fill the page.
+
+    Each fetched row is checked against its current text as well as `keep`, so a
+    stale posting never answers, and reads grow with the hits rather than the
+    workspace's rows.
+    """
+    name_namespace, text_namespace = namespaces
+    named = take_posted(
+        match(planning_clauses(query, name_namespace)),
+        limit,
+        fetch,
+        lambda row: query.matches_text(row.name) and keep(row),
+    )
+    described = take_posted(
+        match(planning_clauses(query, text_namespace)),
+        limit - len(named),
+        fetch,
+        lambda row: query.matches_text(row.name, row.description) and keep(row),
+        frozenset(doc for doc, _ in named),
+    )
+    return [row for _, row in (*named, *described)]
 
 
 def _project_hits(
@@ -378,37 +507,39 @@ def _project_hits(
     query: SearchQuery,
     limit: int,
     rows: WorkspaceRows,
+    match: PostingMatch | None,
 ) -> list[SearchProjectRead]:
-    """Projects on a team the caller sees whose name or description matches the query, name matches first."""
+    """Projects on a team the caller sees whose name or description matches the query, name matches first.
+
+    With `match`, the projects come from their postings and only the hits are
+    read; without it, from one read of every project.
+    """
     if not _reads_projects(context):
         return []
     visible = set(teams)
-    hits: list[tuple[SearchProjectRead, bool]] = []
-    for project in rows.projects():
-        shown = visible_project_teams(project, visible)
-        if not shown or not query.matches_text(project.name, project.description):
-            continue
-        hits.append(
-            (
-                SearchProjectRead(
-                    project_id=project.project_id,
-                    name=project.name,
-                    status=project.status,
-                    status_id=project.effective_status_id,
-                    health=project.health,
-                    icon=project.icon,
-                    color=project.color,
-                    lead_id=project.lead_id,
-                    team_ids=shown,
-                    target_date=project.target_date,
-                    target_date_resolution=read_resolution(project.target_date, project.target_date_resolution),
-                    updated_at=project.updated_at,
-                ),
-                _name_first(project.name, query),
-            )
+    if match is not None:
+
+        def fetch(ids: list[str]) -> dict[str, Project]:
+            """The current projects among some ids, by id."""
+            return {row.project_id: row for row in repositories.planning.get_projects(context.workspace_id, ids)}
+
+        found = _named_posted(
+            match,
+            query,
+            limit,
+            (PROJECT_NAME, PROJECT_TEXT),
+            fetch,
+            lambda row: bool(visible_project_teams(row, visible)),
         )
-    hits.sort(key=lambda hit: (not hit[1], -hit[0].updated_at.timestamp()))
-    return [read for read, _ in hits[:limit]]
+        candidates = found
+    else:
+        candidates = [project for project in rows.projects() if query.matches_text(project.name, project.description)]
+    hits: list[tuple[SearchProjectRead, bool]] = []
+    for project in candidates:
+        shown = visible_project_teams(project, visible)
+        if shown:
+            hits.append((_project_read(project, shown), _name_first(project.name, query)))
+    return _name_ranked(hits, limit)
 
 
 def _initiative_hits(
@@ -418,34 +549,34 @@ def _initiative_hits(
     query: SearchQuery,
     limit: int,
     rows: WorkspaceRows,
+    match: PostingMatch | None,
 ) -> list[SearchInitiativeRead]:
     """Initiatives the caller sees whose name or description matches the query, for a workspace-wide search.
 
     An initiative spans teams even when it has a lead team, so a search narrowed
     to one skips them, as it does projects and documents. One led by a private
-    team the caller is outside never matches.
+    team the caller is outside never matches. With `match`, the initiatives come
+    from their postings; without it, from one read of every initiative.
     """
     if team_id or context.is_guest or not _reads_projects(context):
         return []
-    hits: list[tuple[SearchInitiativeRead, bool]] = [
-        (
-            SearchInitiativeRead(
-                initiative_id=initiative.initiative_id,
-                name=initiative.name,
-                status=initiative.status,
-                health=initiative.health,
-                owner_id=initiative.owner_id,
-                target_date=initiative.target_date,
-                target_date_resolution=read_resolution(initiative.target_date, initiative.target_date_resolution),
-                updated_at=initiative.updated_at,
-            ),
-            _name_first(initiative.name, query),
+    if match is not None:
+
+        def fetch(ids: list[str]) -> dict[str, Initiative]:
+            """The initiatives among some ids, by id."""
+            return {row.initiative_id: row for row in repositories.planning.get_initiatives(context.workspace_id, ids)}
+
+        candidates = _named_posted(
+            match, query, limit, (INITIATIVE_NAME, INITIATIVE_TEXT), fetch, lambda row: can_see_initiative(context, row)
         )
-        for initiative in rows.initiatives()
-        if can_see_initiative(context, initiative) and query.matches_text(initiative.name, initiative.description)
-    ]
-    hits.sort(key=lambda hit: (not hit[1], -hit[0].updated_at.timestamp()))
-    return [read for read, _ in hits[:limit]]
+    else:
+        candidates = [
+            initiative
+            for initiative in rows.initiatives()
+            if can_see_initiative(context, initiative) and query.matches_text(initiative.name, initiative.description)
+        ]
+    hits = [(_initiative_read(initiative), _name_first(initiative.name, query)) for initiative in candidates]
+    return _name_ranked(hits, limit)
 
 
 def snippet(body: str, terms: set[str]) -> str:
@@ -515,6 +646,7 @@ def _document_comment_hits(
     query: SearchQuery,
     limit: int,
     rows: WorkspaceRows,
+    page_parents: PageParents | None,
 ) -> list[SearchCommentRead]:
     """Comments on documents the caller reads that match the query, newest first.
 
@@ -524,6 +656,8 @@ def _document_comment_hits(
     skipped and replaced rather than shrinking the page. Those parents cost a
     read of every team, project and initiative, so they are read only once a
     posting matches, and a search no document comment answers never pays for them.
+    With `page_parents`, each hit's parent is read on its own instead, so the
+    reads follow the hits.
     """
     if team_id or not _reads_projects(context):
         return []
@@ -538,12 +672,18 @@ def _document_comment_hits(
         for pair in batch:
             if pair is None:
                 continue
-            if parents is None:
-                parents = readable_parents(repositories, context, rows)
             comment_id, document_id = pair
             found = repositories.documents.get(workspace_id, document_id)
-            if found is None or (found[0].parent_kind, found[0].parent_id) not in parents:
+            if found is None:
                 continue
+            if page_parents is not None:
+                if not page_parents.readable(found[0]):
+                    continue
+            else:
+                if parents is None:
+                    parents = readable_parents(repositories, context, rows)
+                if (found[0].parent_kind, found[0].parent_id) not in parents:
+                    continue
             comment = repositories.comments.get(workspace_id, document_id, comment_id)
             if comment is None or (query.needs_check and not query.prefix_in(comment.body)):
                 continue
@@ -573,11 +713,12 @@ def _comments(
     query: SearchQuery,
     limit: int,
     rows: WorkspaceRows,
+    page_parents: PageParents | None,
 ) -> list[SearchCommentRead]:
     """Issue and document comment hits together, newest first, capped at `limit`."""
     merged = [
         *_comment_hits(repositories, context, workspace_id, teams, query, limit),
-        *_document_comment_hits(repositories, context, workspace_id, team_id, query, limit, rows),
+        *_document_comment_hits(repositories, context, workspace_id, team_id, query, limit, rows, page_parents),
     ]
     merged.sort(key=lambda hit: hit.created_at, reverse=True)
     return merged[:limit]
@@ -627,14 +768,24 @@ def search(
         raise query_too_short()
 
     rows = WorkspaceRows(repositories, workspace_id)
-    documents = _document_hits(repositories, context, team_id, query, limit, rows) if "documents" in kinds else []
-    initiatives = _initiative_hits(repositories, context, team_id, query, limit, rows) if "initiatives" in kinds else []
+    match: PostingMatch | None = None
+    page_parents: PageParents | None = None
+    if repositories.search_index.planning_ready():
+        match = _planning_match(repositories, workspace_id)
+        page_parents = PageParents(repositories, context)
+    posted = (match, page_parents) if match is not None and page_parents is not None else None
+    documents = (
+        _document_hits(repositories, context, team_id, query, limit, rows, posted) if "documents" in kinds else []
+    )
+    initiatives = (
+        _initiative_hits(repositories, context, team_id, query, limit, rows, match) if "initiatives" in kinds else []
+    )
     if not teams:
         return SearchRead(results=[], documents=documents, initiatives=initiatives)
 
-    projects = _project_hits(repositories, context, teams, query, limit, rows) if "projects" in kinds else []
+    projects = _project_hits(repositories, context, teams, query, limit, rows, match) if "projects" in kinds else []
     comments = (
-        _comments(repositories, context, workspace_id, teams, team_id, query, limit, rows)
+        _comments(repositories, context, workspace_id, teams, team_id, query, limit, rows, page_parents)
         if "comments" in kinds
         else []
     )
