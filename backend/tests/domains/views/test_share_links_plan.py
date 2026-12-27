@@ -69,7 +69,7 @@ def test_free_still_shares_an_issue(client: TestClient, issues_client: TestClien
     created = create_link(client, workspace, target_type="issue", target_id=issue["id"])
 
     assert created.status_code == 201, created.text
-    assert client.get(f"/api/shared/{created.json()['token']}/issue").status_code == 200
+    assert client.post("/api/shared/issue", json={"token": created.json()["token"]}).status_code == 200
 
 
 def test_standard_mints_view_and_filter_links(client: TestClient, repositories: Any, workspace: str) -> None:
@@ -82,8 +82,8 @@ def test_standard_mints_view_and_filter_links(client: TestClient, repositories: 
 
     assert view_link.status_code == 201, view_link.text
     assert filter_link.status_code == 201, filter_link.text
-    assert client.get(f"/api/shared/{view_link.json()['token']}/view").status_code == 200
-    assert client.get(f"/api/shared/{filter_link.json()['token']}/view").status_code == 200
+    assert client.post("/api/shared/view", json={"token": view_link.json()["token"]}).status_code == 200
+    assert client.post("/api/shared/view", json={"token": filter_link.json()["token"]}).status_code == 200
 
 
 def test_a_downgrade_closes_listing_links_until_an_upgrade(
@@ -101,13 +101,13 @@ def test_a_downgrade_closes_listing_links_until_an_upgrade(
     set_plan(repositories, workspace, "free")
 
     for token in (view_token, filter_token):
-        assert client.get(f"/api/shared/{token}").status_code == 404
-        closed = client.get(f"/api/shared/{token}/view")
+        assert client.post("/api/shared/target", json={"token": token}).status_code == 404
+        closed = client.post("/api/shared/view", json={"token": token})
         assert closed.status_code == 404
         assert closed.json()["error_code"] == "NOT_FOUND"
-    assert client.get(f"/api/shared/{issue_token}/issue").status_code == 200
+    assert client.post("/api/shared/issue", json={"token": issue_token}).status_code == 200
 
     set_plan(repositories, workspace, "standard")
 
-    assert client.get(f"/api/shared/{view_token}/view").status_code == 200
-    assert client.get(f"/api/shared/{filter_token}/view").status_code == 200
+    assert client.post("/api/shared/view", json={"token": view_token}).status_code == 200
+    assert client.post("/api/shared/view", json={"token": filter_token}).status_code == 200

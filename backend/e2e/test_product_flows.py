@@ -2362,7 +2362,7 @@ class TestShareLinks:
         share_issue: "dict[str, Any]",
         track: Any,
     ) -> None:
-        """An issue link resolves, reads its issue without ids, and 404s once revoked."""
+        """An issue link reads its issue without ids, by body and by the deprecated path, until revoked."""
         path = f"/api/workspaces/{workspace['id']}/share-links"
         link = _created(api.post(path, json={"target_type": "issue", "target_id": share_issue["id"]}), "share token")
         revoke = track(f"{path}/{link['token_hash']}")
@@ -2375,22 +2375,26 @@ class TestShareLinks:
         assert link["token_hash"] in hashes
         assert all("token" not in row for row in _items(listed.json(), "share_links"))
 
-        heading = anon.get(f"/api/shared/{token}")
+        heading = anon.post("/api/shared/target", json={"token": token})
         assert heading.status_code == 200, heading.text[:400]
         assert heading.json()["target_type"] == "issue"
         assert heading.json()["title"] == share_issue["title"]
 
-        shared = anon.get(f"/api/shared/{token}/issue")
+        shared = anon.post("/api/shared/issue", json={"token": token})
         assert shared.status_code == 200, shared.text[:400]
         body = shared.json()
         assert body["title"] == share_issue["title"]
         assert not {"id", "issue_id", "team_id", "workspace_id"} & set(body)
 
+        assert anon.post("/api/shared/view", json={"token": token}).status_code == 404
+
+        assert anon.get(f"/api/shared/{token}").json() == heading.json()
+        assert anon.get(f"/api/shared/{token}/issue").json()["title"] == share_issue["title"]
         assert anon.get(f"/api/shared/{token}/view").status_code == 404
 
         revoked = api.delete(revoke)
         assert revoked.status_code in (200, 204), revoked.text[:400]
-        assert anon.get(f"/api/shared/{token}").status_code == 404
+        assert anon.post("/api/shared/target", json={"token": token}).status_code == 404
 
     @WRITES
     def test_a_view_share_needs_the_standard_plan(

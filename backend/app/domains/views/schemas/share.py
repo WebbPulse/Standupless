@@ -40,6 +40,10 @@ MAX_FILTER_VALUES = 50
 
 MAX_FILTER_VALUE_LENGTH = 200
 
+DEFAULT_SHARED_PAGE = 50
+
+MAX_SHARED_PAGE = 100
+
 
 class ShareLinkCreate(BaseModel):
     """The body `POST /api/workspaces/{workspace_id}/share-links` takes.
@@ -113,6 +117,19 @@ class ShareLinkListRead(BaseModel):
     """The list envelope, one plural key, per the contract's list shape."""
 
     share_links: list[ShareLinkRead]
+
+
+class ShareTokenBody(BaseModel):
+    """The body an anonymous read takes: the share token, kept out of the address."""
+
+    token: str = Field(min_length=1)
+
+
+class ShareViewBody(ShareTokenBody):
+    """The body `POST /api/shared/view` takes: the share token and which page to read."""
+
+    cursor: Optional[str] = None
+    limit: int = Field(default=DEFAULT_SHARED_PAGE, ge=1, le=MAX_SHARED_PAGE)
 
 
 class SharedTarget(BaseModel):

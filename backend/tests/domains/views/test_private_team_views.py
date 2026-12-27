@@ -56,11 +56,11 @@ def test_a_share_link_closes_when_its_creator_cannot_see_the_private_team(
     token = created.json()["token"]
     sign_out(client)
 
-    assert client.get(f"/api/shared/{token}").status_code == 200
+    assert client.post("/api/shared/target", json={"token": token}).status_code == 200
 
     repositories.memberships.set_team_private(workspace, TEAM, True)
-    assert client.get(f"/api/shared/{token}").status_code == 404
-    assert client.get(f"/api/shared/{token}/issue").status_code == 404
+    assert client.post("/api/shared/target", json={"token": token}).status_code == 404
+    assert client.post("/api/shared/issue", json={"token": token}).status_code == 404
 
     add_team_member(repositories, workspace, TEAM, MEMBER, "member")
-    assert client.get(f"/api/shared/{token}/issue").status_code == 200
+    assert client.post("/api/shared/issue", json={"token": token}).status_code == 200

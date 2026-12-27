@@ -1,6 +1,6 @@
 """The anonymous share reads: one token, one target, and nothing around it.
 
-These routes take no credential but the token in the path, so the tests that matter
+These routes take no credential but the token in the body, so the tests that matter
 are the ones proving a token cannot be widened. A token for one issue must not
 reach a second issue, a token for a view must not answer the issue route, and a
 revoked or expired token must resolve to nothing.
@@ -38,7 +38,7 @@ def test_a_token_resolves_to_its_target(client: TestClient, issues_client: TestC
     issue = seed_issue(issues_client, workspace, title="A shared issue")
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    response = client.get(f"/api/shared/{link['token']}")
+    response = client.post("/api/shared/target", json={"token": link["token"]})
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -53,7 +53,7 @@ def test_a_shared_issue_reads_anonymously(client: TestClient, issues_client: Tes
     issue = seed_issue(issues_client, workspace, title="A shared issue")
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    response = client.get(f"/api/shared/{link['token']}/issue")
+    response = client.post("/api/shared/issue", json={"token": link["token"]})
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -74,7 +74,7 @@ def test_a_shared_issue_never_carries_internal_fields(
     issue = seed_issue(issues_client, workspace, title="A shared issue", assignee_id=MEMBER)
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    body = client.get(f"/api/shared/{link['token']}/issue").json()
+    body = client.post("/api/shared/issue", json={"token": link["token"]}).json()
 
     for leaked in ("workspace_id", "team_id", "created_by", "assignee_id", "id", "issue_id"):
         assert leaked not in body, f"{leaked} reached an anonymous reader"
@@ -88,7 +88,7 @@ def test_a_shared_issue_names_people_without_identifying_them(
     issue = seed_issue(issues_client, workspace, assignee_id=MEMBER)
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    body = client.get(f"/api/shared/{link['token']}/issue").json()
+    body = client.post("/api/shared/issue", json={"token": link["token"]}).json()
 
     assert body["assignee_name"] == "Mo Member"
     assert "@" not in str(body["assignee_name"])
@@ -109,7 +109,7 @@ def test_a_token_for_one_issue_cannot_reach_another(
     secret = seed_issue(issues_client, workspace, title="Not shared")
     link = mint(client, workspace, target_type="issue", target_id=shared["id"])
 
-    body = client.get(f"/api/shared/{link['token']}/issue").json()
+    body = client.post("/api/shared/issue", json={"token": link["token"]}).json()
 
     assert body["title"] == "Shared"
     assert "Not shared" not in str(body)
@@ -124,14 +124,79 @@ def test_an_issue_token_is_refused_by_the_view_route(
     issue = seed_issue(issues_client, workspace)
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    assert client.get(f"/api/shared/{link['token']}/view").status_code == 404
+    assert client.post("/api/shared/view", json={"token": link["token"]}).status_code == 404
 
 
 def test_an_unknown_token_is_a_404(client: TestClient, workspace: str) -> None:
     """A token that was never minted resolves to nothing."""
-    assert client.get("/api/shared/not-a-real-token").status_code == 404
-    assert client.get("/api/shared/not-a-real-token/issue").status_code == 404
-    assert client.get("/api/shared/not-a-real-token/view").status_code == 404
+    assert client.post("/api/shared/target", json={"token": "not-a-real-token"}).status_code == 404
+    assert client.post("/api/shared/issue", json={"token": "not-a-real-token"}).status_code == 404
+    assert client.post("/api/shared/view", json={"token": "not-a-real-token"}).status_code == 404
+
+
+@pytest.mark.parametrize("read", ["target", "issue", "view"])
+def test_a_token_is_refused_alike_in_the_body_and_in_the_path(client: TestClient, workspace: str, read: str) -> None:
+    """A bad token gets the same status and error code whichever form carries it."""
+    suffix = "" if read == "target" else f"/{read}"
+    in_path = client.get(f"/api/shared/not-a-real-token{suffix}")
+    in_body = client.post(f"/api/shared/{read}", json={"token": "not-a-real-token"})
+
+    assert in_body.status_code == in_path.status_code == 404
+    assert in_body.json()["error_code"] == in_path.json()["error_code"] == "NOT_FOUND"
+    assert in_body.json()["message"] == in_path.json()["message"]
+
+
+@pytest.mark.parametrize("read", ["target", "issue", "view"])
+def test_a_read_without_a_token_is_invalid(client: TestClient, workspace: str, read: str) -> None:
+    """A missing or empty token is a validation failure rather than a lookup."""
+    assert client.post(f"/api/shared/{read}", json={}).status_code == 422
+    assert client.post(f"/api/shared/{read}", json={"token": ""}).status_code == 422
+
+
+def test_the_old_path_form_still_reads_an_issue(client: TestClient, issues_client: TestClient, workspace: str) -> None:
+    """A page loaded before the body reads existed gets the answers they give."""
+    sign_in(issues_client, MEMBER)
+    issue = seed_issue(issues_client, workspace, title="Read by path")
+    token = mint(client, workspace, target_type="issue", target_id=issue["id"])["token"]
+
+    target = client.get(f"/api/shared/{token}")
+    shared = client.get(f"/api/shared/{token}/issue")
+
+    assert target.status_code == shared.status_code == 200
+    assert target.json() == client.post("/api/shared/target", json={"token": token}).json()
+    assert shared.json() == client.post("/api/shared/issue", json={"token": token}).json()
+
+
+def test_the_old_path_form_still_pages_a_listing(client: TestClient, issues_client: TestClient, workspace: str) -> None:
+    """The path form reads the same pages, and a cursor from it continues in the body form."""
+    sign_in(issues_client, MEMBER)
+    for index in range(3):
+        seed_issue(issues_client, workspace, title=f"Issue {index}")
+    token = mint(client, workspace, target_type="filter", target_id=TEAM, filter={"team_id": TEAM})["token"]
+
+    first = client.get(f"/api/shared/{token}/view", params={"limit": 2})
+    assert first.status_code == 200, first.text
+    rest = client.post("/api/shared/view", json={"token": token, "cursor": first.json()["next_cursor"]})
+
+    assert len(first.json()["issues"]) == 2
+    assert len(rest.json()["issues"]) == 1
+
+
+def test_the_supported_reads_keep_the_token_out_of_the_path() -> None:
+    """Every share read that puts the token in its path is marked deprecated."""
+    from scripts.export_openapi import document
+
+    paths: dict[str, dict[str, Any]] = document()["paths"]
+    reads = {path: operations for path, operations in paths.items() if path.startswith("/api/shared/")}
+
+    supported = {
+        (method, path)
+        for path, operations in reads.items()
+        for method, operation in operations.items()
+        if not operation.get("deprecated", False)
+    }
+
+    assert supported == {("post", "/api/shared/target"), ("post", "/api/shared/issue"), ("post", "/api/shared/view")}
 
 
 def test_a_revoked_token_stops_reading(client: TestClient, issues_client: TestClient, workspace: str) -> None:
@@ -140,13 +205,13 @@ def test_a_revoked_token_stops_reading(client: TestClient, issues_client: TestCl
     issue = seed_issue(issues_client, workspace)
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    assert client.get(f"/api/shared/{link['token']}/issue").status_code == 200
+    assert client.post("/api/shared/issue", json={"token": link["token"]}).status_code == 200
 
     sign_in(client, MEMBER)
     client.delete(f"/api/workspaces/{workspace}/share-links/{link['token_hash']}")
     sign_out(client)
 
-    assert client.get(f"/api/shared/{link['token']}/issue").status_code == 404
+    assert client.post("/api/shared/issue", json={"token": link["token"]}).status_code == 404
 
 
 def test_the_answer_does_not_depend_on_who_is_asking(
@@ -161,9 +226,9 @@ def test_the_answer_does_not_depend_on_who_is_asking(
     issue = seed_issue(issues_client, workspace, title="A shared issue")
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    anonymous = client.get(f"/api/shared/{link['token']}/issue").json()
+    anonymous = client.post("/api/shared/issue", json={"token": link["token"]}).json()
     sign_in(client, GUEST)
-    as_member = client.get(f"/api/shared/{link['token']}/issue").json()
+    as_member = client.post("/api/shared/issue", json={"token": link["token"]}).json()
 
     assert anonymous == as_member
 
@@ -182,7 +247,7 @@ def test_a_shared_view_pages_its_issues(client: TestClient, issues_client: TestC
     sign_out(client)
 
     link = mint(client, workspace, target_type="view", target_id=view.json()["view_id"])
-    response = client.get(f"/api/shared/{link['token']}/view")
+    response = client.post("/api/shared/view", json={"token": link["token"]})
 
     assert response.status_code == 200, response.text
     titles = [row["title"] for row in response.json()["issues"]]
@@ -203,7 +268,7 @@ def test_a_shared_view_stays_inside_its_own_team(client: TestClient, issues_clie
     sign_out(client)
 
     link = mint(client, workspace, target_type="view", target_id=view.json()["view_id"])
-    body = client.get(f"/api/shared/{link['token']}/view").json()
+    body = client.post("/api/shared/view", json={"token": link["token"]}).json()
 
     titles = [row["title"] for row in body["issues"]]
     assert "Inside" in titles
@@ -231,7 +296,7 @@ def test_a_shared_view_shows_only_what_its_filter_selects(
 
     view_id = _team_view(client, workspace, filter={"team_id": TEAM, "priority": ["urgent"]})
     link = mint(client, workspace, target_type="view", target_id=view_id)
-    body = client.get(f"/api/shared/{link['token']}/view").json()
+    body = client.post("/api/shared/view", json={"token": link["token"]}).json()
 
     titles = [row["title"] for row in body["issues"]]
     assert titles == ["Urgent one"]
@@ -246,7 +311,7 @@ def test_a_shared_view_follows_its_saved_sort(client: TestClient, issues_client:
 
     view_id = _team_view(client, workspace, sort="priority_desc")
     link = mint(client, workspace, target_type="view", target_id=view_id)
-    body = client.get(f"/api/shared/{link['token']}/view").json()
+    body = client.post("/api/shared/view", json={"token": link["token"]}).json()
 
     assert [row["title"] for row in body["issues"]] == ["Urgent", "Medium", "Low"]
 
@@ -260,7 +325,7 @@ def test_a_shared_view_follows_a_start_date_sort(client: TestClient, issues_clie
 
     view_id = _team_view(client, workspace, sort="start_asc")
     link = mint(client, workspace, target_type="view", target_id=view_id)
-    body = client.get(f"/api/shared/{link['token']}/view").json()
+    body = client.post("/api/shared/view", json={"token": link["token"]}).json()
 
     assert [row["title"] for row in body["issues"]] == ["Sooner", "Later", "Unscheduled"]
 
@@ -277,7 +342,7 @@ def test_a_shared_view_breaks_priority_ties_by_newest_created(
 
     view_id = _team_view(client, workspace, sort="priority_desc")
     link = mint(client, workspace, target_type="view", target_id=view_id)
-    body = client.get(f"/api/shared/{link['token']}/view").json()
+    body = client.post("/api/shared/view", json={"token": link["token"]}).json()
 
     assert [row["title"] for row in body["issues"]] == ["Newer", "Older"]
 
@@ -293,10 +358,12 @@ def test_a_shared_view_pages_with_an_offset_cursor(
     view_id = _team_view(client, workspace, sort="key_asc")
     link = mint(client, workspace, target_type="view", target_id=view_id)
 
-    first = client.get(f"/api/shared/{link['token']}/view", params={"limit": 2}).json()
+    first = client.post("/api/shared/view", json={"token": link["token"], "limit": 2}).json()
     assert len(first["issues"]) == 2
     assert first["next_cursor"]
-    second = client.get(f"/api/shared/{link['token']}/view", params={"limit": 2, "cursor": first["next_cursor"]}).json()
+    second = client.post(
+        "/api/shared/view", json={"token": link["token"], "limit": 2, "cursor": first["next_cursor"]}
+    ).json()
     assert [row["title"] for row in second["issues"]] == ["Issue 2"]
     assert second["next_cursor"] is None
 
@@ -322,13 +389,13 @@ def test_a_filter_link_snapshots_an_unsaved_filter(
     assert link["target_type"] == "filter"
     assert link["title"] == "Urgent work"
 
-    heading = client.get(f"/api/shared/{link['token']}").json()
+    heading = client.post("/api/shared/target", json={"token": link["token"]}).json()
     assert heading["target_type"] == "view"
     assert heading["title"] == "Urgent work"
 
-    body = client.get(f"/api/shared/{link['token']}/view").json()
+    body = client.post("/api/shared/view", json={"token": link["token"]}).json()
     assert [row["title"] for row in body["issues"]] == ["Urgent one"]
-    assert client.get(f"/api/shared/{link['token']}/issue").status_code == 404
+    assert client.post("/api/shared/issue", json={"token": link["token"]}).status_code == 404
 
 
 def test_a_filter_link_defaults_its_title_to_the_team(client: TestClient, workspace: str) -> None:
@@ -392,7 +459,7 @@ def test_a_shared_issue_carries_tokens_for_its_embeds(
     issue = seed_issue(issues_client, workspace, title="With media", body=body)
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    media = client.get(f"/api/shared/{link['token']}/issue").json()["media"]
+    media = client.post("/api/shared/issue", json={"token": link["token"]}).json()["media"]
 
     assert list(media) == ["01JBATTACHMENT0000000000A1"]
     grant = read_media_token(media["01JBATTACHMENT0000000000A1"], workspace, "01JBATTACHMENT0000000000A1")
@@ -407,7 +474,7 @@ def test_a_shared_issue_without_embeds_carries_no_tokens(
     issue = seed_issue(issues_client, workspace, title="Plain", body="Just text")
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
-    assert client.get(f"/api/shared/{link['token']}/issue").json()["media"] == {}
+    assert client.post("/api/shared/issue", json={"token": link["token"]}).json()["media"] == {}
 
 
 def test_a_filter_link_refuses_the_subscriber_filter(client: TestClient, workspace: str) -> None:
@@ -428,12 +495,12 @@ def test_a_link_stops_reading_once_its_creator_leaves_the_workspace(
     sign_in(issues_client, MEMBER)
     issue = seed_issue(issues_client, workspace)
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
-    assert client.get(f"/api/shared/{link['token']}").status_code == 200
+    assert client.post("/api/shared/target", json={"token": link["token"]}).status_code == 200
 
     repositories.memberships.delete(workspace, MEMBER)
 
-    assert client.get(f"/api/shared/{link['token']}").status_code == 404
-    assert client.get(f"/api/shared/{link['token']}/issue").status_code == 404
+    assert client.post("/api/shared/target", json={"token": link["token"]}).status_code == 404
+    assert client.post("/api/shared/issue", json={"token": link["token"]}).status_code == 404
 
 
 def test_a_guest_creators_link_reads_only_while_they_stay_in_the_team(
@@ -445,13 +512,13 @@ def test_a_guest_creators_link_reads_only_while_they_stay_in_the_team(
     link = mint(client, workspace, target_type="issue", target_id=issue["id"])
 
     repositories.memberships.set_role(workspace, MEMBER, "guest")
-    assert client.get(f"/api/shared/{link['token']}").status_code == 404
+    assert client.post("/api/shared/target", json={"token": link["token"]}).status_code == 404
 
     add_team_member(repositories, workspace, TEAM, MEMBER, "member")
-    assert client.get(f"/api/shared/{link['token']}").status_code == 200
+    assert client.post("/api/shared/target", json={"token": link["token"]}).status_code == 200
 
     repositories.memberships.delete_team_membership(workspace, TEAM, MEMBER)
-    assert client.get(f"/api/shared/{link['token']}").status_code == 404
+    assert client.post("/api/shared/target", json={"token": link["token"]}).status_code == 404
 
 
 def test_a_filter_link_refuses_a_subscriber_inside_a_group(client: TestClient, workspace: str) -> None:

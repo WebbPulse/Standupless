@@ -188,7 +188,7 @@ locals {
   } : {}
 
   # An anonymous reader following a share link has no workspace to name and no
-  # membership that would let them name one: the token in the path is the whole
+  # membership that would let them name one: the share token is the whole
   # credential, and it resolves the one row it grants before anything else is
   # read. Named on its own key rather than swept into the views prefix, so the
   # public surface is a list a person can count.
