@@ -1,9 +1,9 @@
 /**
- * The `[[` document picker a rich surface draws inside a workspace. It reads
- * the workspace's documents when it opens, lists the ones whose title matches
- * what follows the brackets, recent ones first, and ends with a row that
- * creates a document from the typed title under the project or initiative the
- * page provides. Either pick writes the same document link the `#` picker
+ * The `[[` document picker a rich surface draws inside a workspace. It opens
+ * on the most recently edited documents, searches the server for the ones whose
+ * title matches what follows the brackets, recent ones first, and ends with a
+ * row that creates a document from the typed title under the project or
+ * initiative the page provides. Either pick writes the same document link the `#` picker
  * writes, so the Markdown round trip is unchanged.
  *
  * A created document's title goes in at once as plain text and gains its link
@@ -15,15 +15,13 @@ import type { Editor } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import type React from 'react';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { usePolledQuery } from '@webbpulse/api-client/react';
-import { useQueryAuth } from '@webbpulse/auth/react';
-import { DocumentSummaryReadArraySchema } from '../../api/derivedSchemas';
-import { createDocument, listWorkspaceDocuments } from '../../api/documents';
+import { createDocument } from '../../api/documents';
 import {
   DocumentLinkContext,
   type DocumentLinkParent,
 } from '../../contexts/DocumentLinkContext';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
+import { useDocumentChoices } from '../../hooks/useDocumentChoices';
 import { refreshDocumentLists } from '../../hooks/useDocuments';
 import {
   documentLinkMatches,
@@ -33,8 +31,6 @@ import { errorMessage } from '../../lib/errors';
 import { isFeatureOn } from '../../lib/features';
 import { currentOrigin, referenceHref } from '../../lib/references';
 import { showErrorToast } from '../../lib/toast';
-import { workspaceDocumentsKey } from '../../lib/queryKeys';
-import type { DocumentSummaryRead } from '../../types/Api';
 import {
   actOnDocumentLink,
   closedDocumentLink,
@@ -52,12 +48,6 @@ interface Placed {
   held: DocumentLinkState;
   top: number;
   left: number;
-}
-
-/** The workspace's documents as the picker last read them. */
-interface Loaded {
-  rows: DocumentSummaryRead[];
-  loading: boolean;
 }
 
 /** Where the menu opens under a position, relative to the surface. */
@@ -169,32 +159,6 @@ const createAndLink = (
     });
 };
 
-/** How often the documents re-read while the picker is open. */
-const DOCUMENTS_POLL_MS = 60000;
-
-/**
- * Reads the workspace's documents while the picker is open, through the
- * query the command palette shares, so an open on fresh data sends nothing.
- *
- * @param workspaceId - The workspace whose documents to list.
- * @param open - Whether the picker is open.
- * @returns The documents, and whether the first read is still out.
- */
-const useOpenDocuments = (workspaceId: string, open: boolean): Loaded => {
-  const auth = useQueryAuth();
-  const { data, isLoading } = usePolledQuery(
-    ({ signal }) => listWorkspaceDocuments(workspaceId, signal),
-    {
-      parse: DocumentSummaryReadArraySchema,
-      intervalMs: DOCUMENTS_POLL_MS,
-      enabled: open && workspaceId !== '',
-      queryKey: workspaceDocumentsKey(workspaceId),
-      auth,
-    }
-  );
-  return { rows: data ?? [], loading: isLoading };
-};
-
 /** The picker for one editor in one workspace. */
 const WorkspaceDocumentLinkMenu: React.FC<{
   editor: Editor;
@@ -226,10 +190,12 @@ const WorkspaceDocumentLinkMenu: React.FC<{
   }, [editor]);
 
   const { held } = placed;
-  const documents = useOpenDocuments(workspace.id, held.open);
-  const items = held.open
-    ? documentLinkMatches(documents.rows, held.query)
-    : [];
+  const { documents, isLoading } = useDocumentChoices(
+    workspace.id,
+    held.open ? held.query : '',
+    held.open
+  );
+  const items = held.open ? documentLinkMatches(documents, held.query) : [];
   const createTitle = parent === null ? null : documentLinkTitle(held.query);
   const count = items.length + (createTitle === null ? 0 : 1);
   const highlight = Math.min(held.highlight, Math.max(0, count - 1));
@@ -270,11 +236,11 @@ const WorkspaceDocumentLinkMenu: React.FC<{
       ariaLabel="Link a document"
       items={items}
       highlight={highlight}
-      loading={documents.loading}
+      loading={isLoading}
       searchable
       top={placed.top}
       left={placed.left}
-      hint={documents.loading ? 'Loading documents' : 'No matching documents'}
+      hint={isLoading ? 'Loading documents' : 'No matching documents'}
       createTitle={createTitle}
       onChoose={(item) => {
         choose(

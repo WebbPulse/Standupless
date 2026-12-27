@@ -117,7 +117,6 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { useQueryAuth } from '@webbpulse/auth/react';
-import { listWorkspaceDocuments } from '../../api/documents';
 import { getIssueByKey } from '../../api/issues';
 import { listFavorites } from '../../api/favorites';
 import { listCycles } from '../../api/planning';
@@ -140,6 +139,7 @@ import {
   useCustomerPages,
   useCustomerSearch,
 } from '../../hooks/useCustomerPages';
+import { useDocumentChoices } from '../../hooks/useDocumentChoices';
 import { useInitiatives } from '../../hooks/useInitiatives';
 import { useProjectMatches, withProjects } from '../../hooks/useProjectLookup';
 import { usePagedWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
@@ -224,7 +224,6 @@ import {
   statusesKey,
   templatesKey,
   viewsKey,
-  workspaceDocumentsKey,
 } from '../../lib/queryKeys';
 import {
   hasIndexableTerm,
@@ -257,7 +256,6 @@ import {
   TemplateListReadSchema,
 } from '../../api/schemas.generated';
 import {
-  DocumentSummaryReadArraySchema,
   FavoriteReadArraySchema,
   SearchResultReadArraySchema,
   StatusReadArraySchema,
@@ -681,7 +679,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
       parse: SearchResultReadArraySchema,
       intervalMs: POLL_MS,
       enabled,
-      queryKey: searchKey(workspaceId, deferred, ''),
+      queryKey: searchKey(workspaceId, deferred, '', 'issues'),
       auth,
     }
   );
@@ -690,16 +688,10 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const customersOn = isFeatureOn(workspace, 'customers');
   const documentsOn = isFeatureOn(workspace, 'documents');
 
-  const { data: documents } = usePolledQuery(
-    ({ signal }) => listWorkspaceDocuments(workspaceId, signal),
-    {
-      parse: DocumentSummaryReadArraySchema,
-      intervalMs: POLL_MS,
-      enabled:
-        documentsOn && page === 'root' && workspaceId !== '' && deferred !== '',
-      queryKey: workspaceDocumentsKey(workspaceId),
-      auth,
-    }
+  const { documents } = useDocumentChoices(
+    workspaceId,
+    deferred,
+    documentsOn && page === 'root' && deferred !== '' && !isKey
   );
 
   const members = useWorkspaceMembers(
@@ -1904,7 +1896,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
 
     if (!isKey && deferred !== '' && documentsOn) {
       const found = rank(
-        (documents ?? []).map((row) => ({
+        documents.map((row) => ({
           id: `document-${row.document_id}`,
           label: row.title,
           hint: row.parent_name,

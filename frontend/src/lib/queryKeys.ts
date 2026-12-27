@@ -571,7 +571,7 @@ export const documentsKey = (
   parentId: string
 ): QueryKey => ['documents', workspaceId, parentKind, parentId];
 
-/** Every document the caller can read, as the command palette lists them. */
+/** The most recently edited documents the caller can read, as the pickers open on them. */
 export const workspaceDocumentsKey = (workspaceId: string): QueryKey => [
   'workspaceDocuments',
   workspaceId,

@@ -18,6 +18,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDocument, listWorkspaceDocuments } from '../../api/documents';
+import { searchAll } from '../../api/views';
 import {
   DocumentLinkContext,
   type DocumentLinkParent,
@@ -41,12 +42,29 @@ vi.mock('../../api/documents', () => ({
   createDocument: vi.fn(),
 }));
 
+vi.mock('../../api/views', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  searchAll: vi.fn(),
+}));
+
 vi.mock('../../hooks/useDocuments', () => ({
   refreshDocumentLists: vi.fn(),
 }));
 
 const listMock = vi.mocked(listWorkspaceDocuments);
+const searchMock = vi.mocked(searchAll);
 const createMock = vi.mocked(createDocument);
+
+/** Answers every document search with these documents. */
+const answerSearch = (...documents: DocumentSummaryRead[]): void => {
+  searchMock.mockResolvedValue({
+    results: [],
+    documents,
+    projects: [],
+    initiatives: [],
+    comments: [],
+  });
+};
 
 /** A document summary with the given id and title. */
 const doc = (id: string, title: string): DocumentSummaryRead => ({
@@ -167,11 +185,13 @@ beforeEach(() => {
     doc('d-1', 'Release plan'),
     doc('d-2', 'Retro notes'),
   ]);
+  answerSearch();
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   listMock.mockReset();
+  searchMock.mockReset();
   createMock.mockReset();
   vi.mocked(refreshDocumentLists).mockReset();
 });
@@ -207,6 +227,26 @@ describe('the document picker', () => {
     expect(rows()).toHaveLength(2);
     expect(rows()[0]).toContain('Retro notes');
     expect(rows()[1]).toContain('retro');
+  });
+
+  it('links a document beyond the recent page, found through the server', async () => {
+    answerSearch(
+      doc('d-1500', 'Ancient charter'),
+      doc('d-1501', 'Mentions it only in the body')
+    );
+    const { surface, editor, onChange } = renderSurface();
+    typeText(editor, '[[charter');
+    await waitFor(() => {
+      expect(rows()).toHaveLength(2);
+    });
+    expect(rows()[0]).toContain('Ancient charter');
+    press(surface, 'Enter');
+    expect(lastMarkdown(onChange)).toContain(
+      `[Ancient charter](${href('d-1500')})`
+    );
+    expect(listMock.mock.calls.every(([, query]) => query.limit === 20)).toBe(
+      true
+    );
   });
 
   it('links the highlighted document on Enter', async () => {
