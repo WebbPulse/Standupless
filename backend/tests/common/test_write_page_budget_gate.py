@@ -110,14 +110,14 @@ def test_wrong_arguments_are_a_usage_error() -> None:
     assert main([]) == 2
 
 
-def test_the_committed_budget_gates_issue_detail_and_project_only() -> None:
-    """The checked-in budget reports home, issue_list and board, and still gates the other pages."""
+def test_the_committed_budget_reports_every_page_without_failing() -> None:
+    """Every page in the checked-in budget is report-only, so none fails when over budget."""
     source = json.loads((Path(__file__).resolve().parents[2] / "page-budget.json").read_text())
 
     budget = gate_budget(source)
 
-    assert sorted(budget.report_only) == ["board", "home", "issue_list"]
+    assert sorted(budget.report_only) == ["board", "home", "issue_detail", "issue_list", "project"]
     pages = budget.document["pages"]
     assert isinstance(pages, dict)
-    assert pages["issue_detail"] == source["pages"]["issue_detail"]
-    assert pages["project"] == source["pages"]["project"]
+    for page, thresholds in pages.items():
+        assert _over_threshold(thresholds, {"max_ready_ms": 99999, "max_lcp_ms": 99999}) == [], page
