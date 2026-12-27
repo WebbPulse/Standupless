@@ -34,6 +34,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import IssueLink, PullRequestState, link_key, source_millis
 from app.common.issue_key_search import find_keys
 from app.common.issue_move import find_issue_by_number
+from app.common.issue_triage import accept_on_transition
 from app.common.push import deliver_push
 from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
@@ -1206,6 +1207,11 @@ def _apply_transition(
     only references the issue never drags it back along the release path. An issue
     in a retired team is never moved.
 
+    An issue waiting in triage that a rule moves leaves triage through the same
+    accept checks a person's accept runs, recorded as an accept, or as a decline
+    into a cancelled status. One its team would refuse to accept, for want of a
+    required priority or field, takes the status but stays in triage.
+
     `closes_bare` is a link that finishes the issue only because the pull request
     named its key bare in its branch or title: it may take a stored rule into a
     completed status as a closing word does, but never the default rule, which
@@ -1237,11 +1243,10 @@ def _apply_transition(
         return None
     target = rule.status_id
 
-    if not target or target == issue.status_id:
+    if not target or (target == issue.status_id and not issue.in_triage):
         return None
-    if not (closes or closes_bare) and linking.completes(
-        next((row for row in statuses if row.status_id == target), None)
-    ):
+    target_status = next((row for row in statuses if row.status_id == target), None)
+    if not (closes or closes_bare) and linking.completes(target_status):
         _log.info(
             "Skipped a transition into a completed status for a link that does not close the issue.",
             extra={"event": "integrations.transition_not_closing_skipped"},
@@ -1249,8 +1254,9 @@ def _apply_transition(
         return None
     if holds and trigger == "pr_merged" and not _held_merge_may_take(rule, statuses):
         return None
-    if trigger in linking.FORWARD_ONLY_TRIGGERS or _closing_pull_request_merged(
-        repositories, workspace_id, issue.issue_id
+    if target != issue.status_id and (
+        trigger in linking.FORWARD_ONLY_TRIGGERS
+        or _closing_pull_request_merged(repositories, workspace_id, issue.issue_id)
     ):
         by_id = {status.status_id: status for status in statuses}
         if not linking.moves_forward(by_id.get(issue.status_id), by_id.get(target)):
@@ -1264,21 +1270,30 @@ def _apply_transition(
     moved = issue.model_copy(
         update={"status_id": target, "updated_at": utc_now(), "updated_by": None, "updated_source": source}
     )
+    triage_outcome = accept_on_transition(repositories, moved, target_status.category if target_status else None)
+    if moved.in_triage and target == previous:
+        return None
     apply_sla(repositories, issue, moved)
     repositories.issues.replace(moved)
-    repositories.activity.record(
-        build_activity(
-            workspace_id,
-            issue.team_id,
-            issue.issue_id,
-            actor_kind,
-            "field_changed",
-            actor_kind=actor_kind,
-            source=source,
-            field="status_id",
-            from_value=previous,
-            to_value=target,
-        )
+    changes = [("status_id", previous, target)] if target != previous else []
+    if triage_outcome is not None:
+        changes.append(("triage", "pending", triage_outcome))
+    repositories.activity.record_many(
+        [
+            build_activity(
+                workspace_id,
+                issue.team_id,
+                issue.issue_id,
+                actor_kind,
+                "field_changed",
+                actor_kind=actor_kind,
+                source=source,
+                field=field,
+                from_value=before,
+                to_value=after,
+            )
+            for field, before, after in changes
+        ]
     )
     return target
 

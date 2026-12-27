@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any, Mapping
 
 import pytest
@@ -495,6 +496,23 @@ def test_an_opened_merge_request_links_and_starts_the_issue(
     assert link["author_login"] == "someone"
     assert link["link_id"].startswith("gitlab_")
     assert _status(repositories, issue.issue_id) == status_ids["started"]
+
+
+def test_an_opened_merge_request_accepts_a_triage_issue_into_the_rule_status(
+    repositories: Any, connection: GitlabConnection, issue: Any, status_ids: dict[str, str], github_env: None
+) -> None:
+    """A merge request naming a waiting issue starts it and takes it out of triage, as GitHub sync does."""
+    row = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert row is not None
+    waiting = {"in_triage": True, "updated_at": utc_now() - timedelta(hours=1)}
+    repositories.issues.replace(row.model_copy(update=waiting))
+
+    _handle(repositories, merge_request())
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["started"]
+    assert moved.in_triage is False
 
 
 def test_the_link_reads_as_gitlab(

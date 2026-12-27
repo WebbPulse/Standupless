@@ -1131,6 +1131,31 @@ def restore_description(repositories: Repositories, context: AuthzContext, issue
     return update_issue(repositories, context, issue, {"body": version.body})
 
 
+def leave_triage(updated: Issue) -> None:
+    """Take an issue out of its team's triage inbox in place, dropping any snooze it carried.
+
+    Args:
+        updated: The issue as it will be stored, changed in place.
+    """
+    updated.in_triage = False
+    updated.snoozed_until = None
+    updated.snoozed_by = None
+
+
+def check_accept(repositories: Repositories, updated: Issue) -> None:
+    """Refuse an accept that would leave triage without the priority or fields the team requires.
+
+    Args:
+        repositories: The tables to read the team and its triage settings from.
+        updated: The issue as it would be stored outside triage.
+
+    Raises:
+        HTTPException: The 422 naming the missing priority or required fields.
+    """
+    require_priority(repositories, updated.workspace_id, updated.team_id, updated.priority)
+    check_outside_triage(repositories.teams.get(updated.workspace_id, updated.team_id), updated)
+
+
 def apply_patch(
     repositories: Repositories,
     context: AuthzContext,
@@ -1168,9 +1193,7 @@ def apply_patch(
         chosen = check_status(repositories, context.workspace_id, issue.team_id, attributes["status_id"])
         updated.status_id = chosen.status_id
         if issue.in_triage and not context.is_guest:
-            updated.in_triage = False
-            updated.snoozed_until = None
-            updated.snoozed_by = None
+            leave_triage(updated)
             leaving_into = chosen.category
     if "title" in attributes and attributes["title"] is not None:
         updated.title = attributes["title"]
@@ -1219,8 +1242,7 @@ def apply_patch(
     if updated.in_triage and not issue.in_triage and updated.assignee_id is None:
         updated.assignee_id = duty_assignee(repositories, context.workspace_id, issue.team_id)
     if accepting and leaving_into is not None and leaving_into != "cancelled":
-        require_priority(repositories, context.workspace_id, issue.team_id, updated.priority)
-        check_outside_triage(repositories.teams.get(context.workspace_id, issue.team_id), updated)
+        check_accept(repositories, updated)
     elif not issue.in_triage and not updated.in_triage and touches_required_field(attributes):
         check_not_cleared(repositories.teams.get(context.workspace_id, issue.team_id), issue, updated)
     return updated
