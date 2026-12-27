@@ -12,7 +12,12 @@ import { Suspense } from 'react';
 import type React from 'react';
 import { Link, MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { lazyPage, prefetchWhenIdle, type PageModule } from './lazyPage';
+import {
+  lazyPage,
+  preloadMatchedPages,
+  prefetchWhenIdle,
+  type PageModule,
+} from './lazyPage';
 
 /** A page module whose load the test settles by hand. */
 const deferredModule = (
@@ -205,5 +210,70 @@ describe('prefetchWhenIdle', () => {
     vi.unstubAllGlobals();
 
     expect(order).toEqual([]);
+  });
+});
+
+describe('preloadMatchedPages', () => {
+  it('loads the matched page and its layout and no other page', () => {
+    const layout = deferredModule('Settings frame');
+    const billing = deferredModule('Billing page');
+    const projects = deferredModule('Projects page');
+    const Layout = lazyPage(layout.load);
+    const Billing = lazyPage(billing.load);
+    const Projects = lazyPage(projects.load);
+
+    preloadMatchedPages(
+      [
+        {
+          element: <Layout />,
+          children: [{ path: '/settings/billing', element: <Billing /> }],
+        },
+        { path: '/projects', element: <Projects /> },
+        { path: '/plain', element: <p>Plain</p> },
+      ],
+      '/settings/billing'
+    );
+
+    expect(layout.calls()).toBe(1);
+    expect(billing.calls()).toBe(1);
+    expect(projects.calls()).toBe(0);
+  });
+
+  it('asks again on render for a chunk whose preload failed', async () => {
+    const module = deferredModule('Projects page');
+    const Projects = lazyPage(module.load);
+    preloadMatchedPages(
+      [{ path: '/projects', element: <Projects /> }],
+      '/projects'
+    );
+    await act(async () => {
+      module.fail(new Error('offline'));
+      await Promise.resolve();
+    });
+
+    render(
+      <Suspense fallback={<p role="status">Loading page</p>}>
+        <Projects />
+      </Suspense>
+    );
+    expect(module.calls()).toBe(2);
+    await act(async () => {
+      module.settle();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('Projects page')).toBeInTheDocument();
+  });
+
+  it('loads nothing for a path no route serves', () => {
+    const module = deferredModule('Projects page');
+    const Projects = lazyPage(module.load);
+
+    preloadMatchedPages(
+      [{ path: '/projects', element: <Projects /> }],
+      '/elsewhere'
+    );
+
+    expect(module.calls()).toBe(0);
   });
 });
