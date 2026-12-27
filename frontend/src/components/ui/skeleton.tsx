@@ -75,10 +75,18 @@ export const SkeletonRows: React.FC<SkeletonRowsProps> = ({
  */
 export const TOOLBAR_ROW_HEIGHT = 'min-h-7 pointer-coarse:min-h-11';
 
+/**
+ * The height of the row of filter chips under a page's controls. The chips and
+ * their placeholder both hold it.
+ */
+export const FILTER_ROW_HEIGHT = 'min-h-7';
+
 /** Props for SkeletonToolbar: what to call the wait. */
 export interface SkeletonToolbarProps {
   /** What a screen reader says while this stands in for the controls. */
   label?: string;
+  /** True to hold a row for the filter chips the page is about to draw. */
+  filterRow?: boolean;
 }
 
 /**
@@ -88,22 +96,38 @@ export interface SkeletonToolbarProps {
  */
 export const SkeletonToolbar: React.FC<SkeletonToolbarProps> = ({
   label = 'Loading',
-}) => (
-  <div
-    role="status"
-    aria-busy="true"
-    aria-label={label}
-    data-toolbar-row=""
-    className={cn('flex w-full items-center gap-2', TOOLBAR_ROW_HEIGHT)}
-  >
-    <Skeleton className="h-5 w-16" />
-    <Skeleton className="h-5 w-14" />
-    <Skeleton className="h-5 w-14" />
-    <span className="flex-1" />
-    <Skeleton className="h-5 w-5" />
-    <Skeleton className="h-5 w-16" />
-    <span className="sr-only">{label}</span>
-  </div>
-);
+  filterRow = false,
+}) => {
+  const controls = (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      data-toolbar-row=""
+      className={cn('flex w-full items-center gap-2', TOOLBAR_ROW_HEIGHT)}
+    >
+      <Skeleton className="h-5 w-16" />
+      <Skeleton className="h-5 w-14" />
+      <Skeleton className="h-5 w-14" />
+      <span className="flex-1" />
+      <Skeleton className="h-5 w-5" />
+      <Skeleton className="h-5 w-16" />
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+  if (!filterRow) return controls;
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-2">
+      {controls}
+      <div
+        aria-hidden="true"
+        data-filter-row=""
+        className={cn('flex items-center gap-1.5', FILTER_ROW_HEIGHT)}
+      >
+        <Skeleton className="h-5 w-32" />
+      </div>
+    </div>
+  );
+};
 
 export default Skeleton;

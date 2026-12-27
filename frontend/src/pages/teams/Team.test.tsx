@@ -41,7 +41,10 @@ import { keysBound } from '../../test/shortcuts';
 import Team from './Team';
 import TeamArchive from './TeamArchive';
 import { teamConfigsFrom } from '../../test/teamConfigs';
-import { TOOLBAR_ROW_HEIGHT } from '../../components/ui/skeleton';
+import {
+  FILTER_ROW_HEIGHT,
+  TOOLBAR_ROW_HEIGHT,
+} from '../../components/ui/skeleton';
 
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const listStatuses = vi.fn<() => Promise<StatusRead[]>>();
@@ -419,6 +422,42 @@ describe('the toolbar', () => {
     expect(
       screen.queryByRole('status', { name: 'Loading toolbar' })
     ).not.toBeInTheDocument();
+  });
+
+  it('holds a row for the filters in the URL before it can draw them', async () => {
+    let release: (value: TeamDisplayDefaultsRead) => void = () => undefined;
+    getDisplayDefaults.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    renderPage('/w/mine/team/ENG?f=priority:high');
+
+    await screen.findByRole('status', { name: 'Loading team' });
+    const held = document.querySelector('header [data-filter-row]');
+    expect(held).toHaveClass(...FILTER_ROW_HEIGHT.split(' '));
+
+    release(noDefaults);
+
+    await screen.findByRole('button', { name: /^Filter/ });
+    const drawn = document.querySelector('header [data-filter-row]');
+    expect(drawn).not.toBe(held);
+    expect(drawn).toHaveClass(...FILTER_ROW_HEIGHT.split(' '));
+  });
+
+  it('holds no filter row when the URL has no filters', async () => {
+    getDisplayDefaults.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    await screen.findByRole('status', { name: 'Loading team' });
+    expect(document.querySelector('[data-filter-row]')).toBeNull();
+  });
+
+  it('keeps its controls on one line, so a late one cannot wrap it', async () => {
+    renderPage();
+
+    const filter = await screen.findByRole('button', { name: /Filter/ });
+    expect(filter.closest('[data-toolbar-row]')).toHaveClass('sm:flex-nowrap');
   });
 });
 

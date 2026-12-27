@@ -1031,6 +1031,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
         data-toolbar-row=""
         className={cn(
           'phone-scroll-row flex w-full flex-wrap items-center gap-2',
+          tabs !== undefined && homeTeam !== undefined && 'sm:flex-nowrap',
           TOOLBAR_ROW_HEIGHT
         )}
       >
