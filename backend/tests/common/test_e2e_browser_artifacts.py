@@ -24,6 +24,7 @@ COOKIE_VALUE = "signed-gate-cookie-value"
 PROBE = f'''
 """A failing case on the plugin's `context`, over a fake browser."""
 
+import json
 import zipfile
 from pathlib import Path
 
@@ -40,7 +41,7 @@ class Tracing:
         """Write a trace holding the cookie when given a path."""
         if path is not None:
             with zipfile.ZipFile(path, "w") as archive:
-                archive.writestr("trace.network", "{COOKIE_VALUE}")
+                archive.writestr("trace.network", json.dumps(dict(cookie="{COOKIE_VALUE}")))
 
 
 class Context:
@@ -54,6 +55,10 @@ class Context:
 
     def add_cookies(self, cookies: list[dict[str, object]]) -> None:
         """Accept the gate cookies."""
+
+    def cookies(self) -> list[dict[str, object]]:
+        """Hold no cookie of its own."""
+        return []
 
     def close(self) -> None:
         """Close nothing."""
@@ -69,6 +74,8 @@ class Browser:
 
 class Cookies:
     """Stand-in for the minted gate cookies."""
+
+    policy = signature = key_pair_id = "{COOKIE_VALUE}"
 
     def as_playwright_cookies(self) -> list[dict[str, object]]:
         """Return no cookies, since the fake context ignores them."""
