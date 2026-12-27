@@ -44,6 +44,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useCreateIssue } from '../../hooks/useCreateIssue';
 import { useCreateTeam } from '../../hooks/useCreateTeam';
 import { useIssueContext } from '../../hooks/useIssueContext';
+import { useProjectChoices } from '../../hooks/useProjectLookup';
 import { useReadState } from '../../hooks/useReadState';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useOptimisticIssues } from '../../hooks/useOptimisticIssues';
@@ -300,6 +301,11 @@ const WorkspaceHome: React.FC = () => {
     () => groups.flatMap((group) => group.issues),
     [groups]
   );
+  const focusProjectIds = useMemo(
+    () => focusRead.map((row) => row.project_id),
+    [focusRead]
+  );
+  const focusContext = useProjectChoices(context, true, '', focusProjectIds);
   const focusWrites = useOptimisticIssues(workspaceId, focusRead, homeKey);
   const focusById = useMemo(
     () => new Map(focusWrites.issues.map((row) => [row.id, row])),
@@ -400,7 +406,7 @@ const WorkspaceHome: React.FC = () => {
     () => ({
       slug,
       state: FOCUS_ROW_STATE,
-      context,
+      context: focusContext,
       forTeam,
       scaleFor: (teamId) => teamById.get(teamId)?.estimate_scale ?? 'off',
       estimateOptionsFor: (teamId) => estimateOptionsOf(teamById.get(teamId)),
@@ -420,7 +426,7 @@ const WorkspaceHome: React.FC = () => {
     }),
     [
       slug,
-      context,
+      focusContext,
       forTeam,
       teamById,
       canEditFocus,
