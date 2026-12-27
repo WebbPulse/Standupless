@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
-from webbpulse.http import conditional_response
 
+from app.common.api.conditional import conditional_model_response
 from app.common.api.dependencies.authz import AuthzContext, Capability, require
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.api.schemas.team_config import TeamConfigListRead
@@ -25,7 +25,9 @@ def list_team_config(
 
     A page over several teams reads this once rather than four routes a team. The
     reads behind it do not grow with the team count. The answer carries a weak
-    `ETag`, so an unchanged poll gets a 304. The path sits under the teams
+    `ETag`, so an unchanged poll gets a 304. The body is encoded once by
+    pydantic-core, since a workspace of many teams answers tens of thousands of
+    labels and FastAPI's encoder walk over them cost seconds. The path sits under the teams
     prefix the gateway already routes to this function, and the router is
     registered ahead of the one serving `/teams/{team_id}`, which a ULID team id
     can never read as `config`.
@@ -38,4 +40,4 @@ def list_team_config(
     Returns:
         The `TeamConfigListRead` body, or a 304 when it is unchanged.
     """
-    return conditional_response(request, list_team_configs(repositories, context))
+    return conditional_model_response(request, list_team_configs(repositories, context))
