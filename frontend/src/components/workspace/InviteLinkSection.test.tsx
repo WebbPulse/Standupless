@@ -82,7 +82,7 @@ describe('InviteLinkSection', () => {
       await screen.findByRole('button', { name: 'Enable invite link' })
     );
     expect(resetInviteLink).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(/join\?token=tok-new/)).toBeInTheDocument();
+    expect(await screen.findByText(/join#token=tok-new/)).toBeInTheDocument();
     expect(liveRegionContent()).toContain('This link is shown once');
     expect(liveRegionContent()).not.toContain('tok-new');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -107,7 +107,7 @@ describe('InviteLinkSection', () => {
     await user.click(screen.getByRole('button', { name: 'Reset link' }));
     expect(resetInviteLink).toHaveBeenCalledTimes(1);
     expect(
-      await screen.findByText(/join\?token=tok-rotated/)
+      await screen.findByText(/join#token=tok-rotated/)
     ).toBeInTheDocument();
   });
 
