@@ -13,7 +13,9 @@ from types import ModuleType
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "plan_client_tags.py"
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "plan_client_tags.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "tag-client-release.yml"
 
 MAIN_TIP = "m" * 40
 STAGING_TIP = "s" * 40
@@ -39,20 +41,21 @@ def plan(
     *,
     mode: str = "auto",
     parents: list[str] | None = None,
-    versions: dict[str, tuple[str, str | None]] | None = None,
+    cli: tuple[str, str | None] = ("0.3.0", "0.3.0"),
+    desktop: tuple[int, int, int] = (0, 1, 7),
     all_tags: list[str] | None = None,
     tags_at_commit: list[str] | None = None,
 ) -> dict[str, tuple[str | None, str]]:
     """Run the plan with defaults that describe today's repository, keyed by client."""
-    known = versions or {"cli": ("0.3.0", "0.3.0"), "desktop": ("0.1.7", "0.1.7")}
+    floors = {"desktop": desktop, "mobile": (0, 1, 1)}
     planned = script.plan(
         mode=mode,
         parents=RELEASE_PARENTS if parents is None else parents,
         on_staging=lambda commit: commit == STAGING_TIP,
-        versioned=lambda client: script.VersionedState(*known[client]),
+        cli_state=lambda: script.VersionedState(*cli),
         tags_at_commit=tags_at_commit or [],
         all_tags=TODAY_TAGS if all_tags is None else all_tags,
-        mobile_floor=lambda: (0, 1, 1),
+        floor=lambda client: floors[client],
     )
     return {entry.client: (entry.tag, entry.reason) for entry in planned}
 
@@ -62,44 +65,50 @@ def tags_of(result: dict[str, tuple[str | None, str]]) -> list[str]:
     return [tag for tag, _ in result.values() if tag]
 
 
-def test_a_release_without_version_bumps_tags_only_mobile() -> None:
+def test_a_release_without_version_bumps_tags_desktop_and_mobile() -> None:
     result = plan()
-    assert tags_of(result) == ["mobile-v0.1.4"]
+    assert tags_of(result) == ["desktop-v0.1.7", "mobile-v0.1.4"]
     assert "not bumped" in result["cli"][1]
-    assert "not bumped" in result["desktop"][1]
 
 
-def test_an_untagged_version_that_this_release_did_not_bump_is_left_alone() -> None:
-    result = plan(versions={"cli": ("0.3.0", "0.3.0"), "desktop": ("0.1.7", "0.1.7")}, all_tags=[])
-    assert result["cli"][0] is None
-    assert result["desktop"][0] is None
+def test_an_untagged_cli_version_that_this_release_did_not_bump_is_left_alone() -> None:
+    assert plan(all_tags=[])["cli"][0] is None
 
 
-def test_a_release_that_bumps_desktop_tags_desktop_and_mobile() -> None:
-    result = plan(versions={"cli": ("0.3.0", "0.3.0"), "desktop": ("0.1.8", "0.1.7")})
-    assert tags_of(result) == ["desktop-v0.1.8", "mobile-v0.1.4"]
+def test_a_release_that_bumps_the_cli_tags_all_three() -> None:
+    assert tags_of(plan(cli=("0.4.0", "0.3.0"))) == ["cli-v0.4.0", "desktop-v0.1.7", "mobile-v0.1.4"]
 
 
-def test_a_release_that_bumps_every_client_tags_all_three() -> None:
-    result = plan(versions={"cli": ("0.4.0", "0.3.0"), "desktop": ("0.1.8", "0.1.7")})
-    assert tags_of(result) == ["cli-v0.4.0", "desktop-v0.1.8", "mobile-v0.1.4"]
+def test_a_cli_added_in_this_release_is_tagged() -> None:
+    assert plan(cli=("0.1.0", None))["cli"][0] == "cli-v0.1.0"
 
 
-def test_a_client_added_in_this_release_is_tagged() -> None:
-    result = plan(versions={"cli": ("0.1.0", None), "desktop": ("0.1.7", "0.1.7")})
-    assert result["cli"][0] == "cli-v0.1.0"
+def test_a_bumped_cli_version_that_is_already_tagged_is_not_tagged_again() -> None:
+    result = plan(cli=("0.4.0", "0.3.0"), all_tags=[*TODAY_TAGS, "cli-v0.4.0"])
+    assert result["cli"] == (None, "cli-v0.4.0 already exists")
 
 
-def test_a_bumped_version_that_is_already_tagged_is_not_tagged_again() -> None:
-    result = plan(
-        versions={"cli": ("0.3.0", "0.3.0"), "desktop": ("0.1.6", "0.1.5")},
-        all_tags=TODAY_TAGS,
-    )
-    assert result["desktop"] == (None, "desktop-v0.1.6 already exists")
+def test_two_releases_without_a_manifest_change_tag_increasing_desktop_versions() -> None:
+    first = plan()["desktop"][0]
+    second = plan(all_tags=[*TODAY_TAGS, str(first)])["desktop"][0]
+    assert (first, second) == ("desktop-v0.1.7", "desktop-v0.1.8")
+
+
+@pytest.mark.parametrize(
+    ("manifest", "expected"),
+    [((0, 2, 0), "desktop-v0.2.0"), ((1, 0, 0), "desktop-v1.0.0")],
+)
+def test_a_desktop_minor_or_major_bump_wins(manifest: tuple[int, int, int], expected: str) -> None:
+    assert plan(desktop=manifest)["desktop"][0] == expected
+
+
+def test_a_desktop_manifest_behind_the_tags_never_reuses_a_tag() -> None:
+    tags = ["desktop-v0.1.7", "desktop-v0.1.9", "desktop-v0.1.10", "mobile-v3.0.0"]
+    assert plan(desktop=(0, 1, 7), all_tags=tags)["desktop"][0] == "desktop-v0.1.11"
 
 
 def test_a_squash_merged_hotfix_tags_nothing() -> None:
-    result = plan(parents=[MAIN_TIP], versions={"cli": ("0.4.0", "0.3.0"), "desktop": ("0.1.8", "0.1.7")})
+    result = plan(parents=[MAIN_TIP], cli=("0.4.0", "0.3.0"), desktop=(0, 2, 0))
     assert tags_of(result) == []
     assert all("not a merge commit" in reason for _, reason in result.values())
 
@@ -111,26 +120,29 @@ def test_a_merged_branch_that_is_not_on_staging_tags_nothing() -> None:
 
 
 def test_a_release_merge_that_already_has_a_mobile_tag_skips_only_mobile() -> None:
-    result = plan(
-        versions={"cli": ("0.4.0", "0.3.0"), "desktop": ("0.1.7", "0.1.7")},
-        tags_at_commit=["mobile-v0.1.4"],
-    )
-    assert tags_of(result) == ["cli-v0.4.0"]
+    result = plan(cli=("0.4.0", "0.3.0"), tags_at_commit=["mobile-v0.1.4"])
+    assert tags_of(result) == ["cli-v0.4.0", "desktop-v0.1.7"]
 
 
-def test_a_dispatch_for_one_client_tags_its_manifest_version_without_a_bump() -> None:
-    result = plan(mode="desktop", parents=[MAIN_TIP])
-    assert result == {"desktop": ("desktop-v0.1.7", "requested by dispatch")}
+def test_a_release_merge_that_already_has_a_desktop_tag_skips_only_desktop() -> None:
+    result = plan(tags_at_commit=["desktop-v0.1.6"])
+    assert tags_of(result) == ["mobile-v0.1.4"]
+    assert result["desktop"][1] == "already tagged desktop-v0.1.6"
 
 
-def test_a_dispatch_for_mobile_tags_without_a_release_merge() -> None:
-    result = plan(mode="mobile", parents=[MAIN_TIP])
-    assert result == {"mobile": ("mobile-v0.1.4", "release to main")}
+def test_a_dispatch_for_the_cli_tags_its_manifest_version_without_a_bump() -> None:
+    result = plan(mode="cli", parents=[MAIN_TIP])
+    assert result == {"cli": ("cli-v0.3.0", "requested by dispatch")}
 
 
-def test_a_manifest_version_that_is_not_plain_semver_is_refused() -> None:
+@pytest.mark.parametrize(("client", "tag"), [("desktop", "desktop-v0.1.7"), ("mobile", "mobile-v0.1.4")])
+def test_a_dispatch_for_desktop_or_mobile_tags_without_a_release_merge(client: str, tag: str) -> None:
+    assert plan(mode=client, parents=[MAIN_TIP]) == {client: (tag, "release to main")}
+
+
+def test_a_cli_version_that_is_not_plain_semver_is_refused() -> None:
     with pytest.raises(ValueError, match="is not X.Y.Z"):
-        plan(versions={"cli": ("0.4.0-rc1", "0.3.0"), "desktop": ("0.1.7", "0.1.7")})
+        plan(cli=("0.4.0-rc1", "0.3.0"))
 
 
 def run_git(repo: Path, *args: str) -> str:
@@ -188,15 +200,60 @@ def run_main(sha: str, *extra: str) -> tuple[list[str], list[str]]:
 
 
 def test_main_tags_mobile_and_the_bumped_desktop_on_a_release_merge(repo: Path) -> None:
-    merge = release(repo, cli="0.3.0", desktop="0.1.8")
+    merge = release(repo, cli="0.3.0", desktop="0.2.0")
     tags, reasons = run_main(merge)
-    assert tags == ["desktop-v0.1.8", "mobile-v0.1.2"]
+    assert tags == ["desktop-v0.2.0", "mobile-v0.1.2"]
     assert any(line.startswith("cli: ") and "not bumped" in line for line in reasons)
 
 
-def test_main_tags_only_mobile_when_no_version_was_bumped(repo: Path) -> None:
+def test_main_tags_the_next_desktop_patch_on_each_release_and_moves_no_tag(repo: Path) -> None:
+    planned: list[list[str]] = []
+    targets: dict[str, str] = {}
+    for _ in range(2):
+        merge = release(repo, cli="0.3.0", desktop="0.1.7")
+        tags, _reasons = run_main(merge)
+        planned.append(tags)
+        for tag in tags:
+            run_git(repo, "tag", "-a", tag, "-m", tag)
+            targets[tag] = merge
+        assert run_main(merge)[0] == []
+    assert planned == [["desktop-v0.1.7", "mobile-v0.1.2"], ["desktop-v0.1.8", "mobile-v0.1.3"]]
+    assert {tag: run_git(repo, "rev-parse", f"{tag}^{{commit}}") for tag in targets} == targets
+
+
+def tag_commit(repo: Path, sha: str, tags: list[str]) -> None:
+    """Create annotated tags at a commit, failing when one already exists, as the tag job does."""
+    for tag in tags:
+        run_git(repo, "tag", "-a", tag, sha, "-m", tag)
+
+
+def test_two_releases_merged_before_either_is_tagged_both_get_increasing_tags(repo: Path) -> None:
+    first = release(repo, cli="0.3.0", desktop="0.1.7")
+    second = release(repo, cli="0.3.0", desktop="0.1.7")
+    first_tags, _ = run_main(first)
+    tag_commit(repo, first, first_tags)
+    second_tags, _ = run_main(second)
+    tag_commit(repo, second, second_tags)
+    assert first_tags == ["desktop-v0.1.7", "mobile-v0.1.2"]
+    assert second_tags == ["desktop-v0.1.8", "mobile-v0.1.3"]
+    assert run_git(repo, "tag", "--points-at", first).split() == first_tags
+    assert run_git(repo, "tag", "--points-at", second).split() == second_tags
+
+
+def test_a_version_already_tagged_elsewhere_is_skipped_and_its_tag_stays_put(repo: Path) -> None:
+    base = run_git(repo, "rev-parse", "HEAD")
+    taken = ["desktop-v0.1.7", "mobile-v0.1.2"]
+    tag_commit(repo, base, taken)
     merge = release(repo, cli="0.3.0", desktop="0.1.7")
-    assert run_main(merge)[0] == ["mobile-v0.1.2"]
+    tags, _ = run_main(merge)
+    tag_commit(repo, merge, tags)
+    assert tags == ["desktop-v0.1.8", "mobile-v0.1.3"]
+    assert {run_git(repo, "rev-parse", f"{tag}^{{commit}}") for tag in taken} == {base}
+
+
+def test_the_tag_workflow_queues_every_run_in_one_group() -> None:
+    expected = "\nconcurrency:\n  group: tag-client-release\n  cancel-in-progress: false\n  queue: max\n"
+    assert expected in WORKFLOW.read_text(encoding="utf-8")
 
 
 def test_main_tags_nothing_on_a_squashed_commit(repo: Path) -> None:
