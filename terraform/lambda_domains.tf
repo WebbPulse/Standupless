@@ -314,6 +314,7 @@ locals {
         DEBUG                 = "false"
         APP_ENVIRONMENT       = var.environment
         DYNAMODB_TABLE_PREFIX = local.prefix
+        RESOURCE_PREFIX       = local.prefix
 
         RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
 
