@@ -110,6 +110,7 @@ import { Combobox, type ComboboxOption } from '../../ui/combobox';
 import { PriorityGlyph } from '../../ui/glyphs';
 import { StatusIcon } from '../../ui/StatusIcon';
 import { Popover } from '../../ui/popover';
+import { FILTER_ROW_HEIGHT } from '../../ui/skeleton';
 import {
   BlockedGlyph,
   BlockedIcon,
@@ -1611,7 +1612,10 @@ export const FilterChips: React.FC<FilterBarProps> = ({
     });
   };
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div
+      data-filter-row=""
+      className={cn('flex flex-wrap items-center gap-1.5', FILTER_ROW_HEIGHT)}
+    >
       {onLogicChange !== undefined && filters.length + groups.length > 1 ? (
         <MatchSwitch
           match={match}
