@@ -454,8 +454,8 @@ def test_slack_events_reach_their_own_function_where_the_dispatch_queue_exists()
     assert integrations, "module.api declares no integrations"
     assert "for name in local.routed_lambda_functions" in integrations.group(1)
     assert re.search(
-        r"routed_lambda_functions\s*=\s*concat\(local\.routed_lambda_domains, "
-        r'local\.slack_events_routed \? \["integrations-slack-events"\] : \[\]\)',
+        r"routed_lambda_functions\s*=\s*local\.image_functions_enabled \? concat\(local\.routed_lambda_domains, "
+        r'local\.slack_events_routed \? \["integrations-slack-events"\] : \[\]\) : \[\]',
         source,
     )
 

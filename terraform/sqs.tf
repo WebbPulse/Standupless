@@ -1,5 +1,5 @@
 locals {
-  github_queues_enabled = local.domain_functions_enabled && var.github_queues_enabled
+  github_queues_enabled = local.backend_enabled && var.github_queues_enabled
 }
 
 module "github_events_queue" {
@@ -39,7 +39,7 @@ module "webhook_dispatch_queue" {
 }
 
 resource "aws_iam_role_policy" "integrations_queues" {
-  for_each = local.github_queues_enabled ? toset([
+  for_each = local.github_queues_enabled && local.image_functions_enabled ? toset([
     "integrations",
     "integrations-events-consumer",
     "integrations-dispatch-consumer",
@@ -85,7 +85,7 @@ resource "aws_iam_role_policy" "slack_events_dispatch_queue" {
 }
 
 resource "aws_iam_role_policy" "github_events_rate_limit_hold" {
-  count = local.github_queues_enabled ? 1 : 0
+  count = local.github_queues_enabled && local.image_functions_enabled ? 1 : 0
 
   name = "integrations-events-consumer-rate-limit-hold"
   role = module.lambda_domain["integrations-events-consumer"].role_id
@@ -104,7 +104,7 @@ resource "aws_iam_role_policy" "github_events_rate_limit_hold" {
 }
 
 resource "aws_iam_role_policy" "views_notify_dispatch_queue" {
-  count = local.github_queues_enabled ? 1 : 0
+  count = local.github_queues_enabled && local.image_functions_enabled ? 1 : 0
 
   name = "views-notify-consumer-dispatch-queue"
   role = module.lambda_domain["views-notify-consumer"].role_id
@@ -123,7 +123,7 @@ resource "aws_iam_role_policy" "views_notify_dispatch_queue" {
 }
 
 resource "aws_iam_role_policy" "cycle_announcement_dispatch_queue" {
-  for_each = local.github_queues_enabled ? toset(["discussion", "issues", "planning"]) : toset([])
+  for_each = local.github_queues_enabled && local.image_functions_enabled ? toset(["discussion", "issues", "planning"]) : toset([])
 
   name = "${each.key}-dispatch-queue"
   role = module.lambda_domain[each.key].role_id
@@ -142,7 +142,7 @@ resource "aws_iam_role_policy" "cycle_announcement_dispatch_queue" {
 }
 
 locals {
-  team_purge_enabled = local.domain_functions_enabled && var.team_purge_enabled
+  team_purge_enabled = local.backend_enabled && var.team_purge_enabled
 
   team_purge_stages = ["discussion", "integrations", "views", "planning", "issues", "teams", "workspaces"]
 
@@ -186,7 +186,7 @@ module "team_purge_queue" {
 }
 
 resource "aws_iam_role_policy" "team_purge_queues" {
-  for_each = local.team_purge_senders
+  for_each = local.image_functions_enabled ? local.team_purge_senders : {}
 
   name = "${each.key}-team-purge-queues"
   role = module.lambda_domain[each.key].role_id
@@ -264,7 +264,7 @@ resource "aws_scheduler_schedule" "team_purge_sweep" {
 }
 
 locals {
-  workspace_export_enabled = local.domain_functions_enabled && var.workspace_export_enabled
+  workspace_export_enabled = local.backend_enabled && var.workspace_export_enabled
 }
 
 module "workspace_export_queue" {
@@ -286,7 +286,7 @@ module "workspace_export_queue" {
 }
 
 resource "aws_iam_role_policy" "workspace_export_queue" {
-  for_each = local.workspace_export_enabled ? toset(["workspaces", "integrations"]) : toset([])
+  for_each = local.workspace_export_enabled && local.image_functions_enabled ? toset(["workspaces", "integrations"]) : toset([])
 
   name = "${each.key}-workspace-export-queue"
   role = module.lambda_domain[each.key].role_id
@@ -305,7 +305,7 @@ resource "aws_iam_role_policy" "workspace_export_queue" {
 }
 
 locals {
-  issue_import_enabled = local.domain_functions_enabled && var.issue_import_enabled
+  issue_import_enabled = local.backend_enabled && var.issue_import_enabled
 }
 
 module "issue_import_queue" {
@@ -327,7 +327,7 @@ module "issue_import_queue" {
 }
 
 resource "aws_iam_role_policy" "issue_import_queue" {
-  for_each = local.issue_import_enabled ? toset(["integrations", "integrations-import-consumer"]) : toset([])
+  for_each = local.issue_import_enabled && local.image_functions_enabled ? toset(["integrations", "integrations-import-consumer"]) : toset([])
 
   name = "${each.key}-issue-import-queue"
   role = module.lambda_domain[each.key].role_id
@@ -346,7 +346,7 @@ resource "aws_iam_role_policy" "issue_import_queue" {
 }
 
 locals {
-  email_intake_enabled = local.domain_functions_enabled && local.custom_domain && var.email_intake_enabled
+  email_intake_enabled = local.backend_enabled && local.custom_domain && var.email_intake_enabled
 }
 
 # The queue S3 notifies when SES stores an inbound message.

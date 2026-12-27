@@ -4,8 +4,8 @@ locals {
   backend_standalone_functions = ["workspaces-agents-consumer", "integrations", "integrations-slack-events"]
 
   backend_role_functions = {
-    api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domains), name)]
-    worker = [for name in keys(local.lambda_domains) : name if !contains(local.backend_standalone_functions, name) && !contains(local.backend_deferred_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
+    api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domain_catalog), name)]
+    worker = [for name in keys(local.lambda_domain_catalog) : name if !contains(local.backend_standalone_functions, name) && !contains(local.backend_deferred_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
   }
 
   backend_role_integrations_functions = {
@@ -16,14 +16,14 @@ locals {
 
   backend_role_write_tables = {
     for role, names in local.backend_role_functions : role => sort(setsubtract(
-      flatten([for name in names : local.lambda_domains[name].tables]),
+      flatten([for name in names : local.lambda_domain_catalog[name].tables]),
       local.identity_owned_tables,
     ))
   }
 
   backend_role_read_tables = {
     for role, names in local.backend_role_functions : role => sort(setsubtract(
-      flatten([for name in names : local.lambda_domains[name].read_tables]),
+      flatten([for name in names : local.lambda_domain_catalog[name].read_tables]),
       concat(local.identity_owned_tables, local.backend_role_write_tables[role]),
     ))
   }
@@ -116,7 +116,7 @@ locals {
             Action   = ["secretsmanager:GetSecretValue"]
             Resource = [module.app_secrets.arns["app"]]
           },
-        ] : item if anytrue([for name in names : local.lambda_domains[name].secrets])],
+        ] : item if anytrue([for name in names : local.lambda_domain_catalog[name].secrets])],
         [for item in [
           {
             Sid    = "WriteTheGitHubAppCredentials"
@@ -140,7 +140,7 @@ locals {
               "arn:aws:ses:${var.aws_region}:${data.aws_caller_identity.current.account_id}:configuration-set/${module.ses.configuration_set_name}",
             ]
           },
-        ] : item if anytrue([for name in names : local.lambda_domains[name].ses])],
+        ] : item if anytrue([for name in names : local.lambda_domain_catalog[name].ses])],
         [for item in [
           {
             Sid      = "ReadWriteAttachmentObjects"
