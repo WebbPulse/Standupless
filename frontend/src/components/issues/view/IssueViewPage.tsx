@@ -91,6 +91,7 @@ import {
   type FilterField,
   type ViewState,
 } from '../../../lib/issueView';
+import { withGroupTotals } from '../../../lib/groupTotals';
 import {
   pagesByStatusGroup,
   statusGroupPlan,
@@ -654,7 +655,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
 
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
   const lists = useIssueContext(workspaceId, teamIds, user?.id);
-  const query = viewStateQuery(state, scope);
+  const query = withGroupTotals(viewStateQuery(state, scope), state);
   const queryJson = JSON.stringify(query);
   const onlyTeam = teamIds.length === 1 ? teamIds[0] : undefined;
   const teamStatuses =

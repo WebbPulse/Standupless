@@ -1349,6 +1349,11 @@ export interface IssueListRead {
   total_is_lower_bound?: boolean;
   /** The whole list's count per status id, on the first page when known exactly. */
   status_totals?: Record<string, number> | null;
+  /**
+   * The whole list's count per assignee or project id named by `totals_by`,
+   * `none` for issues with neither, on the first page when known exactly.
+   */
+  group_totals?: Record<string, number> | null;
 }
 
 /** A new issue submission. The key is allocated by the server. */

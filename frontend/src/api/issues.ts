@@ -103,6 +103,9 @@ export const ME = 'me';
  */
 export const NONE = 'none';
 
+/** The groupings whose per-group counts a list's page one can carry. */
+export type ListGroupTotalsBy = 'assignee' | 'project';
+
 /** The customer filter value that keeps rows with a request marked important. */
 export const IMPORTANT_CUSTOMER = 'important';
 
@@ -230,6 +233,8 @@ export interface IssueListFilters {
   reverse?: boolean;
   /** True to list closed issues after the open ones, newest closed first. */
   completed_by_recency?: boolean;
+  /** Asks page one for each assignee's or project's count as well. */
+  totals_by?: ListGroupTotalsBy;
   cursor?: string;
   limit?: number;
   /**
@@ -356,6 +361,9 @@ const readIssuePage = (body: IssueListRead | undefined): IssueListRead => ({
   ...(body?.status_totals === undefined
     ? {}
     : { status_totals: body.status_totals }),
+  ...(body?.group_totals === undefined
+    ? {}
+    : { group_totals: body.group_totals }),
 });
 
 /**

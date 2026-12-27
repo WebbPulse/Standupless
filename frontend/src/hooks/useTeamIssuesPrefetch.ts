@@ -16,6 +16,7 @@ import {
   viewStateQuery,
   type ViewState,
 } from '../lib/issueView';
+import { withGroupTotals } from '../lib/groupTotals';
 import { claimSecondaryReads } from '../lib/secondaryReads';
 import {
   pagesByStatusGroup,
@@ -66,7 +67,10 @@ const teamIssuesFirstState = (
  */
 export const teamIssuesFirstQuery = (
   read: Omit<TeamIssuesFirstRead, 'workspaceId' | 'scopeKey'>
-): IssueListFilters => viewStateQuery(teamIssuesFirstState(read), read.scope);
+): IssueListFilters => {
+  const state = teamIssuesFirstState(read);
+  return withGroupTotals(viewStateQuery(state, read.scope), state);
+};
 
 /**
  * Prefetches a team page's first read one status group at a time, as the
@@ -128,7 +132,7 @@ export const useTeamIssuesPrefetch = (
       params: new URLSearchParams(search),
       displayKey,
     });
-    const query = viewStateQuery(state, scope);
+    const query = withGroupTotals(viewStateQuery(state, scope), state);
     claimSecondaryReads();
     const teamId = query.team_id;
     if (
