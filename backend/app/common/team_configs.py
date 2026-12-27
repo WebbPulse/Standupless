@@ -19,7 +19,12 @@ from webbpulse.dynamodb import gather_reads
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.planning import CycleRead
-from app.common.api.schemas.team_config import TeamConfigListRead, TeamConfigRead
+from app.common.api.schemas.team_config import (
+    SharedTeamConfigListRead,
+    SharedTeamConfigRead,
+    TeamConfigListRead,
+    TeamConfigRead,
+)
 from app.common.api.schemas.teams import LabelRead, StatusRead, TeamMemberRead
 from app.common.cycle_writes import with_gaps
 from app.common.db.dynamo.memberships import Membership
@@ -34,11 +39,15 @@ from app.common.team_time import local_date
 Row = TypeVar("Row", StatusRead, LabelRead)
 
 
-def list_team_configs(repositories: Repositories, context: AuthzContext) -> TeamConfigListRead:
+def list_team_configs(
+    repositories: Repositories, context: AuthzContext, share_workspace_rows: bool = False
+) -> TeamConfigListRead | SharedTeamConfigListRead:
     """The config of every team the caller finds, each list as its own route would answer it.
 
-    Each team's statuses and labels are answered as how they differ from the
-    workspace's, which are answered once, as `TeamConfigRead` describes. A team
+    With `share_workspace_rows`, each team's statuses and labels are answered as
+    how they differ from the workspace's, which are answered once, as
+    `SharedTeamConfigRead` describes; without it, every team carries its full
+    lists. The reads are the same either way. A team
     is listed when the caller finds it, so a workspace admin outside a private
     team still gets its statuses, labels and members, as the per-team routes
     give them, but not its cycles, which stay with its content.
@@ -46,16 +55,20 @@ def list_team_configs(repositories: Repositories, context: AuthzContext) -> Team
     Args:
         repositories: The request's repository bundle.
         context: The caller's resolved authorization.
+        share_workspace_rows: Whether to answer the workspace statuses and
+            labels once rather than in every team.
 
     Returns:
-        One entry per team in the workspace's team order.
+        One entry per team in the workspace's team order, in the shape asked for.
     """
     workspace_id = context.workspace_id
     teams = [
         team for team in repositories.teams.list_for_workspace(workspace_id) if context.can_find_team(team.team_id)
     ]
     if not teams:
-        return TeamConfigListRead(workspace_statuses=[], workspace_labels=[], teams=[])
+        if share_workspace_rows:
+            return SharedTeamConfigListRead(workspace_statuses=[], workspace_labels=[], teams=[])
+        return TeamConfigListRead(teams=[])
     team_ids = [team.team_id for team in teams]
     resolved: list[WorkspaceWorkflows] = []
     cycles: list[Cycle] = []
@@ -68,8 +81,6 @@ def list_team_configs(repositories: Repositories, context: AuthzContext) -> Team
         ]
     )
     workflows = resolved[0]
-    workspace_statuses = _statuses(workflows.workspace)
-    workspace_labels = _labels(workflows.workspace)
     members_by_team = _members_by_team(memberships, set(team_ids))
     user_ids = list(dict.fromkeys(m.user_id for rows in members_by_team.values() for m in rows))
     users: dict[str, User] = {}
@@ -86,27 +97,46 @@ def list_team_configs(repositories: Repositories, context: AuthzContext) -> Team
         cycles_by_team[cycle.team_id].append(cycle)
     team_statuses = {team_id: _statuses(workflow) for team_id, workflow in workflows.teams.items()}
     team_labels = {team_id: _labels(workflow) for team_id, workflow in workflows.teams.items()}
-    return TeamConfigListRead(
+    members = {
+        team.team_id: [
+            TeamMemberRead.from_rows(
+                m, users.get(m.user_id), user_status=status_for(workspace_rows.get(m.user_id), None)
+            )
+            for m in members_by_team.get(team.team_id, [])
+        ]
+        for team in teams
+    }
+    team_cycles = {
+        team.team_id: _cycles(team, cycles_by_team.get(team.team_id, [])) if context.can_see_team(team.team_id) else []
+        for team in teams
+    }
+    if not share_workspace_rows:
+        return TeamConfigListRead(
+            teams=[
+                TeamConfigRead(
+                    team_id=team.team_id,
+                    statuses=team_statuses.get(team.team_id, []),
+                    labels=team_labels.get(team.team_id, []),
+                    members=members[team.team_id],
+                    cycles=team_cycles[team.team_id],
+                )
+                for team in teams
+            ]
+        )
+    workspace_statuses = _statuses(workflows.workspace)
+    workspace_labels = _labels(workflows.workspace)
+    return SharedTeamConfigListRead(
         workspace_statuses=workspace_statuses,
         workspace_labels=workspace_labels,
         teams=[
-            TeamConfigRead(
+            SharedTeamConfigRead(
                 team_id=team.team_id,
                 statuses=_differing(team_statuses.get(team.team_id, []), workspace_statuses),
                 labels=_differing(team_labels.get(team.team_id, []), workspace_labels),
                 hidden_status_ids=_hidden_ids(team_statuses.get(team.team_id, []), workspace_statuses),
                 hidden_label_ids=_hidden_ids(team_labels.get(team.team_id, []), workspace_labels),
-                members=[
-                    TeamMemberRead.from_rows(
-                        m,
-                        users.get(m.user_id),
-                        user_status=status_for(workspace_rows.get(m.user_id), None),
-                    )
-                    for m in members_by_team.get(team.team_id, [])
-                ],
-                cycles=_cycles(team, cycles_by_team.get(team.team_id, []))
-                if context.can_see_team(team.team_id)
-                else [],
+                members=members[team.team_id],
+                cycles=team_cycles[team.team_id],
             )
             for team in teams
         ],

@@ -2,9 +2,11 @@
 
 One request answers every team the caller finds with the statuses, labels,
 members and cycles its own routes would answer, so a page over several teams
-sends one request rather than four a team. The workspace statuses and labels
-are answered once and each team only with how it differs from them, so the body
-does not grow with the teams times the workspace's statuses or labels. It answers only the teams the caller
+sends one request rather than four a team. Asked with `share_workspace_rows`,
+the workspace statuses and labels are answered once and each team only with how
+it differs from them, so the body does not grow with the teams times the
+workspace's statuses or labels; asked without it, every team carries its full
+lists, as older clients read them. It answers only the teams the caller
 may find, and the DynamoDB calls behind it stay the same however many teams the
 workspace holds.
 """
@@ -124,9 +126,13 @@ def workspace(repositories: Any, client: TestClient) -> str:
     return WORKSPACE
 
 
+SHARED = {"share_workspace_rows": "true"}
+"""The query that asks for the workspace statuses and labels once."""
+
+
 def _body(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, Any]:
-    """The route's answer as it was sent."""
-    response = client.get(f"/api/workspaces/{workspace_id}/teams/config")
+    """The route's shared answer as it was sent."""
+    response = client.get(f"/api/workspaces/{workspace_id}/teams/config", params=SHARED)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -135,6 +141,13 @@ def _listing(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, dic
     """The route's answer keyed by team id, each team's statuses and labels rebuilt in full from the workspace's."""
     body = _body(client, workspace_id)
     return {team["team_id"]: _expanded(team, body) for team in body["teams"]}
+
+
+def _full_listing(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, Any]:
+    """The route's answer to a caller that does not ask for the shared shape."""
+    response = client.get(f"/api/workspaces/{workspace_id}/teams/config")
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def _merged(shared: list[dict[str, Any]], hidden: list[str], own: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -182,6 +195,42 @@ def test_each_team_matches_what_its_own_routes_answer(
     assert {row["name"] for row in child["labels"]} >= {"Parent only", "child only", "Also shared"}
     assert "Shared" not in [row["name"] for row in child["labels"]]
     assert [row["start_date"] for row in child["cycles"]] == ["2026-01-05", "2026-02-02"]
+
+
+def test_a_caller_that_does_not_ask_gets_every_team_s_full_lists(
+    client: TestClient, planning_client: TestClient, workspace: str
+) -> None:
+    """Without `share_workspace_rows` the body keeps its old shape, each list as the team's own route answers it."""
+    sign_in(client, OWNER)
+    sign_in(planning_client, OWNER)
+    body = _full_listing(client)
+
+    assert set(body) == {"teams"}
+    listing = {team["team_id"]: team for team in body["teams"]}
+    assert set(listing) == {PARENT, CHILD, VAULT}
+    base = f"/api/workspaces/{workspace}"
+    for team_id in (PARENT, CHILD):
+        entry = listing[team_id]
+        assert set(entry) == {"team_id", "statuses", "labels", "members", "cycles"}
+        assert entry["statuses"] == client.get(f"{base}/teams/{team_id}/statuses").json()["statuses"]
+        assert entry["labels"] == client.get(f"{base}/teams/{team_id}/labels").json()["labels"]
+        assert entry["members"] == client.get(f"{base}/teams/{team_id}/members").json()["members"]
+        assert entry["cycles"] == planning_client.get(f"{base}/cycles", params={"team_id": team_id}).json()["cycles"]
+    rebuilt = {
+        team_id: {key: value for key, value in entry.items() if not key.startswith("hidden_")}
+        for team_id, entry in _listing(client).items()
+    }
+    assert rebuilt == listing
+
+
+def test_the_two_shapes_carry_their_own_etags(client: TestClient, workspace: str) -> None:
+    """A tag held for one shape never answers a 304 for the other."""
+    sign_in(client, OWNER)
+    path = f"/api/workspaces/{workspace}/teams/config"
+    full = client.get(path)
+    shared = client.get(path, params=SHARED)
+    assert full.headers["etag"] != shared.headers["etag"]
+    assert client.get(path, params=SHARED, headers={"If-None-Match": full.headers["etag"]}).status_code == 200
 
 
 def test_a_member_outside_a_private_team_does_not_get_it(client: TestClient, workspace: str) -> None:
@@ -314,7 +363,7 @@ def test_the_body_does_not_grow_with_teams_times_workspace_statuses_and_labels(
             workspace_id = f"01JB0000000000000000GRW{teams}{shared:02d}"
             _seed_teams(repositories, client, workspace_id, teams, shared, slug=f"grow{teams}x{shared}")
             sign_in(client, OWNER)
-            body = client.get(f"/api/workspaces/{workspace_id}/teams/config")
+            body = client.get(f"/api/workspaces/{workspace_id}/teams/config", params=SHARED)
             assert body.status_code == 200, body.text
             assert len(body.json()["teams"]) == teams
             assert len(body.json()["workspace_labels"]) == shared
