@@ -70,6 +70,7 @@ from app.common.db.dynamo.search_index import (
 )
 from app.common.db.dynamo.teams import Team
 from app.common.initiative_writes import load_initiative
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_privacy import can_see_issue
 from app.common.planning_rules import (
     can_see_initiative,
@@ -90,7 +91,7 @@ MENTIONS_MAX = 50
 TERMS_MAX = 1000
 """The most distinct search terms one document keeps, taken from the title first and then the body."""
 
-MENTION_PATTERN = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,5})-(\d{1,9})(?![0-9])")
+MENTION_PATTERN = re.compile(rf"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{{1,5}})-({KEY_NUMBER})")
 """An issue key as a person writes one in prose or a link: an uppercase team prefix and a number."""
 
 

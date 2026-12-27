@@ -29,6 +29,7 @@ from urllib.parse import quote
 from app.common import releases
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.releases import ReleaseBackfill, ReleaseBackfillRead
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.db.dynamo.github import (
     RELEASE_SOURCE_DEPLOYMENTS,
     RELEASE_SOURCE_GITHUB_RELEASES,
@@ -90,10 +91,15 @@ def version_of(tag: str) -> str:
 
 
 def version_key(tag: str) -> tuple[Any, ...]:
-    """A tag's sort key by version: the numeric core, then a release above its pre-releases."""
+    """A tag's sort key by version: the numeric core, then a release above its pre-releases.
+
+    A core with a part too long to be a version number sorts below every version, so
+    one crafted tag never keeps the repository's other tags from being read.
+    """
     version = version_of(tag)
     core = _VERSION_CORE.match(version)
-    numbers = tuple(int(part) for part in core.group().split(".")) if core else ()
+    parts = [bounded_int(part, ID_DIGITS) for part in core.group().split(".")] if core else []
+    numbers = () if None in parts else tuple(parts)
     rest = version[core.end() :] if core else version
     return (numbers, 0 if rest else 1, rest, tag)
 

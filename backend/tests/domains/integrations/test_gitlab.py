@@ -8,6 +8,7 @@ would write.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from typing import Any, Mapping
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 from webbpulse.audit import AuditQuery
 
 from app.common.db.dynamo.base import utc_now
@@ -24,6 +26,7 @@ from app.common.db.dynamo.team_config import Transition, new_config_id, transiti
 from app.domains.integrations.consumers import events
 from app.domains.integrations.gitlab import api, tokens
 from app.domains.integrations.gitlab import events as gitlab_events
+from app.domains.integrations.webhook_intake import read_body
 from tests.domains.helpers import ADMIN, MEMBER, sign_in
 from tests.domains.integrations.conftest import TEAM, WORKSPACE, sqs_record
 
@@ -709,3 +712,41 @@ def test_the_row_keeps_no_plaintext_secret(repositories: Any, connection: Gitlab
     assert not tokens.secret_matches(stored, "wrong")
     assert not tokens.secret_matches(stored, None)
     assert stored.connected_at <= utc_now()
+
+
+@pytest.mark.parametrize("length", [b"1" * 20, b"1" * 4301])
+def test_an_unreadable_declared_length_is_answered_not_raised(
+    client: TestClient,
+    workspace: str,
+    gitlab: FakeGitlab,
+    enqueued: list[tuple[str, Any]],
+    length: bytes,
+) -> None:
+    """A declared length too long to read is over the cap, so the delivery is a 413 and nothing is queued."""
+    created = _connect(client).json()
+
+    response = client.post(
+        f"/api/gitlab/webhooks/{WORKSPACE}/{created['connection_id']}",
+        content=json.dumps(merge_request()),
+        headers={
+            b"X-Gitlab-Token": created["webhook_secret"].encode(),
+            b"X-Gitlab-Event": b"Merge Request Hook",
+            b"X-Gitlab-Event-UUID": b"uuid-length",
+            b"Content-Length": length,
+        },
+    )
+
+    assert response.status_code == 413
+    assert enqueued == []
+
+
+def test_a_declared_length_in_superscript_digits_is_measured_from_the_stream() -> None:
+    """A length `isdigit` accepts and `int` cannot read counts as undeclared, and the body is still read."""
+
+    async def receive() -> dict[str, Any]:
+        """The whole body in one message."""
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    request = Request({"type": "http", "method": "POST", "headers": [(b"content-length", b"\xb2")]}, receive)
+
+    assert asyncio.run(read_body(request)) == b"{}"

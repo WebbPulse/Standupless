@@ -709,6 +709,11 @@ def test_update_project_sets_the_update_cadence(
     listed = answer(tool(client, secret, "list_projects", {}))
     inherited = answer(tool(client, secret, "update_project", {"project_id": project_id, "update_interval_days": None}))
     refused = refusal(tool(client, secret, "update_project", {"project_id": project_id, "update_interval_days": 3}))
+    oversized = {"project_id": project_id, "update_interval_days": "1" * 4301}
+    unreadable = refusal(tool(client, secret, "update_project", oversized))
+    unlisted = [
+        refusal(tool(client, secret, "list_projects", {"updated_within_days": days})) for days in ("1" * 4301, "\u00b2")
+    ]
 
     assert (biweekly["update_interval_days"], biweekly["update_interval_inherited"]) == (14, False)
     assert biweekly["update_due_state"] == "upcoming"
@@ -717,6 +722,8 @@ def test_update_project_sets_the_update_cadence(
     assert row["update_due_state"] == "upcoming"
     assert (inherited["update_interval_days"], inherited["update_interval_inherited"]) == (7, True)
     assert "update_interval_days" in refused
+    assert "update_interval_days must be one of" in unreadable
+    assert all("updated_within_days must be" in message for message in unlisted)
     assert repositories.planning.get_project(WORKSPACE, project_id).update_interval_days is None
 
 

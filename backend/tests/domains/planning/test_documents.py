@@ -285,7 +285,8 @@ def test_issue_keys_backlink_from_the_issue(client: TestClient, issues_client: T
     assert [row["document_id"] for row in client.get(backlinks).json()["documents"]] == [created["document_id"]]
 
     path = f"{_base(workspace)}/documents/{created['document_id']}"
-    assert client.patch(path, json={"body": "Unblocked"}).json()["mentions"] == []
+    padded = issue["key"].replace("-", "-0")
+    assert client.patch(path, json={"body": f"Not {padded} or ABC-{'1' * 4301}"}).json()["mentions"] == []
     assert client.get(backlinks).json()["documents"] == []
 
 

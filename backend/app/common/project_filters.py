@@ -23,6 +23,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from fastapi import HTTPException, status
 
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.db.dynamo.planning import Project
 from app.common.relative_days import RELATIVE_SYNTAX, is_relative_day, resolve_relative, utc_today
 
@@ -213,9 +214,10 @@ def _days(name: str, raw: Any) -> Optional[int]:
         values = _values(raw)
         if not values:
             return None
-        if not values[0].isdigit():
+        days = bounded_int(values[0], ID_DIGITS)
+        if days is None:
             raise unprocessable(f"{name} must be a whole number of days")
-        value = int(values[0])
+        value = days
     if not 1 <= value <= MAX_UPDATE_AGE_DAYS:
         raise unprocessable(f"{name} must be between 1 and {MAX_UPDATE_AGE_DAYS} days")
     return value

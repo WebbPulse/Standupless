@@ -21,6 +21,7 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.activity import Activity, build_activity
 from app.common.db.dynamo.issues import Issue
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_keys import current
 from app.common.issue_privacy import can_see_issue
 
@@ -30,7 +31,7 @@ MENTIONED = "mentioned"
 MENTIONS_MAX = 25
 """The most issues one write records a backlink on, so a pasted changelog cannot fan out without bound."""
 
-KEY_PATTERN = re.compile(r"(?<![A-Za-z0-9/-])([A-Z][A-Z0-9]{1,5})-(\d{1,9})(?![0-9A-Za-z])")
+KEY_PATTERN = re.compile(rf"(?<![A-Za-z0-9/-])([A-Z][A-Z0-9]{{1,5}})-({KEY_NUMBER})(?![A-Za-z])")
 """An issue key as people write it, uppercase prefix and number, not inside a URL path or another word."""
 
 MentionPlace = Literal["description", "comment"]

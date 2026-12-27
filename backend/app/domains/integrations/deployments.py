@@ -50,6 +50,7 @@ from typing import Any, Callable, Mapping, Sequence, TypeVar
 from app.common import issue_keys, releases
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.releases import ReleaseBackfill, ReleaseBackfillRead
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.core.config import settings
 from app.common.db.dynamo.github import RELEASE_SOURCE_DEPLOYMENTS, CompareResult, GithubRepository, IssueLink
 from app.common.db.dynamo.issues import Issue
@@ -840,11 +841,13 @@ def _parse_cursor(cursor: str | None) -> tuple[str | None, int | None, int]:
     if not cursor:
         return None, None, 1
     parts = cursor.split(":")
-    if len(parts) != 3 or not parts[0].isdigit() or not (parts[1] == "" or parts[1].isdigit()):
+    if len(parts) != 3 or not parts[0].isdigit():
         raise unprocessable("Invalid backfill cursor")
-    if not parts[2].isdigit() or int(parts[2]) < 1:
+    before_id = bounded_int(parts[1], ID_DIGITS)
+    page = bounded_int(parts[2], ID_DIGITS)
+    if (parts[1] and before_id is None) or not page:
         raise unprocessable("Invalid backfill cursor")
-    return parts[0], int(parts[1]) if parts[1] else None, int(parts[2])
+    return parts[0], before_id, page
 
 
 def _backfill_repositories(
