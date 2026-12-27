@@ -98,6 +98,18 @@ const storedIssueIds = async (): Promise<string[]> => {
   return snapshot.issues.map((issue) => issue.id).sort();
 };
 
+/**
+ * Reads the description keys the database holds, through a connection of its own.
+ *
+ * @returns The keys of the descriptions stored, sorted.
+ */
+const storedBodyKeys = async (): Promise<string[]> => {
+  const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+  const snapshot = await db.read();
+  db.close();
+  return snapshot.bodies.map((entry) => entry.key).sort();
+};
+
 beforeEach(() => {
   factory = new IDBFactory();
   locks = new FakeLocks();
@@ -513,9 +525,11 @@ describe('LocalStore change pull', () => {
     expect(store.mirror.teams.get('eng')?.cursor).toBe('c3');
   });
 
-  it('purges every row and the cursor of a team it can no longer read', async () => {
+  it('purges every row, description and the cursor of a team it can no longer read', async () => {
     const store = await openTab();
     await store.whenIdle();
+    await store.rememberBody('o1', 'v1', 'Ops secret');
+    await store.rememberBody('e1', 'v1', 'Eng note');
     source.feed.push(
       syncChanges({
         teams: [{ team_id: 'eng', cursor: 'c2' }],
@@ -529,6 +543,9 @@ describe('LocalStore change pull', () => {
     expect(store.mirror.teams.has('ops')).toBe(false);
     expect(store.mirror.meta?.access).toEqual(['eng']);
     expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3']);
+    expect(store.readBody('o1', 'v1')).toBeNull();
+    expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
   });
 
   it('bootstraps a team it can newly read and replaces the reference', async () => {
