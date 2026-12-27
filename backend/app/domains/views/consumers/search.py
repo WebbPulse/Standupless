@@ -23,6 +23,13 @@ team has every old posting deleted from the old team's partition and its whole
 term set written under the new one, rather than a difference. A comment on a
 document has no team, so it is filed under the workspace's `DOCUMENT_COMMENTS`
 slot instead.
+
+Projects, initiatives and documents come from the planning table's stream and
+are filed under the workspace's `PLANNING` slot, a difference like an issue's.
+A document is also posted under its parent's name, read when the document is
+written, and a renamed project or initiative refiles that name on each of its
+documents, so a query split between a document and its parent's name is still
+answered from postings.
 """
 
 from __future__ import annotations
@@ -35,7 +42,21 @@ from webbpulse.events import deserialize_image, register_stream_consumer
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.composition.consumers import CONSUMERS
-from app.common.db.dynamo.search_index import DOCUMENT_COMMENTS, comment_doc, comment_terms, issue_terms, legacy_terms
+from app.common.db.dynamo.documents import DOCUMENT
+from app.common.db.dynamo.planning import INITIATIVE, PROJECT, is_current_project, is_initiative
+from app.common.db.dynamo.search_index import (
+    DOCUMENT_COMMENTS,
+    PLANNING,
+    comment_doc,
+    comment_terms,
+    document_doc,
+    document_own_terms,
+    initiative_terms,
+    issue_terms,
+    legacy_terms,
+    parent_name_terms,
+    project_terms,
+)
 from app.common.stream_deadline import Expiring, capture_deadline, current_deadline, handle_records_until
 from app.common.trash_stream import live_view
 
@@ -148,6 +169,134 @@ def _handle_comment(
     )
 
 
+def _is_planning(new_image: Mapping[str, Any], old_image: Mapping[str, Any]) -> bool:
+    """Whether a record comes from the planning table, which alone keys its rows by `planning_key`."""
+    return bool(_text(new_image, "planning_key") or _text(old_image, "planning_key"))
+
+
+def _named_terms(image: Mapping[str, Any]) -> set[str]:
+    """The postings one project or initiative image holds, none for a row that is neither."""
+    if not image:
+        return set()
+    if is_current_project(image):
+        return project_terms(_text(image, "name"), _text(image, "description"))
+    if is_initiative(image):
+        return initiative_terms(_text(image, "name"), _text(image, "description"))
+    return set()
+
+
+def _document_terms(image: Mapping[str, Any]) -> set[str]:
+    """The postings of one document image's own text, none when there is no image."""
+    if not image:
+        return set()
+    terms = image.get("terms")
+    held = [str(term) for term in terms] if isinstance(terms, (list, set, tuple)) else []
+    return document_own_terms(_text(image, "title"), held)
+
+
+def _parent_name(repositories: Repositories, workspace_id: str, parent_kind: str, parent_id: str) -> str | None:
+    """The current name of a document's parent, or `None` when it is gone."""
+    if parent_kind == PROJECT:
+        project = repositories.planning.get_project(workspace_id, parent_id)
+        return project.name if project is not None else None
+    if parent_kind == INITIATIVE:
+        initiative = repositories.planning.get_initiative(workspace_id, parent_id)
+        return initiative.name if initiative is not None else None
+    if parent_kind == "team":
+        team = repositories.teams.get(workspace_id, parent_id)
+        return team.name if team is not None else None
+    return None
+
+
+def _handle_document(
+    repositories: Repositories,
+    workspace_id: str,
+    removed: bool,
+    new_image: Mapping[str, Any],
+    old_image: Mapping[str, Any],
+) -> None:
+    """Bring one document's postings in line with its text, and post its parent's current name on it.
+
+    The parent's name is written again on every write, a put of rows already
+    there, so a document written while its parent was being renamed converges on
+    the new name at its next edit. A removed document drops the name its parent
+    holds now; one whose parent is gone keeps those postings, which search turns
+    away when the document is no longer there.
+    """
+    image = new_image or old_image
+    document_id = _text(image, "document_id")
+    parent_kind = _text(image, "parent_kind")
+    parent_id = _text(image, "parent_id")
+    if not document_id or not parent_kind or not parent_id:
+        return
+    wanted = set() if removed else _document_terms(new_image)
+    held = _document_terms(old_image)
+    name = _parent_name(repositories, workspace_id, parent_kind, parent_id)
+    lent = parent_name_terms(name) if name is not None else set()
+    appeared = set() if removed else (wanted - held) | lent
+    departed = (held - wanted) | (lent if removed else set())
+    if not appeared and not departed:
+        return
+    repositories.search_index.apply(
+        workspace_id, PLANNING, document_doc(document_id, parent_kind, parent_id), appeared=appeared, departed=departed
+    )
+
+
+def _refile_parent_name(
+    repositories: Repositories, workspace_id: str, parent_kind: str, parent_id: str, old_name: str, new_name: str
+) -> None:
+    """Move every document of a renamed parent from the old name's postings to the new name's."""
+    before = parent_name_terms(old_name)
+    after = parent_name_terms(new_name)
+    if before == after:
+        return
+    for document in repositories.documents.list_for_parent(workspace_id, parent_kind, parent_id):
+        repositories.search_index.apply(
+            workspace_id,
+            PLANNING,
+            document_doc(document.document_id, parent_kind, parent_id),
+            appeared=after - before,
+            departed=before - after,
+        )
+
+
+def _handle_planning(
+    repositories: Repositories, record: Mapping[str, Any], new_image: Mapping[str, Any], old_image: Mapping[str, Any]
+) -> None:
+    """Bring one project, initiative or document's postings in line with the record, ignoring other planning rows."""
+    image = new_image or old_image
+    workspace_id = _text(image, "workspace_id")
+    kind = _text(image, "kind")
+    if not workspace_id:
+        return
+    removed = str(record.get("eventName", "")).upper() == "REMOVE"
+    if kind == DOCUMENT:
+        _handle_document(repositories, workspace_id, removed, new_image, old_image)
+        return
+    if kind == PROJECT:
+        entity_id = _text(image, "project_id")
+    elif kind == INITIATIVE:
+        entity_id = _text(image, "initiative_id")
+    else:
+        return
+    if not entity_id:
+        return
+    wanted = set() if removed else _named_terms(new_image)
+    held = _named_terms(old_image)
+    if wanted != held:
+        repositories.search_index.apply(
+            workspace_id, PLANNING, entity_id, appeared=wanted - held, departed=held - wanted
+        )
+    old_name = _text(old_image, "name")
+    new_name = _text(new_image, "name")
+    if old_image and not removed and old_name != new_name:
+        _refile_parent_name(repositories, workspace_id, kind, entity_id, old_name, new_name)
+    _log.info(
+        "Updated the planning search projection.",
+        extra={"event": "views.search.planning", "workspace_id": workspace_id, "kind": kind},
+    )
+
+
 def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None:
     """Bring one issue's postings in line with what the record says it now holds.
 
@@ -162,6 +311,9 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     record = seen
     new_image = deserialize_image(record, "NewImage")
     old_image = deserialize_image(record, "OldImage")
+    if _is_planning(new_image, old_image):
+        _handle_planning(repositories, record, new_image, old_image)
+        return
     if _is_comment(new_image, old_image):
         _handle_comment(repositories, record, new_image, old_image)
         return
