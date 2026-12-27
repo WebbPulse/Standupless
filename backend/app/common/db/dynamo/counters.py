@@ -394,6 +394,31 @@ class CounterRepository:
         keys = [{"workspace_id": workspace_id, "counter_key": key} for key in dict.fromkeys(counter_keys)]
         return {str(item["counter_key"]): as_issue_counts(item) for item in self._repository.batch_get(keys)}
 
+    def scope_issue_counts(
+        self, workspace_id: str, team_id: str, scope: IssueCountScope
+    ) -> dict[str, IssueCounts] | None:
+        """Every count slice of one team for one kind of scope, by subject id, in one key-bounded query page.
+
+        Args:
+            workspace_id: The workspace the team belongs to.
+            team_id: The team whose slices are read.
+            scope: Which kind of slice: assignee, creator or project.
+
+        Returns:
+            Each subject's counts, by assignee, creator or project id, a subject with no row left out; `None`
+            when the slices do not fit in one query page, so the caller never walks the range.
+        """
+        if not workspace_id or not team_id:
+            return {}
+        prefix = f"{issue_count_prefix(team_id)}{scope}#"
+        page = self._repository.query(
+            Key("workspace_id").eq(workspace_id) & Key("counter_key").begins_with(prefix),
+            limit=None,
+        )
+        if page.last_evaluated_key is not None:
+            return None
+        return {str(item["counter_key"]).removeprefix(prefix): as_issue_counts(item) for item in page.items}
+
     def team_issue_counts(self, workspace_id: str, team_id: str) -> dict[str, IssueCounts]:
         """Every issue count row of one team, by sort key, read strongly for a recount to pin to."""
         if not workspace_id or not team_id:

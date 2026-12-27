@@ -653,6 +653,8 @@ class IssueSyncListRead(IssueListRead):
     The first page of a full read also carries `total` and `total_is_lower_bound`
     for the whole list, and `status_totals` when the total is exact and known per
     status, so group headers show real counts rather than the loaded page's.
+    `group_totals` does the same per assignee or project when the read names a
+    `totals_by`.
     """
 
     total: Optional[int] = Field(
@@ -669,6 +671,13 @@ class IssueSyncListRead(IssueListRead):
     status_totals: Optional[dict[str, int]] = Field(
         default=None,
         description="The whole list's count per status id, on the first page when known exactly; null otherwise.",
+    )
+    group_totals: Optional[dict[str, int]] = Field(
+        default=None,
+        description=(
+            "The whole list's count per assignee or project id named by `totals_by`, `none` for issues with "
+            "neither, on the first page when known exactly; null otherwise."
+        ),
     )
 
 

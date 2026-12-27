@@ -259,3 +259,97 @@ def test_a_guest_total_spans_only_their_teams(client: TestClient, workspace: str
     sign_in(client, GUEST)
 
     assert _list(client, workspace, limit=1)["total"] == 3
+
+
+def test_an_assignee_grouping_counts_every_group_past_the_page(
+    client: TestClient, workspace: str, counted: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grouped by assignee, one page of one issue still says the owner holds two and one is unassigned."""
+    with _reads(monkeypatch) as reads:
+        body = _list(client, workspace, team_id=TEAM, totals_by="assignee", limit=1)
+
+    assert len(body["issues"]) == 1
+    assert body["group_totals"] == {OWNER: 2, "none": 1}
+    assert reads.scans == []
+    assert reads.issue_counts == 0
+
+
+def test_a_project_grouping_puts_issues_without_a_project_under_none(
+    client: TestClient, workspace: str, counted: Any
+) -> None:
+    """No issue has a project, so every counted issue is in the `none` group."""
+    body = _list(client, workspace, team_id=TEAM, totals_by="project", limit=1)
+
+    assert body["group_totals"] == {"none": 3}
+
+
+def test_group_totals_follow_the_status_filter(client: TestClient, workspace: str, statuses: Any, counted: Any) -> None:
+    """A status filter narrows each group to the issues in that status."""
+    started = statuses["started"].status_id
+
+    body = _list(client, workspace, team_id=TEAM, status_id=started, totals_by="assignee", limit=1)
+
+    assert body["group_totals"] == {"none": 1}
+
+
+def test_group_totals_sum_every_visible_team(client: TestClient, workspace: str, counted: Any) -> None:
+    """With no team named each group sums across the teams the caller may see."""
+    body = _list(client, workspace, totals_by="assignee", limit=1)
+
+    assert body["group_totals"] == {OWNER: 2, "none": 3}
+
+
+def test_a_list_sliced_by_the_grouping_is_one_group(client: TestClient, workspace: str, counted: Any) -> None:
+    """My assigned issues grouped by assignee are one group holding the whole total."""
+    body = _list(client, workspace, assignee_id="me", totals_by="assignee", limit=1)
+
+    assert body["group_totals"] == {OWNER: 2}
+
+
+def test_a_list_sliced_by_another_field_has_no_group_totals(client: TestClient, workspace: str, counted: Any) -> None:
+    """The counts are never crossed, so assigned issues grouped by project cannot be split."""
+    body = _list(client, workspace, assignee_id="me", totals_by="project", limit=1)
+
+    assert body["total"] == 2
+    assert body["group_totals"] is None
+
+
+def test_a_filter_the_counts_do_not_hold_has_no_group_totals(client: TestClient, workspace: str, counted: Any) -> None:
+    """A label filter has no count, so no group can be counted either."""
+    body = _list(client, workspace, team_id=TEAM, label_id=["none"], totals_by="assignee", limit=1)
+
+    assert body["group_totals"] is None
+
+
+def test_hidden_private_asks_leave_no_group_totals(
+    client: TestClient, workspace: str, repositories: Any, issues: dict[str, list[str]]
+) -> None:
+    """A reader who cannot see every private ask gets no per-group counts, which would reveal them."""
+    make_private(repositories, workspace, issues[TEAM][2])
+    _seed(repositories, workspace, TEAM, OTHER_TEAM)
+    _count(repositories, workspace, issues[TEAM])
+
+    body = _list(client, workspace, team_id=TEAM, totals_by="assignee", limit=1)
+
+    assert body["group_totals"] is None
+
+
+def test_a_single_page_tallies_its_group_totals(client: TestClient, workspace: str, issues: Any) -> None:
+    """A scope list that fits on one page counts its groups from that page, uncounted team or not."""
+    body = _list(client, workspace, team_id=TEAM, totals_by="assignee")
+
+    assert body["group_totals"] == {OWNER: 2, "none": 1}
+
+
+def test_no_totals_by_answers_no_group_totals(client: TestClient, workspace: str, counted: Any) -> None:
+    """Group totals are read only when asked for."""
+    assert _list(client, workspace, team_id=TEAM, limit=1)["group_totals"] is None
+
+
+def test_later_pages_carry_no_group_totals(client: TestClient, workspace: str, counted: Any) -> None:
+    """The client keeps page one's group totals, so a later page sends none."""
+    first = _list(client, workspace, team_id=TEAM, totals_by="assignee", limit=1)
+
+    later = _list(client, workspace, team_id=TEAM, totals_by="assignee", limit=1, cursor=first["next_cursor"])
+
+    assert later["group_totals"] is None
