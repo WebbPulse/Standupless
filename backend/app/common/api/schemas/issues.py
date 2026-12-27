@@ -25,6 +25,7 @@ from app.common.db.dynamo.api_keys import is_service_subject
 from app.common.db.dynamo.issues import Issue, IssueRequester, PullRequestSummary
 from app.common.db.dynamo.relations import Relation
 from app.common.db.dynamo.team_config import SlaCalendar
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.sla import sla_status
 from app.common.sla_clock import calendar_of
 
@@ -73,7 +74,7 @@ SortField = Literal[
     "links_desc",
 ]
 
-ISSUE_KEY_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,5})-(\d+)$")
+ISSUE_KEY_PATTERN = re.compile(rf"^([A-Za-z][A-Za-z0-9]{{1,5}})-({KEY_NUMBER})$")
 
 TITLE_MAX = 200
 

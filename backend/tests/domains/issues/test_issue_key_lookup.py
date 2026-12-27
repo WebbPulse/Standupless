@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.common import issue_keys
@@ -99,3 +100,18 @@ def test_a_lookup_needs_at_least_one_key_and_at_most_a_hundred(
 
     assert _lookup(client, workspace).status_code == 422
     assert _lookup(client, workspace, *[f"ABC-{index}" for index in range(1, 102)]).status_code == 422
+
+
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39, "1" * 4301, "01"])
+def test_a_key_with_an_impossible_number_is_left_out_of_the_batch(
+    client: TestClient, workspace: str, statuses: Any, digits: str
+) -> None:
+    """A number no issue could have names nothing, and the other keys still answer."""
+    sign_in(client, OWNER)
+    created = create_issue(client, workspace)
+
+    response = _lookup(client, workspace, f"ABC-{digits}", "ABC-1")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["resolved"] == {"ABC-1": created["id"]}
+    assert client.get(f"/api/workspaces/{workspace}/issues/by-key/ABC-{digits}").status_code == 404

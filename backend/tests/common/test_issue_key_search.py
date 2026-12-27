@@ -13,6 +13,7 @@ from app.common.issue_key_search import (
     commit_subject,
     extract,
     find_closing,
+    find_keys,
     find_referencing,
     find_related,
     own_keys,
@@ -243,3 +244,25 @@ def test_a_key_the_length_cap_cuts_through_is_not_read_as_a_shorter_one() -> Non
     opening = "ABC-1" + " " * (MAX_SUBJECT_LENGTH - len("ABC-1") - len("ABC-12"))
 
     assert own_keys(f"{opening}ABC-123 then more") == opening
+
+
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39, "1" * 4301, "0", "012", "0" * 10 + "1"])
+def test_a_number_no_issue_could_have_is_not_a_key(digits: str) -> None:
+    """An oversized or zero-led number names nothing from any source, not even a shorter key."""
+    key = f"ABC-{digits}"
+
+    assert find_keys(key, PREFIXES) == []
+    assert find_closing(f"Fixes {key}", PREFIXES) == {}
+    assert own_keys(f"{key}: Fix it ({key})") == ""
+    assert extract(PREFIXES, branch=f"tw/{key}-x", title=f"{key}: Fix it", body=f"Fixes {key}") == []
+    assert extract(PREFIXES, commit_messages=[f"{key}: Fix it"]) == []
+
+
+def test_a_real_key_beside_an_oversized_one_is_still_read() -> None:
+    """The oversized number is dropped alone, and nine digits still make a key."""
+    found = extract(PREFIXES, commit_messages=["ABC-" + "1" * 39 + ": Fix it", "ABC-2: Fix it", "XYZ-999999999: Go"])
+
+    assert [(row.key, row.number, row.moves_status) for row in found] == [
+        ("ABC-2", 2, True),
+        ("XYZ-999999999", 999999999, True),
+    ]

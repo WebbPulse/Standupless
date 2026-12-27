@@ -497,6 +497,27 @@ def test_a_zero_padded_key_in_the_subject_does_not_stand_in_for_the_pull_request
     assert release.issue_ids == [issue.issue_id]
 
 
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39, "1" * 4301])
+def test_an_oversized_number_in_a_subject_names_no_key_and_no_pull_request(
+    repositories: Any, installed: str, github: FakeGitHub, digits: str
+) -> None:
+    """One commit's oversized key and citation are ignored, and the other commits still release their issues."""
+    first = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS1", "ABC", 1)
+    second = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS2", "ABC", 2)
+    github.previous = "0" * 40
+    github.messages = {
+        SECOND: f"Fix login (#{digits})",
+        THIRD: f"ABC-{digits} fix login (#12)",
+        FIRST: "ABC-2 fix logout",
+    }
+    github.pulls = {12: PullRef(number=12, title="Fix login", head_ref="abc-1-fix-login", url=None)}
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(FIRST))
+
+    [release] = _releases(repositories)
+    assert sorted(release.issue_ids) == [first.issue_id, second.issue_id]
+
+
 def test_a_first_deployment_seeds_its_range_from_the_last_success(
     repositories: Any, installed: str, github: FakeGitHub
 ) -> None:

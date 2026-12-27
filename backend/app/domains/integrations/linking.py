@@ -33,6 +33,7 @@ import re
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_key_search import FoundKey as FoundKey
 from app.common.issue_key_search import commit_subject as commit_subject
 from app.common.issue_key_search import extract as extract
@@ -41,7 +42,7 @@ from app.common.issue_key_search import find_keys as find_keys
 from app.common.issue_key_search import is_promotion_branch as is_promotion_branch
 from app.common.issue_key_search import own_keys as own_keys
 
-_PULL_CITATION = re.compile(r"^Merge pull request #(\d+)\b|\(#(\d+)\)\s*$")
+_PULL_CITATION = re.compile(rf"^Merge pull request #({KEY_NUMBER})\b|\(#({KEY_NUMBER})\)\s*$")
 """How a commit's first line names the pull request it came from, as a squash or a merge commit writes it."""
 
 

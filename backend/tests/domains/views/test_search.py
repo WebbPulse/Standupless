@@ -154,6 +154,19 @@ def test_a_key_that_names_no_issue_is_empty(client: TestClient, workspace: str, 
     assert response.json()["results"] == []
 
 
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39])
+def test_a_key_with_an_impossible_number_is_empty(
+    client: TestClient, workspace: str, statuses: Any, digits: str
+) -> None:
+    """A number no issue could have is no hits, not an error."""
+    sign_in(client, OWNER)
+
+    response = client.get(f"/api/workspaces/{workspace}/search", params={"q": f"ABC-{digits}"})
+
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
 def index_source_key(repositories: Any, workspace: str, team_id: str, issue: "dict[str, Any]", ref: str) -> None:
     """Post one issue under the source key term the search consumer derives from `external_ref`."""
     term = ref_term(ref)

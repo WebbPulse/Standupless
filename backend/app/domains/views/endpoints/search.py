@@ -83,6 +83,7 @@ from app.common.documents import (
     search_documents,
     search_posted_documents,
 )
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_privacy import can_see_issue
@@ -146,7 +147,7 @@ Read = TypeVar("Read", bound=_Updated)
 
 Named = TypeVar("Named", bound=_Named)
 
-KEY_PATTERN = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,5})-(\d+)$")
+KEY_PATTERN = re.compile(rf"^([A-Za-z][A-Za-z0-9]{{1,5}})-({KEY_NUMBER})$")
 """What counts as an issue key typed into the search box.
 
 The same shape the M2 contract fixes for a key, so `ABC-123` resolves to one issue
