@@ -21,7 +21,10 @@ from webbpulse.http import LAMBDA_CONTEXT_HEADER, REQUEST_CONTEXT_HEADER
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.search_index import (
+    DOCUMENT_COMMENTS,
     MIN_TERM_LENGTH,
+    MOVES,
+    PLANNING,
     PREFIX_CAP,
     PREFIX_MARK,
     STOPWORDS,
@@ -36,10 +39,11 @@ from app.common.db.dynamo.search_index import (
 )
 from app.common.stream_deadline import RESERVE_SECONDS
 from app.domains.views.consumers.search import build_router, handle_batch, handle_record
-from tests.domains.helpers import OWNER
-from tests.domains.views.conftest import TEAM, WORKSPACE
+from tests.domains.helpers import OWNER, sign_in
+from tests.domains.views.conftest import OTHER_TEAM, TEAM, WORKSPACE, seed_issue
 
 ISSUE = "01JB0000000000000000ISSUE1"
+THIRD_TEAM = "01JB000000000000000000PRJ3"
 
 
 def _image(**attributes: str) -> "dict[str, Any]":
@@ -641,6 +645,134 @@ def test_a_batch_inside_its_deadline_reports_nothing(dynamo_tables: None, reposi
 
     assert envelope == {"batchItemFailures": []}
     assert postings(repositories, "gadget") == ["01ISSUESECOND"]
+
+
+def _seed_moving_comments(repositories: Any, *words: str, issue_id: str = ISSUE) -> list[str]:
+    """Post one comment per word on an issue under the old team, returning their posting ids in order."""
+    docs: list[str] = []
+    for index, word in enumerate(words):
+        built = build_comment(WORKSPACE, issue_id, TEAM, OWNER, f"Traced the {word} fault")
+        comment = repositories.comments.create(built.model_copy(update={"comment_id": f"01COMMENT{index}"}))
+        doc = comment_doc(comment.comment_id, issue_id)
+        repositories.search_index.apply(
+            WORKSPACE, TEAM, doc, appeared=comment_terms({"body": comment.body}), departed=set()
+        )
+        docs.append(doc)
+    return docs
+
+
+def _move_event(
+    old_team: str = TEAM, new_team: str = OTHER_TEAM, sequence_number: str = "101", issue_id: str = ISSUE
+) -> "dict[str, Any]":
+    """A batch whose one record moves an issue between two teams."""
+    before = _image(workspace_id=WORKSPACE, team_id=old_team, issue_id=issue_id, title="Repair the widget")
+    after = _image(workspace_id=WORKSPACE, team_id=new_team, issue_id=issue_id, title="Repair the widget")
+    return {"Records": [_record("MODIFY", new=after, old=before, sequence_number=sequence_number)]}
+
+
+def _table_rows(repositories: Any) -> list[tuple[str, str]]:
+    """Every row of the search table as its partition and sort key."""
+    return [
+        (str(item["ws_team"]), str(item["term_doc"]))
+        for item in repositories.search_index._repository.table.scan()["Items"]
+    ]
+
+
+def test_a_team_move_cut_off_by_the_deadline_is_finished_by_its_retry(dynamo_tables: None, repositories: Any) -> None:
+    """A move whose deadline runs out after the first comment comes back, and its retry moves the rest."""
+    docs = _seed_moving_comments(repositories, "gadget", "gizmo", "sprocket")
+    event = _move_event()
+
+    cut_off = handle_batch(repositories, event, _Countdown(2))
+
+    assert cut_off == {"batchItemFailures": [{"itemIdentifier": "101"}]}
+    assert repositories.search_index.postings(WORKSPACE, OTHER_TEAM, comment_term("gadget")) == [docs[0]]
+    assert postings(repositories, comment_term("gizmo")) == [docs[1]]
+    assert postings(repositories, comment_term("sprocket")) == [docs[2]]
+
+    retried = handle_batch(repositories, event, _Countdown(10))
+
+    assert retried == {"batchItemFailures": []}
+    wanted = {(f"{WORKSPACE}#{OTHER_TEAM}", f"{term}#{ISSUE}") for term in issue_terms({"title": "Repair the widget"})}
+    for doc, word in zip(docs, ("gadget", "gizmo", "sprocket"), strict=True):
+        terms = comment_terms({"body": f"Traced the {word} fault"})
+        wanted |= {(f"{WORKSPACE}#{OTHER_TEAM}", f"{term}#{doc}") for term in terms}
+    assert sorted(_table_rows(repositories)) == sorted(wanted)
+
+
+def test_a_team_move_longer_than_one_deadline_advances_on_every_retry(dynamo_tables: None, repositories: Any) -> None:
+    """Each retry resumes after the last comment moved, so a move needing several invocations still ends."""
+    _seed_moving_comments(repositories, "gadget", "gizmo", "sprocket")
+    event = _move_event()
+
+    envelopes = [handle_batch(repositories, event, _Countdown(2)) for _ in range(3)]
+
+    returned = {"batchItemFailures": [{"itemIdentifier": "101"}]}
+    assert envelopes == [returned, returned, {"batchItemFailures": []}]
+    assert {partition for partition, _ in _table_rows(repositories)} == {f"{WORKSPACE}#{OTHER_TEAM}"}
+
+
+@pytest.mark.parametrize("next_team", [THIRD_TEAM, TEAM], ids=["on-to-a-third-team", "back-to-the-first-team"])
+@pytest.mark.parametrize("first_move_retried", [True, False], ids=["first-retried", "first-dropped"])
+def test_a_later_move_never_resumes_from_an_earlier_moves_progress(
+    dynamo_tables: None, repositories: Any, next_team: str, first_move_retried: bool
+) -> None:
+    """The next move refiles every comment, whether or not the cut-off one was ever finished."""
+    words = ("gadget", "gizmo", "sprocket")
+    docs = _seed_moving_comments(repositories, *words)
+    first = _move_event()
+    assert handle_batch(repositories, first, _Countdown(2)) == {"batchItemFailures": [{"itemIdentifier": "101"}]}
+    second = _move_event(OTHER_TEAM, next_team, "102")
+    records = [*first["Records"], *second["Records"]] if first_move_retried else second["Records"]
+
+    assert handle_batch(repositories, {"Records": records}, _Countdown(20)) == {"batchItemFailures": []}
+
+    rows = set(_table_rows(repositories))
+    for doc, word in zip(docs, words, strict=True):
+        for term in comment_terms({"body": f"Traced the {word} fault"}):
+            assert (f"{WORKSPACE}#{next_team}", f"{term}#{doc}") in rows
+    assert f"{WORKSPACE}#{OTHER_TEAM}" not in {partition for partition, _ in rows}
+    if first_move_retried:
+        assert {partition for partition, _ in rows} == {f"{WORKSPACE}#{next_team}"}
+
+
+def test_moves_sharing_a_record_id_keep_separate_progress(dynamo_tables: None, repositories: Any) -> None:
+    """The teams are part of the progress key, so it does not rest on the record id alone."""
+    docs = _seed_moving_comments(repositories, "gadget", "gizmo")
+    handle_batch(repositories, _move_event(), _Countdown(2))
+
+    handle_batch(repositories, _move_event(OTHER_TEAM, THIRD_TEAM), _Countdown(20))
+
+    assert repositories.search_index.postings(WORKSPACE, THIRD_TEAM, comment_term("gadget")) == [docs[0]]
+    assert repositories.search_index.postings(WORKSPACE, THIRD_TEAM, comment_term("gizmo")) == [docs[1]]
+
+
+def test_search_never_returns_a_moves_progress(
+    client: TestClient, issues_client: TestClient, workspace: str, statuses: Any, repositories: Any
+) -> None:
+    """A saved progress row sits in its own workspace's slot, which neither search nor its posting read reaches."""
+    sign_in(issues_client, OWNER)
+    issue_id = seed_issue(issues_client, workspace, title="Repair the widget")["id"]
+    _seed_moving_comments(repositories, "gadget", "gizmo", issue_id=issue_id)
+    handle_batch(repositories, _move_event(issue_id=issue_id), _Countdown(2))
+    index = repositories.search_index
+    saved = [row for row in _table_rows(repositories) if row[0].endswith(f"#{MOVES}")]
+    assert saved == [(f"{workspace}#{MOVES}", f"{issue_id}#{TEAM}#{OTHER_TEAM}#101")]
+    assert len(list(index.iter_postings(workspace, MOVES, issue_id))) == 1
+
+    for team_id in (TEAM, OTHER_TEAM, PLANNING, DOCUMENT_COMMENTS):
+        assert list(index.iter_postings(workspace, team_id, issue_id)) == []
+    assert list(index.iter_postings("01JB0000000000000000OTHERW", MOVES, issue_id)) == []
+
+    sign_in(client, OWNER)
+    url = f"/api/workspaces/{workspace}/search"
+    found = client.get(url, params={"q": "widget", "type": "issues"})
+    assert [hit["issue_id"] for hit in found.json()["results"]] == [issue_id]
+    for query in (issue_id, MOVES, "01COMMENT0"):
+        response = client.get(url, params={"q": query})
+        assert response.status_code == 200
+        assert response.json()["results"] == []
+    assert client.get(url, params={"q": issue_id, "team_id": MOVES}).status_code == 404
 
 
 def test_the_events_route_honours_the_lambda_deadline_header(dynamo_tables: None, repositories: Any) -> None:
