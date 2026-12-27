@@ -14,7 +14,7 @@ ISSUER = "https://api.staging.standupless.dev/api/auth"
 
 def product_settings(monkeypatch: pytest.MonkeyPatch, environment: str, *, prefix: bool = True) -> Settings:
     """The product settings of a function in `environment`, deployed unless `prefix` is off."""
-    for name in ("FRONTEND_URL", "RESOURCE_PREFIX", "EMAIL_FROM", "SES_CONFIGURATION_SET"):
+    for name in ("FRONTEND_URL", "RESOURCE_PREFIX", "EMAIL_FROM", "SES_CONFIGURATION_SET", "DEBUG"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("APP_ENVIRONMENT", environment)
     monkeypatch.setenv("IDENTITY_ISSUER", ISSUER)

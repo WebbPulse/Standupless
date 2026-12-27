@@ -21,7 +21,7 @@ DERIVED_SETTINGS = (
 
 def deployed(monkeypatch: pytest.MonkeyPatch, environment: str, account: str, **overrides: str) -> Settings:
     """Settings as a deployed function of `environment` reads them, with `overrides` set as variables."""
-    for name in (*DERIVED_SETTINGS, "DYNAMODB_TABLE_PREFIX", "FRONTEND_URL", "API_URL", "AWS_DEFAULT_REGION"):
+    for name in (*DERIVED_SETTINGS, "DYNAMODB_TABLE_PREFIX", "FRONTEND_URL", "API_URL", "AWS_DEFAULT_REGION", "DEBUG"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("APP_ENVIRONMENT", environment)
     monkeypatch.setenv("RESOURCE_PREFIX", f"standupless-{environment}")
@@ -121,7 +121,7 @@ def test_without_an_account_no_queue_or_bucket_is_derived(monkeypatch: pytest.Mo
 
 def test_without_a_prefix_nothing_is_derived(monkeypatch: pytest.MonkeyPatch) -> None:
     """A local run and the test suite set no prefix, so every name keeps its default."""
-    for name in (*DERIVED_SETTINGS, "RESOURCE_PREFIX", "DYNAMODB_TABLE_PREFIX"):
+    for name in (*DERIVED_SETTINGS, "RESOURCE_PREFIX", "DYNAMODB_TABLE_PREFIX", "DEBUG"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("APP_ENVIRONMENT", "development")
     monkeypatch.setenv("AWS_ACCOUNT_ID", STAGING_ACCOUNT)
@@ -132,7 +132,7 @@ def test_without_a_prefix_nothing_is_derived(monkeypatch: pytest.MonkeyPatch) ->
     assert built.WEBHOOK_DISPATCH_QUEUE_URL == ""
     assert built.ATTACHMENTS_BUCKET == ""
     assert built.RATE_LIMITS_TABLE == ""
-    assert "https://api.standupless.dev" in built.allowed_origins_list
+    assert built.ALLOWED_ORIGINS == Settings.model_fields["ALLOWED_ORIGINS"].default
     assert built.dynamodb_table_prefix == "standupless-development"
 
 
