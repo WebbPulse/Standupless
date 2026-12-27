@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import time
-from typing import Sequence
+from typing import Callable, Sequence
 
 import pytest
 
-from app.common.issue_key_search import extract, find_closing, find_referencing, find_related
+from app.common import issue_key_search
+from app.common.issue_key_search import (
+    MAX_SUBJECT_LENGTH,
+    commit_subject,
+    extract,
+    find_closing,
+    find_referencing,
+    find_related,
+    own_keys,
+)
 
 PREFIXES = {"team-a": "ABC", "team-b": ("XYZ", "OLD")}
 
@@ -140,3 +149,97 @@ def test_a_release_title_moves_every_key_it_lists() -> None:
         "ABC-1"
     }
     assert _moving(commit_messages=["Merge pull request #12 from acme/abc-9-x\n\nShip ABC-1"]) == set()
+
+
+def _best_time(run: Callable[[], object]) -> float:
+    """The fastest of five runs in seconds, which leaves out pauses the machine adds."""
+    times: list[float] = []
+    for _ in range(5):
+        started = time.perf_counter()
+        run()
+        times.append(time.perf_counter() - started)
+    return min(times)
+
+
+def test_a_merge_commit_title_behind_a_long_whitespace_run_is_read_fast() -> None:
+    """A merge commit whose title opens with 40,000 spaces cannot stall the push consumer (STUP-1258)."""
+    message = "Merge pull request #1 from o/b\n\n" + " " * 40_000 + "x"
+
+    started = time.perf_counter()
+    found = extract(PREFIXES, commit_messages=[message])
+    elapsed = time.perf_counter() - started
+
+    assert found == []
+    assert elapsed < 0.5
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["  ABC-1: Fix it", "\t\n ABC-1: Fix it", "  [ABC-1] Fix it", "  [  ABC-1  ] Fix it", " ( ABC-1 ) Fix it"],
+)
+def test_leading_whitespace_does_not_hide_the_keys_a_title_opens_with(title: str) -> None:
+    """A key still opens the line when whitespace comes before it or inside its bracket."""
+    assert _moving(title=title) == {"ABC-1"}
+    assert _moving(commit_messages=[f"Merge pull request #1 from o/b\n\n{title.strip()}"]) == {"ABC-1"}
+    assert _moving(commit_messages=[f"Merge pull request #1 from o/b\n\n  {title.strip()}"]) == {"ABC-1"}
+
+
+@pytest.mark.parametrize(
+    ("head", "unit", "tail"),
+    [
+        ("", " ", "x"),
+        ("[", " ", "x"),
+        ("(", "\t ", "x"),
+        ("", "( ", "x"),
+        ("", "[ ", "x"),
+        ("", "([ ", "x"),
+        ("[ABC-1", " ", "x"),
+        ("[ABC-1]", " ", "x"),
+        ("Fix it (ABC-1) (#1)", " ", "x"),
+        ("[", "ABC-1 ", "!"),
+        ("", "(ABC-1 ", "!"),
+        ("ABC-1", " ,", "x"),
+        ("ABC-1", " and", "x"),
+    ],
+)
+def test_parse_time_grows_linearly_with_a_near_miss_subject(
+    monkeypatch: pytest.MonkeyPatch, head: str, unit: str, tail: str
+) -> None:
+    """With the length cap lifted, four times the text costs about four times the time, not sixteen."""
+    monkeypatch.setattr(issue_key_search, "MAX_SUBJECT_LENGTH", 1_000_000)
+
+    def seconds(length: int) -> float:
+        """How long a subject of about `length` characters takes to parse."""
+        title = head + unit * (length // len(unit)) + tail
+        message = f"Merge pull request #1 from o/b\n\n{title}"
+        return _best_time(lambda: (own_keys(title), extract(PREFIXES, title=title, commit_messages=[message])))
+
+    assert seconds(40_000) / seconds(10_000) < 8
+
+
+def test_blank_lines_before_a_merge_commit_title_are_skipped_in_linear_time() -> None:
+    """The title is the next non-empty line however many blank ones come first."""
+
+    def message(blank: int) -> str:
+        """A merge commit with `blank` empty lines before its title."""
+        return "Merge pull request #1 from o/b" + "\n" * blank + "ABC-1: Fix it\nBody"
+
+    assert commit_subject(message(40_000)) == ("Merge pull request #1 from o/b\nABC-1: Fix it", "Body")
+    longer = _best_time(lambda: commit_subject(message(40_000)))
+    shorter = _best_time(lambda: commit_subject(message(10_000)))
+    assert longer / shorter < 8
+
+
+def test_only_the_ends_of_an_overlong_subject_are_read_for_its_own_keys() -> None:
+    """Keys past the cap are not read, while the runs that open and end the line still are."""
+    filler = "x" * MAX_SUBJECT_LENGTH
+
+    assert own_keys(f"ABC-1: {filler} (ABC-2)") == "ABC-1 (ABC-2)"
+    assert own_keys(f"[{' ' * MAX_SUBJECT_LENGTH}ABC-1] {filler}") == ""
+
+
+def test_a_key_the_length_cap_cuts_through_is_not_read_as_a_shorter_one() -> None:
+    """Cutting `ABC-123` to `ABC-12` would move an issue the subject never named."""
+    opening = "ABC-1" + " " * (MAX_SUBJECT_LENGTH - len("ABC-1") - len("ABC-12"))
+
+    assert own_keys(f"{opening}ABC-123 then more") == opening
