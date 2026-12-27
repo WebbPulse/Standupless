@@ -5,9 +5,8 @@ field and would otherwise collide with it. `_resolve_secret` resolves one at a t
 """
 
 import os
-from collections.abc import Mapping
 from functools import lru_cache
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
@@ -64,67 +63,6 @@ PRODUCTION_APP_ID = "dev.standupless.app"
 
 STAGING_APP_ID = "dev.standupless.app.staging"
 """The staging mobile app, which installs beside production under its own id."""
-
-DEV_ORIGINS: Final = ("http://localhost", "http://localhost:3000", "http://localhost:4000")
-"""The local origins every non-production environment admits beside its own site."""
-
-TEAM_PURGE_STAGES: Final = ("discussion", "integrations", "views", "planning", "issues", "teams", "workspaces")
-"""Every team purge stage, each drained from its own `<prefix>-team-purge-<stage>` queue."""
-
-QUEUE_SUFFIXES: Final[Mapping[str, str]] = {
-    "GITHUB_EVENTS_QUEUE_URL": "github-events",
-    "WEBHOOK_DISPATCH_QUEUE_URL": "webhook-dispatch",
-    "WORKSPACE_EXPORT_QUEUE_URL": "workspace-export",
-    "ISSUE_IMPORT_QUEUE_URL": "issue-import",
-    **{f"TEAM_PURGE_{stage.upper()}_QUEUE_URL": f"team-purge-{stage}" for stage in TEAM_PURGE_STAGES},
-}
-"""Each queue URL setting and the name its queue carries after the resource prefix, as terraform/sqs.tf names it."""
-
-BUCKET_SUFFIXES: Final[Mapping[str, str]] = {
-    "ATTACHMENTS_BUCKET": "attachments",
-    "EMAIL_INTAKE_BUCKET": "email-intake",
-}
-"""Each bucket setting and the name its bucket carries between the resource prefix and the account id."""
-
-
-def derived_resource_names(prefix: str, account: str, region: str, *, table_prefix: str) -> dict[str, str]:
-    """Every queue, bucket and table name that follows from the resource prefix.
-
-    Terraform names each of these resources from the same prefix, so a deployed
-    function needs only the prefix, its account and its region to address them.
-
-    Args:
-        prefix: The shared resource prefix, such as `standupless-staging`.
-        account: The AWS account id the resources live in.
-        region: The AWS region the resources live in.
-        table_prefix: The DynamoDB table name prefix, which is the resource prefix unless overridden.
-
-    Returns:
-        The derived value of each setting, keyed by the setting's name.
-    """
-    queues = {
-        name: f"https://sqs.{region}.amazonaws.com/{account}/{prefix}-{suffix}"
-        for name, suffix in QUEUE_SUFFIXES.items()
-    }
-    buckets = {name: f"{prefix}-{suffix}-{account}" for name, suffix in BUCKET_SUFFIXES.items()}
-    return {**queues, **buckets, "RATE_LIMITS_TABLE": f"{table_prefix}-rate-limits"}
-
-
-def site_origins(frontend_base_url: str, *, production: bool) -> list[str]:
-    """The browser origins a deployed environment admits: its site, the www alias, and locally the dev origins.
-
-    Mirrors `browser_origins` in terraform/locals.tf for an environment on its custom domain.
-
-    Args:
-        frontend_base_url: The public origin of the SPA.
-        production: Whether this is production, which admits no local origin.
-
-    Returns:
-        Every admitted origin, the dev origins first outside production.
-    """
-    host = urlparse(frontend_base_url).hostname or "localhost"
-    site = [f"https://{host}", f"https://www.{host}"]
-    return site if production else [*DEV_ORIGINS, *site]
 
 
 class Settings(BaseServiceSettings):
@@ -258,25 +196,9 @@ class Settings(BaseServiceSettings):
         ),
     )
 
-    RESOURCE_PREFIX: str = Field(
-        default="",
-        description=(
-            "The prefix Terraform names every resource of this environment with, such as "
-            "standupless-staging. Set, with AWS_ACCOUNT_ID and the region, it derives every "
-            "queue URL, bucket and table name that is not set explicitly, and the browser "
-            "origins when ALLOWED_ORIGINS is unset. Empty = nothing is derived and tables use "
-            "standupless-<APP_ENVIRONMENT>."
-        ),
-    )
-
-    AWS_ACCOUNT_ID: str = Field(
-        default="",
-        description="The account this environment's resources live in, which queue URLs and bucket names carry.",
-    )
-
     DYNAMODB_TABLE_PREFIX: str = Field(
         default="",
-        description="Prefix for every DynamoDB table name. Empty = the resource prefix.",
+        description="Prefix for every DynamoDB table name. Empty = standupless-<APP_ENVIRONMENT>.",
     )
     DYNAMODB_ENDPOINT_URL: str = Field(
         default="",
@@ -284,14 +206,9 @@ class Settings(BaseServiceSettings):
     )
 
     @property
-    def resource_prefix(self) -> str:
-        """The prefix every resource of this environment is named with, defaulting to `standupless-<environment>`."""
-        return self.RESOURCE_PREFIX.strip() or f"standupless-{self.APP_ENVIRONMENT.lower()}"
-
-    @property
     def dynamodb_table_prefix(self) -> str:
-        """The DynamoDB table name prefix: `DYNAMODB_TABLE_PREFIX`, else the resource prefix."""
-        return self.DYNAMODB_TABLE_PREFIX or self.resource_prefix
+        """The DynamoDB table name prefix, defaulting to `standupless-<environment>`."""
+        return self.DYNAMODB_TABLE_PREFIX or f"standupless-{self.APP_ENVIRONMENT.lower()}"
 
     @property
     def is_production(self) -> bool:
@@ -598,33 +515,8 @@ class Settings(BaseServiceSettings):
             else:
                 object.__setattr__(self, "AWS_REGION", "auto")
 
-        self._derive_from_resource_prefix()
         self._mirror_base_fields()
         return self
-
-    def _derive_from_resource_prefix(self) -> None:
-        """Fill every unset name that follows from `RESOURCE_PREFIX`.
-
-        A setting the environment names, even as an empty string, wins over its derived
-        value, so Terraform turns a resource off by setting its name empty. Nothing is
-        derived without a prefix, which is the state of a local run and of the test suite.
-        """
-        prefix = self.RESOURCE_PREFIX.strip()
-        if not prefix:
-            return
-        named = self.model_fields_set
-        if "ALLOWED_ORIGINS" not in named:
-            production = self.APP_ENVIRONMENT.strip().lower() in ("production", "prod")
-            origins = site_origins(self.frontend_base_url, production=production)
-            object.__setattr__(self, "ALLOWED_ORIGINS", ",".join(origins))
-        account = self.AWS_ACCOUNT_ID.strip()
-        region = self.AWS_REGION
-        if not account or not region or region == "auto":
-            return
-        derived = derived_resource_names(prefix, account, region, table_prefix=self.dynamodb_table_prefix)
-        for name, value in derived.items():
-            if name not in named:
-                object.__setattr__(self, name, value)
 
     _ENVIRONMENT_ALIASES = {
         "development": "local",

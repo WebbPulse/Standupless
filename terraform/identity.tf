@@ -11,6 +11,10 @@ locals {
 
   identity_signing_key_arns = module.identity.signing_key_arns
 
+  identity_oauth_redirect_uris = jsonencode(["${local.identity_issuer}/oauth/callback"])
+
+  identity_webauthn_origins = jsonencode([local.frontend_url])
+
   identity_api_key_writer_domains = concat(["workspaces", "teams"], local.team_purge_enabled ? ["workspaces-purge-consumer"] : [])
 
   identity_api_key_reader_domains = [
