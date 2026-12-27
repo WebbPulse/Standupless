@@ -6,6 +6,9 @@
  * customers are for members. The keyboard tests cover J, K, Escape and Enter,
  * X selecting, S opening the focused row's status picker, the row menu naming
  * the keys, and Cmd/Ctrl+Backspace asking to delete only what the caller may.
+ * The paging tests cover that the list reads one page, the next only as its
+ * end scrolls into reach, and that search finds a customer beyond the pages
+ * read by asking the server.
  */
 
 import type { ReactNode } from 'react';
@@ -13,6 +16,11 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CustomerPage, CustomerPageQuery } from '../../api/customers';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+} from '../../test/intersection';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
   CustomerCreate,
@@ -27,6 +35,23 @@ import { DEFAULT_CUSTOMER_STATUSES } from '../../lib/customerDisplay';
 import Customers from './Customers';
 
 const listCustomers = vi.fn<() => Promise<CustomerRead[]>>();
+const listCustomerPage = vi.fn<
+  (query: CustomerPageQuery) => Promise<CustomerPage>
+>(async (query) => {
+  const rows = await listCustomers();
+  const needle = query.q?.toLowerCase();
+  return {
+    customers:
+      needle === undefined
+        ? rows
+        : rows.filter(
+            (row) =>
+              row.name.toLowerCase().includes(needle) ||
+              row.domains.some((domain) => domain.includes(needle))
+          ),
+    next_cursor: null,
+  };
+});
 const createCustomer = vi.fn<(body: CustomerCreate) => Promise<CustomerRead>>();
 const listMembers = vi.fn<() => Promise<MemberRead[]>>();
 const updateCustomer =
@@ -34,7 +59,9 @@ const updateCustomer =
 const deleteCustomer = vi.fn<(id: string) => Promise<void>>();
 
 vi.mock('../../api/customers', () => ({
-  listCustomers: () => listCustomers(),
+  CUSTOMER_PAGE_LIMIT: 100,
+  listCustomerPage: (_w: string, query: CustomerPageQuery) =>
+    listCustomerPage(query),
   createCustomer: (_w: string, body: CustomerCreate) => createCustomer(body),
   updateCustomer: (_w: string, id: string, body: CustomerPatch) =>
     updateCustomer(id, body),
@@ -208,9 +235,11 @@ describe('Customers', () => {
     );
 
     expect(
+      await screen.findByRole('link', { name: 'Globex' })
+    ).toBeInTheDocument();
+    expect(
       screen.queryByRole('link', { name: 'Acme' })
     ).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Globex' })).toBeInTheDocument();
   });
 
   it('creates a customer and opens it', async () => {
@@ -423,5 +452,73 @@ describe('Customers from the keyboard', () => {
     });
     expect(deleteCustomer).toHaveBeenCalledWith('cus-1');
     expect(deleteCustomer).toHaveBeenCalledWith('cus-3');
+  });
+});
+
+describe('Customers a page at a time', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    installFakeIntersectionObserver();
+    useWorkspaceMock.mockReturnValue(resolved('member'));
+    listMembers.mockResolvedValue([]);
+  });
+
+  it('reads the first page, then the next as the list end scrolls near', async () => {
+    listCustomerPage.mockImplementation((query) =>
+      Promise.resolve(
+        query.cursor === undefined
+          ? { customers: [customer('cus-1', 'Acme')], next_cursor: 'page-2' }
+          : { customers: [customer('cus-2', 'Globex')], next_cursor: null }
+      )
+    );
+    renderPage();
+
+    await screen.findByRole('link', { name: 'Acme' });
+    expect(listCustomerPage).toHaveBeenCalledTimes(1);
+    expect(listCustomerPage).toHaveBeenCalledWith({ limit: 50 });
+    expect(
+      screen.queryByRole('link', { name: 'Globex' })
+    ).not.toBeInTheDocument();
+
+    await reachListEnd();
+
+    expect(
+      await screen.findByRole('link', { name: 'Globex' })
+    ).toBeInTheDocument();
+    expect(listCustomerPage).toHaveBeenLastCalledWith({
+      limit: 50,
+      cursor: 'page-2',
+    });
+    expect(
+      listCustomerPage.mock.calls.every(([query]) => query.limit <= 100)
+    ).toBe(true);
+  });
+
+  it('finds a customer beyond the pages read by asking the server', async () => {
+    listCustomerPage.mockImplementation((query) =>
+      Promise.resolve(
+        query.q === undefined
+          ? { customers: [customer('cus-1', 'Acme')], next_cursor: 'page-2' }
+          : {
+              customers: [customer('cus-77', 'Zeta Labs')],
+              next_cursor: null,
+            }
+      )
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(
+      await screen.findByRole('searchbox', { name: 'Search customers' }),
+      'zeta'
+    );
+
+    expect(
+      await screen.findByRole('link', { name: 'Zeta Labs' })
+    ).toBeInTheDocument();
+    expect(listCustomerPage).toHaveBeenCalledWith({ q: 'zeta', limit: 100 });
+    expect(
+      screen.queryByRole('link', { name: 'Acme' })
+    ).not.toBeInTheDocument();
   });
 });

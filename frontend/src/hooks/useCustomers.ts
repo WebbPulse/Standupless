@@ -1,6 +1,8 @@
 /**
- * Every customer of the workspace. A workspace keeps a list of customers that
- * fits one read, so the page sorts and searches the whole set in memory.
+ * Every customer of the workspace, read a page at a time, for a surface that
+ * names customers by id, such as a list grouped or filtered by customer. The
+ * customers page, the palette and the request picker page and search through
+ * `useCustomerPages` instead.
  */
 
 import { useCallback } from 'react';

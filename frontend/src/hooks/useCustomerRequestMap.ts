@@ -1,7 +1,7 @@
 /**
  * Which customers requested each issue, read from the workspace's request
- * list, so a list grouped by customer places an issue under every customer
- * that asked for it.
+ * list a page at a time, so a list grouped by customer places an issue under
+ * every customer that asked for it without one unpaged read.
  */
 
 import { useCallback, useMemo } from 'react';
