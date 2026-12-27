@@ -157,6 +157,8 @@ jobs:
       typecheck-command: npm run type-check
       test-command: npm run test:run -- --coverage
       vitest-shards: 3
+      vitest-shard-target-seconds: "120"
+      affected-tests: report
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
@@ -649,6 +651,26 @@ jobs:
         "FLOCI_SERVICES_KINESIS_ENABLED": "false", "FLOCI_SERVICES_STEPFUNCTIONS_ENABLED": "false"}
       check-name: "e2e (local)"
       fail-on-suite-failure: true
+      affected-tests: report
+      e2e-test-map: >-
+        {"**/*.md": [], "mobile/**": [], "desktop/**": [], "terraform/**": [],
+        "backend/tests/**": [], "frontend/src/**/*.test.ts": [], "frontend/src/**/*.test.tsx": [],
+        "backend/app/domains/identity/**": ["e2e/test_sso.py", "e2e/test_scim.py",
+        "e2e/test_email_verification.py", "e2e/test_account_settings.py", "e2e/test_session_restore.py",
+        "e2e/test_connected_accounts.py", "e2e/test_mcp_oauth.py", "e2e/test_cli.py"],
+        "frontend/src/pages/authentication/**": ["e2e/test_sso.py", "e2e/test_email_verification.py",
+        "e2e/test_session_restore.py", "e2e/test_mcp_oauth.py"],
+        "backend/app/domains/integrations/**": ["e2e/test_alert_intake.py", "e2e/test_connected_accounts.py"],
+        "backend/app/domains/views/**": ["e2e/test_view_share.py", "e2e/test_shared.py"],
+        "frontend/src/pages/views/**": ["e2e/test_view_share.py"],
+        "frontend/src/pages/shared/**": ["e2e/test_shared.py", "e2e/test_view_share.py"],
+        "backend/app/domains/issues/**": ["e2e/test_issue_properties.py", "e2e/test_triage.py"],
+        "frontend/src/pages/issues/**": ["e2e/test_issue_properties.py", "e2e/test_triage.py",
+        "e2e/test_mobile_layout.py"],
+        "cli/**": ["e2e/test_cli.py"]}
+      e2e-smoke-tests: |
+        e2e/test_product_flows.py
+        e2e/test_access_log_health.py
     secrets:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
