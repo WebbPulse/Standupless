@@ -11,6 +11,7 @@ from app.common.stream_deadline import (
     FALLBACK_BUDGET_SECONDS,
     RESERVE_SECONDS,
     Deadline,
+    DeadlineReached,
     deadline_from_context,
     handle_records_until,
 )
@@ -99,3 +100,19 @@ def test_a_failed_record_and_the_unstarted_ones_are_both_returned() -> None:
 
     assert envelope == {"batchItemFailures": [{"itemIdentifier": item} for item in ("2", "4", "5")]}
     assert handled == ["1", "3"]
+
+
+def test_a_record_that_runs_out_of_time_is_returned_with_every_later_one() -> None:
+    """A handler stopping on the deadline defers its record and the rest, whatever the deadline says next."""
+    handled: list[str] = []
+
+    def handler(record: Any) -> None:
+        sequence = record["dynamodb"]["SequenceNumber"]
+        if sequence == "2":
+            raise DeadlineReached
+        handled.append(sequence)
+
+    envelope = handle_records_until(_records("1", "2", "3"), handler, _Countdown(10), log_event="test.batch")
+
+    assert envelope == {"batchItemFailures": [{"itemIdentifier": item} for item in ("2", "3")]}
+    assert handled == ["1"]

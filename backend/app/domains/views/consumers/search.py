@@ -10,7 +10,7 @@ An issue is posted under at most `TERM_CAP` words and `PREFIX_CAP` word
 prefixes, title terms first, with stopwords left out. Terms that leave the text are also deleted from the wider
 `legacy_terms` set, so postings written before the cap and the stopwords existed
 are cleaned up as their issue is edited or removed, without a backfill. An edit's
-postings go in batched writes, and nothing is read before a write. A batch stops
+postings go in batched writes, and no posting is read before a write. A batch stops
 starting records once the invocation's deadline nears and hands the rest back for
 retry, so a slow batch never times out and redoes the records it had finished.
 
@@ -20,7 +20,9 @@ converges on the same state. Nothing here is incremented.
 
 Postings are filed under the issue's team, so an issue that moved to another
 team has every old posting deleted from the old team's partition and its whole
-term set written under the new one, rather than a difference. A comment on a
+term set written under the new one, rather than a difference. Its comments follow
+one at a time, and a move the deadline cuts off is handed back with its place
+saved, so the retry finishes it instead of starting over. A comment on a
 document has no team, so it is filed under the workspace's `DOCUMENT_COMMENTS`
 slot instead.
 
@@ -38,7 +40,7 @@ import logging
 from typing import Any, Mapping
 
 from fastapi import APIRouter, Depends
-from webbpulse.events import deserialize_image, register_stream_consumer
+from webbpulse.events import deserialize_image, record_id, register_stream_consumer
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.composition.consumers import CONSUMERS
@@ -57,7 +59,13 @@ from app.common.db.dynamo.search_index import (
     parent_name_terms,
     project_terms,
 )
-from app.common.stream_deadline import Expiring, capture_deadline, current_deadline, handle_records_until
+from app.common.stream_deadline import (
+    DeadlineReached,
+    Expiring,
+    capture_deadline,
+    current_deadline,
+    handle_records_until,
+)
 from app.common.trash_stream import live_view
 
 _log = logging.getLogger(__name__)
@@ -96,27 +104,56 @@ def _move_postings(
     issue_id: str,
     new_image: Mapping[str, Any],
     old_image: Mapping[str, Any],
+    *,
+    move_id: str,
+    deadline: Expiring | None,
 ) -> None:
-    """Refile an issue that moved team: every old posting goes, every new term is written under the new team."""
-    repositories.search_index.apply(
-        workspace_id,
-        old_team_id,
-        issue_id,
-        appeared=set(),
-        departed=issue_terms(old_image) | legacy_terms(old_image),
-    )
-    repositories.search_index.apply(
-        workspace_id,
-        team_id,
-        issue_id,
-        appeared=issue_terms(new_image),
-        departed=set(),
-    )
+    """Refile an issue that moved team: every old posting goes, every new term is written under the new team.
+
+    Comments are refiled in id order, and the deadline is checked before each. A
+    move that runs out of time saves the last comment it finished, and the retry
+    of the same record carries on after it.
+
+    Args:
+        repositories: The consumer's repository bundle.
+        workspace_id: The workspace the issue is in.
+        old_team_id: The team the issue left.
+        team_id: The team the issue is in now.
+        issue_id: The issue that moved.
+        new_image: The issue after the move.
+        old_image: The issue before the move.
+        move_id: The stream record's identifier, the same on every retry.
+        deadline: The batch's deadline, or `None` to run to the end.
+
+    Raises:
+        DeadlineReached: When the deadline expired with comments still to refile.
+    """
+    index = repositories.search_index
+    resume_after = index.move_progress(workspace_id, issue_id, move_id)
+    if resume_after is None:
+        index.apply(
+            workspace_id,
+            old_team_id,
+            issue_id,
+            appeared=set(),
+            departed=issue_terms(old_image) | legacy_terms(old_image),
+        )
+        index.apply(workspace_id, team_id, issue_id, appeared=issue_terms(new_image), departed=set())
+    finished = resume_after
     for comment in repositories.comments.iter_for_issue(workspace_id, issue_id):
+        if resume_after is not None and comment.comment_id <= resume_after:
+            continue
+        if deadline is not None and deadline.expired():
+            if finished is not None and finished != resume_after:
+                index.save_move_progress(workspace_id, issue_id, move_id, finished)
+            raise DeadlineReached
         terms = comment_terms({"body": comment.body})
         doc = comment_doc(comment.comment_id, issue_id)
-        repositories.search_index.apply(workspace_id, old_team_id, doc, appeared=set(), departed=terms)
-        repositories.search_index.apply(workspace_id, team_id, doc, appeared=terms, departed=set())
+        index.apply(workspace_id, old_team_id, doc, appeared=set(), departed=terms)
+        index.apply(workspace_id, team_id, doc, appeared=terms, departed=set())
+        finished = comment.comment_id
+    if resume_after is not None:
+        index.clear_move_progress(workspace_id, issue_id, move_id)
     _log.info(
         "Refiled a moved issue in the search projection.",
         extra={"event": "views.search.move", "workspace_id": workspace_id, "issue_id": issue_id},
@@ -297,12 +334,20 @@ def _handle_planning(
     )
 
 
-def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None:
+def handle_record(repositories: Repositories, record: Mapping[str, Any], deadline: Expiring | None = None) -> None:
     """Bring one issue's postings in line with what the record says it now holds.
 
     An issue moving into the trash drops its postings and a restore adds them back.
     Raising puts this record alone into `batchItemFailures`, so a transient failure
     retries the record rather than the whole batch.
+
+    Args:
+        repositories: The consumer's repository bundle.
+        record: The stream record.
+        deadline: Checked between the comments of a team move; `None` never stops one.
+
+    Raises:
+        DeadlineReached: When a team move ran out of time and needs a retry to finish.
     """
     repositories = _GRANT.narrow(repositories)
     seen = live_view(record)
@@ -328,7 +373,17 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
 
     old_team_id = _text(old_image, "team_id")
     if not removed and old_team_id and old_team_id != team_id:
-        _move_postings(repositories, workspace_id, old_team_id, team_id, issue_id, new_image, old_image)
+        _move_postings(
+            repositories,
+            workspace_id,
+            old_team_id,
+            team_id,
+            issue_id,
+            new_image,
+            old_image,
+            move_id=record_id(record),
+            deadline=deadline,
+        )
         return
 
     appeared = wanted - held
@@ -382,12 +437,12 @@ def handle_batch(
     Args:
         repositories: The consumer's repository bundle.
         event: The Lambda event carrying the batch's `Records`.
-        deadline: Checked before each record; once expired, every record not yet
-            handled is returned for retry rather than started.
+        deadline: Checked before each record and between the comments of a team
+            move; once expired, every record not yet finished is returned for retry.
 
     Returns:
-        The `ReportBatchItemFailures` envelope naming failed and unstarted records.
+        The `ReportBatchItemFailures` envelope naming failed and unfinished records.
     """
     return handle_records_until(
-        event, lambda record: handle_record(repositories, record), deadline, log_event="views.search.batch"
+        event, lambda record: handle_record(repositories, record, deadline), deadline, log_event="views.search.batch"
     )

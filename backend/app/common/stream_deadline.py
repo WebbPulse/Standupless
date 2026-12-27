@@ -43,6 +43,10 @@ class Expiring(Protocol):
         ...
 
 
+class DeadlineReached(Exception):
+    """Raised by a record handler that stopped partway because the batch's time is spent."""
+
+
 class Deadline:
     """A point on the monotonic clock after which a batch starts no new record."""
 
@@ -134,7 +138,9 @@ def handle_records_until(
     A record whose handler raises is named in `batchItemFailures` as the shared
     `handle_records` does. Once `deadline` has expired no further record is
     started, and every record not yet handled is named too, so the mapping resumes
-    from the first unfinished record rather than redoing the finished ones.
+    from the first unfinished record rather than redoing the finished ones. A long
+    record may watch the deadline itself and raise `DeadlineReached` to stop partway,
+    which defers it and every record after it in the same way.
 
     Args:
         event: The Lambda event carrying the batch's `Records`.
@@ -150,13 +156,15 @@ def handle_records_until(
     handled = 0
     deferred = 0
     for index, record in enumerate(records):
-        if deadline.expired():
+        try:
+            if deadline.expired():
+                raise DeadlineReached
+            handler(record)
+        except DeadlineReached:
             remaining = records[index:]
             deferred = len(remaining)
             failures.extend(record_id(item) for item in remaining)
             break
-        try:
-            handler(record)
         except Exception:
             _log.exception(
                 "Handling a stream record failed; the event source mapping will retry it.",

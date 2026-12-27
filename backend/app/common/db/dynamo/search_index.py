@@ -411,6 +411,9 @@ DOCUMENT_PARENT = "dp:"
 DOCUMENT_TERM_CAP = 1000
 """The most words and prefixes one document posts, as many as the terms its summary row keeps."""
 
+MOVES = "~moves"
+"""The team slot holding how far each unfinished team move got, which no team id names and no search reads."""
+
 PLANNING_READY_PARTITION = "_migrations"
 """The partition the planning backfill's marker lives in, which no workspace id names."""
 
@@ -523,6 +526,11 @@ def legacy_terms(image: Mapping[str, Any]) -> set[str]:
     return set(_tokens(*_issue_parts(image))) | _ref_terms(image)
 
 
+def _move_key(workspace_id: str, issue_id: str, move_id: str) -> dict[str, str]:
+    """The key of one team move's progress row."""
+    return {"ws_team": search_partition(workspace_id, MOVES), "term_doc": term_doc(issue_id, move_id)}
+
+
 class SearchIndexRepository:
     """Maintains and reads the term postings of one team at a time."""
 
@@ -613,6 +621,41 @@ class SearchIndexRepository:
             )
         if added:
             self._repository.put_many([{"ws_team": partition, "term_doc": term_doc(term, issue_id)} for term in added])
+
+    def move_progress(self, workspace_id: str, issue_id: str, move_id: str) -> str | None:
+        """The last comment an interrupted team move refiled.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: The stream record of the move, so a later move never resumes an earlier one.
+
+        Returns:
+            The comment id to resume after, or `None` when the move was never interrupted.
+        """
+        row = self._repository.get(_move_key(workspace_id, issue_id, move_id))
+        return str(row["comment_id"]) if row is not None else None
+
+    def save_move_progress(self, workspace_id: str, issue_id: str, move_id: str, comment_id: str) -> None:
+        """Record the last comment a team move refiled before it was interrupted.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: The stream record of the move.
+            comment_id: The last comment whose postings are all under the new team.
+        """
+        self._repository.put({**_move_key(workspace_id, issue_id, move_id), "comment_id": comment_id})
+
+    def clear_move_progress(self, workspace_id: str, issue_id: str, move_id: str) -> None:
+        """Drop the progress of a team move that has finished.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: The stream record of the move.
+        """
+        self._repository.delete(_move_key(workspace_id, issue_id, move_id))
 
     def planning_ready(self) -> bool:
         """Whether every project, initiative and document is posted, so search may answer them from postings.

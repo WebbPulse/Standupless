@@ -40,6 +40,7 @@ from tests.domains.helpers import OWNER
 from tests.domains.views.conftest import TEAM, WORKSPACE
 
 ISSUE = "01JB0000000000000000ISSUE1"
+OTHER_TEAM = "01JB000000000000000000PRJ9"
 
 
 def _image(**attributes: str) -> "dict[str, Any]":
@@ -641,6 +642,69 @@ def test_a_batch_inside_its_deadline_reports_nothing(dynamo_tables: None, reposi
 
     assert envelope == {"batchItemFailures": []}
     assert postings(repositories, "gadget") == ["01ISSUESECOND"]
+
+
+def _seed_moving_comments(repositories: Any, *words: str) -> list[str]:
+    """Post one comment per word on the test issue under the old team, returning their posting ids in order."""
+    docs: list[str] = []
+    for index, word in enumerate(words):
+        built = build_comment(WORKSPACE, ISSUE, TEAM, OWNER, f"Traced the {word} fault")
+        comment = repositories.comments.create(built.model_copy(update={"comment_id": f"01COMMENT{index}"}))
+        doc = comment_doc(comment.comment_id, ISSUE)
+        repositories.search_index.apply(
+            WORKSPACE, TEAM, doc, appeared=comment_terms({"body": comment.body}), departed=set()
+        )
+        docs.append(doc)
+    return docs
+
+
+def _move_event() -> "dict[str, Any]":
+    """A batch whose one record moves the test issue from the test team to the other team."""
+    before = _image(workspace_id=WORKSPACE, team_id=TEAM, issue_id=ISSUE, title="Repair the widget")
+    after = _image(workspace_id=WORKSPACE, team_id=OTHER_TEAM, issue_id=ISSUE, title="Repair the widget")
+    return {"Records": [_record("MODIFY", new=after, old=before, sequence_number="101")]}
+
+
+def _table_rows(repositories: Any) -> list[tuple[str, str]]:
+    """Every row of the search table as its partition and sort key."""
+    return [
+        (str(item["ws_team"]), str(item["term_doc"]))
+        for item in repositories.search_index._repository.table.scan()["Items"]
+    ]
+
+
+def test_a_team_move_cut_off_by_the_deadline_is_finished_by_its_retry(dynamo_tables: None, repositories: Any) -> None:
+    """A move whose deadline runs out after the first comment comes back, and its retry moves the rest."""
+    docs = _seed_moving_comments(repositories, "gadget", "gizmo", "sprocket")
+    event = _move_event()
+
+    cut_off = handle_batch(repositories, event, _Countdown(2))
+
+    assert cut_off == {"batchItemFailures": [{"itemIdentifier": "101"}]}
+    assert repositories.search_index.postings(WORKSPACE, OTHER_TEAM, comment_term("gadget")) == [docs[0]]
+    assert postings(repositories, comment_term("gizmo")) == [docs[1]]
+    assert postings(repositories, comment_term("sprocket")) == [docs[2]]
+
+    retried = handle_batch(repositories, event, _Countdown(10))
+
+    assert retried == {"batchItemFailures": []}
+    wanted = {(f"{WORKSPACE}#{OTHER_TEAM}", f"{term}#{ISSUE}") for term in issue_terms({"title": "Repair the widget"})}
+    for doc, word in zip(docs, ("gadget", "gizmo", "sprocket"), strict=True):
+        terms = comment_terms({"body": f"Traced the {word} fault"})
+        wanted |= {(f"{WORKSPACE}#{OTHER_TEAM}", f"{term}#{doc}") for term in terms}
+    assert sorted(_table_rows(repositories)) == sorted(wanted)
+
+
+def test_a_team_move_longer_than_one_deadline_advances_on_every_retry(dynamo_tables: None, repositories: Any) -> None:
+    """Each retry resumes after the last comment moved, so a move needing several invocations still ends."""
+    _seed_moving_comments(repositories, "gadget", "gizmo", "sprocket")
+    event = _move_event()
+
+    envelopes = [handle_batch(repositories, event, _Countdown(2)) for _ in range(3)]
+
+    returned = {"batchItemFailures": [{"itemIdentifier": "101"}]}
+    assert envelopes == [returned, returned, {"batchItemFailures": []}]
+    assert {partition for partition, _ in _table_rows(repositories)} == {f"{WORKSPACE}#{OTHER_TEAM}"}
 
 
 def test_the_events_route_honours_the_lambda_deadline_header(dynamo_tables: None, repositories: Any) -> None:
