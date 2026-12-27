@@ -76,6 +76,26 @@ async ([workspaceId, title]) => {
 """
 """True once IndexedDB holds an issue collection of the workspace that carries the title."""
 
+PERSISTED_LIST_WAIT_SCRIPT: Final = f"""
+(arg) => {{
+  const check = {PERSISTED_LIST_SCRIPT.strip()};
+  const state = (globalThis.__cachedListPaint ??= {{ busy: false, found: false }});
+  if (!state.busy && !state.found) {{
+    state.busy = true;
+    check(arg)
+      .then((found) => {{ state.found = found; }})
+      .catch(() => undefined)
+      .finally(() => {{ state.busy = false; }});
+  }}
+  return state.found;
+}}
+"""
+"""The synchronous predicate `wait_for_function` polls: one IndexedDB check at a time, answering the last result.
+
+`wait_for_function` takes the predicate's return value as is, and a pending promise is truthy, so the async check
+cannot be polled directly.
+"""
+
 PERSISTED_SUMMARY_SCRIPT: Final = """
 async () => {
   const database = await new Promise((resolve, reject) => {
@@ -356,7 +376,7 @@ def test_repeat_visit_paints_cached_rows_before_the_list_answers(
     page.goto(f"/w/{workspace.slug}/team/{TEAM_KEY}")
     _wait_for_rows(page, workspace)
     page.wait_for_function(
-        PERSISTED_LIST_SCRIPT,
+        PERSISTED_LIST_WAIT_SCRIPT,
         arg=[workspace.workspace_id, workspace.issue_titles[-1]],
         polling=POLL_INTERVAL_MS,
     )
