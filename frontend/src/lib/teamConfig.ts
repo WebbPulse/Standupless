@@ -11,7 +11,7 @@ import {
   StatusReadSchema,
   TeamConfigListReadSchema,
   TeamConfigReadSchema,
-} from './schemas.generated';
+} from '../api/schemas.generated';
 import type {
   LabelRead,
   StatusRead,

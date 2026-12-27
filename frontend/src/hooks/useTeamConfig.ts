@@ -20,7 +20,7 @@ import {
   usePolledQuery,
 } from '@webbpulse/api-client/react';
 import { listTeamConfigs } from '../api/teams';
-import { TeamConfigArraySchema } from '../api/teamConfig';
+import { TeamConfigArraySchema } from '../lib/teamConfig';
 import {
   cyclesKey,
   labelsKey,

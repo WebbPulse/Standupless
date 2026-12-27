@@ -6262,6 +6262,8 @@ class SyncChangesRead(TypedDict):
 
 class TeamConfigRead(TypedDict):
     cycles: list[CycleRead]
+    hidden_label_ids: list[str]
+    hidden_status_ids: list[str]
     labels: list[LabelRead]
     members: list[TeamMemberRead]
     statuses: list[StatusRead]
@@ -6291,3 +6293,5 @@ class PolicyListRead(TypedDict):
 
 class TeamConfigListRead(TypedDict):
     teams: list[TeamConfigRead]
+    workspace_labels: list[LabelRead]
+    workspace_statuses: list[StatusRead]

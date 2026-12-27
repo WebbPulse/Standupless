@@ -11,7 +11,7 @@ import type {
 import apiClient, { type RequestOptions } from './client';
 import { untilMergeComplete } from '../lib/labelMerge';
 import { conditionalGet, type ReadContext } from './conditional';
-import { expandTeamConfigs, TeamConfigBodySchema } from './teamConfig';
+import { expandTeamConfigs, TeamConfigBodySchema } from '../lib/teamConfig';
 import type { IssueListSort } from './issues';
 import type {
   CompletedWindow,
