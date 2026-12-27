@@ -15,7 +15,14 @@ from webbpulse.dynamodb import Page
 from webbpulse.identity.oauth import OAuthLinkRecord
 
 from app.common.db.dynamo.base import utc_now
-from app.common.db.dynamo.team_config import Status, Transition, new_config_id, status_key, transition_key
+from app.common.db.dynamo.team_config import (
+    Status,
+    Transition,
+    default_triage_settings,
+    new_config_id,
+    status_key,
+    transition_key,
+)
 from app.domains.integrations.consumers import events
 from app.domains.integrations.deployments import referenced_only
 from tests.domains.helpers import MEMBER, add_team_member
@@ -3120,3 +3127,105 @@ def test_a_duplicate_delivery_racing_the_first_records_its_release_hold_once(
     events.handle_record(repositories, delivery)
 
     assert release_holds(repositories, issue) == [f"{REPOSITORY_FULL_NAME}#7"]
+
+
+def wait_in_triage(repositories: Any, issue: Any) -> None:
+    """Put one issue in its team's triage inbox before the delivery under test was raised."""
+    row = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert row is not None
+    waiting = {"in_triage": True, "updated_at": utc_now() - timedelta(hours=1)}
+    repositories.issues.replace(row.model_copy(update=waiting))
+
+
+def triage_outcomes(repositories: Any, issue: Any) -> list[Any]:
+    """The outcome each `triage` activity entry on the issue records, oldest first."""
+    rows = repositories.activity.list_for_issue(WORKSPACE, issue.issue_id).items
+    return [row["to_value"] for row in reversed(rows) if row.get("field") == "triage"]
+
+
+def test_an_opened_pull_request_accepts_a_triage_issue_into_the_rule_status(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """The TF-276 shape: a pull request naming a waiting issue starts it and takes it out of triage."""
+    wait_in_triage(repositories, issue)
+
+    events.handle_record(repositories, sqs_record(pull_request_event(branch="tw/abc-1-work")))
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["started"]
+    assert moved.in_triage is False
+    assert triage_outcomes(repositories, issue) == ["accepted"]
+
+
+def test_a_rule_naming_the_hidden_status_still_accepts_a_triage_issue(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A waiting issue whose hidden status is the rule's target leaves triage without a status change."""
+    add_rule(repositories, "pr_opened", status_ids["backlog"])
+    wait_in_triage(repositories, issue)
+
+    events.handle_record(repositories, sqs_record(pull_request_event()))
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["backlog"]
+    assert moved.in_triage is False
+    assert triage_outcomes(repositories, issue) == ["accepted"]
+
+
+def test_a_triage_issue_with_no_matching_rule_stays_in_triage(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A pull request that fires no rule leaves a waiting issue untouched, in triage."""
+    add_rule(repositories, "pr_merged", status_ids["completed"])
+    wait_in_triage(repositories, issue)
+    before = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert before is not None
+
+    events.handle_record(repositories, sqs_record(pull_request_event()))
+
+    after = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert after is not None
+    assert after.in_triage is True
+    assert after.status_id == before.status_id
+    assert after.updated_at == before.updated_at
+    assert triage_outcomes(repositories, issue) == []
+
+
+def test_a_triage_issue_its_team_would_refuse_takes_the_status_but_stays_in_triage(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A team that requires a priority keeps an unprioritised waiting issue in triage, as its accept would."""
+    repositories.team_config.put_triage_settings(
+        default_triage_settings(WORKSPACE, TEAM).model_copy(update={"enabled": True, "require_priority": True})
+    )
+    wait_in_triage(repositories, issue)
+
+    events.handle_record(repositories, sqs_record(pull_request_event()))
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["started"]
+    assert moved.in_triage is True
+    assert triage_outcomes(repositories, issue) == []
