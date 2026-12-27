@@ -54,7 +54,7 @@ from typing import Any, Mapping
 
 from fastapi import APIRouter
 from webbpulse.dynamodb import table_name
-from webbpulse.events import deserialize_image, register_stream_consumer, source_table
+from webbpulse.events import deserialize_image, source_table
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.bulk_import import from_bulk_import
@@ -96,6 +96,7 @@ from app.common.issue_rules import COMPLETED_CATEGORIES
 from app.common.notification_pause import bypasses_hold, held_until
 from app.common.project_update_report import report_for_item
 from app.common.push import deliver_push, wants_push
+from app.common.stream_deadline import deadline_stream_router
 from app.common.team_privacy import person_can_see_initiative, person_can_see_team
 from app.common.trash_stream import touches_trash
 from app.common.triage_duty import duty_notified
@@ -1586,11 +1587,9 @@ def build_router(repositories: Repositories | None = None) -> APIRouter:
     lets a test drive the consumer against moto's tables.
     """
     bundle = repositories if repositories is not None else _GRANT.bundle()
-    router = APIRouter()
 
     def consume(record: Mapping[str, Any]) -> None:
         """Handle one record against this domain's bundle."""
         handle_record(bundle, record)
 
-    register_stream_consumer(router, consume, log_event="views.notify.batch")
-    return router
+    return deadline_stream_router(consume, log_event="views.notify.batch")

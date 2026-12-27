@@ -22,8 +22,8 @@ import time
 from contextvars import ContextVar
 from typing import Any, Callable, Final, Mapping, Protocol
 
-from fastapi import Request
-from webbpulse.events import batch_item_failures, event_records, record_id
+from fastapi import APIRouter, Depends, Request
+from webbpulse.events import batch_item_failures, event_records, record_id, register_stream_consumer
 from webbpulse.http import LAMBDA_CONTEXT_HEADER
 
 _log = logging.getLogger(__name__)
@@ -185,3 +185,26 @@ def handle_records_until(
         },
     )
     return batch_item_failures(failures)
+
+
+def deadline_stream_router(handler: RecordHandler, *, log_event: str) -> APIRouter:
+    """A stream consumer's router that runs `handler` per record until the invocation's deadline.
+
+    Mounted at the root with no API prefix, because the Lambda Web Adapter posts the
+    invocation to its own pass-through path.
+
+    Args:
+        handler: Called once per record, raising to have it retried.
+        log_event: The structured `event` name of the batch summary log line.
+
+    Returns:
+        A router whose stream route answers the `ReportBatchItemFailures` envelope.
+    """
+    router = APIRouter(dependencies=[Depends(capture_deadline)])
+
+    def consume(event: Mapping[str, Any]) -> Mapping[str, list[dict[str, str]]]:
+        """Handle one batch until the deadline `capture_deadline` held."""
+        return handle_records_until(event, handler, current_deadline(), log_event=log_event)
+
+    register_stream_consumer(router, consume, per_record=False, log_event=log_event)
+    return router
