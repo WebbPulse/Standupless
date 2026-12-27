@@ -6235,6 +6235,16 @@ class ScheduleListRead(TypedDict):
     schedules: list[ScheduleRead]
 
 
+class SharedTeamConfigRead(TypedDict):
+    cycles: list[CycleRead]
+    hidden_label_ids: list[str]
+    hidden_status_ids: list[str]
+    labels: list[LabelRead]
+    members: list[TeamMemberRead]
+    statuses: list[StatusRead]
+    team_id: str
+
+
 class ShortcutImportPreviewRead(TypedDict):
     teams: list[ShortcutPreviewTeamRead]
 
@@ -6262,8 +6272,6 @@ class SyncChangesRead(TypedDict):
 
 class TeamConfigRead(TypedDict):
     cycles: list[CycleRead]
-    hidden_label_ids: list[str]
-    hidden_status_ids: list[str]
     labels: list[LabelRead]
     members: list[TeamMemberRead]
     statuses: list[StatusRead]
@@ -6291,7 +6299,11 @@ class PolicyListRead(TypedDict):
     escalation_policies: list[PolicyRead]
 
 
-class TeamConfigListRead(TypedDict):
-    teams: list[TeamConfigRead]
+class SharedTeamConfigListRead(TypedDict):
+    teams: list[SharedTeamConfigRead]
     workspace_labels: list[LabelRead]
     workspace_statuses: list[StatusRead]
+
+
+class TeamConfigListRead(TypedDict):
+    teams: list[TeamConfigRead]

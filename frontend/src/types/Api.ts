@@ -906,8 +906,9 @@ export interface TeamConfigEntryRead {
 }
 
 /**
- * The body the workspace team config route answers with: the workspace
- * statuses and labels once, and one entry per team the caller finds.
+ * The body the workspace team config route answers when asked with
+ * `share_workspace_rows`: the workspace statuses and labels once, and one
+ * entry per team the caller finds.
  */
 export interface TeamConfigListRead {
   workspace_statuses: StatusRead[];

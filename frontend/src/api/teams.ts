@@ -336,15 +336,24 @@ export const deleteTeam = async (
   await apiClient.delete(teamPath(workspaceId, teamId));
 };
 
+/**
+ * The request options of the team config read, which asks for the workspace
+ * statuses and labels once rather than in every team.
+ */
+const teamConfigOptions = (signal: AbortSignal | undefined): RequestOptions => {
+  const query = { share_workspace_rows: true };
+  return signal === undefined ? { query } : { query, signal };
+};
+
 /** The route every team's statuses, labels, members and cycles are read from at once. */
 export const teamConfigPath = (workspaceId: string): string =>
   `/workspaces/${workspaceId}/teams/config`;
 
 /**
  * Lists every team the caller finds with its statuses, labels, members and
- * cycles, in one request however many teams the workspace has. The body sends
- * the workspace statuses and labels once, and each team's full lists are
- * rebuilt from them. Handed a polled query's context, the read is conditional
+ * cycles, in one request however many teams the workspace has. It asks for the
+ * workspace statuses and labels once, and rebuilds each team's full lists from
+ * them; a backend that still answers the full lists reads the same. Handed a polled query's context, the read is conditional
  * on the held ETag.
  */
 export function listTeamConfigs(
@@ -362,7 +371,7 @@ export function listTeamConfigs(
   return conditionalGet<TeamConfigListRead, TeamConfigRead[]>(
     teamConfigPath(workspaceId),
     TeamConfigBodySchema,
-    signalOptions,
+    teamConfigOptions,
     context,
     expandTeamConfigs
   );

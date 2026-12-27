@@ -1,15 +1,17 @@
 /**
  * The workspace team config body and the full per-team lists every page reads
- * from it. The route answers the workspace statuses and labels once and each
- * team only with how its lists differ from them; this rebuilds each team's
- * lists as its own statuses and labels routes answer them.
+ * from it. Asked with `share_workspace_rows`, the route answers the workspace
+ * statuses and labels once and each team only with how its lists differ from
+ * them; this rebuilds each team's lists as its own statuses and labels routes
+ * answer them.
  */
 
 import { z } from 'zod';
 import {
   LabelReadSchema,
   StatusReadSchema,
-  TeamConfigListReadSchema,
+  SharedTeamConfigListReadSchema,
+  SharedTeamConfigReadSchema,
   TeamConfigReadSchema,
 } from '../api/schemas.generated';
 import type {
@@ -21,12 +23,12 @@ import type {
 
 /**
  * Checks the route's body. The workspace lists and each team's hidden ids
- * default to empty, so a body from a backend that still sent every team's
- * full lists reads the same.
+ * default to empty, so the full body, from a backend that does not yet know
+ * `share_workspace_rows`, reads the same.
  */
-export const TeamConfigBodySchema = TeamConfigListReadSchema.extend({
+export const TeamConfigBodySchema = SharedTeamConfigListReadSchema.extend({
   teams: z.array(
-    TeamConfigReadSchema.extend({
+    SharedTeamConfigReadSchema.extend({
       hidden_label_ids: z.array(z.string()).default([]),
       hidden_status_ids: z.array(z.string()).default([]),
     })
@@ -36,10 +38,7 @@ export const TeamConfigBodySchema = TeamConfigListReadSchema.extend({
 });
 
 /** Checks one team's rebuilt config, as the shared cache holds it. */
-export const TeamConfigSchema = TeamConfigReadSchema.omit({
-  hidden_label_ids: true,
-  hidden_status_ids: true,
-});
+export const TeamConfigSchema = TeamConfigReadSchema;
 
 /** Checks the rebuilt configs of every team, as the shared cache holds them. */
 export const TeamConfigArraySchema = z.array(TeamConfigSchema);
