@@ -28,6 +28,34 @@ PAGE_LIMIT: Final = 100
 """The page size for listing projects."""
 
 
+@dataclass(frozen=True)
+class WorkspaceShape:
+    """Where a seeded workspace keeps what the page cases open.
+
+    Attributes:
+        slug: The workspace's slug.
+        anchor_team_key: The team whose first issue the list and detail pages open.
+        project_name: The project the project page opens.
+        issue_count: How many issues the workspace holds in total.
+    """
+
+    slug: str
+    anchor_team_key: str
+    project_name: str
+    issue_count: int
+
+
+POWER_USER_SHAPE: Final = WorkspaceShape(
+    slug=WORKSPACE_SLUG, anchor_team_key=HUGE_TEAM_KEY, project_name=HUGE_PROJECT_NAME, issue_count=ISSUE_COUNT
+)
+"""The power-user workspace `seed.job` writes on staging."""
+
+PRODUCTION_FIXTURE_SHAPE: Final = WorkspaceShape(
+    slug="e2e-prod-scale", anchor_team_key="SA", project_name="Scale project 00", issue_count=2_220
+)
+"""The fixture `scripts/seed_prod_scale_fixture.py` writes in production, which a read-only viewer reads."""
+
+
 class SeededWorkspaceMissing(RuntimeError):
     """The seeded workspace, or a part of it the pages need, is not there."""
 
@@ -176,19 +204,21 @@ def _project_id(client: Client, base: str, name: str) -> str:
         cursor = next_cursor
 
 
-def find_seeded_workspace(client: Client, *, slug: str = WORKSPACE_SLUG) -> SeededWorkspace:
-    """The seeded workspace in the shape the page cases read.
+def find_seeded_workspace(client: Client, *, shape: WorkspaceShape = POWER_USER_SHAPE) -> SeededWorkspace:
+    """The seeded workspace in the shape the page cases read, read without a single write.
 
     Args:
-        client: A client signed in as the workspace's owner.
-        slug: The workspace's slug.
+        client: A client signed in as the workspace's owner, or as a viewer of it.
+        shape: Which seeded workspace to read and where its pages' targets live.
 
     Returns:
         The workspace.
 
     Raises:
-        SeededWorkspaceMissing: When the workspace, the huge team or its first issue is missing.
+        SeededWorkspaceMissing: When the workspace, the anchor team or its first issue is missing.
     """
+    slug = shape.slug
+    anchor = shape.anchor_team_key
     listed = _body(client.get("/api/workspaces"), "listing workspaces")
     workspace = next((row for row in _rows(listed, "workspaces") if row.get("slug") == slug), None)
     if workspace is None:
@@ -200,28 +230,28 @@ def find_seeded_workspace(client: Client, *, slug: str = WORKSPACE_SLUG) -> Seed
         _text(row, "key_prefix"): _text(row, "id", "team_id")
         for row in _rows(_body(client.get(f"{base}/teams"), "listing teams"), "teams")
     }
-    if HUGE_TEAM_KEY not in teams:
-        msg = f"workspace {slug!r} has no team {HUGE_TEAM_KEY}; run the seed first"
+    if anchor not in teams:
+        msg = f"workspace {slug!r} has no team {anchor}; run the seed first"
         raise SeededWorkspaceMissing(msg)
     issues = _rows(
         _body(
-            client.get(f"{base}/issues", params={"team_id": teams[HUGE_TEAM_KEY], "limit": 1, "sort": "key_asc"}),
-            "listing the huge team's issues",
+            client.get(f"{base}/issues", params={"team_id": teams[anchor], "limit": 1, "sort": "key_asc"}),
+            "listing the anchor team's issues",
         ),
         "issues",
     )
     if not issues:
-        msg = f"team {HUGE_TEAM_KEY} has no issues; run the seed first"
+        msg = f"team {anchor} has no issues; run the seed first"
         raise SeededWorkspaceMissing(msg)
     first_title = _text(issues[0], "title")
     return SeededWorkspace(
         workspace_id=workspace_id,
         slug=slug,
-        team_keys=[HUGE_TEAM_KEY, *sorted(key for key in teams if key != HUGE_TEAM_KEY)],
-        first_titles={HUGE_TEAM_KEY: first_title},
+        team_keys=[anchor, *sorted(key for key in teams if key != anchor)],
+        first_titles={anchor: first_title},
         detail_key=_text(issues[0], "key"),
         detail_title=first_title,
-        project_id=_project_id(client, base, HUGE_PROJECT_NAME),
-        project_name=HUGE_PROJECT_NAME,
-        issue_count=ISSUE_COUNT,
+        project_id=_project_id(client, base, shape.project_name),
+        project_name=shape.project_name,
+        issue_count=shape.issue_count,
     )
