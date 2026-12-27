@@ -107,6 +107,10 @@ export const StoreMessageSchema = z.discriminatedUnion('type', [
     holds: HoldsSchema,
   }),
   z.object({ type: z.literal('leader') }),
+  z.object({
+    type: z.literal('written'),
+    issue_ids: z.array(z.string().min(1)),
+  }),
 ]);
 
 /** A message between the tabs of one store. */

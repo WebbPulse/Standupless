@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { clearCurrentLocalStore, setCurrentLocalStore } from './current';
 import { isLocalStoreEnabled } from './flag';
 import type { LocalStore } from './store';
 
@@ -40,11 +41,13 @@ export const useLocalStore = (
           return;
         }
         opened = started;
+        setCurrentLocalStore(started, workspaceId);
         setStore(started);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
+      if (opened !== null) clearCurrentLocalStore(opened);
       opened?.close();
       setStore(null);
     };
