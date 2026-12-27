@@ -155,6 +155,35 @@ export const discardStaleVersions = async (
   return stale;
 };
 
+/**
+ * Deletes every store database that belongs to anyone but the signed in
+ * person, so a sign out wipe that failed cannot leave the last person's copy
+ * readable by the next. Names that are not store databases are never touched,
+ * and a database the browser refuses to delete stays in the local index so the
+ * next start tries it again.
+ *
+ * @param factory - The IndexedDB factory.
+ * @param userId - The signed in person, whose databases are kept.
+ * @returns The names deleted.
+ */
+export const discardOtherUsers = async (
+  factory: IDBFactory,
+  userId: string
+): Promise<string[]> => {
+  const others = (await listLocalStores(factory)).filter((name) => {
+    const parts = parseLocalStoreName(name);
+    return parts !== null && parts.userId !== userId;
+  });
+  const results = await Promise.allSettled(
+    others.map((name) => deleteDatabase(factory, name))
+  );
+  const deleted = others.filter(
+    (_, index) => results[index]?.status === 'fulfilled'
+  );
+  forget(deleted);
+  return deleted;
+};
+
 /** What a wipe runs against; each defaults to the browser's own. */
 export interface WipeOptions {
   /** The IndexedDB factory, or null where the browser has none. */

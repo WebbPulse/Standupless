@@ -1,24 +1,34 @@
 /**
  * The sync routes: the reference and issue page reads are workspace scoped,
- * the page read carries its team, phase and cursor, and an answer that does
- * not match the contract is refused.
+ * the page read carries its team, phase and cursor, the change pull posts its
+ * cursor map, and an answer that does not match the contract is refused.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getSyncIssuePage, getSyncReference, syncPath } from './sync';
+import {
+  getSyncIssuePage,
+  getSyncReference,
+  pullSyncChanges,
+  syncPath,
+} from './sync';
 import { withoutParse } from '../test/clientOptions';
 import { syncReference } from '../test/localStore';
 
 const get = vi.fn<(path: string, options?: unknown) => Promise<unknown>>();
+const post =
+  vi.fn<(path: string, body: unknown, options?: unknown) => Promise<unknown>>();
 
 vi.mock('./client', () => ({
   default: {
     get: (path: string, options?: unknown) => get(path, withoutParse(options)),
+    post: (path: string, body: unknown, options?: unknown) =>
+      post(path, body, withoutParse(options)),
   },
 }));
 
 beforeEach(() => {
   get.mockReset();
+  post.mockReset();
 });
 
 describe('sync routes', () => {
@@ -62,5 +72,40 @@ describe('sync routes', () => {
     await expect(
       getSyncIssuePage('ws-1', 'eng', 'active', null)
     ).rejects.toThrow();
+  });
+
+  it('posts the cursor map and reference tag to the change feed', async () => {
+    post.mockResolvedValue({
+      data: {
+        teams: [{ team_id: 'eng', cursor: 'c2', removed_ids: ['x'] }],
+        teams_removed: ['ops'],
+      },
+    });
+
+    const changes = await pullSyncChanges('ws-1', {
+      cursors: { eng: 'c1' },
+      reference_etag: 'etag-1',
+    });
+
+    expect(changes.teams[0]).toMatchObject({
+      team_id: 'eng',
+      cursor: 'c2',
+      removed_ids: ['x'],
+      issues: [],
+      resync_required: false,
+    });
+    expect(changes.teams_removed).toEqual(['ops']);
+    expect(changes.reference).toBeNull();
+    expect(post).toHaveBeenCalledWith(
+      '/workspaces/ws-1/sync/changes',
+      { cursors: { eng: 'c1' }, reference_etag: 'etag-1' },
+      undefined
+    );
+  });
+
+  it('refuses a change pull that does not match the contract', async () => {
+    post.mockResolvedValue({ data: { teams: [{ team_id: 'eng' }] } });
+
+    await expect(pullSyncChanges('ws-1', { cursors: {} })).rejects.toThrow();
   });
 });
