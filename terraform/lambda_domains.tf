@@ -477,6 +477,8 @@ locals {
 
   integrations_stream_enabled = local.image_functions_enabled && var.integrations_stream_enabled
 
+  views_search_planning_kinds = ["project", "initiative", "document"]
+
   integrations_planning_kinds = [
     "cycle",
     "project",
@@ -602,6 +604,13 @@ locals {
           stream_arn      = module.dynamodb.stream_arns["comments"]
           filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
         })
+        planning = merge(local.lambda_domain_stream_defaults, {
+          stream_arn = module.dynamodb.stream_arns["planning"]
+          filter_patterns = [
+            jsonencode({ eventName = ["INSERT", "MODIFY"], dynamodb = { NewImage = { kind = { S = local.views_search_planning_kinds } } } }),
+            jsonencode({ eventName = ["REMOVE"], dynamodb = { OldImage = { kind = { S = local.views_search_planning_kinds } } } }),
+          ]
+        })
         } : name == "planning-rollup-consumer" && local.planning_rollup_stream_enabled ? {
         issues = merge(local.lambda_domain_stream_defaults, {
           stream_arn      = module.dynamodb.stream_arns["issues"]
@@ -639,7 +648,7 @@ variable "views_notify_stream_enabled" {
 }
 
 variable "views_search_stream_enabled" {
-  description = "Whether the issues and comments table streams are wired to the views search consumer, which maintains the search_index term projection. Held apart from views_notify_stream_enabled so the search projection can be backfilled and switched on independently of notifications, since turning it on mid-life leaves issues written before it indexed only once they are next edited."
+  description = "Whether the issues, comments and planning table streams are wired to the views search consumer, which maintains the search_index term projection. The planning stream is filtered to project, initiative and document rows. Held apart from views_notify_stream_enabled so the search projection can be backfilled and switched on independently of notifications, since turning it on mid-life leaves issues written before it indexed only once they are next edited."
   type        = bool
   default     = false
 }
