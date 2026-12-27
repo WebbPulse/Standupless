@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from webbpulse.dynamodb import Repository
 
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.documents import Document, DocumentBody
 from app.common.db.dynamo.issues import Issue
-from app.common.db.dynamo.search_index import comment_doc, comment_term
+from app.common.db.dynamo.search_index import comment_doc, comment_term, comment_terms, issue_terms
 from app.domains.views.consumers.search import handle_record
 from scripts import reindex_issue_search
 from scripts.reindex_issue_search import GitRunner, main, run
@@ -84,6 +85,85 @@ def test_a_removal_run_adds_missing_and_removes_stray_postings(
     assert (again.docs_changed, again.added, again.removed) == (0, 0, 0)
 
 
+def _before_the_index_pass(monkeypatch: pytest.MonkeyPatch, repositories: Any, change: Callable[[], None]) -> None:
+    """Make `change` happen once, after the run has read its items and before it reads any posting."""
+    read = repositories.search_index.iter_team
+    pending = [change]
+
+    def iter_team(workspace_id: str, team_id: str) -> Iterator[tuple[str, str]]:
+        """Apply the pending change, then read the team's postings."""
+        while pending:
+            pending.pop()()
+        return read(workspace_id, team_id)
+
+    monkeypatch.setattr(repositories.search_index, "iter_team", iter_team)
+
+
+def test_a_removal_run_keeps_the_postings_of_items_created_after_the_item_read(
+    dynamo_tables: None, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An issue and a comment created between the two reads keep every posting, while a true stray goes."""
+    comments: list[str] = []
+
+    def create() -> None:
+        """Create the issue and comment and post them, as the live consumer would."""
+        _issue(repositories)
+        comment = repositories.comments.create(build_comment(WORKSPACE, ISSUE, TEAM, OWNER, "Traced the fault"))
+        comments.append(comment_doc(comment.comment_id, ISSUE))
+        for term in issue_terms({"key": "ABC-1", "title": "Repair the widget"}):
+            repositories.search_index.add(WORKSPACE, TEAM, term, ISSUE)
+        for term in comment_terms({"body": "Traced the fault"}):
+            repositories.search_index.add(WORKSPACE, TEAM, term, comments[0])
+        repositories.search_index.add(WORKSPACE, TEAM, "gizmo", ISSUE)
+        repositories.search_index.add(WORKSPACE, TEAM, "orphan", "01JB0000000000000000ISSUE9")
+
+    _before_the_index_pass(monkeypatch, repositories, create)
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, remove_stray=True)
+
+    assert (tally.issues, tally.comments, tally.removed) == (0, 0, 2)
+    held = set(repositories.search_index.iter_team(WORKSPACE, TEAM))
+    issue_postings = {(term, ISSUE) for term in issue_terms({"key": "ABC-1", "title": "Repair the widget"})}
+    comment_postings = {(term, comments[0]) for term in comment_terms({"body": "Traced the fault"})}
+    assert held == issue_postings | comment_postings
+    assert tally.kept_on_reread == len(held)
+
+
+def test_a_removal_run_removes_the_postings_of_a_deleted_comment_and_a_moved_issue(
+    dynamo_tables: None, repositories: Any, workspace: str
+) -> None:
+    """Items read again and found gone or in another team lose the postings that no longer apply."""
+    _issue(repositories)
+    gone = comment_doc("01JB000000000000000COMMNT1", ISSUE)
+    repositories.search_index.add(WORKSPACE, TEAM, comment_term("fault"), gone)
+    repositories.search_index.add(WORKSPACE, OTHER_TEAM, "widget", ISSUE)
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, remove_stray=True)
+
+    assert (tally.removed, tally.kept_on_reread) == (2, 0)
+    assert _postings(repositories, comment_term("fault")) == []
+    assert _postings(repositories, "widget", OTHER_TEAM) == []
+    assert _postings(repositories, "widget") == [ISSUE]
+
+
+def test_items_are_read_again_strongly_consistently(
+    dynamo_tables: None, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both reads behind a removal are strongly consistent, so an item that just landed is seen."""
+    read = Repository.get
+    reads: list[tuple[set[str], bool]] = []
+
+    def get(self: Repository, key: dict[str, Any], *, consistent: bool = False, **options: Any) -> Any:
+        """Note the key and the consistency of one read, then make it."""
+        reads.append((set(key), consistent))
+        return read(self, key, consistent=consistent, **options)
+
+    monkeypatch.setattr(Repository, "get", get)
+    reindex_issue_search.current_terms(WORKSPACE, TEAM, comment_doc("01JB000000000000000COMMNT1", ISSUE))
+
+    assert reads == [({"workspace_id", "issue_id"}, True), ({"ws_issue", "comment_id"}, True)]
+
+
 def test_a_dry_run_counts_and_writes_nothing(
     dynamo_tables: None, repositories: Any, workspace: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -95,7 +175,7 @@ def test_a_dry_run_counts_and_writes_nothing(
     printed = capsys.readouterr().out.strip()
     assert printed == (
         "dry-run workspaces=1 teams=2 issues=1 comments=0 docs_changed=1 postings_added=9 postings_removed=0"
-        " postings_removal_skipped=0 documents=0 documents_changed=0 documents_skipped=0"
+        " postings_removal_skipped=0 postings_kept_on_reread=0 documents=0 documents_changed=0 documents_skipped=0"
     )
     assert _postings(repositories, "widget") == []
 

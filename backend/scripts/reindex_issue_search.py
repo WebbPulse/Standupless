@@ -18,9 +18,11 @@ the way new ones are.
 Runs are add-only by default: a stray posting is counted as a skipped removal and
 left in place, and a document whose rewrite would take a posting away is counted
 and left alone. `--remove-stray` counts the stray postings as removals instead.
-The index is read after the items, so a posting of an item created in between
-looks stray, and removing it deletes a live search entry. A real run with
-`--remove-stray` is therefore refused until STUP-1214 lifts that.
+The index is read after the items, so a posting of an item created or edited in
+between looks stray. Each issue or comment about to lose postings is therefore
+read again first, strongly consistently, and a posting it still calls for is
+kept and counted. A real run with `--remove-stray` stays refused until STUP-1214
+lifts that.
 
 Idempotent: a posting is a row whose whole content is its key, so a second run
 finds nothing to add. An issue in the trash is wanted under no postings of its
@@ -35,8 +37,8 @@ Usage, from backend/:
     python scripts/reindex_issue_search.py --stage staging --dry-run
     python scripts/reindex_issue_search.py --stage staging
 
-`--workspace <id>` limits the run. `--explain` adds the added, removed and skipped
-postings counted by doc and term kind. It prints counts only, never ids or text.
+`--workspace <id>` limits the run. `--explain` adds the added, removed, skipped
+and kept postings counted by doc and term kind. It prints counts only, never ids or text.
 """
 
 from __future__ import annotations
@@ -67,6 +69,7 @@ class Tally:
     added: int = 0
     removed: int = 0
     removals_skipped: int = 0
+    kept_on_reread: int = 0
     documents: int = 0
     documents_changed: int = 0
     documents_skipped: int = 0
@@ -118,10 +121,44 @@ def term_kind(term: str) -> str:
 
 
 def change_reason(direction: str, term: str, doc: str, want: set[str]) -> str:
-    """One added, removed or skipped posting's bucket for `--explain`: doc kind, wanted or not, term kind."""
+    """One added, removed, skipped or kept posting's bucket for `--explain`: doc kind, wanted or not, term kind."""
     doc_kind = "comment" if "#" in doc else "issue"
     wanted = "wanted" if want else "unwanted"
     return f"{direction} {doc_kind}:{wanted}:{term_kind(term)}"
+
+
+def current_terms(workspace_id: str, team_id: str, doc: str) -> set[str]:
+    """The terms one issue or comment should be posted under in one team, read strongly consistently now.
+
+    A comment is filed under its issue's team, or under its own row's team when
+    the issue is gone, as the consumer files it.
+
+    Args:
+        workspace_id: The workspace the item is in.
+        team_id: The team whose partition holds the postings.
+        doc: The posting id, an issue id or a comment and issue id pair.
+
+    Returns:
+        The terms, empty when the item is gone, trashed or filed under another team.
+    """
+    from app.common.db.dynamo import tables
+    from app.common.db.dynamo.base import build_repository
+    from app.common.db.dynamo.comments import ws_issue
+    from app.common.db.dynamo.search_index import comment_terms, issue_terms, split_comment_doc
+
+    pair = split_comment_doc(doc)
+    issue_id = pair[1] if pair is not None else doc
+    issue = build_repository(tables.ISSUES).get({"workspace_id": workspace_id, "issue_id": issue_id}, consistent=True)
+    if pair is None:
+        if issue is None or issue.get("team_id") != team_id or issue.get("deleted_at") not in (None, ""):
+            return set()
+        return issue_terms(issue)
+    comment = build_repository(tables.COMMENTS).get(
+        {"ws_issue": ws_issue(workspace_id, issue_id), "comment_id": pair[0]}, consistent=True
+    )
+    if comment is None or (issue or comment).get("team_id") != team_id:
+        return set()
+    return comment_terms(comment)
 
 
 def reconcile_team(
@@ -135,6 +172,9 @@ def reconcile_team(
     remove_stray: bool,
 ) -> None:
     """Add one team's missing postings and, only when asked, remove its stray ones.
+
+    A stray posting is removed only after its issue or comment is read again and
+    no longer calls for it.
 
     Args:
         repositories: The repositories to read from and write to.
@@ -153,12 +193,14 @@ def reconcile_team(
         have = held.get(doc, set())
         appeared = want - have
         stray = have - want
-        departed = stray if remove_stray else set[str]()
-        skipped = stray - departed
+        kept = stray & current_terms(workspace_id, team_id, doc) if remove_stray and stray else set[str]()
+        departed = stray - kept if remove_stray else set[str]()
+        skipped = stray - departed - kept
         tally.added += len(appeared)
         tally.removed += len(departed)
         tally.removals_skipped += len(skipped)
-        for direction, terms in (("added", appeared), ("removed", departed), ("skipped", skipped)):
+        tally.kept_on_reread += len(kept)
+        for direction, terms in (("added", appeared), ("removed", departed), ("skipped", skipped), ("kept", kept)):
             for term in terms:
                 tally.reasons[change_reason(direction, term, doc, want)] += 1
         if not appeared and not departed:
@@ -407,7 +449,7 @@ def main(argv: Optional[Sequence[str]] = None, *, git: GitRunner = run_git) -> i
         ("dry-run " if arguments.dry_run else "")
         + f"workspaces={len(workspaces)} teams={tally.teams} issues={tally.issues} comments={tally.comments}"
         + f" docs_changed={tally.docs_changed} postings_added={tally.added} postings_removed={tally.removed}"
-        + f" postings_removal_skipped={tally.removals_skipped}"
+        + f" postings_removal_skipped={tally.removals_skipped} postings_kept_on_reread={tally.kept_on_reread}"
         + f" documents={tally.documents} documents_changed={tally.documents_changed}"
         + f" documents_skipped={tally.documents_skipped}"
     )
