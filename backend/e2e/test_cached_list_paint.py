@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
@@ -293,6 +294,24 @@ def _wait_for_rows(page: Page, workspace: CachedListWorkspace) -> None:
         row.get_by_text(title, exact=True).wait_for(state="visible")
 
 
+def _wait_for_cached_rows(page: Page, workspace: CachedListWorkspace) -> None:
+    """Wait for the rows on the warm visit, failing with what the page holds when they never paint.
+
+    Args:
+        page: The reloaded page, its list reads still held.
+        workspace: The seeded workspace.
+    """
+    try:
+        _wait_for_rows(page, workspace)
+    except PlaywrightTimeoutError:
+        persisted = page.evaluate(PERSISTED_LIST_SCRIPT, [workspace.workspace_id, workspace.issue_titles[-1]])
+        rows = page.locator("[data-row-id]").count()
+        pytest.fail(
+            "the reload painted no cached rows while the list read was held: "
+            f"IndexedDB still holds the list={persisted}, rows rendered={rows}"
+        )
+
+
 def test_repeat_visit_paints_cached_rows_before_the_list_answers(
     cached_list_page: Page,
     cached_list_workspace: CachedListWorkspace,
@@ -318,7 +337,7 @@ def test_repeat_visit_paints_cached_rows_before_the_list_answers(
     try:
         with page.expect_request(reads.matches):
             page.reload(wait_until="commit")
-        _wait_for_rows(page, workspace)
+        _wait_for_cached_rows(page, workspace)
         assert reads.held, "the reload painted the rows, but no read of the issue list was held"
         assert not reads.released, "the list reads were released before the cached rows were checked"
     finally:
