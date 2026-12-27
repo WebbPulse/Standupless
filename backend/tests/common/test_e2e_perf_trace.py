@@ -354,6 +354,32 @@ def test_capture_leaves_a_sanitized_trace_on_disk(tmp_path: Path) -> None:
         assert secret not in written
 
 
+def test_capture_keeps_an_unparseable_raw_trace_out_of_the_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trace that cannot be sanitized fails the capture and leaves no file to upload."""
+    browser = FakeBrowser()
+    paths = perf_trace.trace_paths(tmp_path, "home")
+
+    def stop_truncated() -> bytes:
+        """Write a trace cut off mid-document.
+
+        Returns:
+            The trace bytes.
+        """
+        Path(browser.path).write_text('{"traceEvents": [{"cookie": "cookie-SECRET-9"', encoding="utf-8")
+        return b""
+
+    monkeypatch.setattr(browser, "stop_tracing", stop_truncated)
+
+    with pytest.raises(json.JSONDecodeError):
+        perf_trace.capture_page_trace(
+            browser, FakeContext(), lambda: FakeReport(ready_ms=1.0), paths, "home", clock=lambda: 0.0
+        )
+
+    assert list(paths.trace.parent.iterdir()) == []
+
+
 def test_har_keeps_no_token_code_state_or_signature() -> None:
     """Query values of realtime, OAuth and presigned URLs never reach the HAR."""
     recorder = perf_trace.HarRecorder("home")

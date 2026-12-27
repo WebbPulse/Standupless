@@ -14,11 +14,13 @@ from __future__ import annotations
 import os
 import warnings
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 from route_coverage_allowlist import UNCOVERED_BY_DESIGN
-from webbpulse.e2e import LoginForm, RouteSpec
+from webbpulse.e2e import E2EEnvironment, LoginForm, RouteSpec
+from webbpulse.e2e.browser import DEFAULT_ARTIFACTS_DIR
 from webbpulse.e2e.page_budget import PathTemplater, Templater
 
 pytest_plugins = ["webbpulse.e2e", "webbpulse.e2e.page_budget"]
@@ -190,6 +192,40 @@ def e2e_openapi_document() -> Mapping[str, Any]:
     from app.common.composition.app import build_app
 
     return build_app().openapi()
+
+
+@pytest.fixture(scope="session")
+def browser_artifacts_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A private directory for the plugin's failure traces and screenshots.
+
+    Overrides the plugin's fixture. A Playwright trace records every request's headers, so
+    it holds the signed staging gate cookies, and the shared e2e workflow uploads the
+    plugin's default directory as an artifact of a public repository.
+
+    Args:
+        tmp_path_factory: Pytest's session temporary directory factory.
+
+    Returns:
+        A directory under pytest's temporary root, which no workflow step uploads.
+    """
+    return tmp_path_factory.mktemp("browser-artifacts")
+
+
+@pytest.fixture(scope="session")
+def published_artifacts_dir(e2e_env: E2EEnvironment) -> Path:
+    """The directory the shared e2e workflow uploads as a public artifact.
+
+    Only files that carry no header, cookie, token or body may be written here.
+
+    Args:
+        e2e_env: The run's environment.
+
+    Returns:
+        The directory, created on first use.
+    """
+    path = Path(e2e_env.browser_artifacts_dir or DEFAULT_ARTIFACTS_DIR)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 @pytest.fixture(scope="session")
