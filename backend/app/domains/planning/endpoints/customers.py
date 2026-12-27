@@ -58,6 +58,9 @@ from app.common.customers import (
 
 router = APIRouter()
 
+MAX_CUSTOMER_QUERY = 200
+"""The longest customer search text the list accepts."""
+
 
 @router.get("/{workspace_id}/customers", response_model=CustomerListRead)
 def list_all_customers(
@@ -66,13 +69,17 @@ def list_all_customers(
     workspace_id: Annotated[str, Path()],
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[Optional[int], Query(ge=1, le=MAX_LIMIT)] = None,
+    q: Annotated[Optional[str], Query(max_length=MAX_CUSTOMER_QUERY)] = None,
 ) -> Any:
-    """The workspace's customers, each with its visible request count.
+    """One page of the workspace's customers, each with its visible request count.
 
-    With no `limit` or `cursor`, every customer by name; with either, one page in
-    the order customers were added and the cursor for the next.
+    Customers come in the order they were added, `limit` at a time with the
+    cursor for the next page, and the list default when `limit` is left out.
+    `q` instead answers the first `limit` customers by name whose name or a
+    domain contains it, case ignored, with no cursor, so a picker finds any
+    customer through the server; it refuses a cursor.
     """
-    items, next_cursor = list_customers(repositories, context, cursor=cursor, limit=limit)
+    items, next_cursor = list_customers(repositories, context, cursor=cursor, limit=limit, query=q)
     return CustomerListRead(items=items, next_cursor=next_cursor)
 
 
@@ -95,13 +102,11 @@ def list_all_requests(
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[Optional[int], Query(ge=1, le=MAX_LIMIT)] = None,
 ) -> Any:
-    """The requests whose issue or project the caller can see.
+    """One page of the requests whose issue or project the caller can see.
 
-    With no `limit` or `cursor`, every request newest first, which a list grouped
-    by customer reads to place each issue under every customer that asked for it;
-    with either, one page grouped by customer and the cursor for the next.
-    Declared before `/customers/{customer_id}` so `requests` is not swallowed as
-    an id.
+    Requests come grouped by customer, `limit` at a time with the cursor for the
+    next page, and the list default when `limit` is left out. Declared before
+    `/customers/{customer_id}` so `requests` is not swallowed as an id.
     """
     items, next_cursor = list_workspace_requests(repositories, context, cursor=cursor, limit=limit)
     return CustomerRequestListRead(items=items, next_cursor=next_cursor)

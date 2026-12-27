@@ -125,6 +125,7 @@ const GroupCursorShape = z.object({
   pages: z.number(),
   total: z.number().nullable(),
   totalIsLowerBound: z.boolean(),
+  unread: z.record(z.string(), z.number()).nullable().optional(),
 });
 
 /** The shape of a {@link CollectionRead} as the polled cache hands it back. */
@@ -871,6 +872,7 @@ export const useIssueCollection = (
       requested: true,
       total: paging.total,
       totalIsLowerBound: paging.totalIsLowerBound,
+      unread: paging.unread ?? null,
       loadedCount: issues.length,
       hasMore: paging.cursor !== null,
       isFetching: activity.fetching.has(WHOLE_LIST),

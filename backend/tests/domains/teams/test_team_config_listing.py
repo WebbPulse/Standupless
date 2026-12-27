@@ -15,7 +15,9 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
+import fastapi.encoders as fastapi_encoders
 import pytest
+import webbpulse.http as webbpulse_http
 from botocore.client import BaseClient
 from fastapi.testclient import TestClient
 
@@ -253,3 +255,25 @@ def test_the_reads_do_not_grow_with_the_team_count(repositories: Any, client: Te
 
     assert dict(large_calls) == dict(small_calls), (dict(small_calls), dict(large_calls))
     assert sum(large_calls.values()) <= 16, dict(large_calls)
+
+
+def test_the_body_is_encoded_without_walking_fastapis_encoder(
+    repositories: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing never runs `jsonable_encoder`, whose walk over a large workspace's labels cost seconds.
+
+    The walk ran once for the ETag and once for the body, in Python, over every
+    value; at 150 teams it held the route past four seconds after its reads were done.
+    """
+    workspace_id = "01JB0000000000000000ENCODW"
+    _seed_teams(repositories, client, workspace_id, 3)
+    sign_in(client, OWNER)
+    expected = _listing(client, workspace_id)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        """Fail the test if the encoder walk runs."""
+        raise AssertionError("jsonable_encoder walked the team config body")
+
+    monkeypatch.setattr(webbpulse_http, "jsonable_encoder", refuse)
+    monkeypatch.setattr(fastapi_encoders, "jsonable_encoder", refuse)
+    assert _listing(client, workspace_id) == expected

@@ -47,6 +47,7 @@ import {
   type InsightsPlacement,
 } from '../../../hooks/useInsightsPlacement';
 import { useIssueContext } from '../../../hooks/useIssueContext';
+import { useGroupStatuses } from '../../../hooks/useGroupStatuses';
 import {
   legacyFoldsKey,
   takeLegacyFolds,
@@ -90,10 +91,12 @@ import {
   type FilterField,
   type ViewState,
 } from '../../../lib/issueView';
+import { withGroupTotals } from '../../../lib/groupTotals';
 import {
   pagesByStatusGroup,
   statusGroupPlan,
   viewGroupsByStatus,
+  type PlannedStatus,
 } from '../../../lib/statusGroupLoading';
 import { viewPath, viewsPath } from '../../../lib/paths';
 import { canWriteIssues } from '../../../lib/capabilities';
@@ -142,6 +145,9 @@ export const refreshViewLists = (
 
 /** The workspace, as the location a view can be filed under instead of a team. */
 const WORKSPACE = '';
+
+/** The statuses of a list that names no single team. */
+const NO_STATUSES: readonly PlannedStatus[] = [];
 
 /** What the save dialog hands back: the view's name, look and where it is filed. */
 export interface ViewDetails {
@@ -649,7 +655,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
 
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
   const lists = useIssueContext(workspaceId, teamIds, user?.id);
-  const query = viewStateQuery(state, scope);
+  const query = withGroupTotals(viewStateQuery(state, scope), state);
   const queryJson = JSON.stringify(query);
   const onlyTeam = teamIds.length === 1 ? teamIds[0] : undefined;
   const teamStatuses =
@@ -658,18 +664,23 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
     viewGroupsByStatus(state) &&
     teamStatuses !== undefined &&
     pagesByStatusGroup(query);
+  const planStatuses = useGroupStatuses(
+    workspaceId,
+    wantsGroups ? onlyTeam : undefined,
+    teamStatuses ?? NO_STATUSES
+  );
   const statusGroups = useMemo(
     () =>
-      wantsGroups && teamStatuses.length > 0
+      wantsGroups && planStatuses.length > 0
         ? statusGroupPlan(
             JSON.parse(queryJson) as IssueListFilters,
-            teamStatuses
+            planStatuses
           )
         : null,
-    [wantsGroups, teamStatuses, queryJson]
+    [wantsGroups, planStatuses, queryJson]
   );
   const waitsForStatuses =
-    wantsGroups && teamStatuses.length === 0 && lists.isLoading;
+    wantsGroups && planStatuses.length === 0 && lists.isLoading;
   const collection = useIssueCollection(
     workspaceId,
     scopeKey,

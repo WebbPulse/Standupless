@@ -1,9 +1,11 @@
 /**
- * Every customer of the workspace as a dense list: name and domains, status,
- * tier, owner, size, revenue and how many requests each has made, with how
- * many of those are important. A column header sorts the list, the search box
- * narrows it by name or domain, the status menu filters it, grouping splits it
- * by status, and a row opens the customer's page with its requests.
+ * The workspace's customers as a dense list: name and domains, status, tier,
+ * owner, size, revenue and how many requests each has made, with how many of
+ * those are important. The list reads a page at a time and the next page as
+ * its end scrolls near. A column header sorts the rows loaded so far, the
+ * search box asks the server for customers by name or domain, the status menu
+ * filters the rows, grouping splits them by status, and a row opens the
+ * customer's page with its requests.
  *
  * The keyboard works it the way the issue list is worked: J, K and the arrow
  * keys move a highlight, Enter opens the customer, X selects it, Escape lets
@@ -45,6 +47,7 @@ import { ErrorAlert } from '../../components/ui/alert';
 import Button, { IconButton } from '../../components/ui/button';
 import Dialog from '../../components/ui/dialog';
 import EmptyState from '../../components/ui/empty-state';
+import ListEndFoot from '../../components/ui/list-end-foot';
 import Menu, {
   MenuItem,
   MenuSeparator,
@@ -53,7 +56,7 @@ import Menu, {
 import { SkeletonRows } from '../../components/ui/skeleton';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useCustomerFields } from '../../hooks/useCustomerFields';
-import { useCustomers } from '../../hooks/useCustomers';
+import { useCustomerPages } from '../../hooks/useCustomerPages';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { useProjectSelection } from '../../hooks/useProjectSelection';
 import { useShortcut, type ShortcutDefinition } from '../../hooks/useShortcuts';
@@ -477,15 +480,21 @@ export const Customers: React.FC = () => {
   const slug = workspace?.slug ?? '';
   const workspaceId = workspace?.id ?? '';
   const isMember = workspace !== null && workspace.role !== 'guest';
-  const { customers, error, isLoading, queryKey } = useCustomers(
-    workspaceId,
-    isMember
-  );
+  const [query, setQuery] = useState('');
+  const {
+    customers,
+    error,
+    isLoading,
+    queryKey,
+    hasMore,
+    isFetchingNext,
+    fetchNext,
+  } = useCustomerPages(workspaceId, isMember, query);
+  const searching = query.trim() !== '';
   const members = useWorkspaceMembers(workspaceId, isMember);
   const { statuses, tiers } = useCustomerFields(workspaceId, isMember);
   const isAdmin = canManageMembers(workspace?.role);
   const [isCreating, setIsCreating] = useState(false);
-  const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>({ key: 'name', descending: false });
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [grouped, setGrouped] = useState(false);
@@ -705,7 +714,7 @@ export const Customers: React.FC = () => {
           />
         </div>
       )}
-      {isMember && customers.length > 0 && (
+      {isMember && (customers.length > 0 || searching) && (
         <div className="flex h-10 items-center gap-2 border-b border-line px-4 lg:px-6">
           <LuSearch
             aria-hidden="true"
@@ -787,7 +796,7 @@ export const Customers: React.FC = () => {
             </MenuItem>
           </Menu>
           <span className="shrink-0 text-xs text-text-faint tabular-nums">
-            {String(rows.length)}
+            {`${String(rows.length)}${hasMore ? '+' : ''}`}
           </span>
         </div>
       )}
@@ -833,7 +842,7 @@ export const Customers: React.FC = () => {
           />
         ) : isLoading && customers.length === 0 ? (
           <SkeletonRows label="Loading customers" />
-        ) : customers.length === 0 && error == null ? (
+        ) : customers.length === 0 && error == null && !searching ? (
           <EmptyState
             icon={<LuBuilding2 />}
             message="No customers yet. Add the companies you build for, then link their requests to issues and projects."
@@ -865,6 +874,16 @@ export const Customers: React.FC = () => {
           </div>
         ) : (
           <ul aria-label="Customers">{renderRows(rows)}</ul>
+        )}
+        {isMember && hasMore && (
+          <ListEndFoot
+            hasMore={hasMore}
+            isFetching={isFetchingNext}
+            error={error}
+            onLoadMore={fetchNext}
+            loadedCount={customers.length}
+            noun="customers"
+          />
         )}
       </div>
 

@@ -27,6 +27,7 @@ import {
   writeViewState,
   type ViewState,
 } from '../../lib/issueView';
+import { withGroupTotals } from '../../lib/groupTotals';
 import {
   readProjectShowTriage,
   rememberProjectShowTriage,
@@ -109,7 +110,7 @@ export const ProjectIssuesView: React.FC<ProjectIssuesViewProps> = ({
   const collection = useIssueCollection(
     workspaceId,
     `project:${projectId}`,
-    viewStateQuery(state, scope),
+    withGroupTotals(viewStateQuery(state, scope), state),
     workspaceId !== '' && projectId !== ''
   );
   const teamLists = useIssueContext(workspaceId, teamIds, user?.id);

@@ -136,7 +136,10 @@ import { useCreatePlanning } from '../../hooks/useCreatePlanning';
 import { useCustomizeSidebar } from '../../hooks/useCustomizeSidebar';
 import { useLeaveWorkspace } from '../../hooks/useLeaveWorkspace';
 import { useCreateTeam } from '../../hooks/useCreateTeam';
-import { useCustomers } from '../../hooks/useCustomers';
+import {
+  useCustomerPages,
+  useCustomerSearch,
+} from '../../hooks/useCustomerPages';
 import { useInitiatives } from '../../hooks/useInitiatives';
 import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
 import type { PalettePicker } from '../../hooks/useCommandPalette';
@@ -709,10 +712,16 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
     workspaceId,
     planner && initiativesOn && (searching || page === 'initiatives')
   );
-  const { customers } = useCustomers(
+  const customerPages = useCustomerPages(
     workspaceId,
-    planner && customersOn && (searching || page === 'customers')
+    planner && customersOn && page === 'customers',
+    deferred
   );
+  const customerSearch = useCustomerSearch(workspaceId, deferred, {
+    enabled: planner && customersOn && searching,
+  });
+  const customers =
+    page === 'customers' ? customerPages.customers : customerSearch.customers;
 
   const { data: savedViews } = usePolledQuery(
     (context) => listViews(workspaceId, { scope: 'all' }, context),
