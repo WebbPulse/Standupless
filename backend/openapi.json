@@ -25327,6 +25327,101 @@
         "title": "SharedTarget",
         "type": "object"
       },
+      "SharedTeamConfigListRead": {
+        "description": "The body answered with `share_workspace_rows`: the workspace statuses and labels once, then each team.\n\n`workspace_statuses` and `workspace_labels` are the workspace's shown\nstatuses and labels as a team that overrides none of them sees them, each in\nits team route's order, and are empty when no team is answered.",
+        "properties": {
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/SharedTeamConfigRead"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "workspace_labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Workspace Labels",
+            "type": "array"
+          },
+          "workspace_statuses": {
+            "items": {
+              "$ref": "#/components/schemas/StatusRead"
+            },
+            "title": "Workspace Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspace_statuses",
+          "workspace_labels",
+          "teams"
+        ],
+        "title": "SharedTeamConfigListRead",
+        "type": "object"
+      },
+      "SharedTeamConfigRead": {
+        "description": "One team's statuses, labels, members and cycles, its statuses and labels as differences from the workspace's.\n\nA team's statuses, as its statuses route answers them, are the body's\n`workspace_statuses` without the ids in `hidden_status_ids`, with each entry\nof `statuses` added or put in place of the workspace status of the same id,\nordered by `position`, then `name`, then `id`. Its labels are built the same\nway from `workspace_labels`, `hidden_label_ids` and `labels`, ordered by the\nlowercased `name`, then `id`.\n\n`statuses` and `labels` therefore hold only the team's own rows, its parent\nteam's, and the workspace rows it renames or describes. `cycles` is as\n`TeamConfigRead` gives it.",
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleRead"
+            },
+            "title": "Cycles",
+            "type": "array"
+          },
+          "hidden_label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Label Ids",
+            "type": "array"
+          },
+          "hidden_status_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Status Ids",
+            "type": "array"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/StatusRead"
+            },
+            "title": "Statuses",
+            "type": "array"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "statuses",
+          "labels",
+          "hidden_status_ids",
+          "hidden_label_ids",
+          "members",
+          "cycles"
+        ],
+        "title": "SharedTeamConfigRead",
+        "type": "object"
+      },
       "SharedViewPage": {
         "description": "A page of a shared view's issues, with the cursor for the next one.",
         "properties": {
@@ -28586,7 +28681,7 @@
         "type": "object"
       },
       "TeamConfigListRead": {
-        "description": "The body the workspace team config route answers with, one entry per team the caller finds.",
+        "description": "The full body, one entry per team the caller finds, each with its full statuses and labels.\n\nDeprecated: it is answered to callers that do not ask with\n`share_workspace_rows`, and goes once those clients have aged out.",
         "properties": {
           "teams": {
             "items": {
@@ -66658,7 +66753,7 @@
     },
     "/api/workspaces/{workspace_id}/teams/config": {
       "get": {
-        "description": "Every team the caller finds, with its statuses, labels, members and cycles, in one answer.\n\nA page over several teams reads this once rather than four routes a team. The\nreads behind it do not grow with the team count. The answer carries a weak\n`ETag`, so an unchanged poll gets a 304. The body is encoded once by\npydantic-core, since a workspace of many teams answers tens of thousands of\nlabels and FastAPI's encoder walk over them cost seconds. The path sits under the teams\nprefix the gateway already routes to this function, and the router is\nregistered ahead of the one serving `/teams/{team_id}`, which a ULID team id\ncan never read as `config`.\n\nArgs:\n    request: The incoming request, for its `If-None-Match`.\n    context: The caller's resolved authorization.\n    repositories: The request's repository bundle.\n\nReturns:\n    The `TeamConfigListRead` body, or a 304 when it is unchanged.",
+        "description": "Every team the caller finds, with its statuses, labels, members and cycles, in one answer.\n\nA page over several teams reads this once rather than four routes a team. The\nreads behind it do not grow with the team count. With `share_workspace_rows`\nthe workspace statuses and labels are answered once rather than in every\nteam, which keeps a workspace of many teams under Lambda's response size\nlimit; without it, the deprecated full body is answered, for clients built\nbefore that shape. The answer carries a weak\n`ETag`, so an unchanged poll gets a 304. The body is encoded once by\npydantic-core, since a workspace of many teams answers tens of thousands of\nlabels and FastAPI's encoder walk over them cost seconds. The path sits under the teams\nprefix the gateway already routes to this function, and the router is\nregistered ahead of the one serving `/teams/{team_id}`, which a ULID team id\ncan never read as `config`.\n\nArgs:\n    request: The incoming request, for its `If-None-Match`.\n    context: The caller's resolved authorization.\n    repositories: The request's repository bundle.\n    share_workspace_rows: Whether to answer the `SharedTeamConfigListRead`\n        shape rather than the deprecated full `TeamConfigListRead`.\n\nReturns:\n    The body in the shape asked for, or a 304 when it is unchanged.",
         "operationId": "list_team_config_api_workspaces__workspace_id__teams_config_get",
         "parameters": [
           {
@@ -66670,6 +66765,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "share_workspace_rows",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Share Workspace Rows",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -66677,7 +66782,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamConfigListRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SharedTeamConfigListRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TeamConfigListRead"
+                    }
+                  ],
+                  "title": "Response List Team Config Api Workspaces  Workspace Id  Teams Config Get"
                 }
               }
             },

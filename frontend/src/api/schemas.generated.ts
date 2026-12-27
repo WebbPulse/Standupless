@@ -3863,6 +3863,36 @@ export const SharedTargetSchema = z.looseObject({
   workspace_name: z.string(),
 });
 
+/** One team member, joined with their user row for display. */
+export const TeamMemberReadSchema = z.looseObject({
+  added_at: z.string(),
+  avatar_url: z.string().nullable().default(null),
+  display_name: z.string(),
+  email: z.string(),
+  full_name: z.string().default(''),
+  role: z.enum(['admin', 'member']),
+  user_id: z.string(),
+  user_status: UserStatusReadSchema.nullable().default(null),
+});
+
+/** One team's statuses, labels, members and cycles, its statuses and labels as differences from the workspace's. */
+export const SharedTeamConfigReadSchema = z.looseObject({
+  cycles: z.array(CycleReadSchema),
+  hidden_label_ids: z.array(z.string()),
+  hidden_status_ids: z.array(z.string()),
+  labels: z.array(LabelReadSchema),
+  members: z.array(TeamMemberReadSchema),
+  statuses: z.array(StatusReadSchema),
+  team_id: z.string(),
+});
+
+/** The body answered with `share_workspace_rows`: the workspace statuses and labels once, then each team. */
+export const SharedTeamConfigListReadSchema = z.looseObject({
+  teams: z.array(SharedTeamConfigReadSchema),
+  workspace_labels: z.array(LabelReadSchema),
+  workspace_statuses: z.array(StatusReadSchema),
+});
+
 /** One row of a shared view's listing. The summary fields and nothing else. */
 export const SharedIssueSummarySchema = z.looseObject({
   assignee_name: z.string().nullable().default(null),
@@ -4306,18 +4336,6 @@ export const SyncIssuePageReadSchema = z.looseObject({
   team_cursor: z.string().nullable().default(null),
 });
 
-/** One team member, joined with their user row for display. */
-export const TeamMemberReadSchema = z.looseObject({
-  added_at: z.string(),
-  avatar_url: z.string().nullable().default(null),
-  display_name: z.string(),
-  email: z.string(),
-  full_name: z.string().default(''),
-  role: z.enum(['admin', 'member']),
-  user_id: z.string(),
-  user_status: UserStatusReadSchema.nullable().default(null),
-});
-
 /** One team's statuses, labels, members and cycles, each as its own list route answers it. */
 export const TeamConfigReadSchema = z.looseObject({
   cycles: z.array(CycleReadSchema),
@@ -4327,7 +4345,7 @@ export const TeamConfigReadSchema = z.looseObject({
   team_id: z.string(),
 });
 
-/** The body the workspace team config route answers with, one entry per team the caller finds. */
+/** The full body, one entry per team the caller finds, each with its full statuses and labels. */
 export const TeamConfigListReadSchema = z.looseObject({
   teams: z.array(TeamConfigReadSchema),
 });
