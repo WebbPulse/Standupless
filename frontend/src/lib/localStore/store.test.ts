@@ -1,7 +1,8 @@
 /**
  * The local store across tabs: one leader bootstraps into IndexedDB, the other
  * tabs follow its broadcasts, leadership passes on close without a second
- * bootstrap, a schema bump discards the old database, a wipe closes every tab,
+ * bootstrap, a schema bump discards the old database, another person's
+ * database is deleted at start-up, a wipe closes every tab,
  * and eviction under a small budget drops closed work before open work.
  */
 
@@ -265,6 +266,35 @@ describe('LocalStore schema and wipe', () => {
     expect(names).not.toContain(oldName);
     expect(names).toContain(localStoreName(USER, WS));
     expect(store.mirror.issues.has('stale')).toBe(false);
+  });
+
+  it('deletes another person’s database at start-up and keeps this person’s other workspaces', async () => {
+    const otherName = localStoreName('other-user', WS);
+    const other = await openLocalDatabase(factory, otherName);
+    await other.write({ putIssues: [syncIssue('theirs', 'eng')] });
+    other.close();
+    const elsewhere = localStoreName(USER, 'ws-2');
+    (await openLocalDatabase(factory, elsewhere)).close();
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    const names = (await factory.databases()).map((info) => info.name);
+    expect(names).not.toContain(otherName);
+    expect(names).toContain(elsewhere);
+    expect(names).toContain(localStoreName(USER, WS));
+    expect(store.mirror.issues.has('theirs')).toBe(false);
+  });
+
+  it('leaves a second tab of the same person open at start-up', async () => {
+    const first = await openTab({ tabId: 'a' });
+    await first.whenIdle();
+    const second = await openTab({ tabId: 'b' });
+    await second.whenIdle();
+
+    expect(first.mirror.issues.size).toBe(4);
+    expect(second.mirror.issues.size).toBe(4);
+    expect(first.leading).toBe(true);
   });
 
   it('closes every tab’s store and deletes its database on a wipe', async () => {

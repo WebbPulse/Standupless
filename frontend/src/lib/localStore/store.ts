@@ -40,7 +40,11 @@ import {
   type StoreMeta,
   type TeamMeta,
 } from './types';
-import { discardStaleVersions, registerLocalStore } from './wipe';
+import {
+  discardOtherUsers,
+  discardStaleVersions,
+  registerLocalStore,
+} from './wipe';
 
 /** Where a store reads the workspace from. */
 export interface SyncSource {
@@ -193,15 +197,16 @@ export class LocalStore {
   }
 
   /**
-   * Opens the store: deletes any database of an older schema, loads the
-   * mirror from the database, starts listening to the other tabs, and joins
-   * the leader election.
+   * Opens the store: deletes every other person's database and any database
+   * of an older schema, loads the mirror from the database, starts listening
+   * to the other tabs, and joins the leader election.
    *
    * @returns Resolves once the mirror is loaded.
    * @throws DOMException when the browser refuses to open the database.
    */
   async start(): Promise<void> {
     const { factory, userId, workspaceId } = this.options;
+    await discardOtherUsers(factory, userId);
     await discardStaleVersions(
       factory,
       userId,
