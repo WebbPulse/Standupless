@@ -4,10 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       client:
-        description: Client to tag. The tag is `<client>-v<version>`, read from that client's manifest at the dispatched commit.
+        description: Client to tag. `auto` tags what a release merge to main gets, as a push to main does; a single client gets the tag of its manifest version at the dispatched commit.
         type: choice
-        required: true
+        required: false
+        default: auto
         options:
+          - auto
           - cli
           - desktop
           - mobile
@@ -18,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tag-client-release-${{ inputs.client || 'mobile' }}
+  group: tag-client-release-${{ inputs.client || 'auto' }}
   cancel-in-progress: false
 
 jobs:
@@ -47,14 +49,14 @@ jobs:
           echo "Commit ${SHA} is on main."
 
   plan:
-    name: Choose the ${{ inputs.client || 'mobile' }} tag
+    name: Choose the ${{ inputs.client || 'auto' }} tags
     needs: on-main
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
+      tags: ${{ steps.plan.outputs.tags }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,53 +65,32 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Read the client version
-        id: version
+      - name: Plan the client tags
+        id: plan
         env:
-          CLIENT: ${{ inputs.client || 'mobile' }}
-          EVENT: ${{ github.event_name }}
+          CLIENT: ${{ inputs.client || 'auto' }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          case "$CLIENT" in
-            cli)
-              VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"])')"
-              ;;
-            desktop)
-              VERSION="$(node -p "require('./${CLIENT}/package.json').version")"
-              ;;
-            mobile)
-              FLAGS=()
-              if [ "$EVENT" = "push" ]; then
-                FLAGS=(--require-release-merge)
-              fi
-              DECISION="$(python3 -I scripts/next_mobile_tag.py --sha "$SHA" --staging-ref origin/staging ${FLAGS[@]+"${FLAGS[@]}"})"
-              echo "$DECISION"
-              TAG="$(sed -n 's/^tag=//p' <<<"$DECISION")"
-              if [ -z "$TAG" ]; then
-                echo "::notice::No mobile tag for ${SHA}: $(sed -n 's/^reason=//p' <<<"$DECISION")"
-              fi
-              echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-            *)
-              echo "::error::Unknown client '${CLIENT}'."
-              exit 1
-              ;;
-          esac
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::${CLIENT} version '${VERSION}' is not X.Y.Z."
-            exit 1
+          PLAN="$(python3 -I scripts/plan_client_tags.py --sha "$SHA" --client "$CLIENT" --staging-ref origin/staging)"
+          echo "$PLAN"
+          TAGS="$(sed -n 's/^tags=//p' <<<"$PLAN")"
+          if [ "$TAGS" = "[]" ]; then
+            echo "::notice::No client tag for ${SHA}."
           fi
-          echo "tag=${CLIENT}-v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
 
   tag:
-    name: Tag ${{ needs.plan.outputs.tag }}
+    name: Tag ${{ matrix.tag }}
     needs: plan
-    if: needs.plan.outputs.tag != ''
+    if: needs.plan.outputs.tags != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release-tag
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.plan.outputs.tags) }}
     permissions:
       contents: read
     steps:
@@ -155,7 +136,7 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          TAG: ${{ needs.plan.outputs.tag }}
+          TAG: ${{ matrix.tag }}
           SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
