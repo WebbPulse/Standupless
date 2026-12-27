@@ -11,9 +11,11 @@ import pytest
 from webbpulse.seed import SeedError, SeedRefused, generate, run
 
 from app.common.api.schemas.issues import TITLE_MAX
+from app.common.api.schemas.planning import ProjectRead
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.db.dynamo.client import table_name
-from app.common.db.dynamo.tables import COMMENTS, COUNTERS, ISSUES, USERS, WORKSPACES
+from app.common.db.dynamo.planning import as_project
+from app.common.db.dynamo.tables import COMMENTS, COUNTERS, ISSUES, PLANNING, USERS, WORKSPACES
 from app.common.db.dynamo.users import EMAIL_INDEX
 from seed import build
 from seed.job import JOB, PRODUCTION_ACCOUNT_IDS, build_job, owner_from_environment, seed_profile, table_prefix
@@ -139,6 +141,14 @@ def test_huge_project_and_long_tail() -> None:
     team = build.seeded_team(TINY, 0)
     in_first = [issue for issue in _issues(TINY) if issue.get("project_id") == team.project_ids[0]]
     assert len(in_first) >= TINY.pathologies.huge_project_issues
+
+
+def test_every_seeded_project_validates_as_the_api_reads_it() -> None:
+    """Each seeded project row builds a `ProjectRead`, so listing the seeded projects cannot fail."""
+    projects = [as_project(row.item) for row in _all_rows(TINY) if row.table is PLANNING]
+    assert len(projects) == sum(len(build.seeded_team(TINY, index).project_ids) for index in range(len(TINY.teams)))
+    for project in projects:
+        assert ProjectRead.from_row(project).status == build.PROJECT_STATUS
 
 
 def test_rows_are_deterministic_and_keys_unique() -> None:
