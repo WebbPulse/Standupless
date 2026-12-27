@@ -76,6 +76,33 @@ async ([workspaceId, title]) => {
 """
 """True once IndexedDB holds an issue collection of the workspace that carries the title."""
 
+PERSISTED_SUMMARY_SCRIPT: Final = """
+async () => {
+  const database = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('webbpulse-query-cache');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    if (!database.objectStoreNames.contains('queries')) return 'no queries store';
+    const records = await new Promise((resolve, reject) => {
+      const request = database.transaction('queries', 'readonly').objectStore('queries').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const namespaces = [...new Set(records.map((record) => String(record.namespace)))];
+    const collections = records
+      .filter((record) => String(record.key).includes('"issue-collection"'))
+      .map((record) => `${String(record.key).slice(0, 120)} v=${record.version} at=${record.fetchedAt}`);
+    const held = `namespaces=${JSON.stringify(namespaces)} collections=${JSON.stringify(collections)}`;
+    return `records=${records.length} ${held}`;
+  } finally {
+    database.close();
+  }
+}
+"""
+"""A one line summary of what the query cache database holds, for failure messages."""
+
 
 @dataclass(frozen=True)
 class CachedListWorkspace:
@@ -294,12 +321,13 @@ def _wait_for_rows(page: Page, workspace: CachedListWorkspace) -> None:
         row.get_by_text(title, exact=True).wait_for(state="visible")
 
 
-def _wait_for_cached_rows(page: Page, workspace: CachedListWorkspace) -> None:
+def _wait_for_cached_rows(page: Page, workspace: CachedListWorkspace, before: str) -> None:
     """Wait for the rows on the warm visit, failing with what the page holds when they never paint.
 
     Args:
         page: The reloaded page, its list reads still held.
         workspace: The seeded workspace.
+        before: The query cache summary taken just before the reload.
     """
     try:
         _wait_for_rows(page, workspace)
@@ -308,7 +336,8 @@ def _wait_for_cached_rows(page: Page, workspace: CachedListWorkspace) -> None:
         rows = page.locator("[data-row-id]").count()
         pytest.fail(
             "the reload painted no cached rows while the list read was held: "
-            f"IndexedDB still holds the list={persisted}, rows rendered={rows}"
+            f"IndexedDB still holds the list={persisted}, rows rendered={rows}; "
+            f"before the reload: {before}; after: {page.evaluate(PERSISTED_SUMMARY_SCRIPT)}"
         )
 
 
@@ -332,12 +361,13 @@ def test_repeat_visit_paints_cached_rows_before_the_list_answers(
         polling=POLL_INTERVAL_MS,
     )
 
+    before = str(page.evaluate(PERSISTED_SUMMARY_SCRIPT))
     reads = HeldListReads(workspace_id=workspace.workspace_id, held=[])
     page.route("**/*", reads.handle)
     try:
         with page.expect_request(reads.matches):
             page.reload(wait_until="commit")
-        _wait_for_cached_rows(page, workspace)
+        _wait_for_cached_rows(page, workspace, before)
         assert reads.held, "the reload painted the rows, but no read of the issue list was held"
         assert not reads.released, "the list reads were released before the cached rows were checked"
     finally:
