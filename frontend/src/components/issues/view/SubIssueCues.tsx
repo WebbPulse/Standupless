@@ -175,7 +175,7 @@ export const CardParentRef: React.FC<CardParentRefProps> = ({
     data-slot="parent"
     aria-label={`Parent issue ${parent.key}${parent.title ? ` ${parent.title}` : ''}`}
     title={parent.title ? `${parent.key} ${parent.title}` : parent.key}
-    className="relative z-10 -mb-0.5 flex min-w-0 items-center gap-1 self-start rounded-xs text-2xs text-text-faint transition-colors duration-100 hover:text-text-muted focus-visible:outline-2 focus-visible:outline-accent"
+    className="relative z-10 -mb-0.5 flex max-w-full min-w-0 items-center gap-1 self-start rounded-xs text-2xs text-text-faint transition-colors duration-100 hover:text-text-muted focus-visible:outline-2 focus-visible:outline-accent"
   >
     <LuCornerLeftUp aria-hidden="true" className="h-3 w-3 shrink-0" />
     <span className="shrink-0 font-mono">{parent.key}</span>
