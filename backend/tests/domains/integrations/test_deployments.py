@@ -467,6 +467,21 @@ def test_keys_come_from_pull_request_titles_and_branches(repositories: Any, inst
     assert release.issue_ids == [issue.issue_id]
 
 
+def test_a_key_the_pull_request_title_only_mentions_is_not_released(
+    repositories: Any, installed: str, github: FakeGitHub
+) -> None:
+    """A squash commit read through its pull request releases the branch's key, not one its title mentions later."""
+    issue = seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS1", "ABC", 1)
+    seed_issue(repositories, WORKSPACE, TEAM, "01JB0000000000000000000IS2", "ABC", 2)
+    github.messages = {FIRST: "Allowlist a rule (#12)"}
+    github.pulls = {12: PullRef(number=12, title="Allowlist a rule until ABC-2", head_ref="abc-1-allowlist", url=None)}
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(FIRST))
+
+    [release] = _releases(repositories)
+    assert release.issue_ids == [issue.issue_id]
+
+
 def test_a_zero_padded_key_in_the_subject_does_not_stand_in_for_the_pull_request(
     repositories: Any, installed: str, github: FakeGitHub
 ) -> None:
