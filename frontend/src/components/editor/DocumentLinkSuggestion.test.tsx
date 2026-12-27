@@ -55,6 +55,9 @@ const listMock = vi.mocked(listWorkspaceDocuments);
 const searchMock = vi.mocked(searchAll);
 const createMock = vi.mocked(createDocument);
 
+/** What the search route answers. */
+type SearchAnswer = Awaited<ReturnType<typeof searchAll>>;
+
 /** Answers every document search with these documents. */
 const answerSearch = (...documents: DocumentSummaryRead[]): void => {
   searchMock.mockResolvedValue({
@@ -249,6 +252,47 @@ describe('the document picker', () => {
     );
   });
 
+  it.each(['Enter', 'Tab'])(
+    'creates nothing on %s while the search is out, then links its match',
+    async (key) => {
+      let answer: (found: SearchAnswer) => void = () => undefined;
+      searchMock.mockReturnValue(
+        new Promise<SearchAnswer>((resolve) => {
+          answer = resolve;
+        })
+      );
+      const { surface, editor, onChange } = renderSurface();
+      typeText(editor, '[[Ancient charter');
+      press(surface, key);
+      await waitFor(() => {
+        expect(searchMock).toHaveBeenCalled();
+      });
+      expect(rows()).toHaveLength(1);
+      press(surface, key);
+      expect(createMock).not.toHaveBeenCalled();
+      expect(menu()).not.toBeNull();
+      expect(editor.state.doc.childCount).toBe(1);
+      expect(editor.state.doc.textContent).toBe('[[Ancient charter');
+      act(() => {
+        answer({
+          results: [],
+          documents: [doc('d-1500', 'Ancient charter')],
+          projects: [],
+          initiatives: [],
+          comments: [],
+        });
+      });
+      await waitFor(() => {
+        expect(rows()).toHaveLength(2);
+      });
+      press(surface, key);
+      expect(createMock).not.toHaveBeenCalled();
+      expect(lastMarkdown(onChange)).toContain(
+        `[Ancient charter](${href('d-1500')})`
+      );
+    }
+  );
+
   it('links the highlighted document on Enter', async () => {
     const { surface, editor, onChange } = renderSurface();
     typeText(editor, 'See [[re');
@@ -274,6 +318,7 @@ describe('the document picker', () => {
     typeText(editor, '[[Launch checklist');
     await waitFor(() => {
       expect(rows().at(-1)).toContain('Launch checklist');
+      expect(menu()?.getAttribute('aria-busy')).toBe('false');
     });
     press(surface, 'ArrowUp');
     press(surface, 'Enter');

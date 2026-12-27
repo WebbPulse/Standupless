@@ -8,7 +8,9 @@
  *
  * A created document's title goes in at once as plain text and gains its link
  * when the write answers. Ctrl or Cmd Enter also opens the document in a new
- * tab; a plain Enter keeps the writer where they are.
+ * tab; a plain Enter keeps the writer where they are. While the search is still
+ * out and nothing matches yet, the keys pick nothing, so a document the server
+ * is about to find is not created a second time.
  */
 
 import type { Editor } from '@tiptap/core';
@@ -216,15 +218,20 @@ const WorkspaceDocumentLinkMenu: React.FC<{
     createAndLink(editor, workspace, parent, range, createTitle, newTab);
   };
 
-  const latest = useRef({ count, choose });
-  latest.current = { count, choose };
+  const chooseByKey = (index: number, newTab: boolean): void => {
+    if (isLoading && items.length === 0) return;
+    choose(index, newTab);
+  };
+
+  const latest = useRef({ count, chooseByKey });
+  latest.current = { count, chooseByKey };
 
   useEffect(
     () =>
       registerDocumentLinkPicker(editor, {
         count: () => latest.current.count,
         choose: (index, newTab) => {
-          latest.current.choose(index, newTab);
+          latest.current.chooseByKey(index, newTab);
         },
       }),
     [editor]
