@@ -33,7 +33,7 @@ locals {
 
   identity_share_token_writer_domains = concat(["views"], local.team_purge_enabled ? ["views-purge-consumer"] : [])
 
-  identity_additional_table_grants = local.domain_functions_enabled ? merge(
+  identity_additional_table_grants = local.image_functions_enabled ? merge(
     {
       for name in local.identity_api_key_writer_domains :
       "api-keys-write-${name}" => {
@@ -86,16 +86,16 @@ module "identity" {
   audience           = local.identity_audience
   registrable_domain = local.identity_registrable_domain
 
-  identity_role_name = local.domain_functions_enabled ? module.lambda_domain["identity"].role_id : null
-  identity_role_arn  = local.domain_functions_enabled ? module.lambda_domain["identity"].role_arn : null
+  identity_role_name = local.image_functions_enabled ? module.lambda_domain["identity"].role_id : null
+  identity_role_arn  = local.image_functions_enabled ? module.lambda_domain["identity"].role_arn : null
 
   enable_mfa_encryption_key = false
 
-  attach_role_policies = local.domain_functions_enabled
+  attach_role_policies = local.image_functions_enabled
 
-  users_stream_enabled   = local.domain_functions_enabled
-  users_table_stream_arn = local.domain_functions_enabled ? module.dynamodb.stream_arns["users"] : null
-  identity_function_name = local.domain_functions_enabled ? module.lambda_domain["identity"].function_name : null
+  users_stream_enabled   = local.image_functions_enabled
+  users_table_stream_arn = local.image_functions_enabled ? module.dynamodb.stream_arns["users"] : null
+  identity_function_name = local.image_functions_enabled ? module.lambda_domain["identity"].function_name : null
   users_key_attribute    = "id"
 
   point_in_time_recovery = true

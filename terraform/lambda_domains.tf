@@ -251,7 +251,7 @@ locals {
 
   email_intake_users = ["integrations", "integrations-email-consumer"]
 
-  domain_functions_enabled = var.bootstrap_image_tag != ""
+  image_functions_enabled = var.bootstrap_image_tag != ""
 
   icon_object_prefixes = {
     identity                  = ["icons/user/"]
@@ -261,7 +261,9 @@ locals {
     workspaces-purge-consumer = ["icons/workspace/", "icons/user/", "icons/emoji/"]
   }
 
-  lambda_domains = local.domain_functions_enabled ? merge(local.lambda_domains_declared, local.team_purge_functions, local.workspace_export_functions, local.issue_import_functions, local.email_intake_functions) : {}
+  lambda_domain_catalog = merge(local.lambda_domains_declared, local.team_purge_functions, local.workspace_export_functions, local.issue_import_functions, local.email_intake_functions)
+
+  lambda_domains = local.image_functions_enabled ? local.lambda_domain_catalog : {}
 
   dynamodb_domain_write_actions = [
     "dynamodb:BatchGetItem",
@@ -307,7 +309,7 @@ locals {
   }
 
   lambda_domain_environment = {
-    for name, domain in local.lambda_domains : name => merge(
+    for name, domain in local.lambda_domain_catalog : name => merge(
       {
         DEBUG                 = "false"
         APP_ENVIRONMENT       = var.environment
@@ -455,13 +457,13 @@ locals {
     )
   }
 
-  issues_stream_enabled = local.domain_functions_enabled && var.issues_stream_enabled
+  issues_stream_enabled = local.image_functions_enabled && var.issues_stream_enabled
 
-  views_notify_stream_enabled = local.domain_functions_enabled && var.views_notify_stream_enabled
+  views_notify_stream_enabled = local.image_functions_enabled && var.views_notify_stream_enabled
 
-  views_search_stream_enabled = local.domain_functions_enabled && var.views_search_stream_enabled
+  views_search_stream_enabled = local.image_functions_enabled && var.views_search_stream_enabled
 
-  planning_rollup_stream_enabled = local.domain_functions_enabled && var.planning_rollup_stream_enabled
+  planning_rollup_stream_enabled = local.image_functions_enabled && var.planning_rollup_stream_enabled
 
   lambda_domain_stream_defaults = {
     starting_position                  = "LATEST"
@@ -471,7 +473,7 @@ locals {
     maximum_retry_attempts             = 3
   }
 
-  integrations_stream_enabled = local.domain_functions_enabled && var.integrations_stream_enabled
+  integrations_stream_enabled = local.image_functions_enabled && var.integrations_stream_enabled
 
   integrations_planning_kinds = [
     "cycle",
@@ -653,7 +655,7 @@ variable "issues_stream_enabled" {
 }
 
 variable "bootstrap_image_tag" {
-  description = "Switch for the domain functions. The empty string resolves the domain map to empty, which is how a fresh account applies once with no images in ECR. Any sha- tag turns the functions on. The value no longer names the seed image: each new function is created from the newest image in its repository, read by data.aws_ecr_image.domain_seed, so a tag the lifecycle policy has expired cannot fail the apply."
+  description = "Switch for the domain image functions only. The empty string resolves the image function map to empty, which is how a fresh account applies once with no images in ECR, and removes the image functions and the grants, mappings and triggers that name them; the queues, schedules, realtime API, app secret, routes and the zip backend do not depend on it. Any sha- tag turns the image functions on. The value no longer names the seed image: each new function is created from the newest image in its repository, read by data.aws_ecr_image.domain_seed, so a tag the lifecycle policy has expired cannot fail the apply."
   type        = string
   default     = ""
 
@@ -913,7 +915,7 @@ resource "aws_iam_role_policy" "lambda_domain" {
 }
 
 resource "aws_lambda_permission" "workspaces_agents_consumer" {
-  count = local.domain_functions_enabled ? 1 : 0
+  count = local.image_functions_enabled ? 1 : 0
 
   statement_id  = "AllowTheIntegrationsFunction"
   action        = "lambda:InvokeFunction"

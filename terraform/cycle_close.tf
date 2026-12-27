@@ -1,5 +1,5 @@
 locals {
-  cycle_close_enabled = local.domain_functions_enabled
+  cycle_close_enabled = local.backend_enabled
 
   cycle_close_payload = jsonencode({
     Records = [
@@ -35,7 +35,7 @@ resource "aws_iam_role" "cycle_close_scheduler" {
 }
 
 resource "aws_iam_role_policy" "cycle_close_scheduler" {
-  count = local.cycle_close_enabled ? 1 : 0
+  count = local.cycle_close_enabled && local.image_functions_enabled ? 1 : 0
 
   name = "invoke-issues"
   role = aws_iam_role.cycle_close_scheduler[0].id
@@ -54,7 +54,7 @@ resource "aws_iam_role_policy" "cycle_close_scheduler" {
 }
 
 resource "aws_scheduler_schedule" "cycle_close" {
-  count = local.cycle_close_enabled ? 1 : 0
+  count = local.cycle_close_enabled && local.image_functions_enabled ? 1 : 0
 
   name        = "${local.prefix}-cycle-close"
   description = "Hourly sweep on the hour - creates due recurring issues and rolls unfinished issues of ended cycles into the next cycle."

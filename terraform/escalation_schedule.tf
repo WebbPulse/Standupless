@@ -1,5 +1,5 @@
 locals {
-  escalation_schedule_enabled = local.domain_functions_enabled
+  escalation_schedule_enabled = local.backend_enabled
 
   escalation_schedule_group = "${local.prefix}-escalation"
 
@@ -65,7 +65,7 @@ resource "aws_iam_role" "escalation_scheduler" {
 }
 
 resource "aws_iam_role_policy" "escalation_scheduler" {
-  count = local.escalation_schedule_enabled ? 1 : 0
+  count = local.escalation_schedule_enabled && local.image_functions_enabled ? 1 : 0
 
   name = "invoke-teams-escalation-consumer"
   role = aws_iam_role.escalation_scheduler[0].id
@@ -84,7 +84,7 @@ resource "aws_iam_role_policy" "escalation_scheduler" {
 }
 
 resource "aws_iam_role_policy" "escalation_schedules" {
-  for_each = local.escalation_schedule_enabled ? toset(local.escalation_schedule_users) : toset([])
+  for_each = local.escalation_schedule_enabled && local.image_functions_enabled ? toset(local.escalation_schedule_users) : toset([])
 
   name = "${each.key}-escalation-schedules"
   role = module.lambda_domain[each.key].role_id

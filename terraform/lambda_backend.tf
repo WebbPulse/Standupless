@@ -1,5 +1,5 @@
 locals {
-  backend_enabled = local.domain_functions_enabled
+  backend_enabled = true
 
   backend_artifact_bucket = "webbpulse-lambda-artifacts-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
 

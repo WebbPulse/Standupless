@@ -4,7 +4,7 @@ module "app_secrets" {
 
   name_prefix = local.prefix
 
-  json_generate_carry_enabled = local.domain_functions_enabled
+  json_generate_carry_enabled = local.backend_enabled
 
   secrets = {
     "app" = {
