@@ -55,7 +55,7 @@ from app.common.issue_rules import (
     not_found,
     unprocessable,
 )
-from app.common.issue_totals import issue_list_total
+from app.common.issue_totals import GroupTotalsBy, issue_list_total
 from app.common.issue_trash import delete_issue as trash_issue_row
 from app.common.issue_trash import list_trash, purge_now
 from app.common.issue_trash import restore_issue as restore_issue_row
@@ -152,6 +152,7 @@ def list_issues(
     sort: Annotated[SortField, Query()] = "updated_desc",
     reverse: Annotated[bool, Query()] = False,
     completed_by_recency: Annotated[bool, Query()] = False,
+    totals_by: Annotated[Optional[GroupTotalsBy], Query()] = None,
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     updated_since: Annotated[Optional[datetime], Query()] = None,
@@ -230,7 +231,9 @@ def list_issues(
     the whole list, read from the maintained counts when the filter is a team,
     status, assignee, creator or project scope, so it never walks the list; see
     `issue_list_total`. `status_totals` holds the exact count per status when the
-    counts answered. Later pages and delta reads carry no total.
+    counts answered. `totals_by=assignee` or `totals_by=project` adds `group_totals`,
+    the exact count per assignee or project id with `none` for the rest, when the
+    counts can split the list that way. Later pages and delta reads carry no total.
 
     A delta answer carries a weak `ETag` over its body. Two polls that find the
     same thing answer the same body, so a poll that sends the tag back in
@@ -369,10 +372,12 @@ def list_issues(
             subscribed=subscribed,
             loaded=rows,
             has_more=next_cursor is not None,
+            group_by=totals_by,
         )
         body.total = counted.total.count
         body.total_is_lower_bound = counted.total.is_lower_bound
         body.status_totals = counted.status_totals
+        body.group_totals = counted.group_totals
     return body
 
 

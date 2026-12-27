@@ -5281,6 +5281,7 @@ class IssueReminderListRead(TypedDict):
 
 
 class IssueSyncListRead(TypedDict):
+    group_totals: NotRequired[dict[str, int] | None]
     issues: list[AppCommonApiSchemasIssuesIssueRead]
     next_cursor: NotRequired[str | None]
     removed_ids: NotRequired[list[str]]
