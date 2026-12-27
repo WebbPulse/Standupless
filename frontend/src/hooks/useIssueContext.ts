@@ -65,6 +65,11 @@ export interface IssueContextState {
   /** True until every team's statuses and labels are known, cached or read. */
   isLoading: boolean;
   /**
+   * True while one team's statuses are known ahead of the team config, so
+   * rows can be placed by status before labels, people and cycles are.
+   */
+  statusesOnly?: boolean;
+  /**
    * The state of the team config read behind statuses, labels, people and
    * cycles, so a failed read shows as an error rather than as teams with none.
    */

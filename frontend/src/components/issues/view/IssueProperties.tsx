@@ -49,6 +49,7 @@ import { isPastDue } from '../../../lib/viewerTimezone';
 import Avatar from '../../ui/avatar';
 import { LabelChip } from '../../ui/badge';
 import { PriorityGlyph } from '../../ui/glyphs';
+import { Skeleton } from '../../ui/skeleton';
 import { CycleHoverTrigger } from '../../ui/CycleHoverCard';
 import { ProjectHoverTrigger } from '../../ui/ProjectHoverCard';
 import { StatusIcon } from '../../ui/StatusIcon';
@@ -177,14 +178,19 @@ export const AssigneeCell: React.FC<IssueCellProps> = ({
   issue,
   className,
 }) => {
-  const { update, canEdit, forTeam, context } = useIssueViewEnv();
+  const { update, canEdit, forTeam, context, listsPending } = useIssueViewEnv();
   const own = forTeam(issue.team_id);
   const onFilter = useReadOnlyFilter('assignee');
+  const unnamed = listsPending === true && issue.assignee_id !== null;
   if (onFilter !== undefined) {
     const people = own.people.length > 0 ? own.people : context.people;
     const person = people.find((item) => item.user_id === issue.assignee_id);
     const name =
-      issue.assignee_id === null ? 'No assignee' : personLabel(person);
+      issue.assignee_id === null
+        ? 'No assignee'
+        : unnamed
+          ? 'loading'
+          : personLabel(person);
     return (
       <FilterChipButton
         tooltip={`Filter by assignee: ${name}`}
@@ -196,6 +202,8 @@ export const AssigneeCell: React.FC<IssueCellProps> = ({
       >
         {issue.assignee_id === null ? (
           <LuCircleDashed aria-hidden="true" className="h-3.5 w-3.5" />
+        ) : unnamed ? (
+          <Skeleton className="h-4 w-4 rounded-full" />
         ) : (
           <Avatar name={name} src={personAvatar(person)} size="xs" />
         )}
@@ -208,7 +216,8 @@ export const AssigneeCell: React.FC<IssueCellProps> = ({
       align="end"
       people={own.people.length > 0 ? own.people : context.people}
       value={issue.assignee_id}
-      disabled={!canEdit}
+      disabled={!canEdit || unnamed}
+      loading={unnamed}
       className={cn(ABOVE_LINK, className)}
       {...(context.currentUserId === undefined
         ? {}

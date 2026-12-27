@@ -877,7 +877,7 @@ const columnNames = (): string[] =>
     .filter((name) => statuses.some((status) => status.name === name));
 
 describe('the board while the team config is still being read', () => {
-  it('reads its columns before the config answers and draws them once, in status order', async () => {
+  it('draws its columns before the config answers and keeps their order and reads once it does', async () => {
     let release: () => void = () => undefined;
     configGate = new Promise<void>((resolve) => {
       release = resolve;
@@ -889,8 +889,11 @@ describe('the board while the team config is still being read', () => {
         new Set(listIssues.mock.calls.map(([query]) => query['status_id']))
       ).toEqual(new Set(['st-doing', 'st-todo']));
     });
-    expect(screen.getByLabelText('Loading issues')).toBeInTheDocument();
-    expect(columnNames()).toEqual([]);
+    expect(
+      await screen.findByRole('list', { name: 'Todo' })
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading issues')).not.toBeInTheDocument();
+    expect(columnNames()).toEqual(['Todo', 'Doing', 'Done']);
 
     await act(async () => {
       release();

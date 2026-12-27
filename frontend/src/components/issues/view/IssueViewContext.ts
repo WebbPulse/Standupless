@@ -37,6 +37,8 @@ export interface IssueViewEnv {
   context: IssueContext;
   /** One team's lists, for the pickers on that team's issues. */
   forTeam: (teamId: string) => IssueContext;
+  /** True while rows are drawn before their teams' labels, people and cycles are read. */
+  listsPending?: boolean;
   /** The estimate scale of an issue's team. */
   scaleFor: (teamId: string) => EstimateScale;
   /** Whether an issue's team counts an unestimated issue as one point. Unset counts none. */
