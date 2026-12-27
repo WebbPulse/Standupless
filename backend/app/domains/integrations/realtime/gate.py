@@ -1,22 +1,28 @@
 """The staging access gate's signed cookies, checked on a WebSocket `$connect`.
 
 Staging puts every host behind the shared `staging-access-gate` module. Its login
-Lambda signs three CloudFront cookies, `CloudFront-Policy`, `CloudFront-Signature`
-and `CloudFront-Key-Pair-Id`, scoped to the staging apex so that every host under it
+Lambda signs four CloudFront cookies, `CloudFront-Policy`, `CloudFront-Signature`,
+`CloudFront-Key-Pair-Id` and `CloudFront-Hash-Algorithm`, scoped to the staging apex so that every host under it
 receives them, `realtime.staging.<domain>` included. The HTTP API's authorizer
 admits a request only when those cookies verify, and this module applies the same
 test to a socket before the identity token is looked at:
 
 - one `CloudFront-Key-Pair-Id` value is the gate's own key pair id;
-- one policy and signature pair verifies as RSA PKCS #1 v1.5 over SHA-1 with that
-  key, both in CloudFront's safe base64 alphabet;
+- every `CloudFront-Hash-Algorithm` value is one CloudFront knows, SHA1 or SHA256,
+  and one of them is SHA256; an absent value means SHA1, as it does to CloudFront;
+- one policy and signature pair verifies as RSA PKCS #1 v1.5 over SHA-256 with
+  that key, both in CloudFront's safe base64 alphabet;
 - the policy's resource is `https://*<cookie domain>/*` and its `AWS:EpochTime`
   is still in the future.
 
 The key pair id comes from the module's output through the function's environment,
 and the public key is read from CloudFront by that id at run time and remembered per
 id, so a rotated signing key is picked up by the apply that publishes its new id.
-Nothing here logs a cookie value or a key.
+
+The authorizer still verifies SHA1, but the gate has signed only SHA256 since
+platform-modules 2.89.0, so a SHA1 set is recognised here and never verified: it
+cannot admit a socket, and it does not spoil a SHA256 set beside it. Each refusal is
+logged at INFO with its reason. Nothing here logs a cookie value or a key.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
@@ -45,6 +51,25 @@ POLICY_COOKIE = "CloudFront-Policy"
 
 SIGNATURE_COOKIE = "CloudFront-Signature"
 """The cookie carrying the policy's signature."""
+
+HASH_ALGORITHM_COOKIE = "CloudFront-Hash-Algorithm"
+"""The cookie naming the hash the signature was made with; absent means SHA1."""
+
+KNOWN_HASH_ALGORITHMS = frozenset({"SHA1", "SHA256"})
+"""The `CloudFront-Hash-Algorithm` values CloudFront and the HTTP authorizer recognise."""
+
+VERIFIED_HASH_ALGORITHM = "SHA256"
+"""The one algorithm a signature is verified under; the gate no longer signs SHA1."""
+
+DenialReason = Literal[
+    "no_gate_key_pair_id",
+    "no_policy_or_signature",
+    "sha1_only",
+    "unknown_hash_algorithm",
+    "public_key_unavailable",
+    "no_valid_signed_pair",
+]
+"""Why a `$connect` was refused, as logged."""
 
 MAX_VALUES_PER_COOKIE = 4
 """How many values of one cookie name are tried, the same bound the HTTP authorizer keeps."""
@@ -203,7 +228,7 @@ class GateCookieCheck:
         try:
             policy = _cloudfront_safe_b64decode(policy_cookie)
             signature = _cloudfront_safe_b64decode(signature_cookie)
-            key.verify(signature, policy, padding.PKCS1v15(), hashes.SHA1())  # nosec B303
+            key.verify(signature, policy, padding.PKCS1v15(), hashes.SHA256())
             statements = json.loads(policy.decode()).get("Statement") or []
         except (InvalidSignature, ValueError, AttributeError):
             return False
@@ -224,19 +249,45 @@ class GateCookieCheck:
             event: The API Gateway WebSocket event.
 
         Returns:
-            True when one key pair id is the gate's and one policy and signature pair verifies.
+            True when one key pair id is the gate's, the hash algorithm values name SHA256
+            and nothing CloudFront does not know, and one policy and signature pair verifies.
         """
-        cookies = parse_cookies(event)
+        reason = self._denial(parse_cookies(event))
+        if reason is None:
+            return True
+        _log.info(
+            "A WebSocket connect was refused by the staging gate: %s.",
+            reason,
+            extra={"event": "integrations.realtime.gate_denied", "reason": reason},
+        )
+        return False
+
+    def _denial(self, cookies: Mapping[str, list[str]]) -> DenialReason | None:
+        """Why these cookies do not admit a socket, or None when they do.
+
+        Args:
+            cookies: Cookie names mapped to their distinct values.
+
+        Returns:
+            The reason for refusing, or None to admit.
+        """
         if self._key_pair_id not in cookies.get(KEY_PAIR_ID_COOKIE, []):
-            return False
+            return "no_gate_key_pair_id"
         policies = cookies.get(POLICY_COOKIE, [])
         signatures = cookies.get(SIGNATURE_COOKIE, [])
         if not policies or not signatures:
-            return False
+            return "no_policy_or_signature"
+        algorithms = cookies.get(HASH_ALGORITHM_COOKIE, [])
+        if not all(algorithm in KNOWN_HASH_ALGORITHMS for algorithm in algorithms):
+            return "unknown_hash_algorithm"
+        if VERIFIED_HASH_ALGORITHM not in algorithms:
+            return "sha1_only"
         key = self._key()
         if key is None:
-            return False
-        return any(self._pair_valid(key, policy, signature) for policy in policies for signature in signatures)
+            return "public_key_unavailable"
+        if any(self._pair_valid(key, policy, signature) for policy in policies for signature in signatures):
+            return None
+        return "no_valid_signed_pair"
 
 
 _default_check: GateCookieCheck | None = None
