@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       client:
-        description: Client to tag. `auto` tags what a release merge to main gets, as a push to main does; a single client gets the tag of its manifest version at the dispatched commit.
+        description: Client to tag. `auto` tags what a release merge to main gets, as a push to main does; `cli` gets the tag of its manifest version at the dispatched commit, and `desktop` or `mobile` gets its next patch tag.
         type: choice
         required: false
         default: auto
