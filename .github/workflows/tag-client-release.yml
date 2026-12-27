@@ -113,13 +113,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check the run is on main or staging
+      - name: Check the run is on main
         env:
           REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [ "$REF" != "refs/heads/main" ] && [ "$REF" != "refs/heads/staging" ]; then
-            echo "::error::Client release tags are cut only from main or staging, not '${REF}'."
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Client release tags are cut only from main, not '${REF}'."
             exit 1
           fi
 
