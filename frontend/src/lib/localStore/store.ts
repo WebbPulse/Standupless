@@ -588,8 +588,14 @@ export class LocalStore {
     const upsert = new Map<string, SyncIssue>();
     const teams: TeamMeta[] = [];
     const rebootstrap = new Set(answer.teams_added);
+    const purged = new Set<string>();
     for (const issue of this.mirror.issues.values()) {
-      if (removedTeams.has(issue.team_id)) remove.add(issue.id);
+      if (removedTeams.has(issue.team_id)) purged.add(issue.id);
+    }
+    for (const id of purged) remove.add(id);
+    const purgedBodyKeys: string[] = [];
+    for (const entry of this.mirror.bodies.values()) {
+      if (purged.has(entry.id)) purgedBodyKeys.push(entry.key);
     }
     for (const change of answer.teams) {
       if (removedTeams.has(change.team_id)) continue;
@@ -626,6 +632,9 @@ export class LocalStore {
     }
     if (teams.length > 0 || removedTeams.size > 0) {
       changes.push({ kind: 'teams', upsert: teams, remove: [...removedTeams] });
+    }
+    if (purgedBodyKeys.length > 0) {
+      changes.push({ kind: 'bodies', upsert: [], remove: purgedBodyKeys });
     }
     const access = [
       ...new Set([
