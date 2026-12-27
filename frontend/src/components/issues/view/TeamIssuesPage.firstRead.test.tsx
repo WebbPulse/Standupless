@@ -79,6 +79,7 @@ vi.mock('../../../api/teams', async () => {
     getDisplayDefaults: (workspaceId: string, teamId: string) =>
       getDisplayDefaults(workspaceId, teamId),
     listTeamConfigs: () => Promise.resolve([CONFIG]),
+    listStatuses: () => Promise.resolve(CONFIG.statuses),
   };
 });
 
