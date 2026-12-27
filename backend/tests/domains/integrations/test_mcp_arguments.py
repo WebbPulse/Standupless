@@ -133,6 +133,18 @@ def test_get_issue_takes_id_and_identifier(client: TestClient, repositories: Any
     assert by_key["issue_id"] == issue.issue_id
 
 
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39, "1" * 4301, "01"])
+def test_a_key_with_an_impossible_number_is_refused(
+    client: TestClient, repositories: Any, issue: Issue, digits: str
+) -> None:
+    """A number no issue could have is answered as a malformed key rather than an internal error."""
+    secret = mint_for(repositories, MEMBER, WRITE)
+
+    text = refusal(tool(client, secret, "get_issue", {"issue_key": f"ABC-{digits}"}))
+
+    assert "An issue key looks like ABC-123" in text
+
+
 @pytest.mark.parametrize("name", ["team", "team_key"])
 def test_list_tools_take_team_and_team_key(client: TestClient, repositories: Any, issue: Issue, name: str) -> None:
     """`team` and `team_key` name the team on list_issues and list_triage_issues."""

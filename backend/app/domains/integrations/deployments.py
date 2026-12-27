@@ -54,7 +54,7 @@ from app.common.core.config import settings
 from app.common.db.dynamo.github import RELEASE_SOURCE_DEPLOYMENTS, CompareResult, GithubRepository, IssueLink
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.releases import PipelineStage, Release
-from app.common.issue_key_search import commit_subject, own_keys
+from app.common.issue_key_search import KEY_NUMBER, commit_subject, own_keys
 from app.common.planning_rules import unprocessable
 
 _log = logging.getLogger(__name__)
@@ -83,9 +83,9 @@ HOLD_CLAIM_TTL_SECONDS = 7 * 3600
 PULL_READS_MAX = 30
 """How many pull requests one deployment reads for the keys its commits do not name."""
 
-_PULL_NUMBER = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
+_PULL_NUMBER = re.compile(rf"(?:\(#({KEY_NUMBER})\)\s*$|^Merge pull request #({KEY_NUMBER})\b)")
 
-_KEY_LIKE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{0,9}-[1-9]\d*(?![0-9])")
+_KEY_LIKE = re.compile(rf"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]{{0,9}}-{KEY_NUMBER}")
 
 _T = TypeVar("_T")
 

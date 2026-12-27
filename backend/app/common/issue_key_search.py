@@ -25,6 +25,15 @@ Prefixes = Mapping[str, str | Sequence[str]]
 """Each team id mapped to its key prefix, or to its current prefix then its retired ones."""
 
 
+KEY_NUMBER = r"[1-9]\d{0,8}(?!\d)"
+"""The number in an issue key or a pull request citation: one to nine digits with no leading zero.
+
+The text comes from anyone who can push or open a pull request, and a number of 39
+digits or more cannot be written to DynamoDB, so a longer run of digits is not a
+number at all rather than a shorter one naming another issue.
+"""
+
+
 @dataclass(frozen=True)
 class FoundKey:
     """One issue key found in a pull request, and whether it closes on merge.
@@ -52,9 +61,9 @@ def key_pattern(prefix: str) -> re.Pattern[str]:
     Bounded on both sides so `ABC-12` in `XABC-123` is not a match, and the prefix
     is escaped because it comes from stored data rather than from this module. The
     number is matched only as issued, with no leading zero, so a branch such as
-    `tw/abc-0122-x` names no issue rather than ABC-122.
+    `tw/abc-0122-x` names no issue rather than ABC-122, and with at most nine digits.
     """
-    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(prefix)}-([1-9]\d*)(?![0-9])", re.IGNORECASE)
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(prefix)}-({KEY_NUMBER})", re.IGNORECASE)
 
 
 def _team_prefixes(prefixes: Prefixes) -> list[tuple[str, str, str]]:
@@ -237,7 +246,10 @@ _MERGE_COMMIT_SUBJECT = re.compile(r"^Merge pull request #\d+\b")
 _MERGE_COMMIT_BRANCH = re.compile(r"^Merge pull request #\d+ from [^/\s]+/(\S+)")
 """The branch a merge commit's first line says the merged pull request came from."""
 
-_KEY_RUN = r"[A-Za-z][A-Za-z0-9]*-[1-9]\d*(?:(?:\s*(?:[,/&+]|\band\b)\s*|\s+)[A-Za-z][A-Za-z0-9]*-[1-9]\d*)*"
+_ANY_KEY = rf"[A-Za-z][A-Za-z0-9]*-{KEY_NUMBER}"
+"""One key under any prefix."""
+
+_KEY_RUN = rf"{_ANY_KEY}(?:(?:\s*(?:[,/&+]|\band\b)\s*|\s+){_ANY_KEY})*"
 """One or more keys joined by spaces, commas, slashes, ampersands, pluses or `and`."""
 
 _LEADING_KEYS = re.compile(rf"^[\[(]?\s*{_KEY_RUN}\s*[\])]?", re.IGNORECASE)

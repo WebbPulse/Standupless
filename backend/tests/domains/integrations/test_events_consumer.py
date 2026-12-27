@@ -504,6 +504,38 @@ def test_a_key_added_to_the_title_of_a_draft_links_without_moving(
     assert after.status_id == before.status_id
 
 
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39, "1" * 4301])
+def test_a_push_with_an_oversized_key_still_records_its_real_keys(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+    digits: str,
+) -> None:
+    """A key too long to be one is ignored rather than failing the message to the dead letter queue."""
+    events.handle_record(
+        repositories,
+        sqs_record(
+            {
+                "event": "push",
+                "delivery": "d2",
+                "body": {
+                    "installation": {"id": int(INSTALLATION_ID)},
+                    "repository": {"id": int(REPOSITORY_ID), "full_name": REPOSITORY_FULL_NAME},
+                    "commits": [
+                        {"id": "ffff0000", "message": f"ABC-{digits}: work (#{digits})"},
+                        {"id": "abc1234def5678", "message": "ABC-1: work"},
+                    ],
+                },
+            }
+        ),
+    )
+
+    activity = repositories.activity.list_for_issue(WORKSPACE, issue.issue_id).items
+    assert [row["to_value"]["sha"] for row in activity if row["field"] == "github_commit"] == ["abc1234def5678"]
+
+
 def test_a_push_records_activity_and_moves_nothing(
     repositories: Any,
     installed: str,
