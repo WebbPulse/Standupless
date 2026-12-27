@@ -655,6 +655,25 @@ def test_a_backfill_refuses_an_unmapped_environment_and_a_bad_cursor(
     assert bad.value.status_code == 422
 
 
+@pytest.mark.parametrize("digits", ["1" * 20, "1" * 900, "\u00b2"])
+@pytest.mark.parametrize("cursor", ["{repository}:{digits}:1", "{repository}:20:{digits}"])
+def test_a_backfill_refuses_a_cursor_with_an_unreadable_number(
+    repositories: Any, installed: str, github: FakeGitHub, cursor: str, digits: str
+) -> None:
+    """A deployment id or page too long to be one, or not a decimal number, is a 422 like any other bad cursor."""
+    from fastapi import HTTPException
+
+    _pin(repositories)
+    with pytest.raises(HTTPException) as refused:
+        backfill(
+            repositories,
+            WORKSPACE,
+            TEAM,
+            ReleaseBackfill(cursor=cursor.format(repository=REPOSITORY_ID, digits=digits)),
+        )
+    assert refused.value.status_code == 422
+
+
 def _three_deployments(repositories: Any, github: FakeGitHub) -> None:
     """A pinned repository with a Production stage and three past deployments, two naming ABC-1 and ABC-2."""
     _pin(repositories)
@@ -1410,7 +1429,7 @@ def test_a_body_mention_still_reads_the_pull_request_title(
 class FakeRun:
     """What GitHub answers about a commit's deployments, the jobs behind them and their check suites."""
 
-    deployments: list[tuple[int, str | None, int | None]] = field(default_factory=list)
+    deployments: list[tuple[int, str | None, int | str | None]] = field(default_factory=list)
     jobs: dict[int, tuple[str, int]] = field(default_factory=dict)
     suites: dict[int, tuple[str, str | None]] = field(default_factory=dict)
     forbidden: bool = False
@@ -1485,6 +1504,58 @@ def _held_issue(repositories: Any, github: FakeGitHub) -> tuple[Any, Any]:
     github.messages = {THIRD: "Merge pull request #230 from acme/promote/2026-10-07-b\n\nABC-1"}
     github.merges = {THIRD: PROMOTION}
     return issue, done
+
+
+@pytest.mark.parametrize("digits", ["1" * 20, "1" * 4301])
+def test_a_status_linking_an_oversized_job_id_does_not_stop_the_release(
+    repositories: Any,
+    installed: str,
+    github: FakeGitHub,
+    run: FakeRun,
+    rechecks: list[dict[str, Any]],
+    digits: str,
+) -> None:
+    """A job id too long to be one reads as no Actions job, and the commit's real job still decides."""
+    _held_issue(repositories, github)
+    run.deployments = [(101, "success", digits), (100, "success", 1000)]
+    run.jobs = {1000: ("deploy / Resolve", 7)}
+    run.suites = {7: ("completed", "success")}
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(THIRD))
+
+    assert len(_releases(repositories)) == 1
+    assert rechecks == []
+
+
+def test_an_oversized_job_id_does_not_settle_a_running_deploy(
+    repositories: Any, installed: str, github: FakeGitHub, run: FakeRun, rechecks: list[dict[str, Any]]
+) -> None:
+    """One unreadable status leaves the verdict to the commit's real job, whose unfinished run holds the release."""
+    _held_issue(repositories, github)
+    run.deployments = [(101, "success", "1" * 4301), (100, "success", 1000)]
+    run.jobs = {1000: ("deploy / Resolve", 7)}
+    run.suites = {7: ("in_progress", None)}
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(THIRD))
+
+    assert _releases(repositories) == []
+    assert len(rechecks) == 1
+
+
+def test_a_job_id_of_nineteen_digits_is_still_read(
+    repositories: Any, installed: str, github: FakeGitHub, run: FakeRun, rechecks: list[dict[str, Any]]
+) -> None:
+    """The largest 64-bit job id names its job, whose unfinished run holds the release."""
+    _held_issue(repositories, github)
+    job_id = 2**63 - 1
+    run.deployments = [(100, "success", job_id)]
+    run.jobs = {job_id: ("deploy / Resolve", 7)}
+    run.suites = {7: ("in_progress", None)}
+
+    handle_deployment_status(repositories, WORKSPACE, _delivery(THIRD))
+
+    assert _releases(repositories) == []
+    assert len(rechecks) == 1
 
 
 def test_an_early_job_succeeding_holds_the_stage_until_the_run_finishes(

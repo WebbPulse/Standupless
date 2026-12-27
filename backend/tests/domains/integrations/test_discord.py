@@ -487,6 +487,9 @@ def test_show_answers_an_issue_only_to_a_member_who_can_see_it(
     assert embed["url"].endswith("/issues/ABC-1")
     assert shown["data"]["allowed_mentions"] == {"parse": []}
 
+    for no_key in ("abc-01", f"abc-{'1' * 39}", f"abc-{'1' * 4301}"):
+        assert not _slash(discord_client, "show", key=no_key)["data"].get("embeds")
+
     hidden = _slash(discord_client, "show", user="D_GUEST", key="XYZ-1")
     assert "No issue" in hidden["data"]["content"]
     assert "embeds" not in hidden["data"]

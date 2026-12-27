@@ -14,12 +14,13 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.issues import TITLE_MAX
 from app.common.db.dynamo.issues import Issue
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_keys import display_key
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_rules import team_role
 from app.domains.integrations.outbound.payloads import Links
 
-ISSUE_KEY = re.compile(r"^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,9})$")
+ISSUE_KEY = re.compile(rf"^([A-Za-z][A-Za-z0-9]{{0,9}})-({KEY_NUMBER})$")
 
 MAX_TEAM_OPTIONS = 100
 

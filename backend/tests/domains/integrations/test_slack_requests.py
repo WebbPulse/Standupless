@@ -289,8 +289,9 @@ def test_answers_are_parsed_and_each_problem_is_named_under_its_question() -> No
     assert "required" in errors["field:happened"]
     assert answers == {"repro": False}
 
-    _, errors = request_forms.parse_answers(template, _values(severity="7"))
-    assert set(errors) == {"field:severity"}
+    for unknown in ("7", "1" * 4301, "\u00b2"):
+        _, errors = request_forms.parse_answers(template, _values(severity=unknown))
+        assert set(errors) == {"field:severity"}
 
 
 def test_only_forms_offered_in_slack_in_teams_the_person_can_write_are_listed(

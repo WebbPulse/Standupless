@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.github import IssueLink, link_key
@@ -155,3 +156,21 @@ def test_the_matcher_ignores_queries_with_nothing_to_match() -> None:
     assert link_matcher("   ") is None
     assert link_matcher("ENG-12") is None
     assert link_matcher("repo#3") is not None
+
+
+@pytest.mark.parametrize("digits", ["1" * 10, "1" * 39])
+def test_an_oversized_number_names_no_pull_request(
+    client: TestClient, repositories: Any, issue: Any, digits: str
+) -> None:
+    """A number too long to be a pull request's is searched as words and answers nothing, not an error."""
+    put_link(repositories, issue, 42, "Initial work", updated_ms=1)
+    sign_in(client, OWNER)
+
+    for query in (digits, f"#{digits}", f"app#{digits}", f"acme/app#{digits}"):
+        assert numbers(client, query) == []
+
+
+@pytest.mark.parametrize("query", ["1" * 4301, f"#{'1' * 4301}", f"acme/app#{'1' * 4301}"])
+def test_a_number_longer_than_an_integer_can_be_read_still_makes_a_search(query: str) -> None:
+    """The matcher holds without the route's cap on the query's length."""
+    assert link_matcher(query) is not None

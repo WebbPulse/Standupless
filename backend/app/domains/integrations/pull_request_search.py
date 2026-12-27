@@ -23,14 +23,15 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.github import IssueLink
 from app.common.db.dynamo.search_index import parse_query
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_keys import current
 from app.common.issue_privacy import can_see_issue
 from app.domains.integrations.schemas.pull_requests import PullRequestHitRead
 
-PR_REFERENCE = re.compile(r"^(?:([A-Za-z0-9_.-]+)/)?([A-Za-z0-9_.-]+)#(\d+)$")
+PR_REFERENCE = re.compile(rf"^(?:([A-Za-z0-9_.-]+)/)?([A-Za-z0-9_.-]+)#({KEY_NUMBER})$")
 """`owner/repo#12` or `repo#12`, the way GitHub writes a pull request reference."""
 
-BARE_NUMBER = re.compile(r"^#?(\d+)$")
+BARE_NUMBER = re.compile(rf"^#?({KEY_NUMBER})$")
 """A pull request number on its own, as typed after the picker's `#`."""
 
 ISSUE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,5}-\d+$")

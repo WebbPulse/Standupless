@@ -16,10 +16,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sys
 
 from fastapi import Request, Response, status
 
 from app.common.api.dependencies.repositories import Repositories
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 
 _log = logging.getLogger(__name__)
 
@@ -51,12 +53,14 @@ def _declared_length(request: Request) -> int | None:
         request: The incoming request.
 
     Returns:
-        The declared size, or `None` when the header is absent or not a number.
+        The declared size, or `None` when the header is absent or not a number. A number too
+        long to read answers `sys.maxsize`, which is over any cap.
     """
     raw = request.headers.get("content-length")
-    if raw is None or not raw.strip().isdigit():
+    if raw is None or not raw.strip().isdecimal():
         return None
-    return int(raw)
+    declared = bounded_int(raw.strip(), ID_DIGITS)
+    return sys.maxsize if declared is None else declared
 
 
 async def _read_capped(request: Request, limit: int) -> bytes | None:

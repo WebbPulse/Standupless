@@ -22,6 +22,7 @@ from urllib.parse import quote
 import httpx
 from webbpulse.integrations.github import GitHubError, GitHubNotFound
 
+from app.common.bounded_digits import ID_DIGITS
 from app.domains.integrations.github_issues import _identifier, _is_sha, _object, _request, repository_path
 
 DEPLOYMENT_PAGE_SIZE = 30
@@ -253,7 +254,7 @@ DEPLOY_RUNNING = "running"
 DEPLOY_FAILED = "failed"
 """What deployed the commit to the environment finished, and did not pass."""
 
-_JOB_LINK = re.compile(r"/actions/runs/\d+/job/(\d+)")
+_JOB_LINK = re.compile(rf"/actions/runs/\d+/job/(\d{{1,{ID_DIGITS}}})(?!\d)")
 
 _FINISHED_STATES = frozenset({SUCCESS, "inactive", "failure", "error"})
 

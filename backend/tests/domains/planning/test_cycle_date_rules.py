@@ -294,3 +294,20 @@ def test_a_name_ending_in_a_number_renumbers_the_chain(client: TestClient, repos
     created = ensure_cycles(repositories.planning, settings, later).created
     assert created
     assert created[0].name == "Cycle 43"
+
+
+def test_a_name_ending_in_an_oversized_number_renames_without_renumbering(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """A number too long to store is only part of the name, and the cycle keeps the number it had."""
+    sign_in(client, MEMBER)
+    settings = default_cycle_settings(WORKSPACE, TEAM).model_copy(update={"enabled": True})
+    ensure_cycles(repositories.planning, settings, TODAY)
+    chain = sorted(repositories.planning.list_for_roadmap(WORKSPACE, TEAM), key=lambda c: c.start_date)
+    name = f"Sprint {'1' * 39}"
+
+    response = _patch(client, workspace, chain[0].cycle_id, name=name)
+
+    assert response.status_code == 200, response.text
+    renamed = sorted(repositories.planning.list_for_roadmap(WORKSPACE, TEAM), key=lambda c: c.start_date)
+    assert [(c.name, c.number) for c in renamed] == [(name, 1), ("Cycle 2", 2), ("Cycle 3", 3)]
