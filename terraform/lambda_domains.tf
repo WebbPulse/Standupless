@@ -308,38 +308,27 @@ locals {
     ])
   }
 
-  lambda_domain_derived_host = var.environment == "production" ? "standupless.dev" : "staging.standupless.dev"
-
-  lambda_domain_urls_derived = local.custom_domain && local.domain_name == local.lambda_domain_derived_host
-
-  lambda_domain_disabled_resources = merge(
-    local.github_queues_enabled ? {} : { GITHUB_EVENTS_QUEUE_URL = "", WEBHOOK_DISPATCH_QUEUE_URL = "" },
-    local.workspace_export_enabled ? {} : { WORKSPACE_EXPORT_QUEUE_URL = "" },
-    local.issue_import_enabled ? {} : { ISSUE_IMPORT_QUEUE_URL = "" },
-    local.email_intake_enabled ? {} : { EMAIL_INTAKE_BUCKET = "" },
-    local.team_purge_enabled ? {} : { for stage in local.team_purge_stages : "TEAM_PURGE_${upper(stage)}_QUEUE_URL" => "" },
-  )
-
   lambda_domain_environment = {
     for name, domain in local.lambda_domain_catalog : name => merge(
       {
-        APP_ENVIRONMENT = var.environment
-        RESOURCE_PREFIX = local.prefix
-        AWS_ACCOUNT_ID  = data.aws_caller_identity.current.account_id
+        DEBUG                 = "false"
+        APP_ENVIRONMENT       = var.environment
+        DYNAMODB_TABLE_PREFIX = local.prefix
+
+        RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
+
+        FRONTEND_URL    = local.frontend_url
+        API_URL         = local.api_url
+        ALLOWED_ORIGINS = local.allowed_origins
 
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "https://xray.${var.aws_region}.amazonaws.com/v1/traces"
 
         IDENTITY_ISSUER   = local.identity_issuer
         IDENTITY_AUDIENCE = local.identity_audience
+        IDENTITY_JWKS_URL = "${local.identity_issuer}/.well-known/jwks.json"
 
         BILLING_ENABLED          = tostring(var.billing_enabled)
         PLAN_LIMIT_E2E_EXEMPTION = tostring(var.plan_limit_e2e_exemption_enabled)
-      },
-      local.lambda_domain_disabled_resources,
-      local.lambda_domain_urls_derived ? {} : {
-        FRONTEND_URL    = local.frontend_url
-        API_URL         = local.api_url
-        ALLOWED_ORIGINS = local.allowed_origins
       },
       domain.secrets ? { APP_SECRETS_ARN = module.app_secrets.arns["app"] } : {},
       name == "workspaces" ? {
@@ -347,11 +336,35 @@ locals {
         IDENTITY_E2E_USER_IDS    = jsonencode(var.identity_e2e_user_ids)
       } : {},
 
+      contains(concat(["discussion", "discussion-purge-consumer"], keys(local.icon_object_prefixes), local.workspace_export_object_users, local.issue_import_object_users, local.email_intake_users), name) ? { ATTACHMENTS_BUCKET = module.attachments_bucket.bucket_id } : {},
+
+      contains(["workspaces", "integrations"], name) ? {
+        WORKSPACE_EXPORT_QUEUE_URL = local.workspace_export_enabled ? module.workspace_export_queue[0].queue_url : ""
+      } : {},
+
       contains(local.email_intake_users, name) ? {
         EMAIL_INTAKE_DOMAIN = local.email_intake_enabled ? local.email_intake_domain : ""
+        EMAIL_INTAKE_BUCKET = local.email_intake_enabled ? module.email_intake_bucket[0].bucket_id : ""
+      } : {},
+
+      contains(local.issue_import_object_users, name) ? {
+        ISSUE_IMPORT_QUEUE_URL = local.issue_import_enabled ? module.issue_import_queue[0].queue_url : ""
+      } : {},
+
+      contains(["teams", "integrations"], name) ? {
+        TEAM_PURGE_DISCUSSION_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["discussion"].queue_url : ""
       } : {},
 
       contains(local.escalation_schedule_users, name) ? local.escalation_schedule_environment : {},
+
+      name == "identity" ? {
+        TEAM_PURGE_WORKSPACES_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["workspaces"].queue_url : ""
+      } : {},
+
+      contains(keys(local.team_purge_consumer_stages), name) && local.team_purge_enabled ? {
+        for stage in lookup(local.team_purge_senders, name, []) :
+        "TEAM_PURGE_${upper(stage)}_QUEUE_URL" => module.team_purge_queue[stage].queue_url
+      } : {},
 
       contains(["integrations-stream-consumer", "integrations-realtime-consumer"], name) ? {
         REALTIME_ENDPOINT_URL = local.realtime_enabled ? local.realtime_management_url : ""
@@ -363,7 +376,12 @@ locals {
       } : {},
 
       name == "views-notify-consumer" ? {
-        EMAIL_INTAKE_DOMAIN = local.email_intake_enabled ? local.email_intake_domain : ""
+        WEBHOOK_DISPATCH_QUEUE_URL = local.github_queues_enabled ? module.webhook_dispatch_queue[0].queue_url : ""
+        EMAIL_INTAKE_DOMAIN        = local.email_intake_enabled ? local.email_intake_domain : ""
+      } : {},
+
+      contains(["discussion", "issues", "planning"], name) ? {
+        WEBHOOK_DISPATCH_QUEUE_URL = local.github_queues_enabled ? module.webhook_dispatch_queue[0].queue_url : ""
       } : {},
 
       name == "workspaces-agents-consumer" ? {
@@ -371,7 +389,9 @@ locals {
       } : {},
 
       startswith(name, "integrations") ? {
-        GITHUB_APP_SLUG = var.github_app_slug
+        GITHUB_APP_SLUG            = var.github_app_slug
+        GITHUB_EVENTS_QUEUE_URL    = local.github_queues_enabled ? module.github_events_queue[0].queue_url : ""
+        WEBHOOK_DISPATCH_QUEUE_URL = local.github_queues_enabled ? module.webhook_dispatch_queue[0].queue_url : ""
 
         # ANY /api/mcp carries authorization_type NONE so the endpoint can answer the
         # discovery challenge itself, so no authorizer runs and this function verifies the
@@ -394,28 +414,41 @@ locals {
       } : {},
 
       name == "identity" ? merge({
+        IDENTITY_ENVIRONMENT       = var.environment
+        IDENTITY_PRODUCT_NAME      = "Standupless"
+        IDENTITY_RP_NAME           = "Standupless"
+        IDENTITY_SUPPORT_EMAIL     = "support@${local.active_domain}"
+        IDENTITY_FRONTEND_BASE_URL = local.frontend_url
+        IDENTITY_MCP_LOGIN_URL     = "${local.frontend_url}/login"
+
+        IDENTITY_MCP_INCLUDE_GRANTED_SCOPES = "true"
+
+        IDENTITY_EMAIL_FROM            = local.email_from
+        IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
+
+        IDENTITY_REGISTRATION_ENABLED    = "true"
+        IDENTITY_REGISTRATION_ATTRIBUTES = jsonencode(["display_name"])
+
+        IDENTITY_TOTP_CIPHER = "secret"
+
         IDENTITY_EPHEMERAL_USERS_ENABLED = tostring(var.ephemeral_users_enabled)
 
         IDENTITY_PASSKEYS_ENABLED       = tostring(var.passkeys_enabled)
         IDENTITY_PASSKEYS_PASSWORDLESS  = tostring(var.passkeys_passwordless)
         IDENTITY_PASSKEYS_SECOND_FACTOR = tostring(var.passkeys_second_factor)
 
-        IDENTITY_GOOGLE_CLIENT_ID = var.oauth_google_client_id
-        IDENTITY_GITHUB_CLIENT_ID = var.oauth_github_client_id
-        IDENTITY_APPLE_CLIENT_ID  = var.oauth_apple_client_id
-        IDENTITY_APPLE_TEAM_ID    = var.oauth_apple_team_id
-        IDENTITY_APPLE_KEY_ID     = var.oauth_apple_key_id
+        IDENTITY_WEBAUTHN_ORIGINS = local.identity_webauthn_origins
+
+        IDENTITY_OAUTH_REDIRECT_URIS = local.identity_oauth_redirect_uris
+        IDENTITY_GOOGLE_CLIENT_ID    = var.oauth_google_client_id
+        IDENTITY_GITHUB_CLIENT_ID    = var.oauth_github_client_id
+        IDENTITY_APPLE_CLIENT_ID     = var.oauth_apple_client_id
+        IDENTITY_APPLE_TEAM_ID       = var.oauth_apple_team_id
+        IDENTITY_APPLE_KEY_ID        = var.oauth_apple_key_id
 
         IDENTITY_DESKTOP_HANDOFF_SCHEMES = jsonencode(var.desktop_handoff_schemes)
 
         IDENTITY_E2E_USER_IDS = jsonencode(var.identity_e2e_user_ids)
-        },
-
-        local.lambda_domain_urls_derived ? {} : { IDENTITY_SUPPORT_EMAIL = "support@${local.active_domain}" },
-
-        domain.ses ? {} : {
-          IDENTITY_EMAIL_FROM            = local.email_from
-          IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
         },
 
       module.identity.identity_environment) : {},

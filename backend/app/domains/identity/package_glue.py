@@ -27,10 +27,8 @@ one pays for the read and a cold start that serves anything else never does.
 
 from __future__ import annotations
 
-import os
 from functools import partial
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import APIRouter
@@ -50,61 +48,12 @@ OAUTH_SECRET_KEYS = {
     "apple": "OAUTH_APPLE_CLIENT_SECRET",
 }
 
-IDENTITY_ENV_PREFIX = "IDENTITY_"
-"""The prefix the package reads each `IdentitySettings` field from the environment under."""
-
-
-def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
-    """The `IdentitySettings` fields a deployed environment derives rather than reads.
-
-    Each follows from a product setting the function already has: the environment, the
-    product name, the SPA origin, the issuer, and the sender and configuration set the
-    product's own mail uses. Two are product policy rather than configuration: TOTP seeds
-    are sealed with the app secret's master key, and a re-authorization keeps the scopes
-    a client already holds. A field whose `IDENTITY_*` variable is set, even empty, keeps
-    the variable's value. Nothing is derived without `RESOURCE_PREFIX`, which is the state
-    of a local run and of the test suite, so those keep the package's defaults.
-
-    Args:
-        settings: The product settings.
-
-    Returns:
-        Each derived field's value, keyed by its `IdentitySettings` field name, leaving out
-        every field the environment names.
-    """
-    if not settings.RESOURCE_PREFIX.strip():
-        return {}
-    frontend = settings.frontend_base_url
-    host = urlparse(frontend).hostname or "localhost"
-    derived: dict[str, Any] = {
-        "environment": settings.APP_ENVIRONMENT,
-        "product_name": settings.PROJECT_NAME,
-        "rp_name": settings.PROJECT_NAME,
-        "frontend_base_url": frontend,
-        "mcp_login_url": f"{frontend}/login",
-        "webauthn_origins": [frontend],
-        "support_email": f"support@{host}",
-        "totp_cipher": "secret",
-        "mcp_include_granted_scopes": True,
-    }
-    if settings.EMAIL_FROM:
-        derived["email_from"] = settings.EMAIL_FROM
-    if settings.SES_CONFIGURATION_SET:
-        derived["ses_configuration_set"] = settings.SES_CONFIGURATION_SET
-    issuer = settings.IDENTITY_ISSUER.strip().rstrip("/")
-    if issuer:
-        derived["oauth_redirect_uris"] = [f"{issuer}/oauth/callback"]
-    named = {key.upper() for key in os.environ}
-    return {field: value for field, value in derived.items() if f"{IDENTITY_ENV_PREFIX}{field.upper()}" not in named}
-
 
 def build_identity_settings(settings: "Settings") -> Any:
-    """`IdentitySettings` for this product, from the environment and the product settings.
+    """`IdentitySettings` for this product, read straight from the environment.
 
-    Most fields arrive through an `IDENTITY_*` variable Terraform sets. Those that follow
-    from a product setting come from `derived_identity_fields` instead, which keeps the
-    function's environment under Lambda's 4 KB limit. Raises `ValidationError` on a bad
-    environment.
+    Every field arrives through an `IDENTITY_*` variable Terraform sets, so this is
+    very nearly a bare constructor call. Raises `ValidationError` on a bad environment.
 
     `mcp_scopes_supported` is pinned to this product's scope set. The authorization
     server may grant only what a route will honour, and an environment that could set
@@ -124,8 +73,8 @@ def build_identity_settings(settings: "Settings") -> Any:
     from app.common.email.brand import BRAND_ACCENT, BRAND_ACCENT_DARK, EMAIL_THEME, logo_url
     from app.domains.identity.oauth_server_glue import MCP_SCOPES
 
+    del settings
     return IdentitySettings(  # pyright: ignore[reportCallIssue]
-        **derived_identity_fields(settings),
         mcp_scopes_supported=list(MCP_SCOPES),
         unverified_sessions=False,
         registration_attributes=["display_name"],
