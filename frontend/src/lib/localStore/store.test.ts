@@ -3,7 +3,8 @@
  * tabs follow its broadcasts, leadership passes on close without a second
  * bootstrap, a schema bump discards the old database, another person's
  * database is deleted at start-up, a wipe closes every tab,
- * and eviction under a small budget drops closed work before open work.
+ * eviction under a small budget drops closed work before open work, and the
+ * leader keeps the store current from the change feed.
  */
 
 import { IDBFactory } from 'fake-indexeddb';
@@ -12,12 +13,17 @@ import {
   ChannelHub,
   FakeLocks,
   FakeSource,
+  FakeTriggers,
+  syncChanges,
   syncIssue,
+  syncReference,
   type FakeTeam,
 } from '../../test/localStore';
 import { openLocalDatabase } from './database';
 import { LOCAL_STORE_SCHEMA_VERSION, localStoreName } from './names';
+import { PULL_FALLBACK_DOWN_MS } from './puller';
 import { LocalStore, type LocalStoreOptions } from './store';
+import { StoreMessageSchema } from './types';
 import { wipeLocalStores } from './wipe';
 
 const USER = 'user-1';
@@ -370,5 +376,260 @@ describe('LocalStore bodies', () => {
     await vi.waitFor(() => {
       expect(leader.readBody('e1', 'v1')).toBe('From follower');
     });
+  });
+});
+
+describe('LocalStore change pull', () => {
+  const CURSOR = '2026-12-18T00:00:00Z';
+
+  it('sends the cursor held for each team and the reference tag', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    await store.pull();
+
+    expect(source.changeCalls).toEqual([
+      {
+        cursors: { eng: `${CURSOR}#eng`, ops: `${CURSOR}#ops` },
+        reference_etag: 'etag-1',
+      },
+    ]);
+  });
+
+  it('applies changed and removed rows, advances the cursor and tells the followers', async () => {
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b' });
+    await leader.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c2',
+            issues: [syncIssue('e1', 'eng', { revision: 2, title: 'Moved' })],
+            removed_ids: ['e2'],
+          },
+          { team_id: 'ops', cursor: 'c2-ops' },
+        ],
+      })
+    );
+
+    await leader.pull();
+    await vi.waitFor(() => {
+      expect(follower.mirror.issues.has('e2')).toBe(false);
+    });
+
+    expect(leader.mirror.issues.get('e1')?.title).toBe('Moved');
+    expect(follower.mirror.issues.get('e1')?.title).toBe('Moved');
+    expect(await storedIssueIds()).toEqual(['e1', 'e3', 'o1']);
+    expect(leader.mirror.teams.get('eng')?.cursor).toBe('c2');
+    await leader.pull();
+    expect(source.changeCalls[1]?.cursors).toEqual({
+      eng: 'c2',
+      ops: 'c2-ops',
+    });
+  });
+
+  it('never lets a stale delta row overwrite a newer one', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c2',
+            issues: [syncIssue('e1', 'eng', { revision: 5, title: 'New' })],
+          },
+        ],
+      }),
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c3',
+            issues: [syncIssue('e1', 'eng', { revision: 4, title: 'Old' })],
+          },
+        ],
+      })
+    );
+
+    await store.pull();
+    await store.pull();
+
+    expect(store.mirror.issues.get('e1')?.title).toBe('New');
+    expect(store.mirror.issues.get('e1')?.revision).toBe(5);
+  });
+
+  it('applies every change made during a gap exactly once across overlapping re-reads', async () => {
+    const triggers = new FakeTriggers(false);
+    const store = await openTab({ triggers });
+    await store.whenIdle();
+    const gap = [
+      syncIssue('e1', 'eng', { revision: 2, title: 'First' }),
+      syncIssue('n1', 'eng', { revision: 1, title: 'Created' }),
+    ];
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c2', issues: gap }],
+      }),
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c3',
+            issues: [
+              ...gap,
+              syncIssue('e3', 'eng', { revision: 2, title: 'Later' }),
+            ],
+          },
+        ],
+      })
+    );
+    const posted = hub.posted.length;
+
+    triggers.setHealthy(true);
+    await store.whenIdle();
+    await store.pull();
+
+    const upserted = hub.posted.slice(posted).flatMap(({ message }) => {
+      const parsed = StoreMessageSchema.safeParse(message);
+      return parsed.success &&
+        parsed.data.type === 'change' &&
+        parsed.data.change.kind === 'issues'
+        ? parsed.data.change.upsert.map((row) => row.id)
+        : [];
+    });
+    expect(upserted.sort()).toEqual(['e1', 'e3', 'n1']);
+    expect(store.mirror.issues.get('e1')?.title).toBe('First');
+    expect(store.mirror.issues.get('n1')?.title).toBe('Created');
+    expect(store.mirror.teams.get('eng')?.cursor).toBe('c3');
+  });
+
+  it('purges every row and the cursor of a team it can no longer read', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c2' }],
+        teams_removed: ['ops'],
+      })
+    );
+
+    await store.pull();
+
+    expect(store.mirror.issuesOfTeam('ops')).toEqual([]);
+    expect(store.mirror.teams.has('ops')).toBe(false);
+    expect(store.mirror.meta?.access).toEqual(['eng']);
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3']);
+  });
+
+  it('bootstraps a team it can newly read and replaces the reference', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    source.teams['new'] = { active: [syncIssue('n1', 'new')], closed: [] };
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'c2' },
+          { team_id: 'ops', cursor: 'c2' },
+        ],
+        teams_added: ['new'],
+        reference: syncReference(['eng', 'ops', 'new'], 'etag-2'),
+      })
+    );
+
+    await store.pull();
+
+    expect(store.mirror.issuesOfTeam('new').map((issue) => issue.id)).toEqual([
+      'n1',
+    ]);
+    expect(store.mirror.teams.get('new')?.cursor).toBe(`${CURSOR}#new`);
+    expect(store.mirror.reference?.etag).toBe('etag-2');
+    expect(store.mirror.meta).toMatchObject({
+      reference_etag: 'etag-2',
+      access: ['eng', 'ops', 'new'],
+    });
+  });
+
+  it('bootstraps only the team the feed asks to resync, dropping rows the gap removed', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.requestClosed('eng');
+    const team = source.teams['eng'];
+    if (team === undefined) throw new Error('eng is missing');
+    team.active = [
+      syncIssue('e1', 'eng', { revision: 3 }),
+      syncIssue('e4', 'eng'),
+    ];
+    const opsPagesBefore = source.pageCalls.filter((call) =>
+      call.startsWith('ops:')
+    ).length;
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'stale', resync_required: true },
+          { team_id: 'ops', cursor: 'c2' },
+        ],
+      })
+    );
+
+    await store.pull();
+
+    expect(
+      store.mirror
+        .issuesOfTeam('eng')
+        .map((issue) => issue.id)
+        .sort()
+    ).toEqual(['e1', 'e4']);
+    expect(store.mirror.issuesOfTeam('ops')).toHaveLength(1);
+    expect(store.mirror.teams.get('eng')).toMatchObject({
+      cursor: `${CURSOR}#eng`,
+      completeness: 'active',
+    });
+    expect(
+      source.pageCalls.filter((call) => call.startsWith('ops:'))
+    ).toHaveLength(opsPagesBefore);
+  });
+
+  it('shows a change within one fallback interval while the socket is down', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const triggers = new FakeTriggers(false);
+      const store = await openTab({ triggers });
+      await store.whenIdle();
+      source.feed.push(
+        syncChanges({
+          teams: [
+            {
+              team_id: 'eng',
+              cursor: 'c2',
+              issues: [
+                syncIssue('e1', 'eng', { revision: 2, title: 'Polled' }),
+              ],
+            },
+          ],
+        })
+      );
+
+      await vi.advanceTimersByTimeAsync(PULL_FALLBACK_DOWN_MS);
+      await store.whenIdle();
+
+      expect(store.mirror.issues.get('e1')?.title).toBe('Polled');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pulls only in the leading tab', async () => {
+    const leader = await openTab({ tabId: 'a', triggers: new FakeTriggers() });
+    const follower = await openTab({
+      tabId: 'b',
+      triggers: new FakeTriggers(),
+    });
+    await leader.whenIdle();
+    await follower.pull();
+
+    expect(source.changeCalls).toHaveLength(1);
   });
 });
