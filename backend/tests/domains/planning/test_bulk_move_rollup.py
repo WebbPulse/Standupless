@@ -266,3 +266,44 @@ def test_the_recount_script_repairs_named_projects_only(
     assert _counts(repositories, new)["todo"] == MOVED
     assert _counts(repositories, old)["todo"] == MOVED
     assert run(repositories, [WORKSPACE], dry_run=False, project_ids=[new]).project_rows_written == 0
+
+
+class _Countdown:
+    """A deadline that expires on its `allowed + 1`th check."""
+
+    def __init__(self, allowed: int) -> None:
+        """Allow `allowed` checks to pass before every later one reports expired."""
+        self._left = allowed
+
+    def expired(self) -> bool:
+        """Whether this check is past the allowance."""
+        self._left -= 1
+        return self._left < 0
+
+
+def test_a_deadline_mid_batch_returns_only_the_unfinished_records(
+    issues_client: TestClient, repositories: Any, workspace: str, split: tuple[str, str, list[str]]
+) -> None:
+    """Records whose cycle move had not started when time ran out come back for retry, and no others."""
+    old, new, issue_ids = split
+    records = _bulk_move(issues_client, repositories, workspace, issue_ids, new)
+
+    envelope = handle_batch(repositories, {"Records": records}, _Countdown(3))
+
+    assert [item["itemIdentifier"] for item in envelope["batchItemFailures"]] == ["3", "4", "5", "6"]
+    assert _counts(repositories, new)["todo"] == MOVED
+
+
+def test_an_expired_deadline_starts_nothing_and_returns_every_record(
+    issues_client: TestClient, repositories: Any, workspace: str, split: tuple[str, str, list[str]]
+) -> None:
+    """A batch that arrives with no time left recounts nothing and hands every record back."""
+    old, new, issue_ids = split
+    records = _bulk_move(issues_client, repositories, workspace, issue_ids, new)
+
+    envelope = handle_batch(repositories, {"Records": records}, _Countdown(0))
+
+    assert [item["itemIdentifier"] for item in envelope["batchItemFailures"]] == [
+        str(sequence) for sequence in range(1, MOVED + 1)
+    ]
+    assert _counts(repositories, old)["todo"] == MOVED
