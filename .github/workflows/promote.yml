@@ -44,4 +44,5 @@ jobs:
       production-workflows: |
         deploy-backend.yml
         deploy-frontend.yml
+        tag-client-release.yml
       e2e-workflow: e2e.yml
