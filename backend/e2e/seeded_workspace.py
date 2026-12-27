@@ -34,7 +34,7 @@ class WorkspaceShape:
 
     Attributes:
         slug: The workspace's slug.
-        anchor_team_key: The team whose first issue the list and detail pages open.
+        anchor_team_key: The team the list and board open, and whose first issue by key the detail page opens.
         project_name: The project the project page opens.
         issue_count: How many issues the workspace holds in total.
     """
@@ -94,7 +94,6 @@ class SeededWorkspace:
         workspace_id: The workspace's id.
         slug: The workspace's slug, the `/w/:slug` route segment.
         team_keys: Each team's key prefix, the huge team first.
-        first_titles: The title of the first issue in the huge team, keyed by its key prefix.
         detail_key: The key of the issue the detail page opens: the widest parent.
         detail_title: That issue's title.
         project_id: The project the project page opens: the largest one.
@@ -105,7 +104,6 @@ class SeededWorkspace:
     workspace_id: str
     slug: str
     team_keys: list[str]
-    first_titles: dict[str, str]
     detail_key: str
     detail_title: str
     project_id: str
@@ -243,14 +241,12 @@ def find_seeded_workspace(client: Client, *, shape: WorkspaceShape = POWER_USER_
     if not issues:
         msg = f"team {anchor} has no issues; run the seed first"
         raise SeededWorkspaceMissing(msg)
-    first_title = _text(issues[0], "title")
     return SeededWorkspace(
         workspace_id=workspace_id,
         slug=slug,
         team_keys=[anchor, *sorted(key for key in teams if key != anchor)],
-        first_titles={anchor: first_title},
         detail_key=_text(issues[0], "key"),
-        detail_title=first_title,
+        detail_title=_text(issues[0], "title"),
         project_id=_project_id(client, base, shape.project_name),
         project_name=shape.project_name,
         issue_count=shape.issue_count,
