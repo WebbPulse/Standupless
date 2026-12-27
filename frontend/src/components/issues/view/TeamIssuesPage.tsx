@@ -20,7 +20,8 @@
  * The list and the board open on one of three presets named in the URL's
  * `scope`: every issue, the active ones or the backlog. The filters and
  * display options apply on top of the preset, and each preset reopens in the
- * display the viewer last left it in.
+ * display the viewer last left it in. The list mounts only once that display
+ * is in the URL, so it never reads for the URL it is about to leave.
  */
 
 import type React from 'react';
@@ -183,7 +184,9 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     team === null || archive
       ? undefined
       : scopeDisplayKey(team.id, layout, preset);
-  useScopeDisplayMemory(defaultsReady ? displayKey : undefined);
+  const displaySettled = useScopeDisplayMemory(
+    defaultsReady ? displayKey : undefined
+  );
   const scopeKey =
     team === null
       ? ''
@@ -253,7 +256,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     );
   }
 
-  if (!defaultsReady) {
+  if (!defaultsReady || !displaySettled) {
     return (
       <WorkspaceShell
         title={<TeamTitle name={team.name} keyPrefix={team.key_prefix} />}

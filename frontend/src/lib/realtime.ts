@@ -70,7 +70,7 @@ import {
 
 /** The kinds of record a notice can name. */
 export type NoticeKind =
-  'issue' | 'comment' | 'cycle' | 'project' | 'initiative';
+  'issue' | 'comment' | 'cycle' | 'project' | 'initiative' | 'config';
 
 /** What happened to the record. */
 export type NoticeAction = 'created' | 'updated' | 'removed';
@@ -102,6 +102,7 @@ const KINDS: readonly NoticeKind[] = [
   'cycle',
   'project',
   'initiative',
+  'config',
 ];
 
 const ACTIONS: readonly NoticeAction[] = ['created', 'updated', 'removed'];
@@ -224,7 +225,27 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
         delayedKeys: [],
         delayedPrefixes: [],
       };
+    case 'config':
+      return { keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] };
   }
+};
+
+const noticeListeners = new Set<(notice: ChangeNotice) => void>();
+
+/**
+ * Hears every change notice the open socket delivers for its workspace, so
+ * the local store can pull the change feed without a second socket.
+ *
+ * @param listener - Called with each notice.
+ * @returns Stops the calls.
+ */
+export const subscribeRealtimeNotices = (
+  listener: (notice: ChangeNotice) => void
+): (() => void) => {
+  noticeListeners.add(listener);
+  return () => {
+    noticeListeners.delete(listener);
+  };
 };
 
 /** One registered key, with how many mounted readers hold it. */
@@ -619,6 +640,7 @@ export class RealtimeConnection {
     if (notice === null || notice.workspaceId !== this.options.workspaceId) {
       return;
     }
+    for (const listener of [...noticeListeners]) listener(notice);
     this.enqueue(noticeTargets(notice));
   }
 
