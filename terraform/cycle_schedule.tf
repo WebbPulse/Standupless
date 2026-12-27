@@ -1,6 +1,8 @@
 locals {
   cycle_schedule_enabled = local.backend_enabled
 
+  cycle_schedule_target_arn = local.cycle_schedule_enabled ? module.backend[0].workers.events.extra_alias_arns["planning-rollup"] : null
+
   cycle_schedule_payload = jsonencode({
     Records = [
       {
@@ -35,7 +37,7 @@ resource "aws_iam_role" "cycle_schedule_scheduler" {
 }
 
 resource "aws_iam_role_policy" "cycle_schedule_scheduler" {
-  count = local.cycle_schedule_enabled && local.image_functions_enabled ? 1 : 0
+  count = local.cycle_schedule_enabled ? 1 : 0
 
   name = "invoke-planning-rollup-consumer"
   role = aws_iam_role.cycle_schedule_scheduler[0].id
@@ -44,17 +46,17 @@ resource "aws_iam_role_policy" "cycle_schedule_scheduler" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "InvokeThePlanningRollupConsumer"
+        Sid      = "InvokeThePlanningRollupAlias"
         Effect   = "Allow"
         Action   = "lambda:InvokeFunction"
-        Resource = module.lambda_domain["planning-rollup-consumer"].function_arn
+        Resource = local.cycle_schedule_target_arn
       },
     ]
   })
 }
 
 resource "aws_scheduler_schedule" "cycle_schedule" {
-  count = local.cycle_schedule_enabled && local.image_functions_enabled ? 1 : 0
+  count = local.cycle_schedule_enabled ? 1 : 0
 
   name        = "${local.prefix}-cycle-schedule"
   description = "Hourly automatic cycles sweep - keeps every team with cycles on stocked with its current and upcoming cycles."
@@ -68,7 +70,7 @@ resource "aws_scheduler_schedule" "cycle_schedule" {
   }
 
   target {
-    arn      = module.lambda_domain["planning-rollup-consumer"].function_arn
+    arn      = local.cycle_schedule_target_arn
     role_arn = aws_iam_role.cycle_schedule_scheduler[0].arn
     input    = local.cycle_schedule_payload
 
