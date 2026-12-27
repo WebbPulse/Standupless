@@ -60,11 +60,13 @@ def cited_pull_number(message: str) -> int | None:
 def link_closes(link: Any) -> bool | None:
     """Whether a merged pull request's link closed its issue, or `None` when the row cannot say.
 
-    A closing word closes, and so does a key the pull request named bare: a link
-    that moves its issue and does not hold it. A key named after `Refs` holds, and
-    one named after a related word only links. A row written before the hold was
-    stored and with no closing word carries no answer, so the caller falls back
-    to the commit text.
+    A closing word closes, and so does a key the pull request named bare in its
+    branch or title: a link that moves its issue, does not hold it and records
+    `names_bare`. A key named only in a commit's subject moves without closing, a
+    key named after `Refs` holds, and one named after a related word only links.
+    A row written before the hold was stored and with no closing word carries no
+    answer, so the caller falls back to the commit text; one written before
+    `names_bare` was stored closes only through its closing word.
 
     Args:
         link: The stored link of a merged pull request.
@@ -78,7 +80,7 @@ def link_closes(link: Any) -> bool | None:
     holds = getattr(link, "holds_on_merge", None)
     if holds is None:
         return None
-    return not holds and bool(getattr(link, "moves_status", True))
+    return not holds and bool(getattr(link, "moves_status", True)) and bool(getattr(link, "names_bare", None))
 
 
 def commit_closing_words(prefixes: Mapping[str, Any], commit_messages: Sequence[str]) -> dict[tuple[str, int], str]:

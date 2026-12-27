@@ -405,8 +405,16 @@ class IssueLink(BaseModel):
     `holds_on_merge` is true when the pull request named the key only after a
     `Refs` style word, so its merge did not finish the issue; a promotion reads it
     to leave such an issue open. A row written before it existed reads as `None`.
-    `magic_word`, `moves_status` and `holds_on_merge` are settled by the merge: a
-    release reads them later, so a pull request edited after its merge keeps them.
+    `names_bare` is true when the pull request named the key bare in its branch
+    or title, which finishes the issue as a closing word does; a key named only in
+    a commit's subject never does. A row written before it existed reads as `None`
+    and finishes nothing without a closing word.
+    `magic_word`, `moves_status`, `holds_on_merge` and `names_bare` are settled by
+    the merge: a release reads them later, so a pull request edited after its
+    merge keeps them.
+    `release_noted` is true once this merge has recorded on the issue that it
+    shipped every linked pull request while `Refs` held the issue, so a redelivery
+    records it once.
 
     The branch, review and check fields are copied from the pull request's
     `PullRequestState` row whenever it changes, so a read of an issue's links
@@ -435,6 +443,8 @@ class IssueLink(BaseModel):
     magic_word: str | None = None
     moves_status: bool = True
     holds_on_merge: bool | None = None
+    names_bare: bool | None = None
+    release_noted: bool = False
     applied_status_id: str | None = None
     comment_id: str | None = None
     check_run_id: str | None = None
@@ -1039,6 +1049,32 @@ class GithubRepository:
         except ConditionFailed:
             return None
         return IssueLink.model_validate(dict(item)) if item is not None else None
+
+    def claim_release_note(self, workspace_id: str, link_id: str) -> bool:
+        """Mark one link as having recorded its release hold, unless it already has.
+
+        Conditioned on the mark being absent, so of every delivery of the same
+        merge only the first gets to write the activity entry.
+
+        Args:
+            workspace_id: The workspace the link belongs to.
+            link_id: The link, as `<pr node id>#<issue id>`.
+
+        Returns:
+            True when this call set the mark, False when the link already had it
+            or does not exist.
+        """
+        key = {"workspace_id": workspace_id, "github_key": link_key(link_id)}
+        unclaimed = Attr("release_noted").not_exists() | Attr("release_noted").eq(False)
+        try:
+            self._repository.set_attributes(
+                key,
+                {"release_noted": True, "updated_at": utc_now().isoformat()},
+                condition=Attr("link_id").exists() & unclaimed,
+            )
+        except ConditionFailed:
+            return False
+        return True
 
     def list_links_for_issue(
         self,

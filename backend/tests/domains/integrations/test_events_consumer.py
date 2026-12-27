@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from webbpulse.dynamodb import Page
 from webbpulse.identity.oauth import OAuthLinkRecord
 
 from app.common.db.dynamo.base import utc_now
@@ -2895,3 +2896,174 @@ def test_an_edit_that_overtakes_its_merge_leaves_the_merge_to_decide(
     assert link["magic_word"] is None
     assert link["holds_on_merge"] is True
     assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+
+def deliver_to_main(repositories: Any, *, number: int, title: str, body: str = "", merged: bool) -> None:
+    """Open or merge one pull request into main, as its own pull request with its own node."""
+    events.handle_record(
+        repositories,
+        sqs_record(
+            pull_request_event(
+                action="closed" if merged else "opened",
+                merged=merged,
+                state="closed" if merged else "open",
+                title=title,
+                body=body,
+                branch=f"slice-{number}",
+                base="main",
+                number=number,
+                node_id=f"PR_node_{number}",
+            )
+        ),
+    )
+
+
+def test_a_promotion_never_closes_an_issue_a_shipped_pull_request_named_only_in_a_commit(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A key only a commit's subject carried moves the issue to staging, and its release leaves it there."""
+    pr_commits.messages = ["ABC-1: tweak"]
+    merge_into_staging(repositories, number=50, title="Tidy logging", body="", branch="tw/logging")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+    merge_promotion(repositories, pr_commits, ["Tidy logging (#50)"])
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    assert release_holds(repositories, issue) == []
+
+
+def test_a_release_shipping_the_last_refs_pull_request_closes_what_an_earlier_fixes_held(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A `Fixes` held back by an open pull request closes the issue once a later release ships that pull request."""
+    merge_into_staging(repositories, number=10, title="Fix the thing", body="Fixes ABC-1", branch="fix-thing")
+    open_pull_request(repositories, number=11, title="Part two", body="Refs ABC-1")
+    merge_promotion(repositories, pr_commits, ["Fix the thing (#10)"], branch="staging")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+    merge_into_staging(repositories, number=11, title="Part two", body="Refs ABC-1", branch="slice-11")
+    merge_promotion(repositories, pr_commits, ["Part two (#11)"], number=91, branch="staging")
+
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+    assert release_holds(repositories, issue) == []
+
+
+def test_a_refs_merge_into_main_closes_what_an_earlier_fixes_merge_held(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """The last linked pull request to merge finishes the issue a closing word named, even when it only says `Refs`."""
+    place(repositories, issue, preset["In Review"])
+    deliver_to_main(repositories, number=11, title="Part two", body="Refs ABC-1", merged=False)
+    deliver_to_main(repositories, number=10, title="Fix the thing", body="Fixes ABC-1", merged=True)
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+
+    deliver_to_main(repositories, number=11, title="Part two", body="Refs ABC-1", merged=True)
+
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+
+
+def test_two_fixes_pull_requests_merged_together_close_the_issue_through_a_stale_index(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A native stack's merges each see the other merged once the links are read again, though the index lags."""
+    place(repositories, issue, preset["In Review"])
+    deliver_to_main(repositories, number=10, title="First", body="Fixes ABC-1", merged=False)
+    deliver_to_main(repositories, number=11, title="Second", body="Fixes ABC-1", merged=False)
+    deliver_to_main(repositories, number=10, title="First", body="Fixes ABC-1", merged=True)
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+
+    listed = repositories.github.list_links_for_issue
+
+    def lagging(*args: Any, **kwargs: Any) -> Page:
+        """The index as it reads before the first merge reached it: every link still open."""
+        page = listed(*args, **kwargs)
+        items = [{**item, "pr_state": "open"} for item in page.items]
+        return Page(items, page.last_evaluated_key, page.count, page.scanned_count)
+
+    monkeypatch.setattr(repositories.github, "list_links_for_issue", lagging)
+    deliver_to_main(repositories, number=11, title="Second", body="Fixes ABC-1", merged=True)
+
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+
+
+def test_a_shipped_refs_release_never_recloses_an_issue_reopened_after_its_fix_closed_it(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """Once a fix has closed the issue, a later `Refs` merge leaves a reopened issue open."""
+    place(repositories, issue, preset["In Review"])
+    deliver_to_main(repositories, number=10, title="Fix the thing", body="Fixes ABC-1", merged=True)
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+    place(repositories, issue, preset["In Review"])
+
+    deliver_to_main(repositories, number=11, title="More work", body="Refs ABC-1", merged=True)
+
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+
+
+def test_a_redelivered_refs_merge_records_its_release_hold_once(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """GitHub redelivering the same merge leaves one `release_held` entry on the issue."""
+    place(repositories, issue, preset["In Review"])
+    delivery = sqs_record(merged_event("ABC-1: a change", base="main", body="Refs ABC-1"))
+
+    events.handle_record(repositories, delivery)
+    events.handle_record(repositories, delivery)
+
+    assert release_holds(repositories, issue) == [f"{REPOSITORY_FULL_NAME}#7"]
+
+
+def test_a_promotion_carries_no_key_its_shipped_pull_request_only_mentioned_in_the_body(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A body mention links only its own pull request, so the release that ships it links nothing to the issue."""
+    merge_into_staging(repositories, number=10, title="Tidy logging", body="Background in ABC-1.", branch="tidy")
+    before = status_of(repositories, issue.issue_id)
+
+    merge_promotion(repositories, pr_commits, ["Tidy logging (#10)"])
+
+    assert repositories.github.list_links_for_pr(WORKSPACE, "PR_node_promotion_90") == []
+    assert status_of(repositories, issue.issue_id) == before
