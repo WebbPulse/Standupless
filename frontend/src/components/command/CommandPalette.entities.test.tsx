@@ -7,7 +7,7 @@
  * and that an area an admin turned off leaves the palette entirely.
  */
 
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import type {
   CustomerRead,
   CycleRead,
   InitiativeRead,
+  ProjectListQuery,
   ProjectRead,
   TeamRead,
   WorkspaceRead,
@@ -31,7 +32,9 @@ const listInitiatives =
   vi.fn<() => Promise<{ initiatives: InitiativeRead[] }>>();
 const listCustomers = vi.fn<() => Promise<CustomerRead[]>>();
 const customerQueries = vi.fn<(query: { q?: string; limit: number }) => void>();
-const listProjects = vi.fn<() => Promise<{ projects: ProjectRead[] }>>();
+const listProjects =
+  vi.fn<() => Promise<{ projects: ProjectRead[]; next_cursor?: string }>>();
+const projectQueries = vi.fn<(query: ProjectListQuery) => void>();
 const listCycles = vi.fn<() => Promise<{ cycles: CycleRead[] }>>();
 const listViews = vi.fn<() => Promise<SavedViewDisplayRead[]>>();
 
@@ -79,10 +82,19 @@ vi.mock('../../api/views', () => ({
 }));
 
 vi.mock('../../api/planning', () => ({
-  listProjects: async () => ({
-    ...(await listProjects()),
-    next_cursor: null,
-  }),
+  listProjects: async (_w: string, query: ProjectListQuery) => {
+    projectQueries(query);
+    const { projects, next_cursor = null } = await listProjects();
+    const needle = query.q?.toLowerCase();
+    return needle === undefined
+      ? { projects: projects.slice(0, query.limit), next_cursor }
+      : {
+          projects: projects
+            .filter((row) => row.name.toLowerCase().includes(needle))
+            .slice(0, query.limit),
+          next_cursor: null,
+        };
+  },
   listCycles: async () => ({ ...(await listCycles()), next_cursor: null }),
 }));
 
@@ -224,6 +236,7 @@ beforeEach(() => {
     customer('cus-1', 'Acme Corp', ['acme.test']),
     customer('cus-2', 'Globex'),
   ]);
+  projectQueries.mockClear();
   listProjects.mockReset();
   listProjects.mockResolvedValue({
     projects: [
@@ -293,6 +306,20 @@ describe('a typed term', () => {
     await user.click(row);
 
     expect(navigate).toHaveBeenCalledWith('/w/mine/projects/proj-1');
+  });
+
+  it('finds a project through the server rather than a full list', async () => {
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'billing');
+
+    const group = await screen.findByRole('group', { name: 'Projects' });
+    expect(
+      within(group).getByRole('option', { name: /Billing revamp/ })
+    ).toBeInTheDocument();
+    expect(projectQueries).toHaveBeenCalledWith({ q: 'billing', limit: 20 });
+    expect(
+      projectQueries.mock.calls.every(([query]) => query.q !== undefined)
+    ).toBe(true);
   });
 
   it('lists a matching cycle of the team in view and opens it', async () => {
@@ -403,6 +430,33 @@ describe('the pickers', () => {
     await user.click(rows[0]!);
 
     expect(navigate).toHaveBeenCalledWith('/w/mine/customers/cus-2');
+  });
+
+  it('opens on the first page of projects and finds the rest by name', async () => {
+    const many = Array.from({ length: 101 }, (_, index) =>
+      project(`proj-${index + 1}`, `Zephyr ${index + 1}`)
+    );
+    listProjects.mockResolvedValue({ projects: many, next_cursor: 'page-2' });
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'open project');
+    await user.click(
+      await screen.findByRole('option', { name: /Open project/ })
+    );
+
+    const input = await screen.findByRole('combobox', {
+      name: 'Open a project',
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole('option')).toHaveLength(100);
+    });
+    await user.type(input, 'zephyr 101');
+    expect(await screen.findByText('Searching')).toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: /Zephyr 101/ }));
+
+    expect(navigate).toHaveBeenCalledWith('/w/mine/projects/proj-101');
+    expect(
+      projectQueries.mock.calls.some(([query]) => query.cursor !== undefined)
+    ).toBe(false);
   });
 
   it('offers neither picker to a guest', async () => {
