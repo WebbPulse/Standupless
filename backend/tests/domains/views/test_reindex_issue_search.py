@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from webbpulse.dynamodb import Repository
 
+from app.common.db.dynamo import tables
+from app.common.db.dynamo.base import build_repository
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.documents import Document, DocumentBody
 from app.common.db.dynamo.issues import Issue
@@ -146,6 +148,89 @@ def test_a_removal_run_removes_the_postings_of_a_deleted_comment_and_a_moved_iss
     assert _postings(repositories, "widget") == [ISSUE]
 
 
+def _before_the_delete(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """Make `change` happen once, after an item was read again and before its postings are deleted."""
+    write = Repository.transact_write
+    pending = [change]
+
+    def transact_write(self: Repository, actions: Sequence[Mapping[str, Any]], **options: Any) -> None:
+        """Apply the pending change, then run the transaction."""
+        while pending:
+            pending.pop()()
+        write(self, actions, **options)
+
+    monkeypatch.setattr(Repository, "transact_write", transact_write)
+
+
+def _retitle(title: str) -> None:
+    """Change the stored title of the seeded issue and nothing else, not even its revision."""
+    build_repository(tables.ISSUES).update(
+        {"workspace_id": WORKSPACE, "issue_id": ISSUE},
+        update_expression="SET title = :title",
+        expression_values={":title": title},
+    )
+
+
+def test_a_removal_run_keeps_a_posting_when_the_issue_is_edited_after_the_reread(
+    dynamo_tables: None, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit between the second read and the delete refuses the delete, and its posting survives."""
+    _issue(repositories)
+    repositories.search_index.add(WORKSPACE, TEAM, "gizmo", ISSUE)
+    _before_the_delete(monkeypatch, lambda: _retitle("Repair the gizmo"))
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, remove_stray=True)
+
+    assert (tally.removed, tally.kept_on_reread, tally.kept_on_conflict) == (0, 0, 1)
+    assert _postings(repositories, "gizmo") == [ISSUE]
+
+
+def test_a_removal_run_keeps_a_posting_when_the_comment_is_edited_after_the_reread(
+    dynamo_tables: None, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A comment edited between the second read and the delete keeps its posting too."""
+    _issue(repositories)
+    comment = repositories.comments.create(build_comment(WORKSPACE, ISSUE, TEAM, OWNER, "Traced the fault"))
+    doc = comment_doc(comment.comment_id, ISSUE)
+    repositories.search_index.add(WORKSPACE, TEAM, comment_term("gizmo"), doc)
+    _before_the_delete(
+        monkeypatch, lambda: repositories.comments.edit(WORKSPACE, ISSUE, comment.comment_id, "Traced the gizmo", [])
+    )
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, remove_stray=True)
+
+    assert (tally.removed, tally.kept_on_reread, tally.kept_on_conflict) == (0, 0, 1)
+    assert _postings(repositories, comment_term("gizmo")) == [doc]
+
+
+def test_a_removal_run_keeps_a_posting_when_its_issue_appears_after_the_reread(
+    dynamo_tables: None, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An issue absent at the second read and stored before the delete keeps its posting."""
+    repositories.search_index.add(WORKSPACE, TEAM, "widget", ISSUE)
+    _before_the_delete(monkeypatch, lambda: _issue(repositories))
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, remove_stray=True)
+
+    assert (tally.removed, tally.kept_on_conflict) == (0, 1)
+    assert _postings(repositories, "widget") == [ISSUE]
+
+
+def test_a_removal_run_removes_more_postings_than_one_transaction_holds(
+    dynamo_tables: None, repositories: Any, workspace: str
+) -> None:
+    """An item with more stray postings than a transaction takes loses all of them."""
+    _issue(repositories)
+    for number in range(150):
+        repositories.search_index.add(WORKSPACE, TEAM, f"stray{number}", ISSUE)
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, remove_stray=True)
+
+    assert (tally.removed, tally.kept_on_conflict) == (150, 0)
+    held = set(repositories.search_index.iter_team(WORKSPACE, TEAM))
+    assert held == {(term, ISSUE) for term in issue_terms({"key": "ABC-1", "title": "Repair the widget"})}
+
+
 def test_items_are_read_again_strongly_consistently(
     dynamo_tables: None, repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -159,7 +244,7 @@ def test_items_are_read_again_strongly_consistently(
         return read(self, key, consistent=consistent, **options)
 
     monkeypatch.setattr(Repository, "get", get)
-    reindex_issue_search.current_terms(WORKSPACE, TEAM, comment_doc("01JB000000000000000COMMNT1", ISSUE))
+    reindex_issue_search.reread_item(WORKSPACE, TEAM, comment_doc("01JB000000000000000COMMNT1", ISSUE))
 
     assert reads == [({"workspace_id", "issue_id"}, True), ({"ws_issue", "comment_id"}, True)]
 
@@ -175,7 +260,8 @@ def test_a_dry_run_counts_and_writes_nothing(
     printed = capsys.readouterr().out.strip()
     assert printed == (
         "dry-run workspaces=1 teams=2 issues=1 comments=0 docs_changed=1 postings_added=9 postings_removed=0"
-        " postings_removal_skipped=0 postings_kept_on_reread=0 documents=0 documents_changed=0 documents_skipped=0"
+        " postings_removal_skipped=0 postings_kept_on_reread=0 postings_kept_on_conflict=0"
+        " documents=0 documents_changed=0 documents_skipped=0"
     )
     assert _postings(repositories, "widget") == []
 
