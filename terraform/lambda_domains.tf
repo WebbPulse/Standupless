@@ -472,6 +472,7 @@ locals {
     maximum_batching_window_in_seconds = 5
     bisect_batch_on_function_error     = true
     maximum_retry_attempts             = 3
+    maximum_record_age_in_seconds      = 21600
   }
 
   integrations_stream_enabled = local.image_functions_enabled && var.integrations_stream_enabled
@@ -701,7 +702,11 @@ module "lambda_domain" {
 
   environment_variables = local.lambda_domain_environment[each.key]
 
-  dynamodb_stream_event_sources = local.lambda_domain_stream_sources[each.key]
+  dynamodb_stream_event_sources = {
+    for key, source in local.lambda_domain_stream_sources[each.key] : key => merge(source, {
+      on_failure_destination_arn = aws_sqs_queue.stream_failures[each.key].arn
+    })
+  }
 
   sqs_event_sources = local.lambda_domain_sqs_sources[each.key]
 
