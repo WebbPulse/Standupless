@@ -478,7 +478,10 @@ def _handle_pull_request(
         except Exception:
             _settle_merge(repositories, workspace_id, body, node_id, pr_updated_ms, state)
             raise
-    found = linking.extract(prefixes, branch=branch, title=title, body=pr_body, commit_messages=commit_messages)
+    promotion = linking.is_promotion_branch(branch)
+    found = linking.extract(
+        prefixes, branch=branch, title=title, body=pr_body, commit_messages=commit_messages, promotion=promotion
+    )
     carried = _cited_keys(repositories, workspace_id, prefixes, repository_id, commit_messages)
     named = {row.key for row in found}
     found.extend(row for key, (row, _messages) in carried.items() if key not in named)
@@ -507,7 +510,11 @@ def _handle_pull_request(
     promoted_bare: set[str] = set()
     commit_words = linking.commit_closing_words(prefixes, commit_messages)
     cited = {number for number in map(linking.cited_pull_number, commit_messages) if number is not None}
-    direct = linking.extract(prefixes, branch=branch, title=title, body=pr_body) if trigger == "pr_merged" else []
+    direct = (
+        linking.extract(prefixes, branch=branch, title=title, body=pr_body, promotion=promotion)
+        if trigger == "pr_merged"
+        else []
+    )
     direct_bare = {row.key for row in direct if _bare(row)}
     if trigger == "pr_merged" and commit_messages:
         bare = direct_bare
@@ -527,6 +534,7 @@ def _handle_pull_request(
             node_id=node_id,
         )
         promoted_quiet -= bare | held
+    tracking = _tracking_keys(repositories, workspace_id, issues, found, commit_words, node_id) if promotion else set()
     stale = False
     for key, issue in issues.items():
         match = next(row for row in found if row.key == key)
@@ -557,6 +565,10 @@ def _handle_pull_request(
             holds = match.holds_on_merge
             moves = match.moves_status and key not in promoted_quiet
             closes_bare = closing_word is None and not holds and moves and key in direct_bare
+        if key in tracking:
+            moves = False
+            closes_bare = False
+            holds = False
         issue_trigger = trigger if moves else None
         newly_moving = previous is None or not previous.moves_status
         if moves and newly_moving and issue_trigger is None:
@@ -714,6 +726,51 @@ def _settle_merge(
     return moved
 
 
+def _tracking_keys(
+    repositories: Repositories,
+    workspace_id: str,
+    issues: Mapping[str, Any],
+    found: Sequence[linking.FoundKey],
+    commit_words: Mapping[tuple[str, int], str],
+    node_id: str,
+) -> set[str]:
+    """The keys a release or back-merge moves that no feature pull request did work on.
+
+    A release's title lists what it ships, and each of those issues has a feature
+    pull request linked. A key with none, such as a standing release tracking
+    ticket a release title opens with, or one a back-merge repeats from an earlier
+    release's title, names no shipped work, so the release links it and moves
+    nothing. A key named after a closing or `Refs` style word keeps its usual
+    meaning, since that is said on purpose.
+
+    Args:
+        repositories: The repositories, for the issues' link rows.
+        workspace_id: The workspace the delivery resolved to.
+        issues: The resolved issues, by key.
+        found: The keys the release names, with how each was named.
+        commit_words: The closing words the release's commits write, by team and number.
+        node_id: The release pull request's node id, whose own links do not count.
+
+    Returns:
+        The keys whose issues only release or back-merge pull requests link.
+    """
+    tracking: set[str] = set()
+    for row in found:
+        issue = issues.get(row.key)
+        if issue is None or not _bare(row) or (row.team_id, row.number) in commit_words:
+            continue
+        page = repositories.github.list_links_for_issue(workspace_id, issue.issue_id, limit=200)
+        links = [IssueLink.model_validate(dict(item)) for item in page.items]
+        if not any(
+            not link.detached
+            and not link.link_id.startswith(f"{node_id}#")
+            and not linking.is_promotion_branch(link.head_ref)
+            for link in links
+        ):
+            tracking.add(row.key)
+    return tracking
+
+
 def _bare(row: linking.FoundKey) -> bool:
     """Whether a pull request names this key bare: moving, but after no closing, `Refs` or related word."""
     return row.moves_status and row.magic_word is None and not row.holds_on_merge
@@ -842,7 +899,8 @@ def _cited_keys(
     `prefixes` are searched, which keeps a team the author cannot reach out, and
     only links that moved their issue are carried: a key the pull request merely
     mentioned in its body or named after a related word links nothing to the
-    release.
+    release. A cited release or back-merge pull request carries nothing, so a
+    back-merge of a release never moves the tracking ticket that release named.
 
     Args:
         repositories: The repositories, for pull request state and link rows.
@@ -863,7 +921,7 @@ def _cited_keys(
         return {}
     carried: dict[str, tuple[linking.FoundKey, list[str]]] = {}
     for state in repositories.github.get_pr_states(workspace_id, [(repository_id, number) for number in citing]):
-        if not state.node_id:
+        if not state.node_id or linking.is_promotion_branch(state.head_ref):
             continue
         for link in repositories.github.list_links_for_pr(workspace_id, state.node_id):
             if link.detached or link.pr_state != "merged" or not link.moves_status:
