@@ -9,6 +9,7 @@ depth: the production e2e user is a server-side viewer, and the server refuses i
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Protocol
 
 from webbpulse.e2e import E2EEnvironment
@@ -41,6 +42,44 @@ def guard_if_read_only(context: RoutableContext, env: E2EEnvironment) -> bool:
     if not env.signs_in_read_only:
         return False
     guard = ReadOnlyRouteGuard.for_api(env.api_base_url)
-    context.route(guard.matches, guard)
+    matcher, handler = route_callables(guard)
+    context.route(matcher, handler)
     setattr(context, GUARD_ATTRIBUTE, guard)
     return True
+
+
+def route_callables(guard: ReadOnlyRouteGuard) -> tuple[Callable[[str], bool], Callable[[object], None]]:
+    """Wrap a guard's matcher and handler in plain functions that Playwright can annotate.
+
+    Playwright's sync API caches its wrapper for each callable by setting an attribute on it,
+    or on a bound method's owner. `ReadOnlyRouteGuard` is a frozen dataclass, so handing it, or
+    its bound `matches`, to `route` raises `FrozenInstanceError`. Closures take that attribute
+    and leave the guard's configuration immutable.
+
+    Args:
+        guard: The read-only guard to route through.
+
+    Returns:
+        The URL matcher and the route handler, each delegating to `guard`.
+    """
+
+    def matches(url: str) -> bool:
+        """Whether `url` is on the guarded API.
+
+        Args:
+            url: The request URL.
+
+        Returns:
+            The guard's verdict.
+        """
+        return guard.matches(url)
+
+    def handle(route: object) -> None:
+        """Continue or abort one intercepted request through the guard.
+
+        Args:
+            route: The Playwright `Route` being intercepted.
+        """
+        guard(route)
+
+    return matches, handle
