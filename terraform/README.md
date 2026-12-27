@@ -185,7 +185,7 @@ Each value lives in exactly one of five places.
 | `VITE_API_URL` | `frontend_api_base_url` |
 | `E2E_API_ID` | `api_id` |
 | `E2E_ACCESS_LOG_GROUP` | `api_access_log_group` |
-| `SLACK_CONFIG_ROLE_ARN`, optional | `slack_config_role_arn`, the same value on both environments; the deploy workflow defaults to it |
+| `SLACK_CONFIG_ROLE_ARN`, production only | `slack_config_role_arn`; staging has no Slack config role and reports null |
 | `LAMBDA_DEPLOY_TARGETS_API` | none; WebbPulse-Platform writes `backend_deploy_targets.api` on its next apply after this workspace's |
 | `LAMBDA_DEPLOY_TARGETS_WORKER` | none; WebbPulse-Platform writes `backend_deploy_targets.worker` the same way, and the e2e live-alias check reads it |
 | `LAMBDA_ARTIFACT_BUCKET` | none; WebbPulse-Platform writes it for the account's `webbpulse-lambda-artifacts-<account>-us-west-2` bucket |

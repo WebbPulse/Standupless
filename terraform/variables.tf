@@ -309,14 +309,3 @@ variable "billing_business_enabled" {
   type        = bool
   default     = false
 }
-
-variable "slack_config_role_arn" {
-  description = "ARN of the slack-config role in the production account, which this environment's deploy role may assume to apply its Slack App manifest. Production builds its own ARN and ignores this; staging sets it in env/staging.tfvars. Null grants no assume permission."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.slack_config_role_arn == null || can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", var.slack_config_role_arn))
-    error_message = "slack_config_role_arn must be an IAM role ARN."
-  }
-}

@@ -179,7 +179,7 @@ output "realtime_url" {
 }
 
 output "slack_config_role_arn" {
-  description = "The role the deploy pipeline assumes to read and rotate the Slack App configuration refresh token. The production workspace creates it; staging reports the ARN it was given in slack_config_role_arn."
+  description = "The role the deploy pipeline assumes to read and rotate the Slack App configuration refresh token. The production workspace creates it; staging has none and reports null."
   value       = local.slack_config_role_arn
 }
 
