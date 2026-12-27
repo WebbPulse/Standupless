@@ -8,7 +8,7 @@
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SharedIssueRead,
@@ -86,20 +86,65 @@ const page = (over: Partial<SharedViewPageRead> = {}): SharedViewPageRead => ({
   ...over,
 });
 
-/** Mounts the page at `/shared/:token`, which is where the route table puts it. */
-const renderPage = (token = 'shr_abcdef') =>
+/** Prints the address the router is at, so a test can see what it carries. */
+const Address: React.FC = () => {
+  const { pathname, search, hash } = useLocation();
+  return <output aria-label="Address">{`${pathname}${search}${hash}`}</output>;
+};
+
+/** Mounts the page on both of its routes, opened at one history entry. */
+const renderAt = (entry: string | { pathname: string; state: unknown }) =>
   render(
-    <MemoryRouter initialEntries={[`/shared/${token}`]}>
+    <MemoryRouter initialEntries={[entry]}>
+      <Address />
       <Routes>
+        <Route path="/shared" element={<SharedView />} />
         <Route path="/shared/:token" element={<SharedView />} />
       </Routes>
     </MemoryRouter>
   );
 
+/** Opens a link of the form new shares are minted with. */
+const renderPage = (token = 'shr_abcdef') => renderAt(`/shared#${token}`);
+
 beforeEach(() => {
   getSharedTarget.mockReset();
   getSharedIssue.mockReset();
   listSharedViewIssues.mockReset();
+});
+
+describe('the token handover', () => {
+  beforeEach(() => {
+    getSharedTarget.mockResolvedValue(issueTarget);
+    getSharedIssue.mockResolvedValue(issue);
+  });
+
+  it.each([
+    ['the fragment of a new link', '/shared#shr_abcdef'],
+    ['the path of an older link', '/shared/shr_abcdef'],
+  ])('reads the token from %s and clears the address', async (_, address) => {
+    renderAt(address);
+
+    expect(await screen.findByText('It will not start.')).toBeInTheDocument();
+    expect(getSharedTarget).toHaveBeenCalledWith('shr_abcdef');
+    expect(screen.getByLabelText('Address')).toHaveTextContent(/^\/shared$/);
+  });
+
+  it('opens the same link again from its history entry', async () => {
+    renderAt({ pathname: '/shared', state: { shareToken: 'shr_abcdef' } });
+
+    expect(await screen.findByText('It will not start.')).toBeInTheDocument();
+    expect(getSharedTarget).toHaveBeenCalledWith('shr_abcdef');
+  });
+
+  it('asks the browser to send no referrer', async () => {
+    renderPage();
+
+    await screen.findByText('It will not start.');
+    expect(
+      document.querySelector('meta[name="referrer"]')?.getAttribute('content')
+    ).toBe('no-referrer');
+  });
 });
 
 describe('an issue share', () => {
@@ -274,14 +319,8 @@ describe('a token that does not resolve', () => {
     ).toBeInTheDocument();
   });
 
-  it('reads nothing at all without a token in the path', async () => {
-    render(
-      <MemoryRouter initialEntries={['/shared/']}>
-        <Routes>
-          <Route path="/shared/:token?" element={<SharedView />} />
-        </Routes>
-      </MemoryRouter>
-    );
+  it('reads nothing at all without a token in the address', async () => {
+    renderAt('/shared');
 
     expect(
       await screen.findByRole('heading', { name: 'Link not found' })
