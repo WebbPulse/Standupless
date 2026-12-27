@@ -17,6 +17,7 @@ tracking ticket no other pull request did work on.
 from __future__ import annotations
 
 import re
+import string
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -239,11 +240,22 @@ _MERGE_COMMIT_BRANCH = re.compile(r"^Merge pull request #\d+ from [^/\s]+/(\S+)"
 _KEY_RUN = r"[A-Za-z][A-Za-z0-9]*-[1-9]\d*(?:(?:\s*(?:[,/&+]|\band\b)\s*|\s+)[A-Za-z][A-Za-z0-9]*-[1-9]\d*)*"
 """One or more keys joined by spaces, commas, slashes, ampersands, pluses or `and`."""
 
-_LEADING_KEYS = re.compile(rf"^\s*[\[(]?\s*{_KEY_RUN}\s*[\])]?", re.IGNORECASE)
-"""The run of keys a title or commit subject opens with, as in `ABC-1: Fix it` or `[ABC-1, ABC-2] Fix it`."""
+_LEADING_KEYS = re.compile(rf"^[\[(]?\s*{_KEY_RUN}\s*[\])]?", re.IGNORECASE)
+"""The run of keys a title or commit subject opens with, as in `ABC-1: Fix it` or `[ABC-1, ABC-2] Fix it`.
+
+It expects text with no leading whitespace. Allowing for some before the optional
+bracket as well as after it would let one run of spaces split between the two in
+every possible way, which costs time quadratic in the length of the run.
+"""
 
 _TRAILING_KEYS = re.compile(rf"[\[(]\s*{_KEY_RUN}\s*[\])]\s*(?:\(#\d+\)\s*)?$", re.IGNORECASE)
 """The bracketed run of keys a title or commit subject ends with, as in `Fix it (ABC-1)` or `Fix it [ABC-1] (#12)`."""
+
+MAX_SUBJECT_LENGTH = 4096
+"""The most characters read from each end of a title or commit subject when looking for its own keys."""
+
+_KEY_CHARACTERS = string.ascii_letters + string.digits + "-"
+"""The characters an issue key is written with."""
 
 LONG_LIVED_BRANCHES = frozenset({"main", "master", "staging"})
 """The environment branches a back-merge or a release pull request comes from."""
@@ -276,14 +288,22 @@ def own_keys(text: str) -> str:
     bracketed run it ends with, as in `Fix it (ABC-1)`. A key anywhere else, such as
     the `ABC-2` in `ABC-1: Allowlist a rule until ABC-2`, is mentioned in passing.
 
+    The text comes from anyone who can push or open a pull request, so only the first
+    and last `MAX_SUBJECT_LENGTH` characters are read. A key the first cut runs through
+    is dropped rather than read as a shorter key naming another issue.
+
     Args:
         text: A pull request title or a commit's subject line.
 
     Returns:
         The leading and trailing key runs joined by a space, empty when the line has neither.
     """
-    leading = _LEADING_KEYS.match(text)
-    trailing = _TRAILING_KEYS.search(text)
+    text = text.strip()
+    head = text[:MAX_SUBJECT_LENGTH]
+    if len(text) > MAX_SUBJECT_LENGTH:
+        head = head.rstrip(_KEY_CHARACTERS)
+    leading = _LEADING_KEYS.match(head)
+    trailing = _TRAILING_KEYS.search(text[-MAX_SUBJECT_LENGTH:])
     return " ".join(match.group(0) for match in (leading, trailing) if match is not None)
 
 
@@ -306,11 +326,12 @@ def commit_subject(message: str) -> tuple[str, str]:
     subject = [lines[0]]
     rest = lines[1:]
     if _MERGE_COMMIT_SUBJECT.match(lines[0].strip()):
-        while rest and not rest[0].strip():
-            rest = rest[1:]
-        if rest:
-            subject.append(rest[0])
-            rest = rest[1:]
+        title_at = next((index for index, line in enumerate(rest) if line.strip()), None)
+        if title_at is None:
+            rest = []
+        else:
+            subject.append(rest[title_at])
+            rest = rest[title_at + 1 :]
     return "\n".join(subject), "\n".join(rest)
 
 
