@@ -103,6 +103,11 @@ import {
 import { ParentPrefix, SubIssueProgressChip, TreeGuides } from './SubIssueCues';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import GroupLoadFoot from './GroupLoadFoot';
+import {
+  reservedRowsStyle,
+  unreadInGroup,
+  unreadInListGroup,
+} from './reservedRows';
 import { groupLoadCount } from '../../../lib/statusGroupLoading';
 import {
   countedKeysOf,
@@ -1028,6 +1033,19 @@ const DropLine: React.FC = () => (
  * Only the first `limit` rows are drawn; tree guides are worked out over all
  * of them so a drawn row's guide is the same before and after the rest fill in.
  */
+/**
+ * Holds the space of rows not drawn yet, as tall as that many list rows.
+ * Draws nothing for none.
+ */
+const ReservedRows: React.FC<{ rows: number }> = ({ rows }) =>
+  rows > 0 ? (
+    <div
+      aria-hidden="true"
+      data-reserved-rows={rows}
+      style={reservedRowsStyle(rows)}
+    />
+  ) : null;
+
 const Rows: React.FC<{
   rows: TreeRow<OrderedIssueRead>[];
   /** How many of the rows to draw. */
@@ -1055,31 +1073,34 @@ const Rows: React.FC<{
 }) => {
   const guides = nest ? treeGuides(rows) : [];
   return (
-    <ul aria-label={label} onDragOver={onDragOver} onDrop={onDrop}>
-      {rows.slice(0, limit).map((row, index) => (
-        <React.Fragment key={row.issue.id}>
-          {line === index && <DropLine />}
-          <MemoIssueListRow
-            issue={row.issue}
-            drag={rowDrag?.(row.issue, index)}
-            tree={
-              nest
-                ? {
-                    depth: row.depth,
-                    childCount: row.childCount,
-                    expanded: !collapsed.has(foldedParentKey(row.issue.id)),
-                    onToggle: () => {
-                      onToggle(foldedParentKey(row.issue.id));
-                    },
-                    guide: guides[index],
-                  }
-                : undefined
-            }
-          />
-        </React.Fragment>
-      ))}
-      {line !== null && line >= rows.length && <DropLine />}
-    </ul>
+    <>
+      <ul aria-label={label} onDragOver={onDragOver} onDrop={onDrop}>
+        {rows.slice(0, limit).map((row, index) => (
+          <React.Fragment key={row.issue.id}>
+            {line === index && <DropLine />}
+            <MemoIssueListRow
+              issue={row.issue}
+              drag={rowDrag?.(row.issue, index)}
+              tree={
+                nest
+                  ? {
+                      depth: row.depth,
+                      childCount: row.childCount,
+                      expanded: !collapsed.has(foldedParentKey(row.issue.id)),
+                      onToggle: () => {
+                        onToggle(foldedParentKey(row.issue.id));
+                      },
+                      guide: guides[index],
+                    }
+                  : undefined
+              }
+            />
+          </React.Fragment>
+        ))}
+        {line !== null && line >= rows.length && <DropLine />}
+      </ul>
+      <ReservedRows rows={rows.length - limit} />
+    </>
   );
 };
 
@@ -1438,6 +1459,27 @@ export const ListRows: React.FC<ListRowsProps> = ({
         const grouped = group.field !== 'none';
         const folded = collapsed.has(group.key);
         const load = grouped ? env.groupLoad?.(group.key) : undefined;
+        const listLoad =
+          grouped && load === undefined && subs === null && !nest
+            ? env.listLoad
+            : undefined;
+        const unloaded =
+          subs !== null || nest
+            ? 0
+            : load !== undefined
+              ? unreadInGroup(load)
+              : listLoad !== undefined
+                ? unreadInListGroup(
+                    listLoad,
+                    env.state,
+                    group.key,
+                    env.context.statuses
+                  )
+                : 0;
+        const whole = drawnWhole(
+          subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
+          group.key
+        );
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
         const cell = { lane: ONE_LANE, column: group.key };
@@ -1530,12 +1572,22 @@ export const ListRows: React.FC<ListRowsProps> = ({
                   );
                 })
               ))}
-            {!folded &&
-              load !== undefined &&
-              drawnWhole(
-                subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
-                group.key
-              ) && <GroupLoadFoot load={load} label={group.label} />}
+            {!folded && !whole && <ReservedRows rows={unloaded} />}
+            {!folded && whole && load !== undefined && (
+              <GroupLoadFoot
+                load={load}
+                label={group.label}
+                reserve={unloaded}
+              />
+            )}
+            {!folded && whole && listLoad !== undefined && unloaded > 0 && (
+              <GroupLoadFoot
+                load={listLoad}
+                label={group.label}
+                reserve={unloaded}
+                retries={false}
+              />
+            )}
           </section>
         );
       })}
