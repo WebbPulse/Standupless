@@ -1,11 +1,14 @@
 /**
  * Builds the local store against the browser: its IndexedDB, its Web Locks,
- * its BroadcastChannel, the Standupless sync routes, and the realtime socket
- * and page visibility that ask the leader to pull the change feed. This module and
+ * its BroadcastChannel, the Standupless sync routes, the issue PATCH route
+ * edits are written through, and the realtime socket and page visibility that
+ * ask the leader to pull the change feed. This module and
  * everything it imports load only when the `local_store` flag is on, so none
  * of it reaches the initial bundle.
  */
 
+import { isOnline } from '@webbpulse/api-client';
+import { updateIssue } from '../../api/issues';
 import {
   getSyncIssuePage,
   getSyncReference,
@@ -16,10 +19,11 @@ import {
   subscribeRealtimeHealth,
   subscribeRealtimeNotices,
 } from '../realtime';
+import { showErrorToast } from '../toast';
 import { openBrowserChannel } from './channel';
 import { browserLocks } from './leader';
 import type { PullTriggers } from './puller';
-import { LocalStore, type SyncSource } from './store';
+import { LocalStore, type IssueWriteTransport, type SyncSource } from './store';
 import { browserIndexedDb } from './wipe';
 
 /**
@@ -33,6 +37,21 @@ export const apiSyncSource = (workspaceId: string): SyncSource => ({
   issuePage: (teamId, phase, cursor, signal) =>
     getSyncIssuePage(workspaceId, teamId, phase, cursor, signal),
   changes: (request, signal) => pullSyncChanges(workspaceId, request, signal),
+});
+
+/**
+ * The issue PATCH route of one workspace as a store's write transport, with
+ * the shared reachability signal and the app's error toast.
+ *
+ * @param workspaceId - The workspace written.
+ * @returns The transport.
+ */
+export const apiIssueWrites = (workspaceId: string): IssueWriteTransport => ({
+  send: (issueId, patch) => updateIssue(workspaceId, issueId, patch),
+  isOnline,
+  notify: (message) => {
+    showErrorToast(message);
+  },
 });
 
 /**
@@ -99,6 +118,7 @@ export const startBrowserLocalStore = async (
     source: apiSyncSource(workspaceId),
     persist: persistStorage,
     triggers: browserPullTriggers(),
+    writes: apiIssueWrites(workspaceId),
   });
   await store.start();
   return store;

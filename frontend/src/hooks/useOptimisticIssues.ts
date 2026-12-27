@@ -6,6 +6,10 @@
  * a toast. A date or a title is written issue by issue, because the bulk route
  * never takes either. Every landed change is recorded for undo, and an undo lays the
  * old values over the rows the same way until the re-read catches up.
+ *
+ * When the rows come from the local store, a change written issue by issue
+ * goes through the store instead: the store lays it over its own rows, writes
+ * it, and rolls it back with its own notice, so no overlay is kept here.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -20,8 +24,12 @@ import {
 import { errorMessage } from '../lib/errors';
 import { recordIssueChange } from '../lib/issueUndo';
 import { applyChange, changeIsNoop, type IssueChange } from '../lib/issueView';
+import type { LocalStore } from '../lib/localStore/store';
 import { showErrorToast } from '../lib/toast';
 import type { IssueRead } from '../types/Api';
+
+/** The part of a local store that takes issue edits. */
+export type IssueEditStore = Pick<LocalStore, 'holdsIssue' | 'writeIssue'>;
 
 /** Options for one {@link IssueWrite}. */
 export interface IssueWriteOptions {
@@ -92,11 +100,18 @@ export const chunks = <T>(items: T[], size: number): T[][] => {
 /**
  * Lays optimistic writes over `read`, the rows a query answered under
  * `queryKey`, and writes changes to them. The key is refreshed after a write.
+ *
+ * @param workspaceId - The workspace.
+ * @param read - The rows to lay writes over.
+ * @param queryKey - The query the rows came from.
+ * @param store - The local store the rows came from, or null for a server read.
+ * @returns The rows shown and the writers.
  */
 export const useOptimisticIssues = (
   workspaceId: string,
   read: readonly OrderedIssueRead[] | undefined,
-  queryKey: QueryKey
+  queryKey: QueryKey,
+  store: IssueEditStore | null = null
 ): OptimisticIssues => {
   const [overlays, setOverlays] = useState<Record<string, Overlay>>({});
   const readRef = useRef<readonly OrderedIssueRead[]>(read ?? []);
@@ -148,9 +163,21 @@ export const useOptimisticIssues = (
       const sinceOf = (id: string): string =>
         baseById.get(id)?.updated_at ?? '';
 
+      const oneByOne =
+        planned.length === 1 ||
+        planned.some(
+          ({ change: own }) =>
+            own.title !== undefined ||
+            own.start_date !== undefined ||
+            own.due_date !== undefined
+        );
+      const viaStore = (id: string): boolean =>
+        oneByOne && store !== null && store.holdsIssue(id);
+
       setOverlays((held) => {
         const next = { ...held };
         for (const { issue, change: own } of planned) {
+          if (viaStore(issue.id)) continue;
           next[issue.id] = {
             issue: applyChange(issue, own),
             since: sinceOf(issue.id),
@@ -217,24 +244,22 @@ export const useOptimisticIssues = (
         });
       };
 
-      const oneByOne =
-        planned.length === 1 ||
-        planned.some(
-          ({ change: own }) =>
-            own.title !== undefined ||
-            own.start_date !== undefined ||
-            own.due_date !== undefined
-        );
       if (oneByOne) {
         const writes = planned.map(({ issue, change: own }) =>
-          updateIssue(workspaceId, issue.id, singlePatch(issue, own)).then(
-            (written) => {
-              confirm([written]);
-            },
-            (cause: unknown) => {
-              rollback([issue.id], cause);
-            }
-          )
+          store !== null && viaStore(issue.id)
+            ? store
+                .writeIssue(issue.id, singlePatch(issue, own))
+                .then((outcome) => {
+                  if (outcome.ok) landed.push(outcome.issue);
+                })
+            : updateIssue(workspaceId, issue.id, singlePatch(issue, own)).then(
+                (written) => {
+                  confirm([written]);
+                },
+                (cause: unknown) => {
+                  rollback([issue.id], cause);
+                }
+              )
         );
         void Promise.all(writes).then(() => {
           record();
@@ -298,7 +323,7 @@ export const useOptimisticIssues = (
           invalidateQueries(queryKey);
         });
     },
-    [issues, read, workspaceId, queryKey, layOver]
+    [issues, read, workspaceId, queryKey, layOver, store]
   );
 
   return { issues, update, layOver };
