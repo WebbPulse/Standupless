@@ -2953,7 +2953,11 @@ def test_a_release_shipping_the_last_refs_pull_request_closes_what_an_earlier_fi
     merge_promotion(repositories, pr_commits, ["Fix the thing (#10)"], branch="staging")
     assert status_of(repositories, issue.issue_id) == preset["On Staging"]
 
+    pr_commits.messages = []
     merge_into_staging(repositories, number=11, title="Part two", body="Refs ABC-1", branch="slice-11")
+    second = repositories.github.get_link(WORKSPACE, f"PR_node_11#{issue.issue_id}")
+    assert second is not None
+    assert second.magic_word is None
     merge_promotion(repositories, pr_commits, ["Part two (#11)"], number=91, branch="staging")
 
     assert status_of(repositories, issue.issue_id) == preset["Done"]
@@ -3067,3 +3071,52 @@ def test_a_promotion_carries_no_key_its_shipped_pull_request_only_mentioned_in_t
 
     assert repositories.github.list_links_for_pr(WORKSPACE, "PR_node_promotion_90") == []
     assert status_of(repositories, issue.issue_id) == before
+
+
+def test_a_refs_release_leaves_open_an_issue_reopened_after_its_fix_shipped_with_nothing_waiting(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A `Fixes` whose merge waited on nothing never finishes an issue somebody closed by hand and reopened."""
+    merge_into_staging(repositories, number=10, title="Fix the thing", body="Fixes ABC-1", branch="fix-thing")
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    place(repositories, issue, preset["Done"])
+    place(repositories, issue, preset["In Review"])
+
+    pr_commits.messages = []
+    merge_into_staging(repositories, number=11, title="More work", body="Refs ABC-1", branch="more-work")
+    merge_promotion(repositories, pr_commits, ["More work (#11)"], branch="staging")
+
+    assert status_of(repositories, issue.issue_id) != preset["Done"]
+
+
+def test_a_duplicate_delivery_racing_the_first_records_its_release_hold_once(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A copy that read the link before the first copy marked it still leaves one `release_held` entry."""
+    place(repositories, issue, preset["In Review"])
+    delivery = sqs_record(merged_event("ABC-1: a change", base="main", body="Refs ABC-1"))
+    events.handle_record(repositories, delivery)
+    read = repositories.github.get_link
+
+    def before_the_mark(workspace_id: str, link_id: str) -> Any:
+        """The link as the racing copy read it, before the first copy set its mark."""
+        link = read(workspace_id, link_id)
+        return link.model_copy(update={"release_noted": False}) if link is not None else None
+
+    monkeypatch.setattr(repositories.github, "get_link", before_the_mark)
+    events.handle_record(repositories, delivery)
+
+    assert release_holds(repositories, issue) == [f"{REPOSITORY_FULL_NAME}#7"]

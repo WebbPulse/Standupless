@@ -383,6 +383,10 @@ class Repository_(BaseModel):
     release_source: RepositoryReleaseSource = Field(default_factory=RepositoryReleaseSource)
 
 
+LINK_FLAGS: tuple[Literal["release_noted", "close_deferred"], ...] = ("release_noted", "close_deferred")
+"""The link flags only a conditional update sets, which a whole-row put must never clear."""
+
+
 class IssueLink(BaseModel):
     """One pull request linked to one issue.
 
@@ -414,7 +418,10 @@ class IssueLink(BaseModel):
     merge keeps them.
     `release_noted` is true once this merge has recorded on the issue that it
     shipped every linked pull request while `Refs` held the issue, so a redelivery
-    records it once.
+    records it once. `close_deferred` is true while this merge's closing word or
+    title or branch key is waiting on other linked work to ship, and the merge
+    that ships it finishes the issue in its place. Both are set by conditional
+    updates, and `put_link` never turns either back to false.
 
     The branch, review and check fields are copied from the pull request's
     `PullRequestState` row whenever it changes, so a read of an issue's links
@@ -445,6 +452,7 @@ class IssueLink(BaseModel):
     holds_on_merge: bool | None = None
     names_bare: bool | None = None
     release_noted: bool = False
+    close_deferred: bool = False
     applied_status_id: str | None = None
     comment_id: str | None = None
     check_run_id: str | None = None
@@ -1020,8 +1028,11 @@ class GithubRepository:
         stay or move forward by `PR_STATE_RANK`, and a merged row is terminal
         against every delivery that is not itself a merge, because GitHub cannot
         unmerge a pull request. A row written before the stamp existed orders
-        behind any delivery, but still keeps a merge. Returns whether the row was
-        written; `False` means the delivery was stale.
+        behind any delivery, but still keeps a merge. A flag in `LINK_FLAGS` the
+        stored row has set is kept even when the delivery read the row before it
+        was set, so two copies of one delivery racing each other record its note
+        once. Returns whether the row was written; `False` means the delivery was
+        stale.
         """
         stamp = link.pr_updated_ms
         rank = PR_STATE_RANK.get(link.pr_state, 0)
@@ -1034,10 +1045,44 @@ class GithubRepository:
         if link.pr_state != "merged":
             ordered = ordered & Attr("pr_state").ne("merged")
         try:
-            self._repository.put(as_item(link), condition=Attr("github_key").not_exists() | ordered)
+            self._repository.put(
+                as_item(link), condition=self._kept_flags(link, Attr("github_key").not_exists() | ordered)
+            )
+        except ConditionFailed:
+            pass
+        else:
+            return True
+        current = self._repository.get({"workspace_id": link.workspace_id, "github_key": link.github_key})
+        if current is None:
+            return False
+        kept = {flag: True for flag in LINK_FLAGS if current.get(flag) is True and not getattr(link, flag)}
+        if not kept:
+            return False
+        flagged = link.model_copy(update=kept)
+        try:
+            self._repository.put(as_item(flagged), condition=self._kept_flags(flagged, ordered))
         except ConditionFailed:
             return False
         return True
+
+    @staticmethod
+    def _kept_flags(link: IssueLink, condition: Any) -> Any:
+        """Add to `condition` that no flag this link leaves false is already true on the stored row.
+
+        Each flag is set only by its own conditional update, so a delivery that
+        read the row before the update must not put it back to false.
+
+        Args:
+            link: The link about to be put.
+            condition: The ordering condition the put already carries.
+
+        Returns:
+            The condition with each of the link's false flags guarded.
+        """
+        for flag in LINK_FLAGS:
+            if not getattr(link, flag):
+                condition = condition & (Attr(flag).not_exists() | Attr(flag).eq(False))
+        return condition
 
     def update_link(self, workspace_id: str, pr_node_id: str, **attributes: Any) -> IssueLink | None:
         """Apply `attributes` to one link, or `None` when it does not exist."""

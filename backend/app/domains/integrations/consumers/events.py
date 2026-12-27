@@ -584,6 +584,7 @@ def _handle_pull_request(
                 holds_on_merge=holds,
                 names_bare=closes_bare,
                 release_noted=previous.release_noted if previous is not None else False,
+                close_deferred=previous.close_deferred if previous is not None else False,
                 applied_status_id=previous.applied_status_id if previous is not None else None,
                 comment_id=previous.comment_id if previous is not None else None,
                 check_run_id=previous.check_run_id if previous is not None else None,
@@ -620,10 +621,14 @@ def _handle_pull_request(
             else None
         )
         verdict = work or LinkedWork(shipped=True)
-        recheck = work is not None and work.shipped and not work.closed_before
-        closes = verdict.shipped and (closing_word is not None or (recheck and verdict.closes_word))
-        closes_by_name = verdict.shipped and (closes_bare or (recheck and verdict.closes_bare))
+        closes = verdict.shipped and (closing_word is not None or verdict.closes_word)
+        closes_by_name = verdict.shipped and (closes_bare or verdict.closes_bare)
         held = bool(holds) and not (closes or closes_by_name)
+        if work is not None and not work.shipped and (closing_word is not None or closes_bare):
+            repositories.github.update_link(workspace_id, link_id, close_deferred=True)
+        if work is not None and (closes or closes_by_name):
+            for deferred in work.deferred:
+                repositories.github.update_link(workspace_id, deferred, close_deferred=False)
         if issue_trigger is not None:
             applied = _apply_transition(
                 repositories,
@@ -1299,18 +1304,19 @@ class LinkedWork:
     Attributes:
         shipped: Whether no other pull request carrying the issue's work is still
             open or merged but unshipped.
-        closes_word: Whether another merged link closed the issue with a closing word.
-        closes_bare: Whether another merged link named the key bare in its branch or title.
+        closes_word: Whether a merge whose close waited on unshipped work said a closing word.
+        closes_bare: Whether a merge whose close waited on unshipped work named the key
+            bare in its branch or title.
         held: Whether another merged link held the issue with `Refs`.
-        closed_before: Whether a link already took the issue into a completed
-            status once, which an issue somebody reopened must not undo.
+        deferred: The links whose close waited on unshipped work, which this merge
+            finishes once it ships everything.
     """
 
     shipped: bool
     closes_word: bool = False
     closes_bare: bool = False
     held: bool = False
-    closed_before: bool = False
+    deferred: tuple[str, ...] = ()
 
 
 def _linked_work(
@@ -1338,9 +1344,12 @@ def _linked_work(
 
     The index lists the links, and each is then read again strongly consistent,
     so of several pull requests a native stack merges at once, the delivery that
-    runs last sees the others merged. What the other links said is returned too,
-    so the merge that ships the last outstanding pull request finishes an issue
-    an earlier one closed while that pull request was still open.
+    runs last sees the others merged. The links whose own close waited because
+    other work had not shipped are returned too, so the merge that ships the last
+    outstanding pull request finishes the issue they would have closed. Only a
+    close that actually waited counts: a closing word whose merge already had
+    its chance never finishes an issue somebody moved since, so a later `Refs`
+    merge leaves a reopened issue open.
 
     Args:
         repositories: The repositories, for the issue's links and statuses.
@@ -1365,8 +1374,6 @@ def _linked_work(
         if link.issue_id == issue.issue_id and not link.detached
     ]
     others = [link for link in links if not link.link_id.startswith(f"{node_id}#")]
-    statuses = repositories.team_config.list_statuses(workspace_id, issue.team_id)
-    completed = {status.status_id for status in statuses if linking.completes(status)}
 
     def same_repository(link: IssueLink, other_id: str, other_name: str) -> bool:
         """Whether a link belongs to the repository named by id, or by name for a row with no id."""
@@ -1400,12 +1407,13 @@ def _linked_work(
     working = [link for link in others if link.moves_status and link.pr_state != "closed"]
     shipped = all(link.pr_state == "merged" and has_shipped(link) for link in working)
     merged = [link for link in working if link.pr_state == "merged"]
+    deferred = [link for link in merged if link.close_deferred]
     return LinkedWork(
         shipped=shipped,
-        closes_word=any(link.magic_word for link in merged),
-        closes_bare=any(not link.magic_word and linking.link_closes(link) is True for link in merged),
+        closes_word=shipped and any(link.magic_word for link in deferred),
+        closes_bare=shipped and any(not link.magic_word and linking.link_closes(link) is True for link in deferred),
         held=any(link.holds_on_merge and not link.magic_word for link in merged),
-        closed_before=any(link.applied_status_id in completed for link in links if link.applied_status_id),
+        deferred=tuple(link.link_id for link in deferred),
     )
 
 
