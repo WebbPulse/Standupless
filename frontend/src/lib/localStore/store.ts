@@ -14,6 +14,10 @@
  * per-team cursor whenever a realtime notice, a reconnect, a return to the
  * page or a fallback timer asks, and applied in one transaction. A sign out
  * wipe on any tab closes the store in every tab.
+ *
+ * Issue edits go through {@link LocalStore.writeIssue}: the tab that makes an
+ * edit lays it over its own mirror at once, writes it, and once it is written
+ * asks the leader to pull, so every tab converges on the server's row.
  */
 
 import type {
@@ -56,6 +60,12 @@ import {
   discardStaleVersions,
   registerLocalStore,
 } from './wipe';
+import {
+  IssueWriter,
+  type IssueFieldPatch,
+  type SendIssueWrite,
+  type WriteOutcome,
+} from './writes';
 
 /** Where a store reads the workspace from. */
 export interface SyncSource {
@@ -120,6 +130,20 @@ export interface LocalStoreOptions {
   bootstrapConcurrency?: number;
   /** What asks the leader to pull the change feed; left out, it pulls only when told to. */
   triggers?: PullTriggers;
+  /** How issue edits are written; left out, the store takes no edits. */
+  writes?: IssueWriteTransport;
+}
+
+/** How a store writes issue edits and tells the person when one is taken back. */
+export interface IssueWriteTransport {
+  /** Writes one edit through the issue's PATCH route. */
+  send: SendIssueWrite;
+  /** Whether the server can be reached right now. */
+  isOnline: () => boolean;
+  /** Shows a notice to the person editing. */
+  notify: (message: string) => void;
+  /** Waits before a retry; left out, a real timer. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 /** The bootstrap record of a store that has never bootstrapped. */
@@ -250,6 +274,7 @@ export class LocalStore {
   private readonly closedLoads = new Map<string, Promise<void>>();
   private puller: ChangePuller | null = null;
   private pulling: Promise<void> = Promise.resolve();
+  private readonly writer: IssueWriter | null;
 
   /**
    * Builds a store; nothing is opened until {@link LocalStore.start}.
@@ -260,6 +285,20 @@ export class LocalStore {
     this.options = options;
     this.tabId = options.tabId ?? globalThis.crypto.randomUUID();
     this.now = options.now ?? Date.now;
+    const writes = options.writes;
+    this.writer =
+      writes === undefined
+        ? null
+        : new IssueWriter({
+            mirror: this.mirror,
+            send: writes.send,
+            isOnline: writes.isOnline,
+            notify: writes.notify,
+            onLanded: (issueId) => {
+              this.landed(issueId);
+            },
+            ...(writes.wait === undefined ? {} : { wait: writes.wait }),
+          });
   }
 
   /** True while this tab is the leader. */
@@ -351,6 +390,23 @@ export class LocalStore {
   }
 
   /**
+   * Edits an issue the store holds: the edit shows at once in this tab's
+   * reads, is written through the issue's PATCH route, and is taken back with
+   * a notice when the server refuses it or cannot be reached.
+   *
+   * @param issueId - The issue.
+   * @param patch - The fields to write; never the description.
+   * @returns How the edit ended; `unheld` when the store does not hold the
+   *   issue or takes no edits, so the caller writes it some other way.
+   */
+  writeIssue(issueId: string, patch: IssueFieldPatch): Promise<WriteOutcome> {
+    if (this.writer === null || this.closed) {
+      return Promise.resolve({ ok: false, reason: 'unheld' });
+    }
+    return this.writer.write(issueId, patch);
+  }
+
+  /**
    * Asks for a team's closed issues, which a bootstrap leaves out. The leader
    * reads them; any other tab asks the leader.
    *
@@ -416,6 +472,21 @@ export class LocalStore {
    */
   readBody(id: string, bodyVersion: string): string | null {
     return this.mirror.bodies.get(`${id}:${bodyVersion}`)?.body ?? null;
+  }
+
+  /**
+   * Catches the store up with an edit this tab wrote: the leader pulls the
+   * change feed, and any other tab asks it to.
+   *
+   * @param issueId - The issue written.
+   */
+  private landed(issueId: string): void {
+    if (this.closed) return;
+    if (this.leading) {
+      void this.pull();
+      return;
+    }
+    this.changes?.post({ type: 'written', issue_ids: [issueId] });
   }
 
   /** Gives up leadership, stops listening and closes the database. */
@@ -901,6 +972,9 @@ export class LocalStore {
         return;
       case 'leader':
         this.announceHolds();
+        return;
+      case 'written':
+        if (this.leading) void this.pull();
         return;
     }
   }
