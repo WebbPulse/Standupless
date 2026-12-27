@@ -55,7 +55,7 @@ SCHEDULE_FIELDS: tuple[str, ...] = ("duration_weeks", "cooldown_weeks", "start_w
 RELATIVE_CYCLES: tuple[str, ...] = ("current", "next", "previous")
 """Cycle references resolved against a team's schedule on the day they are read."""
 
-TRAILING_NUMBER = re.compile(r"(\d+)\s*$")
+TRAILING_NUMBER = re.compile(r"(?<!\d)(\d++)\s*+$")
 """A number at the end of a cycle name, which starts a new numbering sequence."""
 
 

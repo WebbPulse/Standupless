@@ -14,11 +14,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
+from typing import Callable
 
 import pytest
 
 from app.common.csv_import import (
     MAX_ROWS,
+    TIMESTAMP_MAX,
     CsvRejected,
     ParentPlan,
     auto_mapping,
@@ -431,3 +434,84 @@ def test_a_cell_listing_several_people_names_the_first_email() -> None:
     """An issue has one assignee, so a list of owners keeps its first."""
     assert first_assignee("member@example.com, admin@example.com") == "member@example.com"
     assert first_assignee("Mel Member") == "Mel Member"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("Ada <ada@example.com>, Bo <bo@example.com>", "ada@example.com"),
+        ("Ada Lovelace; ada@example.com", "ada@example.com"),
+        ("@ada, bo@example.com", "bo@example.com"),
+        ("ada@, bo@example.com", "bo@example.com"),
+        ("@@b, bo@example.com", "@@b"),
+        ("a@b@c;d@e", "a@b@c"),
+        ("@ada, bo", "@ada, bo"),
+        ("Lovelace, Ada", "Lovelace, Ada"),
+        ("ada@example.com", "ada@example.com"),
+        ("", ""),
+    ],
+)
+def test_the_first_email_of_a_cell_is_the_assignee(value: str, expected: str) -> None:
+    """The first word with an `@` inside it wins, and a cell with none is kept whole."""
+    assert first_assignee(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2026-10-12 (Coordinated Universal Time)", datetime(2026, 10, 12, tzinfo=UTC)),
+        ("  2026-10-12(UTC)  ", datetime(2026, 10, 12, tzinfo=UTC)),
+        ("2026-10-12 (a (nested)", datetime(2026, 10, 12, tzinfo=UTC)),
+        ("2026-10-12 (one) (two)", None),
+        ("2026-10-12 UTC)", None),
+        ("(UTC)", None),
+        (f"2026-10-12 ({'z' * TIMESTAMP_MAX})", datetime(2026, 10, 12, tzinfo=UTC)),
+        (f"2026-10-12{'0' * TIMESTAMP_MAX}", None),
+    ],
+)
+def test_only_a_closing_zone_name_is_dropped_from_a_timestamp(value: str, expected: datetime | None) -> None:
+    """One group at the very end goes with the space before it, and anything else stays unreadable."""
+    assert parse_datetime(value) == expected
+
+
+def _best_time(call: Callable[[str], object], text: str) -> float:
+    """The fastest of five runs, or the first run alone when it is already far too slow.
+
+    Args:
+        call: The parser to time.
+        text: The input to give it.
+
+    Returns:
+        Seconds taken.
+    """
+    best = float("inf")
+    for _ in range(5):
+        started = perf_counter()
+        call(text)
+        best = min(best, perf_counter() - started)
+        if best > 0.5:
+            break
+    return best
+
+
+@pytest.mark.parametrize(
+    ("call", "prefix", "filler", "suffix"),
+    [
+        pytest.param(first_assignee, "@,", "a", "", id="email-without-at"),
+        pytest.param(first_assignee, "", "a@,", "", id="email-without-domain"),
+        pytest.param(parse_datetime, "", "(", "", id="zone-unclosed"),
+        pytest.param(parse_datetime, "a", " ", "b", id="zone-spaces"),
+        pytest.param(parse_datetime, "", "(", ")x", id="zone-not-last"),
+        pytest.param(parse_datetime, "a", ")", "", id="zone-unopened"),
+    ],
+)
+def test_a_crafted_cell_parses_in_linear_time(
+    call: Callable[[str], object], prefix: str, filler: str, suffix: str
+) -> None:
+    """A near miss filling the largest cell stays fast, and four times the text costs about four times as much."""
+    largest = 256 * 1024
+    short = _best_time(call, prefix + filler * (largest // 4 // len(filler)) + suffix)
+    long = _best_time(call, prefix + filler * (largest // len(filler)) + suffix)
+    ratio = long / max(short, 0.001)
+
+    assert long < 0.5 and ratio < 8, f"{long:.3f}s at 256 KB, {ratio:.1f}x the time at 64 KB"

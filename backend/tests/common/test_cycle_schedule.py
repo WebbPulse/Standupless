@@ -11,7 +11,10 @@ one keeps its dates.
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from time import perf_counter
+from typing import Any, Callable
+
+import pytest
 
 from app.common.cycle_schedule import (
     active_cycle,
@@ -163,6 +166,42 @@ def test_a_trailing_number_is_read_off_a_name() -> None:
     assert trailing_number("Sprint 40") == 40
     assert trailing_number("Q3 planning") is None
     assert trailing_number("Cycle 7 ") == 7
+    assert trailing_number("2026 Sprint 0040") == 40
+    assert trailing_number("Sprint12") == 12
+    assert trailing_number("12") == 12
+    assert trailing_number("12 13") == 13
+    assert trailing_number("Sprint 12b") is None
+    assert trailing_number("") is None
+
+
+def _best_time(call: Callable[[str], object], text: str) -> float:
+    """The fastest of five runs, or the first run alone when it is already far too slow.
+
+    Args:
+        call: The parser to time.
+        text: The input to give it.
+
+    Returns:
+        Seconds taken.
+    """
+    best = float("inf")
+    for _ in range(5):
+        started = perf_counter()
+        call(text)
+        best = min(best, perf_counter() - started)
+        if best > 0.5:
+            break
+    return best
+
+
+@pytest.mark.parametrize("filler", ["1", "1 ", " "])
+def test_a_long_near_miss_name_is_read_in_linear_time(filler: str) -> None:
+    """Digits or spaces followed by a letter cost time in proportion to their length."""
+    short = _best_time(trailing_number, "1" + filler * (4096 // len(filler)) + "x")
+    long = _best_time(trailing_number, "1" + filler * (16384 // len(filler)) + "x")
+    ratio = long / max(short, 0.001)
+
+    assert long < 0.5 and ratio < 8, f"{long:.3f}s at 16 KB, {ratio:.1f}x the time at 4 KB"
 
 
 def test_the_following_cycle_skips_cancelled_ones() -> None:
