@@ -4318,9 +4318,11 @@ export const TeamMemberReadSchema = z.looseObject({
   user_status: UserStatusReadSchema.nullable().default(null),
 });
 
-/** One team's statuses, labels, members and cycles, each as its own list route answers it. */
+/** One team's statuses, labels, members and cycles, its statuses and labels as differences from the workspace's. */
 export const TeamConfigReadSchema = z.looseObject({
   cycles: z.array(CycleReadSchema),
+  hidden_label_ids: z.array(z.string()),
+  hidden_status_ids: z.array(z.string()),
   labels: z.array(LabelReadSchema),
   members: z.array(TeamMemberReadSchema),
   statuses: z.array(StatusReadSchema),
@@ -4330,6 +4332,8 @@ export const TeamConfigReadSchema = z.looseObject({
 /** The body the workspace team config route answers with, one entry per team the caller finds. */
 export const TeamConfigListReadSchema = z.looseObject({
   teams: z.array(TeamConfigReadSchema),
+  workspace_labels: z.array(LabelReadSchema),
+  workspace_statuses: z.array(StatusReadSchema),
 });
 
 /** The display options one team page opens with, each null where the page keeps its built-in default. */

@@ -890,9 +890,29 @@ export interface TeamConfigRead {
   cycles: CycleRead[];
 }
 
-/** The body the workspace team config route answers with, one entry per team the caller finds. */
+/**
+ * One team's entry in the workspace team config body: its statuses and labels
+ * are only the rows that differ from the workspace's, beside the ids of the
+ * workspace rows it hides. `expandTeamConfigs` rebuilds the full lists.
+ */
+export interface TeamConfigEntryRead {
+  team_id: string;
+  statuses: StatusRead[];
+  labels: LabelRead[];
+  hidden_status_ids: string[];
+  hidden_label_ids: string[];
+  members: TeamMemberRead[];
+  cycles: CycleRead[];
+}
+
+/**
+ * The body the workspace team config route answers with: the workspace
+ * statuses and labels once, and one entry per team the caller finds.
+ */
 export interface TeamConfigListRead {
-  teams: TeamConfigRead[];
+  workspace_statuses: StatusRead[];
+  workspace_labels: LabelRead[];
+  teams: TeamConfigEntryRead[];
 }
 
 /** A role grant on one team member. */

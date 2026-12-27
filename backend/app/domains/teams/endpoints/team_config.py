@@ -24,7 +24,9 @@ def list_team_config(
     """Every team the caller finds, with its statuses, labels, members and cycles, in one answer.
 
     A page over several teams reads this once rather than four routes a team. The
-    reads behind it do not grow with the team count. The answer carries a weak
+    reads behind it do not grow with the team count, and the workspace statuses
+    and labels are answered once rather than in every team, which kept a
+    workspace of many teams under Lambda's response size limit. The answer carries a weak
     `ETag`, so an unchanged poll gets a 304. The body is encoded once by
     pydantic-core, since a workspace of many teams answers tens of thousands of
     labels and FastAPI's encoder walk over them cost seconds. The path sits under the teams

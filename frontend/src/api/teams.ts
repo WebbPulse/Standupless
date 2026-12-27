@@ -11,6 +11,7 @@ import type {
 import apiClient, { type RequestOptions } from './client';
 import { untilMergeComplete } from '../lib/labelMerge';
 import { conditionalGet, type ReadContext } from './conditional';
+import { expandTeamConfigs, TeamConfigBodySchema } from './teamConfig';
 import type { IssueListSort } from './issues';
 import type {
   CompletedWindow,
@@ -66,7 +67,6 @@ import {
   SlaSettingsReadSchema,
   StatusListReadSchema,
   StatusReadSchema,
-  TeamConfigListReadSchema,
   TeamDisplayDefaultsReadSchema,
   TeamListReadSchema,
   TeamMemberListReadSchema,
@@ -342,8 +342,10 @@ export const teamConfigPath = (workspaceId: string): string =>
 
 /**
  * Lists every team the caller finds with its statuses, labels, members and
- * cycles, in one request however many teams the workspace has. Handed a
- * polled query's context, the read is conditional on the held ETag.
+ * cycles, in one request however many teams the workspace has. The body sends
+ * the workspace statuses and labels once, and each team's full lists are
+ * rebuilt from them. Handed a polled query's context, the read is conditional
+ * on the held ETag.
  */
 export function listTeamConfigs(
   workspaceId: string,
@@ -359,10 +361,10 @@ export function listTeamConfigs(
 ): Promise<TeamConfigRead[] | PolledResponse<TeamConfigRead[] | undefined>> {
   return conditionalGet<TeamConfigListRead, TeamConfigRead[]>(
     teamConfigPath(workspaceId),
-    TeamConfigListReadSchema,
+    TeamConfigBodySchema,
     signalOptions,
     context,
-    (body) => (Array.isArray(body?.teams) ? body.teams : [])
+    expandTeamConfigs
   );
 }
 

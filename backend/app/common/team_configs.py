@@ -38,9 +38,10 @@ def list_team_configs(repositories: Repositories, context: AuthzContext) -> Team
     """The config of every team the caller finds, each list as its own route would answer it.
 
     Each team's statuses and labels are answered as how they differ from the
-    workspace's, which are answered once, as `TeamConfigRead` describes. A team is listed when the caller finds it, so a workspace admin outside a
-    private team still gets its statuses, labels and members, as the per-team
-    routes give them, but not its cycles, which stay with its content.
+    workspace's, which are answered once, as `TeamConfigRead` describes. A team
+    is listed when the caller finds it, so a workspace admin outside a private
+    team still gets its statuses, labels and members, as the per-team routes
+    give them, but not its cycles, which stay with its content.
 
     Args:
         repositories: The request's repository bundle.
@@ -108,7 +109,7 @@ def list_team_configs(repositories: Repositories, context: AuthzContext) -> Team
                 else [],
             )
             for team in teams
-        ]
+        ],
     )
 
 
