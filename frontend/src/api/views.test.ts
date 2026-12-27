@@ -312,7 +312,7 @@ describe('search', () => {
       search(WS, 'engine', { team_id: TEAM, limit: 20 })
     ).resolves.toEqual([hit]);
     expect(get).toHaveBeenCalledWith('/workspaces/ws-mine/search', {
-      query: { q: 'engine', team_id: TEAM, limit: 20 },
+      query: { q: 'engine', team_id: TEAM, limit: 20, type: 'issues' },
     });
   });
 
