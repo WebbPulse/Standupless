@@ -36,6 +36,7 @@ from app.common.db.dynamo.users import User
 from app.common.db.dynamo.workspaces import Workspace, new_workspace_id
 from app.common.email import deliver
 from app.common.plan_limits import LimitedResource, creates_e2e_workspaces
+from app.common.workspace_list import member_workspace_list
 from app.common.workspace_members import NOT_FOUND
 from app.domains.workspaces.email import render_workspace_deletion
 from app.domains.workspaces.schemas.workspace import (
@@ -123,32 +124,12 @@ def list_workspaces(
         The listed workspaces, each with the caller's role and any policy refusal.
     """
     subject = str(claims.get("sub", "") or "").strip()
-    bound = bound_workspace_of(claims)
-    memberships = [
-        membership
-        for membership in repositories.memberships.list_workspaces_for_user(subject)
-        if not membership.is_suspended and (not bound or membership.workspace_id == bound)
-    ]
-    if not memberships:
-        return WorkspaceListRead(workspaces=[])
-
-    roles = {membership.workspace_id: membership.role for membership in memberships}
-    found = repositories.workspaces.get_many(list(roles))
-    rows: list[WorkspaceRead] = []
-    for workspace_id, workspace in sorted(found.items()):
-        if workspace.is_purging:
-            continue
-        refusal = auth_policy_refusal(repositories, workspace_id, claims, role=roles.get(workspace_id))
-        rows.append(
-            WorkspaceRead.from_row(
-                workspace,
-                roles.get(workspace_id),
-                auth_policy_blocked=refusal is not None,
-                auth_policy_reason=refusal.reason if refusal is not None else None,
-                auth_policy_allowed_methods=(list(refusal.allowed_methods) or None) if refusal is not None else None,
-            )
-        )
-    return WorkspaceListRead(workspaces=rows)
+    return member_workspace_list(
+        repositories,
+        subject,
+        lambda workspace_id, role: auth_policy_refusal(repositories, workspace_id, claims, role=role),
+        bound=bound_workspace_of(claims),
+    )
 
 
 @router.post("", response_model=WorkspaceRead, status_code=status.HTTP_201_CREATED)

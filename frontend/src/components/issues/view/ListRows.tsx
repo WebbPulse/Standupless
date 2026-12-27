@@ -102,6 +102,8 @@ import {
 } from './issueDrop';
 import { ParentPrefix, SubIssueProgressChip, TreeGuides } from './SubIssueCues';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
+import GroupLoadFoot from './GroupLoadFoot';
+import { groupLoadCount } from '../../../lib/statusGroupLoading';
 import { useCoarsePointer } from '../../../hooks/useCoarsePointer';
 import { useSwipeActions } from '../../../hooks/useSwipeActions';
 import { useLatestCallback } from '../../../hooks/useLatestCallback';
@@ -122,21 +124,33 @@ export interface IssueSection {
 /**
  * The figure a group header reads beside its name: the issue count, or the
  * total estimate when the view's group header asks for it, and a customer's
- * request count when the group carries one.
+ * request count when the group carries one. A status group read one page at
+ * a time counts from its total, "N+" while the total is a floor, and shows no
+ * count before it has been read.
  */
 export const GroupFigure: React.FC<{
   issues: readonly OrderedIssueRead[];
   requests?: number | undefined;
-}> = ({ issues, requests }) => {
+  /** The group's key, to look up its paging; left out counts the rows given. */
+  groupKey?: string | undefined;
+}> = ({ issues, requests, groupKey }) => {
   const env = useIssueViewEnv();
-  return (
-    <>
-      <span className="text-xs text-text-faint tabular-nums">
-        {groupFigure(issues, env.state.groupHeader, {
+  const load =
+    groupKey === undefined || env.state.groupHeader === 'estimate'
+      ? undefined
+      : env.groupLoad?.(groupKey);
+  const figure =
+    load === undefined
+      ? groupFigure(issues, env.state.groupHeader, {
           scaleFor: env.scaleFor,
           countsUnestimated: env.countsUnestimated,
-        })}
-      </span>
+        })
+      : groupLoadCount(load);
+  return (
+    <>
+      {figure !== null && (
+        <span className="text-xs text-text-faint tabular-nums">{figure}</span>
+      )}
       {requests !== undefined && (
         <span className="shrink-0 text-xs text-text-faint tabular-nums">
           {requests === 1 ? '1 request' : `${requests} requests`}
@@ -439,7 +453,11 @@ export const GroupHeader: React.FC<GroupHeaderProps> = ({
         <TruncatedText className="font-medium text-text">
           {group.label}
         </TruncatedText>
-        <GroupFigure issues={group.issues} requests={group.requests} />
+        <GroupFigure
+          issues={group.issues}
+          requests={group.requests}
+          groupKey={nested ? undefined : group.key}
+        />
       </button>
       {hasMenu && (
         <span className="flex items-center opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 has-[button[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
@@ -1132,6 +1150,8 @@ export const ListRows: React.FC<ListRowsProps> = ({
   }
   const limitIn = (lane: string, column: string): number =>
     limits.get(cellKey(lane, column)) ?? 0;
+  const drawnWhole = (lanes: readonly string[], column: string): boolean =>
+    lanes.every((lane) => limitIn(lane, column) >= rowsIn(lane, column).length);
   const focusBeyond = useFocusBeyondDrawn(
     (id) => !byId.has(id) || drawnIds.has(id)
   );
@@ -1391,6 +1411,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
       {shown.map(({ group, subs }) => {
         const grouped = group.field !== 'none';
         const folded = collapsed.has(group.key);
+        const load = grouped ? env.groupLoad?.(group.key) : undefined;
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
         const cell = { lane: ONE_LANE, column: group.key };
@@ -1483,6 +1504,12 @@ export const ListRows: React.FC<ListRowsProps> = ({
                   );
                 })
               ))}
+            {!folded &&
+              load !== undefined &&
+              drawnWhole(
+                subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
+                group.key
+              ) && <GroupLoadFoot load={load} label={group.label} />}
           </section>
         );
       })}

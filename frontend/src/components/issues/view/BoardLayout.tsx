@@ -62,6 +62,7 @@ import {
 import HiddenColumnPreview from './HiddenColumnPreview';
 import { useIssueViewEnv, useRowFocus } from './IssueViewContext';
 import { ArchivedMarker, GroupFigure, GroupGlyph } from './ListRows';
+import GroupLoadFoot from './GroupLoadFoot';
 import { CardParentRef } from './SubIssueCues';
 import {
   draggedIds,
@@ -272,15 +273,19 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
   const columnField = state.groupBy === 'none' ? 'status' : state.groupBy;
   const laneField = state.subGroupBy;
 
+  const { groupLoad } = env;
   const { columns, hidden, empty, lanes } = useMemo(() => {
     const all = withinStatusCategories(
       groupIssues(issues, columnField, context, true),
       columnField,
       statusCategories
     );
-    const shown = state.showEmpty
-      ? all
-      : all.filter((column) => column.issues.length > 0);
+    const holds = (column: IssueGroup): boolean => {
+      if (column.issues.length > 0) return true;
+      const load = groupLoad?.(column.key);
+      return load !== undefined && (load.hasMore || (load.total ?? 0) > 0);
+    };
+    const shown = state.showEmpty ? all : all.filter(holds);
     const laneGroups =
       laneField === 'none'
         ? [
@@ -303,8 +308,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
         ? []
         : all.filter(
             (column) =>
-              column.issues.length === 0 &&
-              !collapsed.has(hiddenColumnKey(column.key))
+              !holds(column) && !collapsed.has(hiddenColumnKey(column.key))
           ),
       lanes: laneGroups.map((lane) => ({
         lane,
@@ -319,6 +323,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     state.showEmpty,
     collapsed,
     statusCategories,
+    groupLoad,
   ]);
 
   const byId = useMemo(
@@ -495,6 +500,10 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
       laneField === 'none' ? undefined : lane
     );
     const isEmpty = cell.issues.length === 0;
+    const load =
+      laneField === 'none' && cardLimit >= cell.issues.length
+        ? groupLoad?.(column.key)
+        : undefined;
     return (
       <ul
         key={column.key}
@@ -558,6 +567,11 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
           </React.Fragment>
         ))}
         {showsPlaceholder && target.index >= cell.issues.length && placeholder}
+        {load !== undefined && (
+          <li className="shrink-0">
+            <GroupLoadFoot load={load} label={column.label} />
+          </li>
+        )}
         {onCreate !== undefined && drag === null && (
           <li className="shrink-0">
             <button
@@ -683,6 +697,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
                   <GroupFigure
                     issues={column.issues}
                     requests={column.requests}
+                    groupKey={column.key}
                   />
                   <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 pointer-coarse:opacity-100">
                     <Menu
@@ -773,6 +788,11 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
               </section>
             );
           })}
+          {env.listLoad !== undefined && (
+            <div className="sticky left-0">
+              <GroupLoadFoot load={env.listLoad} label="this board" />
+            </div>
+          )}
         </div>
       </div>
       {hidden.length + empty.length > 0 && (

@@ -14,6 +14,7 @@ from boto3.dynamodb.conditions import Key
 from webbpulse.dynamodb import ReadOnlyTable, Repository
 
 from app.common.core.config import settings
+from app.common.db.dynamo.client import region_name
 from app.common.db.dynamo.tables import TableSpec
 
 __all__ = [
@@ -61,6 +62,7 @@ def _package_repository(suffix: str, *, read_only: bool) -> Repository:
     return Repository(
         suffix,
         prefix=settings.dynamodb_table_prefix,
+        region_name=region_name(),
         endpoint_url=settings.DYNAMODB_ENDPOINT_URL or None,
         read_only=read_only,
         read_only_hint=READ_ONLY_HINT if read_only else None,

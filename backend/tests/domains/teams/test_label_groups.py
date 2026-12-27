@@ -12,6 +12,7 @@ from typing import Any, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from webbpulse.testing import count_dynamodb_reads
 
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
@@ -268,3 +269,25 @@ def test_a_member_cannot_create_a_group(client: TestClient, teams: tuple[str, st
     sign_in(client, MEMBER)
     response = client.post(f"{BASE}/teams/{TEAM}/labels", json={"name": "Area", "color": "#eb5757", "is_group": True})
     assert response.status_code == 403
+
+
+def test_a_move_into_a_group_counts_clashes_without_reading_each_issue(
+    client: TestClient, teams: tuple[str, str], repositories: Any
+) -> None:
+    """The clash check reads the same whether 2 issues or 150 carry the label, and still counts them."""
+    group = _team_label(client, "Area", is_group=True)
+    inside = _team_label(client, "Frontend", parent_id=group["id"])
+    outside = _team_label(client, "Backend")
+    for number in range(1, 3):
+        _issue(repositories, TEAM, number, [inside["id"], outside["id"]])
+    url = f"{BASE}/teams/{TEAM}/labels/{outside['id']}"
+    with count_dynamodb_reads() as few:
+        small = client.patch(url, json={"parent_id": group["id"]})
+    for number in range(3, 151):
+        _issue(repositories, TEAM, number, [inside["id"], outside["id"]] if number % 2 else [outside["id"]])
+    with count_dynamodb_reads() as many:
+        large = client.patch(url, json={"parent_id": group["id"]})
+
+    assert small.json()["details"]["issue_count"] == 2
+    assert large.json()["details"]["issue_count"] == 76
+    assert many.count == few.count, many.describe()

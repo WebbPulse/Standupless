@@ -753,7 +753,7 @@ def _create_issue(call: ToolCall) -> Any:
     if payload.get("status_id"):
         payload["status_id"] = _status_ref(call, str(payload["team_id"]), str(payload["status_id"]))
     if payload.get("label_ids"):
-        payload["label_ids"] = _label_refs(call, str(payload["team_id"]), payload["label_ids"])
+        payload["label_ids"] = label_refs(call, str(payload["team_id"]), payload["label_ids"])
     created, sub_issues = create_issue_tree(call.repositories, call.context, IssueCreate.model_validate(payload))
     return {
         **_answer(call, created, include_body=wants_body(call)),
@@ -802,7 +802,7 @@ def _update_issue(call: ToolCall) -> Any:
     if patch.get("status_id"):
         patch["status_id"] = _status_ref(call, issue.team_id, str(patch["status_id"]))
     if patch.get("label_ids"):
-        patch["label_ids"] = _label_refs(call, issue.team_id, patch["label_ids"])
+        patch["label_ids"] = label_refs(call, issue.team_id, patch["label_ids"])
     if call.optional("base_body_version") is not None:
         patch["base_body_version"] = call.arguments["base_body_version"]
     edits = edits_argument(call)
@@ -1280,7 +1280,7 @@ def _status_ref(call: ToolCall, team: str, value: str) -> str:
     return _status_id_named(statuses, value)
 
 
-def _label_refs(call: ToolCall, team: str, values: Any) -> Any:
+def label_refs(call: ToolCall, team: str, values: Any) -> Any:
     """Label ids from ids or names within one team, workspace labels included.
 
     `team` may be a team id, key prefix or name. A value that is a listed id, or
@@ -1609,6 +1609,10 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
             "when project_id or cycle_id is passed; a team member skips triage by naming a real status_id such as "
             "Backlog or Todo, and a team member's sub-issue skips it unless asked. Issues from guests, people "
             "outside the team and workspace keys always wait in triage while it is on. "
+            "A team with required fields (get_team's required_fields, any of project, labels, estimate, priority, "
+            "assignee, cycle) refuses an issue created outside triage without them, with an error naming each "
+            "missing argument (project_id, label_ids, estimate, priority, assignee_id, cycle_id); an issue filed "
+            "into triage is exempt until it is accepted. "
             "parent_id makes it a sub-issue; cycle_id, project_id and project_milestone_id place it. "
             "A sub-issue left without cycle_id joins the parent's open cycle when it starts in an unstarted or "
             "started status, and one left without assignee_id takes the parent's assignee when the caller is that "
@@ -1663,7 +1667,9 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
         name="update_issue",
         description=(
             "Change fields on an issue. Only the fields named are written; null clears a nullable field, "
-            "so parent_id null detaches a sub-issue and cycle_id or project_id null removes it from one."
+            "so parent_id null detaches a sub-issue and cycle_id or project_id null removes it from one. "
+            "A team's required_fields hold outside triage: moving an issue out of triage needs them all, set in "
+            "the same call, and clearing one on an issue outside triage is refused, naming the missing arguments."
         ),
         scopes=("issues:write",),
         schema=object_schema(
@@ -2026,7 +2032,8 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
         description=(
             f"Apply one change to up to {BULK_MAX_ISSUES} issues at once: status, assignee, priority, labels added "
             "or removed, project, milestone, cycle, estimate, parent issue, or archived. All or nothing: one refused "
-            "issue changes none. Status, label, cycle, project and milestone accept names when the issues share a "
+            "issue changes none, and a team's required_fields refusal names every issue and argument missing. "
+            "Status, label, cycle, project and milestone accept names when the issues share a "
             "team. Answers the written issues and the ids skipped; fields narrows each written issue's summary, and "
             "summary_only answers only the count updated and the ids skipped."
         ),

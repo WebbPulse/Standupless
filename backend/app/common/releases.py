@@ -98,6 +98,9 @@ CATEGORY_RANK: Mapping[str, int] = {
 NAME_ATTEMPTS = 5
 """How many free names a new release tries before giving up on a run of lost races."""
 
+NAME_BATCH = 25
+"""How many of a name's candidates one claim read checks, so a run of taken names costs one read."""
+
 FOLD_SWEEP_VERSION = 1
 """The version of the one-time sweep that records promotions' included releases; raising it sweeps again."""
 
@@ -149,17 +152,50 @@ def name_candidates(name: str) -> Iterator[str]:
         yield f"{name[: NAME_MAX - len(suffix)]}{suffix}"
 
 
-def unique_name(name: str, taken: Mapping[str, str] | set[str]) -> str:
-    """The first of the name's candidates no release of the team carries."""
-    return next(candidate for candidate in name_candidates(name) if fold_name(candidate) not in taken)
+def ensure_names_claimed(repositories: Repositories, workspace_id: str, team_id: str) -> None:
+    """Once per team, claim the names of releases recorded before names were claimed.
+
+    After this a name check reads the claims alone. A legacy release whose
+    name another release already claimed keeps its name but no claim, as before.
+    The marker is one read on every later call.
+    """
+    if repositories.releases.names_claimed(workspace_id, team_id):
+        return
+    for release in repositories.releases.list_all_for_team(workspace_id, team_id):
+        repositories.releases.claim_name(release)
+    repositories.releases.mark_names_claimed(workspace_id, team_id)
+
+
+def free_name(repositories: Repositories, workspace_id: str, team_id: str, name: str, taken: set[str]) -> str:
+    """The first of the name's candidates no release of the team claims, reading the claims a batch at a time.
+
+    Names in `taken` count as claimed without a read, which is how a create that
+    lost a race moves past the name it lost.
+    """
+    candidates = name_candidates(name)
+    while True:
+        batch = [
+            candidate for candidate in itertools.islice(candidates, NAME_BATCH) if fold_name(candidate) not in taken
+        ]
+        claimed = repositories.releases.claimed_names(workspace_id, team_id, batch)
+        for candidate in batch:
+            if fold_name(candidate) not in claimed:
+                return candidate
+        taken.update(claimed)
+
+
+def configured_or_default(stored: ReleasePipeline | None, workspace_id: str, team_id: str) -> ReleasePipeline:
+    """A team's stored pipeline when it configured stages, otherwise the default one."""
+    if stored is not None and stored.stages:
+        return stored
+    return default_pipeline(workspace_id, team_id)
 
 
 def pipeline_for(repositories: Repositories, workspace_id: str, team_id: str) -> tuple[ReleasePipeline, bool]:
     """The team's pipeline and whether it configured one, the default standing in when not."""
     stored = repositories.releases.get_pipeline(workspace_id, team_id)
-    if stored is not None and stored.stages:
-        return stored, True
-    return default_pipeline(workspace_id, team_id), False
+    pipeline = configured_or_default(stored, workspace_id, team_id)
+    return pipeline, pipeline is stored
 
 
 def find_stage(pipeline: ReleasePipeline, reference: str | None) -> PipelineStage | None:
@@ -623,13 +659,14 @@ def record_release(
     release_id = new_release_id(at)
     issue_ids = list(dict.fromkeys(issue.issue_id for issue in issues))[:ISSUES_MAX]
     wanted = ((name or "").strip() or (version or "").strip() or auto_name(sha, release_id, at))[:NAME_MAX]
-    taken = set(repositories.releases.names_in_use(workspace_id, team_id))
+    ensure_names_claimed(repositories, workspace_id, team_id)
+    taken: set[str] = set()
     release = Release(
         workspace_id=workspace_id,
         planning_key=release_key(team_id, release_id),
         release_id=release_id,
         team_id=team_id,
-        name=unique_name(wanted, taken),
+        name=free_name(repositories, workspace_id, team_id, wanted, taken),
         version=version,
         description=description,
         source=source,
@@ -675,7 +712,7 @@ def record_release(
             if repositories.releases.release_for_name(workspace_id, team_id, release.name) is None:
                 raise
             taken.add(fold_name(release.name))
-            release = release.model_copy(update={"name": unique_name(wanted, taken)})
+            release = release.model_copy(update={"name": free_name(repositories, workspace_id, team_id, wanted, taken)})
     if stored is None:
         raise name_taken(release.name)
     if automate:
@@ -1032,7 +1069,8 @@ def update_release(
         except ConditionFailed as exc:
             raise not_found() from exc
         return detail(repositories, context, stored)
-    holder = repositories.releases.names_in_use(context.workspace_id, team_id).get(fold_name(updated.name))
+    ensure_names_claimed(repositories, context.workspace_id, team_id)
+    holder = repositories.releases.release_for_name(context.workspace_id, team_id, updated.name)
     if holder is not None and holder != release.release_id:
         raise name_taken(updated.name)
     try:
@@ -1152,20 +1190,35 @@ RELEASE_INDEX_TEAM_CAP = 2000
 """The most releases one team contributes to the release index, newest first."""
 
 
-def release_index(repositories: Repositories, context: AuthzContext) -> ReleaseIndexRead:
-    """Every release of the teams the caller can see, with its issues and furthest stage.
+def release_index(
+    repositories: Repositories, context: AuthzContext, team_ids: Sequence[str] | None = None
+) -> ReleaseIndexRead:
+    """Every release of the named teams the caller can see, with its issues and furthest stage.
 
-    One query per visible team rather than one per issue, so an issue list groups
-    and labels every row by release from a single read. A release a promotion
+    An issue list names the teams it shows, so its read costs one query per team
+    it lists rather than one per team of the workspace; with no teams named every
+    visible team is read. Each team's releases come back in pages as large as
+    DynamoDB answers and every pipeline in one batch read. A release a promotion
     carried is listed too, naming that promotion in `included_in`, as the issue
     page lists it.
     """
+    if team_ids is None:
+        wanted = visible_team_ids(repositories, context)
+    else:
+        wanted = [team_id for team_id in dict.fromkeys(team_ids) if team_id and context.can_see_team(team_id)]
+    rows_by_team = {
+        team_id: rows
+        for team_id in wanted
+        if (
+            rows := repositories.releases.list_newest_for_team(
+                context.workspace_id, team_id, max_items=RELEASE_INDEX_TEAM_CAP
+            )
+        )
+    }
+    stored = repositories.releases.get_pipelines(context.workspace_id, list(rows_by_team))
     entries: list[ReleaseIndexEntryRead] = []
-    for team_id in visible_team_ids(repositories, context):
-        rows = repositories.releases.list_all_for_team(context.workspace_id, team_id, max_items=RELEASE_INDEX_TEAM_CAP)
-        if not rows:
-            continue
-        pipeline = pipeline_for(repositories, context.workspace_id, team_id)[0]
+    for team_id, rows in rows_by_team.items():
+        pipeline = configured_or_default(stored.get(team_id), context.workspace_id, team_id)
         order = {stage.stage_id: index for index, stage in enumerate(pipeline.stages)}
         carried = included_in(rows, pipeline)
         for release in rows:

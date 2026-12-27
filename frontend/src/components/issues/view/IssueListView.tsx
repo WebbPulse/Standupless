@@ -37,6 +37,7 @@
  * refetches it.
  */
 
+import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import type React from 'react';
 import {
   useCallback,
@@ -68,7 +69,6 @@ import { useCoarsePointer } from '../../../hooks/useCoarsePointer';
 import { useLatestCallback } from '../../../hooks/useLatestCallback';
 import { useSharedValue } from '../../../hooks/useSharedValue';
 import { usePullToRefresh } from '../../../hooks/usePullToRefresh';
-import { COLLECTION_LIMIT } from '../../../hooks/useIssueCollection';
 import {
   subjectOf,
   usePublishIssueSubject,
@@ -174,6 +174,7 @@ import {
 import IssueRowMenu from './IssueRowMenu';
 import IssueQuickMenu from './IssueQuickMenu';
 import PullIndicator from '../../ui/PullIndicator';
+import GroupLoadFoot from './GroupLoadFoot';
 import ListRows, { type IssueSection } from './ListRows';
 import PropertyCommand from './PropertyCommand';
 import StatusPositionKeys from './StatusPositionKeys';
@@ -495,13 +496,44 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     [parentIndex]
   );
 
+  const groupLoads = collection.groups;
+  const groupLoad = useMemo(() => {
+    if (groupLoads === undefined) return undefined;
+    const byKey = new Map<string, StatusGroupLoad>();
+    for (const status of context.statuses) {
+      const load = groupLoads.get(status.id);
+      if (load !== undefined) byKey.set(statusGroupKey(status), load);
+    }
+    return (key: string): StatusGroupLoad | undefined => byKey.get(key);
+  }, [groupLoads, context.statuses]);
+  const groupsUnread =
+    groupLoads !== undefined &&
+    [...groupLoads.values()].some(
+      (load) => load.hasMore || (load.total ?? 0) > 0
+    );
+  const listLoad = collection.more;
+  const pagedAhead =
+    (collection.sortedWithinLoaded === true &&
+      groupLoads !== undefined &&
+      [...groupLoads.values()].some(
+        (load) => load.requested && load.hasMore
+      )) ||
+    (listLoad?.hasMore === true &&
+      (state.groupBy !== 'none' || state.layout === 'board'));
+
   const sections = useMemo<IssueSection[]>(() => {
     const field =
       state.layout === 'board' && state.groupBy === 'none'
         ? 'status'
         : state.groupBy;
+    const paged = field === 'status' ? groupLoad : undefined;
+    const holds = (group: IssueGroup): boolean => {
+      if (state.showEmpty || group.issues.length > 0) return true;
+      const load = paged?.(group.key);
+      return load !== undefined && (load.hasMore || (load.total ?? 0) > 0);
+    };
     return withinStatusCategories(
-      groupIssues(sorted, field, context, state.showEmpty),
+      groupIssues(sorted, field, context, true).filter(holds),
       field,
       statusCategories
     ).map((group) => ({
@@ -519,6 +551,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     state.subGroupBy,
     state.showEmpty,
     state.layout,
+    groupLoad,
   ]);
 
   const swimlanes = useMemo(
@@ -1572,6 +1605,8 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
       milestones,
       parentOf,
       ...(rowNote === undefined ? {} : { rowNote }),
+      ...(groupLoad === undefined ? {} : { groupLoad }),
+      ...(listLoad === undefined ? {} : { listLoad }),
     }),
     [
       slug,
@@ -1602,6 +1637,8 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
       milestones,
       parentOf,
       rowNote,
+      groupLoad,
+      listLoad,
     ]
   );
 
@@ -1762,7 +1799,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
         />
       </div>
     );
-  } else if (sorted.length === 0 && state.layout === 'list') {
+  } else if (sorted.length === 0 && state.layout === 'list' && !groupsUnread) {
     const filtered =
       state.filters.length > 0 ||
       state.groups.length > 0 ||
@@ -1869,6 +1906,11 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-20"
       >
         <PullIndicator pull={pullList.pull} refreshing={pullList.refreshing} />
+        {pagedAhead && (
+          <p className="px-4 pt-2 text-xs text-text-faint lg:px-6">
+            Each group holds and sorts the issues loaded so far.
+          </p>
+        )}
         <ListRows
           sections={sections}
           collapsed={collapsed}
@@ -1878,11 +1920,8 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
           createIn={createIn}
           onStateChange={onStateChange}
         />
-        {collection.truncated && (
-          <p className="px-4 py-3 text-xs text-text-muted lg:px-6">
-            Showing the first {COLLECTION_LIMIT} issues. Narrow the filters to
-            see the rest.
-          </p>
+        {listLoad !== undefined && (
+          <GroupLoadFoot load={listLoad} label="this list" />
         )}
         {footer}
       </div>

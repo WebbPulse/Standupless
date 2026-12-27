@@ -9,7 +9,12 @@ import type { AuthClient } from '@webbpulse/auth';
 import { createIdentityClientSingleton } from '@webbpulse/auth/browser';
 import { appConfig, desktopHandoffSchemes } from '../config/app';
 import type { UserRead } from '../types/Api';
-import { CURRENT_USER_PATH, loadBootSession } from './bootSession';
+import {
+  CURRENT_USER_PATH,
+  clearSessionBoot,
+  loadBootSession,
+  sessionBootReceiver,
+} from './bootSession';
 import { UserReadSchema } from './schemas.generated';
 
 export { CURRENT_USER_PATH };
@@ -36,7 +41,11 @@ const identity = createIdentityClientSingleton<UserRead>({
   currentUserPath: CURRENT_USER_PATH,
   parseUser: UserReadSchema,
   loadUser: loadBootSession,
-  authClientOptions: { desktopHandoffSchemes },
+  authClientOptions: {
+    desktopHandoffSchemes,
+    bootData: sessionBootReceiver(),
+    onSessionEnded: clearSessionBoot,
+  },
 });
 
 /**

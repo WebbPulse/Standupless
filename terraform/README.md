@@ -17,6 +17,20 @@ the environment's run on the same commit finishes successfully, so a deploy neve
 Lambda version while an apply is moving the aliases. A push that does not touch `terraform/` gets
 no run, and the deploy goes ahead once the plane reports that.
 
+## Stripe billing: `terraform/stripe`
+
+The Stripe products, prices and customer portal configuration live in their own root,
+`terraform/stripe`, applied by the `Standupless-Stripe` and `Standupless-Stripe-staging`
+workspaces with `env/production.tfvars` and `env/staging.tfvars`. Those workspaces run no
+speculative plans on pull requests, so the restricted Stripe key is never read by a run a pull
+request can trigger. The cost is that a merge touching `terraform/stripe/**` applies to live
+Stripe with no plan to read first: review of the `.tf` and `.tfvars` diff is the gate, and every
+pull request that touches it must say exactly what changes in Stripe.
+
+The root holds nothing Standupless specific: product name, environment, the key's SSM parameter
+name, the Stripe account, products, prices, portal settings and the ids of objects to import all
+arrive as variables, so another product can reuse it with its own tfvars.
+
 ## What this builds
 
 Single region, `us-west-2`. Route 53 and ACM for the served domain, CloudFront and S3 for the SPA,

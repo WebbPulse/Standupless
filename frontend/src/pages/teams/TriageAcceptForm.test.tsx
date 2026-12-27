@@ -194,4 +194,33 @@ describe('TriageAcceptForm', () => {
       )
     ).not.toBeInTheDocument();
   });
+
+  it('treats a required-fields priority like the triage priority switch', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderForm({ missingFields: ['priority'] });
+    const accept = screen.getByRole('button', { name: 'Accept' });
+    expect(accept).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'No priority' })).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: 'High' }));
+    await user.click(accept);
+    expect(onSubmit).toHaveBeenCalledWith({
+      statusId: 'todo',
+      comment: '',
+      priority: 'high',
+    });
+  });
+
+  it('names the other missing required fields and holds the accept', async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderForm({
+      priority: 'high',
+      missingFields: ['project', 'labels', 'estimate'],
+    });
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'This team needs a project, a label and an estimate before an issue leaves triage. Set them on ENG-7 first.'
+    );
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
+    await user.keyboard('{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

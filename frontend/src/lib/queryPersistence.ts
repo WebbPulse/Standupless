@@ -507,8 +507,9 @@ export const recordOpenedIssue = (
 /**
  * Stops persisting and deletes every namespace this browser holds, for a
  * session that ended. The upstream clear stops writes before anything is
- * deleted, so a read settling during sign out is not written back. Never
- * rejects.
+ * deleted, so a read settling during sign out is not written back. The
+ * local store's databases go in the same pass, in every tab, so one sign out
+ * path clears both. Never rejects.
  */
 export const clearQueryPersistence = async (
   store?: QueryCacheStore
@@ -517,7 +518,12 @@ export const clearQueryPersistence = async (
   opened = null;
   writeStored(PERSISTED_WORKSPACE_IDS_STORAGE_KEY, null);
   writeStored(LEGACY_NAMESPACES_STORAGE_KEY, null);
-  await clearAllPersistedPolledQueries(store);
+  await Promise.all([
+    clearAllPersistedPolledQueries(store),
+    import('./localStore/wipe')
+      .then(({ wipeLocalStores }) => wipeLocalStores())
+      .catch(() => []),
+  ]);
 };
 
 /**

@@ -828,7 +828,7 @@ def _check_hide(
     """Refuse with a 409 hiding a status that is a team's last visible one of its category or holds live issues."""
     if not _visible_siblings(repositories, workspace_id, team_id, row):
         raise _category_conflict(repositories, workspace_id, team_id, LAST_VISIBLE, row, can_see)
-    live = repositories.issues.iter_for_status(workspace_id, team_id, row.status_id, include_archived=False)
+    live = repositories.issues.count_live_in_status(workspace_id, team_id, row.status_id)
     if live and unseen(can_see, team_id):
         raise _conflict(
             {
@@ -843,9 +843,9 @@ def _check_hide(
             {
                 "error_code": "CONFLICT",
                 "message": HIDDEN_HAS_ISSUES.format(
-                    count=_issues_phrase(len(live)), team=f"the {name} team" if name else "this team"
+                    count=_issues_phrase(live), team=f"the {name} team" if name else "this team"
                 ),
-                "details": {"issue_count": len(live), "team_id": team_id, "team_name": name},
+                "details": {"issue_count": live, "team_id": team_id, "team_name": name},
             }
         )
 

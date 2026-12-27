@@ -458,3 +458,39 @@ def test_slack_events_reach_their_own_function_where_the_dispatch_queue_exists()
         r'local\.slack_events_routed \? \["integrations-slack-events"\] : \[\]\)',
         source,
     )
+
+
+DEPLOY_BACKEND = TERRAFORM.parents[1] / ".github" / "workflows" / "deploy-backend.yml"
+
+
+def _deploy_smoke_inputs() -> "tuple[str, str]":
+    """The API deploy's URL smoke variable expression and path, skipping when the workflow is absent.
+
+    Returns:
+        The `smoke-url-variable` value and the `smoke-path` value the API deploy job passes.
+    """
+    if not DEPLOY_BACKEND.exists():
+        pytest.skip(".github/workflows/deploy-backend.yml is not present")
+    workflow = DEPLOY_BACKEND.read_text()
+    variable = re.search(r"^\s+smoke-url-variable:\s*(.+)$", workflow, re.M)
+    path = re.search(r"^\s+smoke-path:\s*(\S+)$", workflow, re.M)
+    assert variable and path, "deploy-backend.yml passes no smoke-url-variable and smoke-path"
+    return variable.group(1).strip(), path.group(1).strip()
+
+
+def test_the_deploy_url_smoke_never_probes_a_gated_route_on_staging() -> None:
+    """The deploy's unauthenticated URL smoke must not run on staging against a route the gate guards.
+
+    The smoke carries no gate cookie, and every route without an explicit NONE key
+    resolves to the staging access gate's authorizer, which answers 403 after the
+    aliases have already moved. So either the smoke path is an explicit NONE key, or
+    the smoke URL is read only on main, where no gate is attached.
+    """
+    variable, path = _deploy_smoke_inputs()
+    key = _explicit_route_keys(_terraform_source()).get(("GET", path))
+    if key is not None and "authorization_type" in key and "NONE" in key:
+        return
+    assert "github.ref_name == 'main'" in variable and "|| ''" in variable, (
+        f"the deploy smokes GET {path} unauthenticated on staging, where the access gate "
+        f"answers 403 for it; read the smoke URL only on main (got {variable!r})."
+    )

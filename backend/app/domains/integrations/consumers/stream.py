@@ -76,6 +76,9 @@ _GRANT = CONSUMERS["integrations-stream-consumer"]
 LABEL_MARKER = "#label#"
 """What a `team_config` sort key contains when the row is a label."""
 
+OVERRIDE_MARKER = "#override#"
+"""What a `team_config` sort key contains when the row is a team's override of a workspace row."""
+
 ENDPOINT_CACHE_SECONDS = 5.0
 """How long one process reuses a workspace's endpoint list, the length of a stream batching window."""
 
@@ -313,9 +316,10 @@ RESOLVERS: dict[str, Resolver] = {
 
 
 def _is_label(record: Mapping[str, Any]) -> bool:
-    """Whether a team configuration row is a label rather than a status or setting."""
+    """Whether a team configuration row is a label, not a status, setting or a team's label override."""
     image = deserialize_image(record, "NewImage") or deserialize_image(record, "OldImage")
-    return bool(image) and LABEL_MARKER in str(image.get("config_key", ""))
+    config_key = str(image.get("config_key", ""))
+    return bool(image.get("label_id")) and LABEL_MARKER in config_key and OVERRIDE_MARKER not in config_key
 
 
 def _team_writes_back(repositories: Repositories, workspace_id: str, team_id: str) -> bool:

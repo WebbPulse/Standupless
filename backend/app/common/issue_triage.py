@@ -427,15 +427,22 @@ def accept(repositories: Repositories, context: AuthzContext, issue_id: str, pay
     never fails for want of a column. A comment rides along as an ordinary
     comment by the person accepting, posted after the move so the thread reads
     the accept first, with the same mentions and subscriptions a typed one gets.
-    A priority is set in the same write, and a team that requires one refuses an
-    accept that leaves the issue without it, whatever status it names.
+    A priority, project, labels and estimate are set in the same write, and a
+    team that requires a priority, or names required fields, refuses an accept
+    that leaves the issue without them, whatever status it names.
     """
     issue = _waiting(repositories, context, issue_id)
     if payload.status_id:
         target = check_status(repositories, context.workspace_id, issue.team_id, payload.status_id).status_id
     else:
         target = first_unstarted(repositories, context.workspace_id, issue.team_id) or issue.status_id
-    extra = {"priority": payload.priority} if payload.priority is not None else {}
+    extra: dict[str, Any] = {"priority": payload.priority} if payload.priority is not None else {}
+    if payload.project_id is not None:
+        extra["project_id"] = payload.project_id
+    if payload.label_ids is not None:
+        extra["label_ids"] = payload.label_ids
+    if payload.estimate is not None:
+        extra["estimate"] = payload.estimate
     if (payload.priority or issue.priority) == "none":
         require_priority(repositories, context.workspace_id, issue.team_id, "none")
     stored = _leave(repositories, context, issue, target, "accepted", extra)

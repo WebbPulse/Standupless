@@ -65,6 +65,7 @@ import { activeTeams } from '../../lib/teamRetirement';
 import { emptyFilters } from '../../lib/issueFilters';
 import { rememberWorkspace } from '../../lib/lastWorkspace';
 import { useQueryPersistence } from '../../lib/queryPersistence';
+import { useLocalStore } from '../../lib/localStore/useLocalStore';
 import { useSecondaryReadsOpen } from '../../lib/secondaryReads';
 import { rememberAppRoute } from '../../lib/settingsReturn';
 import { showToast } from '../../lib/toast';
@@ -295,6 +296,7 @@ const WorkspaceOverlays: React.FC = () => {
   }, [slug, location.pathname, location.search, location.hash]);
   useWorkspaceSwitchCacheClear(workspaceId);
   useQueryPersistence(user?.id, routeSlug, workspaceId);
+  useLocalStore(user?.id, workspaceId);
   const secondaryOpen = useSecondaryReadsOpen();
   usePublishCustomEmoji(workspaceId, secondaryOpen);
 

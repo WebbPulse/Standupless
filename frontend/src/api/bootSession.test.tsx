@@ -26,8 +26,11 @@ import type { UserRead, WorkspaceRead } from '../types/Api';
 import {
   BOOT_WORKSPACES_PATH,
   CURRENT_USER_PATH,
+  clearSessionBoot,
   loadBootSession,
+  sessionBootReceiver,
 } from './bootSession';
+import { UserReadSchema } from './schemas.generated';
 
 vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -186,5 +189,159 @@ describe('loadBootSession', () => {
 
     expect(await screen.findByText('Acme')).toBeInTheDocument();
     expect(appFetch).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A token response that embeds the profile and, when given, the boot data,
+ * as the identity routes answer once the session payload is on.
+ *
+ * @param boot - The `boot` field, or undefined to leave it out.
+ * @returns The response.
+ */
+const embeddedTokenResponse = (boot?: unknown): Response =>
+  jsonResponse({
+    access_token: 'stub-access-token',
+    token_type: 'Bearer',
+    expires_in: 900,
+    user: USER,
+    ...(boot === undefined ? {} : { boot }),
+  });
+
+/**
+ * A client wired as the web app wires its identity client: it trusts the
+ * embedded profile, seeds from the boot data, and clears on session end.
+ *
+ * @param fetch - The fetch double.
+ * @returns The client.
+ */
+const embeddedClient = (fetch: typeof globalThis.fetch) =>
+  stubAuthClient<UserRead>({
+    fetch,
+    parseUser: UserReadSchema,
+    loadUser: loadBootSession,
+    bootData: sessionBootReceiver(),
+    onSessionEnded: clearSessionBoot,
+  });
+
+describe('booting from the token response', () => {
+  it('takes the profile and the workspace list from the refresh with no further read', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () =>
+        embeddedTokenResponse({ workspaces: [WORKSPACE] }),
+    });
+    const client = embeddedClient(api.fetch);
+
+    const user = await client.initialize();
+
+    expect(user).toEqual(
+      expect.objectContaining({ id: USER.id, email: USER.email })
+    );
+    expect(
+      api.requests.map((request) => `${request.method} ${request.path}`)
+    ).toEqual(['POST /api/auth/refresh']);
+    expect(getPolledQueryData(WORKSPACES_KEY)).toEqual([
+      expect.objectContaining({ id: 'ws-1', slug: 'acme' }),
+    ]);
+  });
+
+  it('lets the workspace provider paint from the boot data without reading the list', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () =>
+        embeddedTokenResponse({ workspaces: [WORKSPACE] }),
+    });
+    await embeddedClient(api.fetch).initialize();
+    const appFetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(jsonResponse({ workspaces: [] }))
+    );
+    vi.stubGlobal('fetch', appFetch);
+
+    render(
+      <MemoryRouter initialEntries={['/w/acme']}>
+        <Routes>
+          <Route path="/w/:slug" element={<WorkspaceProvider />}>
+            <Route index element={<Resolved />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Acme')).toBeInTheDocument();
+    expect(appFetch).not.toHaveBeenCalled();
+  });
+
+  it('seeds nothing when the boot data leaves the list out, and reads no profile', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () => embeddedTokenResponse({}),
+    });
+    const client = embeddedClient(api.fetch);
+
+    await client.initialize();
+
+    expect(
+      api.requests.map((request) => `${request.method} ${request.path}`)
+    ).toEqual(['POST /api/auth/refresh']);
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeUndefined();
+  });
+
+  it('ignores boot data that fails to parse and still signs in', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () =>
+        embeddedTokenResponse({ workspaces: 'not a list' }),
+    });
+    const client = embeddedClient(api.fetch);
+
+    await client.initialize();
+
+    expect(client.getState().status).toBe('authenticated');
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeUndefined();
+  });
+
+  it('falls back to the side by side reads when the refresh embeds no profile', async () => {
+    const api = bootApi(() => jsonResponse({ workspaces: [WORKSPACE] }));
+    const client = embeddedClient(api.fetch);
+
+    await client.initialize();
+
+    expect(
+      api.requests.map((request) => `${request.method} ${request.path}`)
+    ).toContain(`GET ${CURRENT_USER_PATH}`);
+    expect(getPolledQueryData(WORKSPACES_KEY)).toEqual([
+      expect.objectContaining({ id: 'ws-1' }),
+    ]);
+  });
+
+  it('clears the seeded list when the session ends', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () =>
+        embeddedTokenResponse({ workspaces: [WORKSPACE] }),
+      'POST /api/auth/logout': () => jsonResponse(null, 204),
+    });
+    const client = embeddedClient(api.fetch);
+    await client.initialize();
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeDefined();
+
+    await client.logout();
+
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeUndefined();
+  });
+
+  it('clears the seeded list when a signed-in password reset ends the session', async () => {
+    const api = mockFetch({
+      'POST /api/auth/refresh': () =>
+        embeddedTokenResponse({ workspaces: [WORKSPACE] }),
+      'POST /api/auth/reset/confirm': () => jsonResponse(null, 204),
+    });
+    const client = embeddedClient(api.fetch);
+    await client.initialize();
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeDefined();
+
+    const outcome = await client.confirmPasswordReset({
+      token: 'reset-token',
+      newPassword: 'a new password',
+    });
+
+    expect(outcome).toEqual({ ok: true });
+    expect(getPolledQueryData(WORKSPACES_KEY)).toBeUndefined();
   });
 });

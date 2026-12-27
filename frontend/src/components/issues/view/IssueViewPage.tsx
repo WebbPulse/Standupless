@@ -90,6 +90,11 @@ import {
   type FilterField,
   type ViewState,
 } from '../../../lib/issueView';
+import {
+  pagesByStatusGroup,
+  statusGroupPlan,
+  viewGroupsByStatus,
+} from '../../../lib/statusGroupLoading';
 import { viewPath, viewsPath } from '../../../lib/paths';
 import { canWriteIssues } from '../../../lib/capabilities';
 import { isRetired, teamFilterTeams } from '../../../lib/teamRetirement';
@@ -643,14 +648,35 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
         };
 
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
+  const lists = useIssueContext(workspaceId, teamIds, user?.id);
+  const query = viewStateQuery(state, scope);
+  const queryJson = JSON.stringify(query);
+  const onlyTeam = teamIds.length === 1 ? teamIds[0] : undefined;
+  const teamStatuses =
+    onlyTeam === undefined ? undefined : lists.forTeam(onlyTeam).statuses;
+  const wantsGroups =
+    viewGroupsByStatus(state) &&
+    teamStatuses !== undefined &&
+    pagesByStatusGroup(query);
+  const statusGroups = useMemo(
+    () =>
+      wantsGroups && teamStatuses.length > 0
+        ? statusGroupPlan(
+            JSON.parse(queryJson) as IssueListFilters,
+            teamStatuses
+          )
+        : null,
+    [wantsGroups, teamStatuses, queryJson]
+  );
+  const waitsForStatuses =
+    wantsGroups && teamStatuses.length === 0 && lists.isLoading;
   const collection = useIssueCollection(
     workspaceId,
     scopeKey,
-    viewStateQuery(state, scope),
-    workspaceId !== '' && teamIds.length > 0,
-    { holdRows }
+    query,
+    workspaceId !== '' && teamIds.length > 0 && !waitsForStatuses,
+    { holdRows, statusGroups }
   );
-  const lists = useIssueContext(workspaceId, teamIds, user?.id);
   const secondaryOpen = useFirstPageGate(!collection.isLoading);
   useEffect(() => {
     if (onRowsRead !== undefined && !collection.isLoading)
@@ -678,6 +704,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
   );
   const releaseIndex = useReleaseIndex(
     workspaceId,
+    teamIds,
     releasesOn && teamIds.length > 0 && secondaryOpen
   );
   const namedTeams = useMemo(() => namedTeamIds(state), [state]);

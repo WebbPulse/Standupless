@@ -374,7 +374,7 @@ class WorkspaceRepository:
         """
         if self._slug_holders(workspace.slug):
             raise SlugTaken(WORKSPACES.suffix, "slug is already taken", {"slug": workspace.slug})
-        self._repository.put(_without_unset_lifecycle(as_item(workspace)), condition=Attr("id").not_exists())
+        self._repository.put(as_workspace_item(workspace), condition=Attr("id").not_exists())
         return workspace
 
     def change_slug(self, workspace_id: str, new_slug: str, *, now: datetime | None = None) -> Workspace | None:
@@ -774,6 +774,18 @@ class WorkspaceRepository:
 
 
 _LIFECYCLE_FIELDS = ("deletion_scheduled_at", "deletion_scheduled_by", "purge_after", "purging_at", "purge_member_ids")
+
+
+def as_workspace_item(workspace: Workspace) -> dict[str, Any]:
+    """A workspace as a stored item, leaving out the deletion fields a new row has no value for.
+
+    Args:
+        workspace: The workspace to store.
+
+    Returns:
+        The item a create puts.
+    """
+    return _without_unset_lifecycle(as_item(workspace))
 
 
 def _without_unset_lifecycle(item: dict[str, Any]) -> dict[str, Any]:

@@ -210,3 +210,88 @@ def test_agent_session_view_reads_one_page_of_activity(runner: CliRunner, api: r
     every = invoke(runner, "agent-session", "view", "as-1", "--all", "--json")
     assert every.exit_code == 0, every.output
     assert activities.call_count == 3
+
+
+CYCLE_ID = "01MA1HNC9ANEE7Z0SKD1QPTSA8"
+CYCLE: dict[str, Any] = {
+    "cycle_id": CYCLE_ID,
+    "team_id": "team-1",
+    "name": "Cycle 7",
+    "status": "active",
+    "cancelled": False,
+    "counts": {},
+    "created_at": "2026-09-01T00:00:00Z",
+    "created_by": "u-1",
+    "start_date": "2026-09-01",
+    "end_date": "2026-09-14",
+}
+
+
+def test_issue_list_cycle_filter_by_id_skips_the_cycle_list(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--cycle <id>` costs one cycle read rather than every page of the team's cycles."""
+    listed = api.get(f"/api/workspaces/{WS}/cycles").mock(side_effect=_paged("cycles", [CYCLE, CYCLE]))
+    read = api.get(f"/api/workspaces/{WS}/cycles/{CYCLE_ID}").respond(json=CYCLE)
+    issues = api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": []})
+    result = invoke(runner, "issue", "list", "--team", "ENG", "--cycle", CYCLE_ID)
+    assert result.exit_code == 0, result.output
+    assert listed.call_count == 0
+    assert read.call_count == 1
+    assert parse_qs(issues.calls.last.request.url.query.decode())["cycle_id"] == [CYCLE_ID]
+
+
+def test_a_cycle_id_missing_from_the_server_falls_back_to_the_list(runner: CliRunner, api: respx.MockRouter) -> None:
+    """A cycle the direct read cannot find is still looked for by name in the team's list."""
+    api.get(f"/api/workspaces/{WS}/cycles/{CYCLE_ID}").respond(404, json={"message": "No such cycle."})
+    listed = api.get(f"/api/workspaces/{WS}/cycles").respond(json={"cycles": []})
+    result = invoke(runner, "issue", "list", "--team", "ENG", "--cycle", CYCLE_ID)
+    assert result.exit_code != 0
+    assert listed.call_count == 1
+    assert "No cycle matches" in result.output
+
+
+def test_issue_view_names_the_cycle_with_one_read(runner: CliRunner, api: respx.MockRouter) -> None:
+    """The issue view reads its one cycle rather than listing the team's cycles."""
+    api.get(f"/api/workspaces/{WS}/issues/by-key/ENG-12").respond(json=make_issue(cycle_id=CYCLE_ID))
+    api.get(f"/api/workspaces/{WS}/issues/is-12/comments").respond(json={"comments": []})
+    listed = api.get(f"/api/workspaces/{WS}/cycles").mock(side_effect=_paged("cycles", [CYCLE, CYCLE]))
+    read = api.get(f"/api/workspaces/{WS}/cycles/{CYCLE_ID}").respond(json=CYCLE)
+    result = invoke(runner, "issue", "view", "ENG-12")
+    assert result.exit_code == 0, result.output
+    assert "Cycle 7" in result.stdout
+    assert listed.call_count == 0
+    assert read.call_count == 1
+
+
+def test_agent_session_view_reads_the_newest_page_and_prints_it_in_order(
+    runner: CliRunner, api: respx.MockRouter
+) -> None:
+    """The session view asks for the newest activities and lists them oldest of those first."""
+    session = {
+        "id": "as-1",
+        "issue_id": "is-12",
+        "agent_id": "u-agent",
+        "state": "active",
+        "plan": [],
+        "external_urls": [],
+        "created_at": "2026-09-01T00:00:00Z",
+        "updated_at": "2026-09-01T00:00:00Z",
+    }
+    newest = [
+        {
+            "id": f"ac-{n}",
+            "ephemeral": False,
+            "content": {"type": "thought", "body": f"Step {n}."},
+            "created_at": "2026-09-01T00:00:00Z",
+        }
+        for n in (9, 8)
+    ]
+    api.get(f"/api/workspaces/{WS}/agent-sessions/as-1").respond(json=session)
+    activities = api.get(f"/api/workspaces/{WS}/agent-sessions/as-1/activities").respond(
+        json={"items": newest, "next_cursor": "older"}
+    )
+    result = invoke(runner, "agent-session", "view", "as-1", "--limit", "2")
+    assert result.exit_code == 0, result.output
+    assert activities.call_count == 1
+    assert parse_qs(activities.calls.last.request.url.query.decode())["order"] == ["newest"]
+    assert result.stdout.index("Step 8.") < result.stdout.index("Step 9.")
+    assert "Showing the latest 2 activities" in result.stdout

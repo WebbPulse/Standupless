@@ -406,6 +406,24 @@ def _summaries(rows: list[WorkspaceSummary]) -> list[WorkspaceSummaryRead]:
     ]
 
 
+def user_read(user: User, *, two_factor: bool) -> UserRead:
+    """The caller's own row as `GET /users/me` answers it, with the session's `two_factor`.
+
+    Shared by the route and the token response's embedded user, so both carry the
+    same shape.
+
+    Args:
+        user: The caller's stored row.
+        two_factor: Whether the caller's session has a second factor.
+
+    Returns:
+        The response shape for that row.
+    """
+    read = _as_read(user)
+    read.two_factor = two_factor
+    return read
+
+
 def _live_user(repos: Repositories, subject: str) -> User:
     """The caller's row, a 404 when it is gone, or a 401 once the account has been deleted.
 
@@ -491,9 +509,7 @@ def read_current_user(
     workspace's authentication policy agree on whether this session has a second
     factor. A personal key carries no session claims and reads false.
     """
-    read = _as_read(_live_user(repos, subject))
-    read.two_factor = has_two_factor(identity_claims(request))
-    return read
+    return user_read(_live_user(repos, subject), two_factor=has_two_factor(identity_claims(request)))
 
 
 @router.patch("/me/preferences", response_model=UserRead, dependencies=[Depends(require_person)])

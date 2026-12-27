@@ -126,7 +126,6 @@ const renderView = (issues: OrderedIssueRead[], canEdit = true) => {
     issues,
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update,
   };

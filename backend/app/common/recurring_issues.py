@@ -316,7 +316,10 @@ def run_due(repositories: Any, row: RecurringIssue, now: datetime) -> tuple[str,
     title = (template.title or "").strip() or template.name
     try:
         issue = create_issue(
-            repositories, context, IssueCreate(team_id=row.team_id, title=title, template_id=row.template_id)
+            repositories,
+            context,
+            IssueCreate(team_id=row.team_id, title=title, template_id=row.template_id),
+            required=False,
         )
     except HTTPException as exc:
         reason = CREATOR_GONE if exc.status_code in (403, 404) else CREATE_FAILED

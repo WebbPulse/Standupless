@@ -17,7 +17,7 @@ def standuplessAppId = standupless.appId ?: 'dev.standupless.app'
 def standuplessAppName = standupless.appName ?: 'Standupless'
 def standuplessScheme = standupless.scheme ?: 'standupless'
 def standuplessAppHost = standupless.appHost ?: 'standupless.dev'
-def standuplessVersion = new JsonSlurper().parse(file('../../package.json')).version
+def standuplessVersion = System.getenv('STANDUPLESS_ANDROID_VERSION_NAME') ?: new JsonSlurper().parse(file('../../package.json')).version
 def releaseKeystore = System.getenv('STANDUPLESS_ANDROID_KEYSTORE_PATH')
 
 android {

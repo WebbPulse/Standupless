@@ -275,14 +275,27 @@ export const listIssueReleases = async (
   return { releases: Array.isArray(body?.releases) ? body.releases : [] };
 };
 
-/** Lists every release of the teams the caller can see, each with its issues. */
+/**
+ * Lists the releases of the named teams the caller can see, each with its
+ * issues, so a list reads only the teams it shows.
+ *
+ * @param workspaceId - The workspace read.
+ * @param teamIds - The teams whose releases are wanted, sent as repeated `team_id` keys.
+ * @param signal - Aborts the read.
+ * @returns The releases, newest first.
+ */
 export const listReleaseIndex = async (
   workspaceId: string,
+  teamIds: readonly string[],
   signal?: AbortSignal
 ): Promise<ReleaseIndexRead> => {
   const response = await apiClient.get<ReleaseIndexRead>(
     releaseIndexPath(workspaceId),
-    { ...signalOptions(signal), parse: ReleaseIndexReadSchema }
+    {
+      ...signalOptions(signal),
+      query: { team_id: [...teamIds] },
+      parse: ReleaseIndexReadSchema,
+    }
   );
   const body = response.data;
   return { releases: Array.isArray(body?.releases) ? body.releases : [] };

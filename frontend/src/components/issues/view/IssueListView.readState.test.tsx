@@ -107,7 +107,6 @@ const renderList = (read: ReadState) => {
               issues: [make('1', 'st-done')],
               isLoading: false,
               error: null,
-              truncated: false,
               queryKey: ['issues'],
               update: vi.fn<IssueCollection['update']>(),
             }}

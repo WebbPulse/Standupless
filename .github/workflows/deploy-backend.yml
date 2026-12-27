@@ -201,7 +201,7 @@ jobs:
       source-code-hash: ${{ needs.backend-zip-api.outputs.source-code-hash }}
       deploy-targets-variable: LAMBDA_DEPLOY_TARGETS_API
       smoke-invoke-function: ${{ github.ref_name == 'main' && 'standupless-production-api' || 'standupless-staging-api' }}
-      smoke-url-variable: E2E_API_BASE_URL
+      smoke-url-variable: ${{ github.ref_name == 'main' && 'E2E_API_BASE_URL' || '' }}
       smoke-path: /api/auth/health
       aws-region: us-west-2
 

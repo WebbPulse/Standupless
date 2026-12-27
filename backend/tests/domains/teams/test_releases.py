@@ -17,6 +17,7 @@ from typing import Any, Iterator, Sequence
 
 import pytest
 from fastapi.testclient import TestClient
+from webbpulse.testing import count_dynamodb_reads
 
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
@@ -745,3 +746,69 @@ def test_the_issue_list_filters_by_release(client: TestClient, repositories: Any
         assert listed(release_id="none") == {third.issue_id}
         assert listed(release_id_not=draft) == {second.issue_id, third.issue_id}
         assert listed(release_id=[draft, "none"]) == {first.issue_id, third.issue_id}
+
+
+def _seed_releases(repositories: Any, team_id: str, count: int, *, offset: int = 0) -> None:
+    """Store `count` named releases of one team with their name claims, as a create would."""
+    for index in range(offset, offset + count):
+        release_id = f"01JB{index:022d}"
+        repositories.releases.create(
+            Release(
+                workspace_id=WORKSPACE,
+                planning_key=release_key(team_id, release_id),
+                release_id=release_id,
+                team_id=team_id,
+                name=f"Seeded {index}",
+                source="manual",
+            )
+        )
+
+
+def test_the_release_index_reads_only_the_teams_a_list_names(client: TestClient, repositories: Any) -> None:
+    """Named teams cap the read: other teams' releases are neither read nor listed, however many there are."""
+    sign_in(client, MEMBER)
+    mine = client.post(RELEASES, json={"name": "Mine"}).json()["release_id"]
+    _seed_releases(repositories, OTHER, 3)
+    path = f"{BASE}/issues/releases"
+
+    with TestClient(_app(repositories, "issues")) as issues_client:
+        sign_in(issues_client, MEMBER)
+        issues_client.get(path, params={"team_id": TEAM})
+        with count_dynamodb_reads() as few:
+            small = issues_client.get(path, params={"team_id": TEAM})
+        for team_index in range(3, 9):
+            make_team(repositories, WORKSPACE, f"01JB000000000000000000PRJ{team_index}", f"T{team_index}")
+        _seed_releases(repositories, TEAM, 150, offset=10)
+        with count_dynamodb_reads() as many:
+            large = issues_client.get(path, params={"team_id": TEAM})
+        everything = issues_client.get(path)
+
+    assert [row["release_id"] for row in small.json()["releases"]] == [mine]
+    assert len(large.json()["releases"]) == 151
+    assert {row["team_id"] for row in large.json()["releases"]} == {TEAM}
+    assert many.count == few.count, many.describe()
+    assert len([call for call in many.of("Query") if call.tables[0].endswith("-planning")]) == 1, many.describe()
+    assert {row["team_id"] for row in everything.json()["releases"]} == {TEAM, OTHER}
+
+
+def test_naming_a_release_reads_the_claims_not_every_release(client: TestClient, repositories: Any) -> None:
+    """A create and a rename check names in the same reads whether the team holds 2 releases or 150."""
+    sign_in(client, MEMBER)
+    client.post(RELEASES, json={"name": "Spring"})
+    client.post(RELEASES, json={"name": "Summer"})
+    with count_dynamodb_reads() as few_create:
+        small = client.post(RELEASES, json={"name": "spring"}).json()
+    with count_dynamodb_reads() as few_rename:
+        first_refusal = client.patch(f"{RELEASES}/{small['release_id']}", json={"name": "summer"})
+    _seed_releases(repositories, TEAM, 150)
+    with count_dynamodb_reads() as many_create:
+        large = client.post(RELEASES, json={"name": "SPRING"}).json()
+    with count_dynamodb_reads() as many_rename:
+        refused = client.patch(f"{RELEASES}/{large['release_id']}", json={"name": "summer"})
+
+    assert small["name"] == "spring-2"
+    assert large["name"] == "SPRING-3"
+    assert first_refusal.status_code == 409, first_refusal.text
+    assert refused.status_code == 409, refused.text
+    assert many_create.count == few_create.count, many_create.describe()
+    assert many_rename.count == few_rename.count, many_rename.describe()

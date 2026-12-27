@@ -64,7 +64,7 @@ from app.common.db.dynamo.team_config import (
     SlaSettings,
     Status,
 )
-from app.common.db.dynamo.teams import Team
+from app.common.db.dynamo.teams import REQUIRED_ISSUE_FIELDS, Team
 from app.common.db.dynamo.users import User
 from app.common.icons import icon_url
 from app.common.issue_rules import (
@@ -177,6 +177,7 @@ def _team_json(call: ToolCall, team: Team) -> dict[str, Any]:
         "estimate_allow_zero": team.estimate_allow_zero,
         "estimate_count_unestimated": team.estimate_count_unestimated,
         "sync_pr_labels": team.sync_pr_labels,
+        "required_fields": list(team.required_fields),
         "timezone": team.timezone,
         "private": call.repositories.memberships.is_private_team(call.context.workspace_id, team.team_id),
         "icon_url": icon_url(team.icon_key),
@@ -560,13 +561,14 @@ def _create_team(call: ToolCall) -> Any:
 
 
 def _update_team(call: ToolCall) -> Any:
-    """Change a team's name, key prefix, description, estimate settings, timezone, label sync, privacy or parent team.
+    """Change a team's name, prefix, description, estimates, timezone, label sync, privacy, parent or required fields.
 
     A change of parent or of privacy is recorded in the audit log, as the REST patch records it.
     """
     team = admin_team(call)
     arguments = given_arguments(
-        call, ("name", "key_prefix", "description", *ESTIMATE_ARGUMENTS, "sync_pr_labels", "private")
+        call,
+        ("name", "key_prefix", "description", *ESTIMATE_ARGUMENTS, "sync_pr_labels", "private", "required_fields"),
     )
     payload = TeamUpdate.model_validate({**arguments, **_parent_arguments(call)})
     was_private = call.repositories.memberships.is_private_team(call.context.workspace_id, team.team_id)
@@ -1149,9 +1151,10 @@ TEAM_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="update_team",
         description=(
-            "Change a team's name, key prefix, description, estimate settings, timezone, privacy or whether its issue "
-            "labels are copied onto linked GitHub pull requests. Needs team admin. team_id: id, key such as ENG, "
-            "or name."
+            "Change a team's name, key prefix, description, estimate settings, timezone, privacy, whether its issue "
+            "labels are copied onto linked GitHub pull requests, or required_fields: the fields every issue outside "
+            "triage must carry, enforced on create, on leaving triage and on a patch that would clear one; an empty "
+            "list turns the rule off. Needs team admin. team_id: id, key such as ENG, or name."
         ),
         scopes=("teams:write",),
         schema=object_schema(
@@ -1161,6 +1164,14 @@ TEAM_TOOLS: tuple[Tool, ...] = (
                 "sync_pr_labels": boolean(
                     "Whether linked GitHub pull requests carry this team's issue labels, on by default"
                 ),
+                "required_fields": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": list(REQUIRED_ISSUE_FIELDS)},
+                    "description": (
+                        "The full set of fields every issue outside triage must carry; an estimate is only "
+                        "required while the team's estimate scale is on"
+                    ),
+                },
             },
             required=("team_id",),
         ),

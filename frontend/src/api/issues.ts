@@ -48,6 +48,7 @@ import {
   IssueListReadSchema,
   IssueLookupReadSchema,
   IssueReadSchema,
+  IssueSyncListReadSchema,
   LinkListReadSchema,
   LinkReadSchema,
 } from './schemas.generated';
@@ -348,6 +349,13 @@ const readIssuePage = (body: IssueListRead | undefined): IssueListRead => ({
   synced_at: body?.synced_at ?? null,
   removed_ids: Array.isArray(body?.removed_ids) ? body.removed_ids : [],
   resync_required: body?.resync_required === true,
+  ...(body?.total === undefined ? {} : { total: body.total }),
+  ...(body?.total_is_lower_bound === undefined
+    ? {}
+    : { total_is_lower_bound: body.total_is_lower_bound }),
+  ...(body?.status_totals === undefined
+    ? {}
+    : { status_totals: body.status_totals }),
 });
 
 /**
@@ -362,7 +370,7 @@ export const listIssues = async (
 ): Promise<IssueListRead> => {
   const response = await apiClient.get<IssueListRead>(issuesPath(workspaceId), {
     ...listOptions({ ...query }, signal),
-    parse: IssueListReadSchema,
+    parse: IssueSyncListReadSchema,
   });
   return readIssuePage(response.data);
 };
@@ -389,7 +397,7 @@ export const listIssueDelta = async (
     await apiClient.get<IssueListRead>(issuesPath(workspaceId), {
       ...listOptions({ ...query }, signal),
       ...(etag === undefined ? {} : { headers: { 'If-None-Match': etag } }),
-      parse: IssueListReadSchema,
+      parse: IssueSyncListReadSchema,
     })
   );
   if (response.notModified) {

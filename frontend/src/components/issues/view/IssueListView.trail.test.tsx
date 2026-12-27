@@ -90,7 +90,6 @@ const renderView = () => {
     ],
     isLoading: false,
     error: null,
-    truncated: false,
     queryKey: ['issues'],
     update: vi.fn(),
   };

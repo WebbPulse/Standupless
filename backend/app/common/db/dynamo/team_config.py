@@ -752,7 +752,7 @@ def _stored(item: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
-def _status_item(status: Status) -> dict[str, Any]:
+def as_status_item(status: Status) -> dict[str, Any]:
     """A status as a stored item, leaving out an unset color, icon or import batch rather than storing null."""
     item = _stored(as_item(status))
     for name in (*STATUS_APPEARANCE_FIELDS, "import_batch_id"):
@@ -765,7 +765,7 @@ LABEL_GROUP_FIELDS: tuple[str, ...] = ("is_group", "allow_multiple", "parent_id"
 """The label fields left off a row when unset, so a plain label stores what it always did."""
 
 
-def _label_item(label: Label) -> dict[str, Any]:
+def as_label_item(label: Label) -> dict[str, Any]:
     """A label as a stored item, leaving out false group flags and an unset `parent_id` or `description`."""
     item = _stored(as_item(label))
     for name in LABEL_GROUP_FIELDS:
@@ -1218,12 +1218,12 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
 
     def create_status(self, status: Status) -> Status:
         """Store one status, raising `ConditionFailed` on a key collision."""
-        self._create(status.workspace_id, status.config_key, _status_item(status))
+        self._create(status.workspace_id, status.config_key, as_status_item(status))
         return status
 
     def create_label(self, label: Label) -> Label:
         """Store one label, raising `ConditionFailed` on a key collision."""
-        self._create(label.workspace_id, label.config_key, _label_item(label))
+        self._create(label.workspace_id, label.config_key, as_label_item(label))
         return label
 
     def _create(self, workspace_id: str, config_key: str, item: dict[str, Any]) -> None:
@@ -1282,7 +1282,7 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
 
     def create_status_action(self, status: Status) -> dict[str, Any]:
         """A transaction Put for one status, holding the same key-free condition."""
-        return self._repository.put_action(_status_item(status), condition=Attr("config_key").not_exists())
+        return self._repository.put_action(as_status_item(status), condition=Attr("config_key").not_exists())
 
     def put_copied_rows(
         self,
@@ -1295,8 +1295,8 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
     ) -> None:
         """Write the rows a team create copies from another team, in batches, before the team row exists."""
         items = [
-            *(_status_item(row) for row in statuses),
-            *(_label_item(row) for row in labels),
+            *(as_status_item(row) for row in statuses),
+            *(as_label_item(row) for row in labels),
             *(_override_item(row) for row in overrides),
             *(as_item(row) for row in transitions),
             *(as_item(row) for row in templates),

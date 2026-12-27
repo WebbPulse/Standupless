@@ -129,6 +129,7 @@ import Spinner from '../../components/ui/spinner';
 import Tooltip from '../../components/ui/tooltip';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
 import { useCursorPages } from '../../hooks/useCursorPages';
+import ListEndFoot from '../../components/ui/list-end-foot';
 import { useReadState } from '../../hooks/useReadState';
 import ReadGate from '../../components/ui/read-gate';
 import { SkeletonRows } from '../../components/ui/skeleton';
@@ -1497,6 +1498,7 @@ export const Inbox: React.FC = () => {
     isPaging,
     hasMore,
     loadMore,
+    pageError,
   } = useCursorPages(read, merge, {
     row: NotificationReadSchema,
     queryKey,
@@ -2369,24 +2371,15 @@ export const Inbox: React.FC = () => {
               ))}
             </ul>
           )}
-          {hasMore && !isLoading && !(allGroups.length === 0 && isPaging) && (
-            <div className="p-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={isPaging}
-                aria-busy={isPaging}
-                onClick={loadMore}
-              >
-                {isPaging && (
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 animate-spin rounded-full border-2 border-line-strong border-t-text-muted"
-                  />
-                )}
-                {isPaging ? 'Loading' : 'Load more'}
-              </Button>
-            </div>
+          {fetched.length > 0 && !isLoading && (
+            <ListEndFoot
+              hasMore={hasMore}
+              isFetching={isPaging}
+              error={pageError}
+              onLoadMore={loadMore}
+              loadedCount={fetched.length}
+              noun="notifications"
+            />
           )}
         </section>
         <div

@@ -254,51 +254,88 @@ describe('useIssueCollection first page', () => {
     listIssueDelta.mockReset();
   });
 
-  it('shows the first page while later pages are still pending', async () => {
-    let finish: (body: IssueListRead) => void = () => undefined;
+  it('reads page one alone and the next page when the foot asks', async () => {
     listIssues.mockResolvedValueOnce(
-      page({ issues: rowsFrom(0, 100), next_cursor: 'c1' })
-    );
-    listIssues.mockReturnValueOnce(
-      new Promise<IssueListRead>((resolve) => {
-        finish = resolve;
+      page({
+        issues: rowsFrom(0, 100),
+        next_cursor: 'c1',
+        total: 120,
+        total_is_lower_bound: false,
       })
     );
+    listIssues.mockResolvedValueOnce(page({ issues: rowsFrom(100, 20) }));
     const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
 
     await waitFor(() => {
       expect(hook.result.current.issues).toHaveLength(100);
     });
-    expect(hook.result.current.isLoading).toBe(false);
-    expect(hook.result.current.loadingMore).toBe(true);
-    expect(hook.result.current.truncated).toBe(false);
-    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.more).toMatchObject({
+      total: 120,
+      loadedCount: 100,
+      hasMore: true,
+    });
 
     act(() => {
-      finish(page({ issues: rowsFrom(100, 20) }));
+      hook.result.current.more?.fetchNext();
     });
     await waitFor(() => {
       expect(hook.result.current.issues).toHaveLength(120);
     });
-    expect(hook.result.current.loadingMore).toBe(false);
+    expect(listIssues.mock.calls[1]?.[1]).toMatchObject({ cursor: 'c1' });
+    expect(hook.result.current.more).toMatchObject({
+      total: 120,
+      hasMore: false,
+    });
   });
 
-  it('stops at the ceiling and says the rows are partial', async () => {
+  it('reads past 500 rows a page at a time', async () => {
     for (let index = 0; index < 6; index += 1) {
       listIssues.mockResolvedValueOnce(
         page({
           issues: rowsFrom(index * 100, 100),
-          next_cursor: `c${String(index + 1)}`,
+          next_cursor: index === 5 ? null : `c${String(index + 1)}`,
         })
       );
     }
     const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
 
+    for (let loaded = 100; loaded <= 600; loaded += 100) {
+      await waitFor(() => {
+        expect(hook.result.current.issues).toHaveLength(loaded);
+      });
+      act(() => {
+        hook.result.current.more?.fetchNext();
+      });
+    }
+    expect(listIssues).toHaveBeenCalledTimes(6);
+    expect(hook.result.current.more?.hasMore).toBe(false);
+  });
+
+  it('holds a failed next page as an error until it is read again', async () => {
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(0, 100), next_cursor: 'c1' })
+    );
+    listIssues.mockRejectedValueOnce(new Error('offline'));
+    listIssues.mockResolvedValueOnce(page({ issues: rowsFrom(100, 5) }));
+    const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
+
     await waitFor(() => {
-      expect(hook.result.current.issues).toHaveLength(500);
+      expect(hook.result.current.issues).toHaveLength(100);
     });
-    expect(listIssues).toHaveBeenCalledTimes(5);
-    expect(hook.result.current.truncated).toBe(true);
-    expect(hook.result.current.loadingMore).toBe(false);
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.error).toBeInstanceOf(Error);
+    });
+
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(105);
+    });
+    expect(hook.result.current.more?.error).toBeNull();
   });
 });

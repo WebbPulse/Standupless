@@ -78,6 +78,7 @@ import { useWorkspace } from '../../hooks/useWorkspace';
 import { canWriteIssues } from '../../lib/capabilities';
 import { cn } from '@webbpulse/ui';
 import { errorMessage, m3ErrorMessage } from '../../lib/errors';
+import { missingRequiredFields } from '../../lib/requiredFields';
 import { timestampLabel } from '../../lib/issueDisplay';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { teamSettingsPath } from '../../lib/paths';
@@ -935,6 +936,7 @@ export const TeamTriage: React.FC = () => {
                         statuses={statuses ?? []}
                         requirePriority={settings?.require_priority ?? false}
                         priority={selected.priority}
+                        missingFields={missingRequiredFields(team, selected)}
                         saving={accepting}
                         onSubmit={(choice) => {
                           acceptRow(selected, choice);

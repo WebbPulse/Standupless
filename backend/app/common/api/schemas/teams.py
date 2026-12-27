@@ -49,7 +49,7 @@ from app.common.db.dynamo.team_config import (
     TriageSettings,
     WorkspaceDisplayDefaults,
 )
-from app.common.db.dynamo.teams import Team, is_valid_key_prefix
+from app.common.db.dynamo.teams import REQUIRED_ISSUE_FIELDS, RequiredIssueField, Team, is_valid_key_prefix
 from app.common.db.dynamo.users import User
 from app.common.icons import icon_url
 from app.common.status_appearance import StatusColor, StatusIcon, check_icon
@@ -157,7 +157,8 @@ class TeamUpdate(BaseModel):
     `parent_team_id` puts the team under a top-level parent team, and an explicit
     null makes it a top-level team again. `timezone` is the IANA zone the team's
     cycles start, end and roll over at midnight in; a sub-team takes its
-    parent's, so changing a sub-team's own is a 409.
+    parent's, so changing a sub-team's own is a 409. `required_fields` replaces
+    the fields every issue outside triage must carry, empty for none.
     """
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
@@ -171,6 +172,15 @@ class TeamUpdate(BaseModel):
     timezone: Optional[str] = Field(default=None, min_length=1, max_length=64)
     private: Optional[bool] = None
     parent_team_id: Optional[str] = Field(default=None, min_length=1)
+    required_fields: Optional[list[RequiredIssueField]] = None
+
+    @field_validator("required_fields")
+    @classmethod
+    def order_required_fields(cls, value: Optional[list[RequiredIssueField]]) -> Optional[list[RequiredIssueField]]:
+        """Store the required fields once each, in the order refusals name them."""
+        if value is None:
+            return None
+        return [name for name in REQUIRED_ISSUE_FIELDS if name in value]
 
     @field_validator("key_prefix")
     @classmethod
@@ -204,7 +214,8 @@ class TeamRead(BaseModel):
     `parent_team_id` names the team this one sits under, `null` for a top-level team.
     `retired_at` is set while the team is retired and read-only, with `retired_by`
     naming who retired it. `timezone` is the IANA zone the team's cycles
-    start, end and roll over at midnight in.
+    start, end and roll over at midnight in. `required_fields` names the fields
+    every issue outside triage must carry.
     """
 
     id: str
@@ -217,6 +228,7 @@ class TeamRead(BaseModel):
     estimate_allow_zero: bool = False
     estimate_count_unestimated: bool = False
     sync_pr_labels: bool = True
+    required_fields: list[RequiredIssueField] = Field(default_factory=list)
     timezone: str = "UTC"
     private: bool = False
     icon_url: Optional[str] = None
@@ -258,6 +270,7 @@ class TeamRead(BaseModel):
             estimate_allow_zero=team.estimate_allow_zero,
             estimate_count_unestimated=team.estimate_count_unestimated,
             sync_pr_labels=team.sync_pr_labels,
+            required_fields=list(team.required_fields),
             timezone=team.timezone,
             private=private,
             icon_url=icon_url(team.icon_key),

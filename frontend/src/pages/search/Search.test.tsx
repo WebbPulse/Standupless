@@ -2,6 +2,7 @@
  * The search page. Covers that a term too short for the index is refused here
  * rather than sent, that an issue key short circuits instead of searching, that
  * the read carries no cursor because the contract caps rather than pages, that
+ * a kind tab asks for a larger limit as its list end nears view, that
  * the team and status filters narrow the call, that the term and filters live
  * in the address, that each kind of hit is grouped and linked, and that
  * Escape clears the term before it leaves search. Also covers moving through
@@ -12,6 +13,11 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  installFakeIntersectionObserver,
+  reachListEnd,
+  scrollListEndIntoReach,
+} from '../../test/intersection';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
   MemberRead,
@@ -583,6 +589,70 @@ describe('search page', () => {
     expect(screen.queryByText('Cache the token')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Address')).toHaveTextContent('type=comments');
   });
+
+  it('reads more of one kind as its list end nears view, up to what matched', async () => {
+    installFakeIntersectionObserver();
+    const issues = (count: number): SearchResultRead[] =>
+      Array.from({ length: count }, (_, index) =>
+        result({
+          issue_id: `iss-${index}`,
+          key: `ENG-${index}`,
+          title: `Cache task ${index}`,
+        })
+      );
+    search.mockImplementation((_q, query) =>
+      Promise.resolve(
+        (query as { limit?: number }).limit === 100 ? issues(51) : issues(50)
+      )
+    );
+    renderPage('/w/mine/search?q=cache&type=issues');
+
+    expect(await screen.findByText('50+ issues')).toBeInTheDocument();
+    expect(search).toHaveBeenCalledTimes(1);
+    await reachListEnd();
+
+    expect(await screen.findByText('51 issues')).toBeInTheDocument();
+    expect(screen.getByText('Cache task 50')).toBeInTheDocument();
+    expect(search).toHaveBeenLastCalledWith('cache', {
+      type: 'issues',
+      limit: 100,
+    });
+    act(() => {
+      scrollListEndIntoReach();
+    });
+    expect(search).toHaveBeenCalledTimes(2);
+    vi.unstubAllGlobals();
+  }, 15000);
+
+  it('offers a retry when the longer read of one kind fails', async () => {
+    installFakeIntersectionObserver();
+    const user = userEvent.setup();
+    const first = Array.from({ length: 50 }, (_, index) =>
+      result({ issue_id: `iss-${index}`, key: `ENG-${index}` })
+    );
+    let failed = false;
+    search.mockImplementation((_q, query) => {
+      if ((query as { limit?: number }).limit !== 100)
+        return Promise.resolve(first);
+      if (!failed) {
+        failed = true;
+        return Promise.reject(new Error('Offline'));
+      }
+      return Promise.resolve([
+        ...first,
+        result({ issue_id: 'iss-late', key: 'ENG-99', title: 'Late match' }),
+      ]);
+    });
+    renderPage('/w/mine/search?q=cache&type=issues');
+
+    await screen.findByText('50+ issues');
+    await reachListEnd();
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Late match')).toBeInTheDocument();
+    expect(screen.getByText('51 issues')).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  }, 15000);
 
   it('clears the term on the first Escape and keeps focus in the input', async () => {
     const user = userEvent.setup();

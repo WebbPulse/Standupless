@@ -13,11 +13,12 @@ from typing import Any, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from webbpulse.testing import count_dynamodb_reads
 
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from app.common.db.dynamo.base import utc_now
-from app.common.db.dynamo.issues import Issue
+from app.common.db.dynamo.issues import STATUS_UPDATED_INDEX, Issue
 from tests.domains.helpers import OWNER, make_team, make_workspace, sign_in
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -279,3 +280,22 @@ def test_deleting_a_missing_label_is_still_a_no_op(client: TestClient) -> None:
     """A repeated delete answers 204 as before."""
     assert client.delete(f"{BASE}/teams/{TEAM}/labels/01JB0000000000000000NOPE00").status_code == 204
     assert client.delete(f"{BASE}/labels/01JB0000000000000000NOPE00").status_code == 204
+
+
+def test_a_hide_counts_live_issues_in_two_reads_however_many_there_are(client: TestClient, repositories: Any) -> None:
+    """The live-issue check is one count of the column and one of triage, for 2 issues or 150."""
+    review = _workspace_status(client, "Review")
+    for number in range(1, 3):
+        _issue(repositories, TEAM, number, review)
+    url = f"{BASE}/teams/{TEAM}/statuses/{review}/override"
+    with count_dynamodb_reads() as few:
+        small = client.patch(url, json={"hidden": True})
+    for number in range(3, 151):
+        _issue(repositories, TEAM, number, review)
+    with count_dynamodb_reads() as many:
+        large = client.patch(url, json={"hidden": True})
+
+    assert small.json()["details"]["issue_count"] == 2
+    assert large.json()["details"]["issue_count"] == 150
+    assert many.count == few.count, many.describe()
+    assert len([call for call in many.of("Query") if call.index == STATUS_UPDATED_INDEX]) == 2

@@ -15,7 +15,7 @@ index sparse: an unassigned issue costs nothing in `ws_assignee-updated_at-index
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Callable, Iterable, Iterator, Literal, Mapping
+from typing import Any, Callable, Collection, Iterable, Iterator, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
@@ -1650,6 +1650,31 @@ class IssueRepository:
             ascending=ascending,
         )
 
+    def list_status_partition(
+        self, partition_key: str, *, limit: int = 200, start_key: Mapping[str, Any] | None = None
+    ) -> Page:
+        """One page of one status index partition, oldest `updated_at` first.
+
+        Takes the partition's hash key as built, so a caller can walk a live column
+        and the team's triage partition alike; a key from `ws_team_status` or
+        `triage_ws_team_status` already carries the workspace and team.
+
+        Args:
+            partition_key: The `ws_team_status` hash key to read.
+            limit: The most rows the page reads.
+            start_key: Where the previous page stopped, or `None` from the start.
+
+        Returns:
+            The page of raw items and the key to resume after, `None` at the end.
+        """
+        return self._repository.query(
+            Key("ws_team_status").eq(partition_key),
+            index_name=STATUS_UPDATED_INDEX,
+            limit=limit,
+            start_key=dict(start_key) if start_key else None,
+            ascending=True,
+        )
+
     def iter_archived_for_status(
         self, workspace_id: str, team_id: str, status_id: str, *, max_items: int = 200
     ) -> list[Issue]:
@@ -1850,12 +1875,7 @@ class IssueRepository:
         partitions = [ws_team_status(workspace_id, team_id, status_id) for status_id in open_status_ids]
         partitions.append(triage_ws_team_status(workspace_id, team_id))
         return sum(
-            sum(
-                1
-                for _ in self._repository.iter_query(
-                    Key("ws_team_status").eq(partition), index_name=STATUS_UPDATED_INDEX, projection="issue_id"
-                )
-            )
+            self._repository.count(Key("ws_team_status").eq(partition), index_name=STATUS_UPDATED_INDEX)
             for partition in partitions
         )
 
@@ -1892,6 +1912,26 @@ class IssueRepository:
                 up_to=up_to - found,
             )
         return min(found, up_to)
+
+    def count_live_in_status(self, workspace_id: str, team_id: str, status_id: str) -> int:
+        """How many live issues of one team sit in one status, its triage issues in that status included.
+
+        DynamoDB counts the status column and the triage partition without
+        returning a row, so a status of any size costs a request per megabyte of
+        index rather than one per hundred issues.
+        """
+        if not workspace_id or not team_id or not status_id:
+            return 0
+        column = self._repository.count(
+            Key("ws_team_status").eq(ws_team_status(workspace_id, team_id, status_id)),
+            index_name=STATUS_UPDATED_INDEX,
+        )
+        triage = self._repository.count(
+            Key("ws_team_status").eq(triage_ws_team_status(workspace_id, team_id)),
+            index_name=STATUS_UPDATED_INDEX,
+            filter_expression=Attr("status_id").eq(status_id),
+        )
+        return column + triage
 
     def iter_triage(self, workspace_id: str, team_id: str, *, max_items: int = 1000) -> list[Issue]:
         """Every live issue of one team awaiting triage, newest first by `updated_at`."""
@@ -1939,6 +1979,24 @@ class IssueRepository:
             max_items=max_items,
         )
         return [as_issue(item) for item in items]
+
+    def count_with_label_and_any(self, workspace_id: str, team_id: str, label_id: str, others: Collection[str]) -> int:
+        """How many issues of one team, archived ones included, carry `label_id` and any of `others`.
+
+        No index is keyed on a label, so DynamoDB counts the team's number index
+        through a filter without returning a row, a request per megabyte of index.
+        """
+        wanted = sorted(set(others) - {label_id})
+        if not workspace_id or not team_id or not label_id or not wanted:
+            return 0
+        either = Attr("label_ids").contains(wanted[0])
+        for other in wanted[1:]:
+            either = either | Attr("label_ids").contains(other)
+        return self._repository.count(
+            Key("ws_team").eq(ws_team(workspace_id, team_id)),
+            index_name=KEY_NUMBER_INDEX,
+            filter_expression=Attr("label_ids").contains(label_id) & either,
+        )
 
     def iter_with_label_lazily(self, workspace_id: str, team_id: str, label_id: str) -> Iterator[Issue]:
         """Every issue of one team carrying one label, archived ones included, read a page at a time.

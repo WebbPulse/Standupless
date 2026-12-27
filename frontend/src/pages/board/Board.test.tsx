@@ -514,7 +514,9 @@ describe('dragging a selection', () => {
     );
     select('Cache the token');
     select('Write docs');
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     const done = within(rail).getByRole('button', { name: /Done/ });
     const data = transfer();
 
@@ -672,7 +674,9 @@ describe('the board', () => {
     expect(
       screen.queryByRole('list', { name: 'Doing' })
     ).not.toBeInTheDocument();
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     fireEvent.click(within(rail).getByRole('button', { name: /Doing/ }));
     const preview = await screen.findByRole('dialog', {
       name: 'Doing issues',
@@ -692,7 +696,9 @@ describe('the board', () => {
     await screen.findByRole('list', { name: 'Todo' });
     await hideColumn('Todo');
 
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     fireEvent.click(within(rail).getByRole('button', { name: /Todo/ }));
     const preview = await screen.findByRole('dialog', { name: 'Todo issues' });
     const first = within(preview).getByRole('link', {
@@ -732,7 +738,9 @@ describe('the board', () => {
     await screen.findByRole('list', { name: 'Todo' });
     await hideColumn('Todo');
 
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     fireEvent.click(within(rail).getByRole('button', { name: /Todo/ }));
     const preview = await screen.findByRole('dialog', { name: 'Todo issues' });
     fireEvent.click(within(preview).getByRole('link', { name: /Write docs/ }));
@@ -745,7 +753,9 @@ describe('the board', () => {
     await screen.findByRole('list', { name: 'Todo' });
     await hideColumn('Todo');
 
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     fireEvent.click(within(rail).getByRole('button', { name: /Todo/ }));
     const preview = await screen.findByRole('dialog', { name: 'Todo issues' });
     fireEvent.keyDown(
@@ -767,7 +777,9 @@ describe('the board', () => {
   it('opens no preview from an empty column in the rail', async () => {
     renderPage('/w/mine/team/ENG/board?empty=0');
     await screen.findByRole('list', { name: 'Todo' });
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
 
     fireEvent.click(within(rail).getByTitle(/^Done is empty/));
 
@@ -778,10 +790,12 @@ describe('the board', () => {
     renderPage('/w/mine/team/ENG/board?empty=0');
     await screen.findByRole('list', { name: 'Todo' });
 
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     expect(
       screen.queryByRole('list', { name: 'Done' })
     ).not.toBeInTheDocument();
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
     const done = within(rail).getByTitle(/^Done is empty/);
     expect(done).toHaveAttribute('data-empty-column');
     expect(within(done).getByText('Done')).toBeInTheDocument();
@@ -803,7 +817,9 @@ describe('the board', () => {
   it('fills an empty column by a drop on the rail and brings it onto the board', async () => {
     renderPage('/w/mine/team/ENG/board?empty=0');
     await screen.findByText('Cache the token');
-    const rail = screen.getByRole('complementary', { name: 'Hidden columns' });
+    const rail = await screen.findByRole('complementary', {
+      name: 'Hidden columns',
+    });
     const done = within(rail).getByTitle(/^Done is empty/);
     const data = transfer();
 

@@ -16,8 +16,10 @@ import {
   getReleasePipeline,
   issueReleasesPath,
   listIssueReleases,
+  listReleaseIndex,
   listReleases,
   releaseApiPath,
+  releaseIndexPath,
   releaseIssuePath,
   releaseIssuesPath,
   releasePipelinePath,
@@ -247,5 +249,16 @@ describe('issue releases', () => {
     const list = await listIssueReleases(WS, 'iss-1');
     expect(get).toHaveBeenCalledWith(issueReleasesPath(WS, 'iss-1'), undefined);
     expect(list).toEqual({ releases: [] });
+  });
+});
+
+describe('release index', () => {
+  it('reads only the teams a list names, as repeated team_id keys', async () => {
+    get.mockResolvedValue({ data: { releases: null } });
+    const index = await listReleaseIndex(WS, [TEAM, 'team-2']);
+    expect(get).toHaveBeenCalledWith(releaseIndexPath(WS), {
+      query: { team_id: [TEAM, 'team-2'] },
+    });
+    expect(index).toEqual({ releases: [] });
   });
 });

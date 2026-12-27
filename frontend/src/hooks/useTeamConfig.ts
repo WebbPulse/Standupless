@@ -13,7 +13,9 @@
 import { useEffect, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
+  getPolledQueryData,
   invalidateQueries,
+  prefetchPolledQuery,
   subscribeToRefetch,
   usePolledQuery,
 } from '@webbpulse/api-client/react';
@@ -40,6 +42,24 @@ const POLL_MS = 60000;
 
 /** Checks the polled team config list. */
 const TeamConfigReadArraySchema = z.array(TeamConfigReadSchema);
+
+/**
+ * Reads every team's config into the shared cache under the key
+ * {@link useTeamConfig} reads, unless the cache already holds a fresh one,
+ * so a page can plan its first reads before its hooks mount.
+ *
+ * @param workspaceId - The workspace whose teams to read.
+ * @returns Every team's config, or undefined when the read failed.
+ */
+export const prefetchTeamConfig = async (
+  workspaceId: string
+): Promise<TeamConfigRead[] | undefined> => {
+  const key = teamConfigKey(workspaceId);
+  await prefetchPolledQuery(key, ({ signal }) =>
+    listTeamConfigs(workspaceId, signal)
+  );
+  return getPolledQueryData(key, TeamConfigReadArraySchema);
+};
 
 /** How a caller reads the config. */
 export interface TeamConfigOptions {

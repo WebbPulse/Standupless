@@ -26,6 +26,7 @@ import IssueSyncSection from '../../components/team/IssueSyncSection';
 import LabelsSection from '../../components/team/LabelsSection';
 import ProjectsSection from '../../components/team/ProjectsSection';
 import PullRequestLabelsSection from '../../components/team/PullRequestLabelsSection';
+import RequiredFieldsSection from '../../components/team/RequiredFieldsSection';
 import OncallSection from '../../components/team/OncallSection';
 import RecurringSection from '../../components/team/RecurringSection';
 import ReleasePipelineSection from '../../components/team/ReleasePipelineSection';
@@ -355,13 +356,20 @@ const TeamSettings: React.FC = () => {
           )}
           {frame(
             'triage',
-            <TriageSection
-              workspaceId={workspaceId}
-              teamId={team.id}
-              canEdit={editable}
-              planIncluded={planIncludes(workspace?.plan, 'triage')}
-              slug={slug ?? ''}
-            />
+            <div className="space-y-8">
+              <TriageSection
+                workspaceId={workspaceId}
+                teamId={team.id}
+                canEdit={editable}
+                planIncluded={planIncludes(workspace?.plan, 'triage')}
+                slug={slug ?? ''}
+              />
+              <RequiredFieldsSection
+                workspaceId={workspaceId}
+                team={team}
+                canEdit={editable}
+              />
+            </div>
           )}
           {frame(
             'email',

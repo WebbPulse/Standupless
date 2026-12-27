@@ -152,7 +152,7 @@ def _issues_routers() -> "Sequence[RouterSpec]":
     is workspace scoped and a link may cross teams; the routes decide visibility
     against each issue's own team.
     """
-    from app.domains.issues.endpoints import activity, export, issues, links, releases, subscribers, triage
+    from app.domains.issues.endpoints import activity, export, issues, links, releases, subscribers, sync, triage
 
     return [
         (export.router, "/workspaces", ("issues",)),
@@ -162,6 +162,7 @@ def _issues_routers() -> "Sequence[RouterSpec]":
         (links.router, "/workspaces", ("issues",)),
         (activity.router, "/workspaces", ("issues",)),
         (subscribers.router, "/workspaces", ("issues",)),
+        (sync.router, "/workspaces", ("issues",)),
     ]
 
 

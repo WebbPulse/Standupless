@@ -7,12 +7,20 @@ and OAuth links are the package's own tables, so none of them appear here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+import logging
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from webbpulse.identity import E2E_USER_ATTRIBUTE, AuthenticationRefused
 
 from app.common.db.dynamo.users import APP_KIND, User, UserRepository
+
+if TYPE_CHECKING:
+    from webbpulse.identity import SessionPayload
+
+    from app.common.api.dependencies.repositories import Repositories
+
+_log = logging.getLogger(__name__)
 
 REFUSAL_MESSAGE = "This account may not sign in."
 
@@ -32,17 +40,29 @@ class StanduplessIdentityHooks:
     process. Constructing it makes no AWS call and caches no boto3 object.
     """
 
-    def __init__(self, users: UserRepository | None = None, totp_factors: Any = None, passkeys: Any = None) -> None:
+    def __init__(
+        self,
+        users: UserRepository | None = None,
+        totp_factors: Any = None,
+        passkeys: Any = None,
+        boot_repositories: Callable[[], Repositories] | None = None,
+    ) -> None:
         """Take an injected users repository, or build this product's own, and the package's factor stores.
 
         `totp_factors` is the TOTP store. `passkeys` is the passkey store, passed only
         when a passkey can answer the login MFA challenge. Without either store no
         session claims a second factor from it, which is the fail-closed reading of
         the workspace authentication policy.
+
+        `boot_repositories` turns on the token responses' `user` and `boot` payload,
+        reading the workspace list through the bundle it returns. Only the web app's
+        own identity router passes it; the connected apps server does not, so a
+        third-party client's tokens never carry it.
         """
         self._users = users if users is not None else UserRepository()
         self._totp_factors = totp_factors
         self._passkeys = passkeys
+        self._boot_repositories = boot_repositories
 
     def load_user_by_id(self, user_id: str) -> Mapping[str, Any] | None:
         """The user whose id is this `sub`, or `None`."""
@@ -178,6 +198,26 @@ class StanduplessIdentityHooks:
         """
         del user_id
         return False
+
+    def session_payload(self, user: Mapping[str, Any]) -> SessionPayload | None:
+        """The caller's own profile and workspace list for a token response, or `None` when turned off.
+
+        Built from the row the flow already loaded and the caller's own memberships,
+        so it can only describe the signed-in person. See `session_boot`.
+
+        A failure to read the payload is logged and answers `None`, so a store
+        error costs the client its boot shortcut, never the sign-in or refresh.
+        """
+        if self._boot_repositories is None:
+            return None
+        from app.domains.identity.session_boot import build_session_payload
+
+        user_id = str(user.get("id", "") or "")
+        try:
+            return build_session_payload(user, self._boot_repositories(), two_factor=self.has_two_factor(user_id))
+        except Exception:
+            _log.exception("session payload unavailable; answering the token without it")
+            return None
 
     def user_repository(self) -> object:
         """Standupless's users repository. Typed `object`, as the protocol has it."""

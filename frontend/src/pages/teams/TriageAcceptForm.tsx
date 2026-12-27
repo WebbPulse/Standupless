@@ -14,6 +14,9 @@
  * When the team requires a priority before an issue leaves triage and the
  * issue has none, No priority is unavailable and the accept waits until one
  * is picked, so the server's refusal is never the first the person hears of it.
+ * A team's required fields work the same way: a missing priority is picked
+ * here, and any other missing field is named above the buttons and holds the
+ * accept until it is set on the issue.
  *
  * The choice is one object so later fields, such as an assignee, join it
  * without changing how the page submits it.
@@ -27,8 +30,13 @@ import { SelectField } from '../../components/ui/select';
 import { PriorityGlyph } from '../../components/ui/glyphs';
 import { cn, Textarea } from '@webbpulse/ui';
 import { PRIORITIES, PRIORITY_LABELS } from '../../lib/issueDisplay';
+import { describeFields } from '../../lib/requiredFields';
 import { defaultAcceptStatus } from '../../lib/triageActions';
-import type { IssuePriority, StatusRead } from '../../types/Api';
+import type {
+  IssuePriority,
+  RequiredIssueField,
+  StatusRead,
+} from '../../types/Api';
 
 /** What an accept carries to the server. */
 export interface TriageAcceptChoice {
@@ -70,6 +78,8 @@ export interface TriageAcceptFormProps {
   requirePriority?: boolean;
   /** The issue's priority as it waits. */
   priority?: IssuePriority;
+  /** The team's required fields the issue still lacks. */
+  missingFields?: readonly RequiredIssueField[];
   saving?: boolean;
   onSubmit: (choice: TriageAcceptChoice) => void;
   onCancel: () => void;
@@ -81,6 +91,7 @@ export const TriageAcceptForm: React.FC<TriageAcceptFormProps> = ({
   statuses,
   requirePriority = false,
   priority = 'none',
+  missingFields = [],
   saving = false,
   onSubmit,
   onCancel,
@@ -90,8 +101,11 @@ export const TriageAcceptForm: React.FC<TriageAcceptFormProps> = ({
   const [statusId, setStatusId] = useState<string | null>(null);
   const [picked, setPicked] = useState<IssuePriority>(priority);
   const chosen = statusId ?? fallback?.id ?? '';
-  const required = requirePriority && priority === 'none';
-  const blocked = required && picked === 'none';
+  const required =
+    (requirePriority || missingFields.includes('priority')) &&
+    priority === 'none';
+  const elsewhere = missingFields.filter((field) => field !== 'priority');
+  const blocked = (required && picked === 'none') || elsewhere.length > 0;
 
   const pick = (next: IssuePriority): void => {
     if (required && next === 'none') return;
@@ -231,6 +245,11 @@ export const TriageAcceptForm: React.FC<TriageAcceptFormProps> = ({
             </option>
           ))}
         </SelectField>
+      )}
+      {elsewhere.length > 0 && (
+        <p role="note" className="text-xs text-text-muted">
+          {`This team needs ${describeFields(elsewhere)} before an issue leaves triage. Set ${elsewhere.length === 1 ? 'it' : 'them'} on ${issueKey} first.`}
+        </p>
       )}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onCancel}>

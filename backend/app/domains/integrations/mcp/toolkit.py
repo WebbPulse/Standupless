@@ -32,6 +32,7 @@ from app.common.issue_rules import not_found as issue_not_found
 from app.common.plan_features import PLAN_FEATURE_UNAVAILABLE
 from app.common.plan_limits import PLAN_LIMIT_REACHED
 from app.common.planning_rules import can_see_initiative, visible_project_teams, visible_team_ids
+from app.common.required_fields import REQUIRED_FIELDS_MISSING
 from app.common.sla import sla_status
 from app.common.sla_clock import calendar_of
 from app.common.team_refs import TEAM_NOT_FOUND_CODE, find_team, team_not_found_message
@@ -737,7 +738,8 @@ def http_error_message(exc: HTTPException) -> str:
     team's, whose message already names the reference and nothing more. A plan
     refusal, or a write to an area the workspace turned off, says what is missing
     and carries its code, so a caller with the
-    role is not sent chasing credentials. Any other 403 says the credential may not
+    role is not sent chasing credentials. A team's required-fields refusal
+    carries its code after the message that names every missing argument. Any other 403 says the credential may not
     write there. A stale body save carries the body that is there now and its
     version, so the caller can merge and retry in one more call. Anything else
     carries the route's own message, which is written for a person and reads as
@@ -749,7 +751,7 @@ def http_error_message(exc: HTTPException) -> str:
     text = str(message) if message else "The request was refused"
     if exc.status_code == 404 and code != TEAM_NOT_FOUND_CODE:
         return NOT_VISIBLE
-    if code in PLAN_REFUSAL_CODES:
+    if code in PLAN_REFUSAL_CODES or code == REQUIRED_FIELDS_MISSING:
         return f"{text} ({code})"
     details = detail.get("details") if isinstance(detail, Mapping) else None
     if code == BODY_CHANGED and isinstance(details, Mapping):

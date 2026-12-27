@@ -221,13 +221,11 @@ def check_move_into_group(
         }
         if not siblings:
             continue
-        for issue in repositories.issues.iter_with_label(workspace_id, team_id, label.label_id):
-            if not siblings.intersection(issue.label_ids):
-                continue
-            if unseen(can_see, team_id):
-                hidden = True
-            else:
-                count += 1
+        clashing = repositories.issues.count_with_label_and_any(workspace_id, team_id, label.label_id, siblings)
+        if clashing and unseen(can_see, team_id):
+            hidden = True
+        else:
+            count += clashing
     if hidden and not count:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

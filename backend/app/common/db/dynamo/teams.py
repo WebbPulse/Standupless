@@ -50,6 +50,19 @@ A row stored before the toggle carries no `estimate_extended`, and on these scal
 it reads as extended, so a Fibonacci team keeps offering 13 and 21 as it always did.
 """
 
+RequiredIssueField = Literal["project", "labels", "estimate", "priority", "assignee", "cycle"]
+"""A field a team can require of every issue outside triage."""
+
+REQUIRED_ISSUE_FIELDS: tuple[RequiredIssueField, ...] = (
+    "project",
+    "labels",
+    "estimate",
+    "priority",
+    "assignee",
+    "cycle",
+)
+"""Every field a team can require, in the order refusals name them."""
+
 DEFAULT_TEAM_TIMEZONE = "UTC"
 """The timezone a team that never chose one keeps its cycles in."""
 
@@ -66,6 +79,18 @@ def new_team_id() -> str:
 def is_valid_key_prefix(key_prefix: str) -> bool:
     """Whether this key prefix is the uppercase form the contract requires."""
     return bool(KEY_PREFIX_PATTERN.match(key_prefix))
+
+
+def as_team_item(team: Team) -> dict[str, Any]:
+    """A team as a stored item, with the composite its prefix uniqueness index is keyed by.
+
+    Args:
+        team: The team to store.
+
+    Returns:
+        The item a create puts.
+    """
+    return as_item(team, workspace_key_prefix=workspace_key_prefix(team.workspace_id, team.key_prefix))
 
 
 def workspace_key_prefix(workspace_id: str, key_prefix: str) -> str:
@@ -100,6 +125,7 @@ class Team(BaseModel):
     estimate_allow_zero: bool = False
     estimate_count_unestimated: bool = False
     sync_pr_labels: bool = True
+    required_fields: list[RequiredIssueField] = Field(default_factory=list)
     timezone: str = DEFAULT_TEAM_TIMEZONE
     icon_key: str | None = None
     parent_team_id: str | None = None
@@ -175,10 +201,7 @@ class TeamRepository:
         """Store a new team, raising `ConditionFailed` when the prefix is taken."""
         if self._prefix_holders(team.workspace_id, team.key_prefix):
             raise _prefix_taken(team.workspace_id, team.key_prefix)
-        self._repository.put(
-            as_item(team, workspace_key_prefix=workspace_key_prefix(team.workspace_id, team.key_prefix)),
-            condition=Attr("team_id").not_exists(),
-        )
+        self._repository.put(as_team_item(team), condition=Attr("team_id").not_exists())
         return team
 
     def create_action(self, team: Team) -> dict[str, Any]:
@@ -190,10 +213,7 @@ class TeamRepository:
         """
         if self._prefix_holders(team.workspace_id, team.key_prefix):
             raise _prefix_taken(team.workspace_id, team.key_prefix)
-        return self._repository.put_action(
-            as_item(team, workspace_key_prefix=workspace_key_prefix(team.workspace_id, team.key_prefix)),
-            condition=Attr("team_id").not_exists(),
-        )
+        return self._repository.put_action(as_team_item(team), condition=Attr("team_id").not_exists())
 
     def transact_write(self, actions: Sequence[Mapping[str, Any]]) -> None:
         """Apply `actions` as one all-or-nothing write through this table's client.

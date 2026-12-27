@@ -24,6 +24,7 @@ from app.common.db.dynamo.search_index import (
     ref_term,
 )
 from app.domains.views.endpoints.search import intersect_descending, source_ref_term
+from app.domains.views.schemas.view import SEARCH_MAX_LIMIT
 from tests.domains.helpers import GUEST, OWNER, sign_in
 from tests.domains.views.conftest import OTHER_TEAM, TEAM, seed_issue
 
@@ -53,6 +54,32 @@ def test_a_term_finds_the_issue_that_carries_it(
 
     assert response.status_code == 200
     assert [row["issue_id"] for row in response.json()["results"]] == [wanted["id"]]
+
+
+def test_one_kind_reads_past_the_first_fifty_matches(
+    client: TestClient, issues_client: TestClient, workspace: str, repositories: Any, statuses: Any
+) -> None:
+    """A kind tab grows its read at the list end, so the route answers more than fifty of one kind."""
+    sign_in(issues_client, OWNER)
+    for number in range(56):
+        index_issue(repositories, workspace, TEAM, seed_issue(issues_client, workspace, title=f"Widget task {number}"))
+
+    sign_in(client, OWNER)
+    response = client.get(
+        f"/api/workspaces/{workspace}/search", params={"q": "widget", "type": "issues", "limit": SEARCH_MAX_LIMIT}
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["results"]) == 56
+
+
+def test_a_limit_past_the_maximum_is_rejected(client: TestClient, workspace: str) -> None:
+    """The route still bounds one read, so a limit past the maximum is a validation error."""
+    sign_in(client, OWNER)
+
+    response = client.get(f"/api/workspaces/{workspace}/search", params={"q": "widget", "limit": SEARCH_MAX_LIMIT + 1})
+
+    assert response.status_code == 422
 
 
 def test_two_terms_intersect(

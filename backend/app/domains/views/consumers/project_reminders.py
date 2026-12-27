@@ -308,7 +308,10 @@ def remind_initiative(
 
 
 def run_reminders(repositories: Repositories, now: datetime | None = None) -> ReminderSummary:
-    """Remind every project lead and initiative owner across live workspaces whose update has come due."""
+    """Remind every project lead and initiative owner across live workspaces whose update has come due.
+
+    Archived projects are skipped: they keep their due date for the API, but nobody is reminded about them.
+    """
     moment = now or datetime.now(timezone.utc)
     summary = ReminderSummary()
     for workspace in repositories.workspaces.list_active():
@@ -316,6 +319,8 @@ def run_reminders(repositories: Repositories, now: datetime | None = None) -> Re
             continue
         summary.workspaces += 1
         for project in repositories.planning.list_projects(workspace.id):
+            if project.archived_at is not None:
+                continue
             outcome = remind_project(repositories, project, workspace.project_update_interval_days, moment)
             if outcome is not None:
                 summary.due += 1

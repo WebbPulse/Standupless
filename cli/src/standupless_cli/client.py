@@ -729,16 +729,42 @@ class StanduplessClient:
         return cast(AgentSessionRead, self._request("PATCH", path, json=body))
 
     def list_agent_activities(
-        self, workspace_id: str, session_id: str, limit: int | None = None
+        self,
+        workspace_id: str,
+        session_id: str,
+        limit: int | None = None,
+        order: Literal["oldest", "newest"] = "oldest",
     ) -> list[AgentActivityRead]:
-        """A session's activities, oldest first, without the ephemeral ones since replaced."""
+        """A session's activities without the ephemeral ones since replaced.
+
+        Args:
+            workspace_id: The workspace the session is in.
+            session_id: The session to read.
+            limit: The most activities to read, or None for every one.
+            order: `oldest` first, or `newest` first to read the latest page.
+
+        Returns:
+            The activities in the order asked for.
+        """
         path = f"/api/workspaces/{workspace_id}/agent-sessions/{quote(session_id)}/activities"
-        return list(self._pages(path, "items", {}, limit))
+        return list(self._pages(path, "items", {"order": order}, limit))
 
     def create_agent_activity(self, workspace_id: str, session_id: str, body: AgentActivityCreate) -> AgentActivityRead:
         """Record one activity in a session."""
         path = f"/api/workspaces/{workspace_id}/agent-sessions/{quote(session_id)}/activities"
         return cast(AgentActivityRead, self._request("POST", path, json=body))
+
+    def get_cycle(self, workspace_id: str, cycle_id: str) -> CycleRead:
+        """One cycle by id.
+
+        Args:
+            workspace_id: The workspace the cycle is in.
+            cycle_id: The cycle's id.
+
+        Returns:
+            The cycle.
+        """
+        return cast(CycleRead, self._request("GET", f"/api/workspaces/{workspace_id}/cycles/{quote(cycle_id)}"))
 
     def list_cycles(
         self, workspace_id: str, team_id: str, status: str | None = None, limit: int | None = None

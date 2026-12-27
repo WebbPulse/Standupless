@@ -8,10 +8,14 @@
  * marks the product's own deploy releases in this repository as latest.
  * release-desktop.yml builds with `--publish never` and uploads the files.
  *
- * Signing is off unless its credentials are in the environment. With none set
+ * Signing is off unless its settings are in the environment. With none set
  * Windows and Linux builds are unsigned and macOS builds are ad-hoc signed,
  * because Apple Silicon kills any binary whose code signature does not match
  * its pages, and flipping the Electron fuses rewrites the framework binary.
+ * Windows builds sign through Azure Artifact Signing once the four
+ * `ARTIFACT_SIGNING_*` settings are present. The credential is not one of
+ * them: the Invoke-TrustedSigning module finds the Azure CLI session that
+ * release-desktop.yml opens over OIDC, so no client secret exists anywhere.
  * The "Standupless desktop build signing" Standupless document lists what turns full signing on for each platform. The packaged
  * `standupless.signed` field tells the updater whether a Mac build can install
  * its own updates.
@@ -28,13 +32,10 @@ const macSigning = has('CSC_LINK', 'CSC_KEY_PASSWORD');
 const macNotarize =
   macSigning && has('APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER');
 const azureSigning = has(
-  'AZURE_TENANT_ID',
-  'AZURE_CLIENT_ID',
-  'AZURE_CLIENT_SECRET',
-  'AZURE_TRUSTED_SIGNING_ENDPOINT',
-  'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME',
-  'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME',
-  'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME'
+  'ARTIFACT_SIGNING_ENDPOINT',
+  'ARTIFACT_SIGNING_ACCOUNT_NAME',
+  'ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME',
+  'ARTIFACT_SIGNING_PUBLISHER_NAME'
 );
 
 const scheme = staging ? 'standupless-staging' : 'standupless';
@@ -101,12 +102,12 @@ module.exports = {
     ...(azureSigning
       ? {
           azureSignOptions: {
-            endpoint: process.env.AZURE_TRUSTED_SIGNING_ENDPOINT,
+            endpoint: process.env.ARTIFACT_SIGNING_ENDPOINT.trim(),
             codeSigningAccountName:
-              process.env.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME,
+              process.env.ARTIFACT_SIGNING_ACCOUNT_NAME.trim(),
             certificateProfileName:
-              process.env.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME,
-            publisherName: process.env.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME,
+              process.env.ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME.trim(),
+            publisherName: process.env.ARTIFACT_SIGNING_PUBLISHER_NAME.trim(),
           },
         }
       : {}),

@@ -1,7 +1,7 @@
 /**
  * A member's recent issue changes and comments, newest first, a page at a
- * time behind "Load more". Each row names the issue it touched and links to
- * it. The feed takes the read from {@link useMemberActivity}, so any page that
+ * time as the list end nears view. Each row names the issue it touched and
+ * links to it. The feed takes the read from {@link useMemberActivity}, so any page that
  * shows one person's activity, the caller's own included, draws it the same.
  */
 
@@ -19,7 +19,7 @@ import { issuePath } from '../../lib/paths';
 import type { MemberActivityRead } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Avatar from '../ui/avatar';
-import Button from '../ui/button';
+import ListEndFoot from '../ui/list-end-foot';
 import EmptyState from '../ui/empty-state';
 import RelativeTime from '../ui/relative-time';
 import { SkeletonRows } from '../ui/skeleton';
@@ -128,18 +128,15 @@ export const MemberActivityFeed: React.FC<MemberActivityFeedProps> = ({
           />
         ))}
       </ol>
-      {feed.hasMore && (
-        <div className="flex justify-center">
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={feed.isPaging}
-            onClick={feed.loadMore}
-          >
-            {feed.isPaging ? 'Loading' : 'Load more'}
-          </Button>
-        </div>
-      )}
+      <ListEndFoot
+        hasMore={feed.hasMore}
+        isFetching={feed.isPaging}
+        error={feed.pageError}
+        onLoadMore={feed.loadMore}
+        loadedCount={feed.activity.length}
+        noun="entries"
+        nounOne="entry"
+      />
     </div>
   );
 };

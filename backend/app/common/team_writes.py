@@ -269,7 +269,7 @@ def update_team(
     source: str | None = None,
     can_see: Callable[[str], bool] | None = None,
 ) -> Team:
-    """Change a team's name, key prefix, description, estimate scale, label sync, privacy or parent.
+    """Change a team's name, key prefix, description, estimate scale, label sync, privacy, parent or required fields.
 
     A new key prefix is applied first, in its own transaction, so a 409 on a taken
     prefix leaves every other field of the patch unapplied too. Making a team
