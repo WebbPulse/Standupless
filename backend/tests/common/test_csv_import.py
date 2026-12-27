@@ -20,6 +20,7 @@ from typing import Callable
 import pytest
 
 from app.common.csv_import import (
+    MAX_CELL_BYTES,
     MAX_ROWS,
     TIMESTAMP_MAX,
     CsvRejected,
@@ -515,3 +516,48 @@ def test_a_crafted_cell_parses_in_linear_time(
     ratio = long / max(short, 0.001)
 
     assert long < 0.5 and ratio < 8, f"{long:.3f}s at 256 KB, {ratio:.1f}x the time at 64 KB"
+
+
+@pytest.mark.parametrize(
+    ("header", "field", "opening"),
+    [
+        pytest.param("Priority", "priority", "Unknown priority", id="priority"),
+        pytest.param("Due date", "due_date", "Unreadable due date", id="due-date"),
+        pytest.param("Created", "created_at", "Unreadable created date", id="created-date"),
+        pytest.param("Parent", "parent", "No row in the file matches parent", id="parent"),
+    ],
+)
+def test_a_row_problem_quotes_only_the_start_of_a_huge_cell(header: str, field: str, opening: str) -> None:
+    """A cell of the largest size is named by its field and quoted as a short prefix with an ellipsis."""
+    parsed = parse_csv(f"Summary,{header}\nFix login,{'x' * MAX_CELL_BYTES}\n")
+    rows = read_rows(parsed, resolve_mapping(parsed.headers, "jira"))
+    problems = [*rows[0].problems, *plan_parent_links(rows).problems.values()]
+
+    assert [problem.field for problem in problems] == [field]
+    assert len(problems[0].message) < 200
+    assert problems[0].message.startswith(f"{opening} '{'x' * 80}...'")
+
+
+def test_a_row_problem_quotes_a_short_cell_whole() -> None:
+    """A short bad value is quoted in full with no ellipsis."""
+    parsed = parse_csv("Summary,Priority\nFix login,whenever\n")
+    (row,) = read_rows(parsed, resolve_mapping(parsed.headers, "jira"))
+
+    assert [problem.message for problem in row.problems] == ["Unknown priority 'whenever', left as none"]
+
+
+def test_a_cell_that_is_mostly_spaces_is_still_marked_as_cut() -> None:
+    """Text past the part of the cell that is read leaves an ellipsis behind."""
+    parsed = parse_csv(f"Summary,Priority\nFix login,soon{' ' * 5000}maybe\n")
+    (row,) = read_rows(parsed, resolve_mapping(parsed.headers, "jira"))
+
+    assert [problem.message for problem in row.problems] == ["Unknown priority 'soon...', left as none"]
+
+
+def test_an_ambiguous_parent_is_quoted_as_a_short_prefix() -> None:
+    """A long parent title two rows share is cut in the warning on the child."""
+    title = "x" * 200
+    parsed = parse_csv(f"Summary,Parent\n{title},\n{title},\nChild,{title}\n")
+    plan = plan_parent_links(read_rows(parsed, resolve_mapping(parsed.headers, "jira")))
+
+    assert plan.problems[4].message == f"More than one row is titled '{'x' * 80}...', left without a parent"

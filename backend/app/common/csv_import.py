@@ -28,6 +28,8 @@ from typing import Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel
 
+from app.common.cell_excerpt import cell_excerpt
+
 Preset = Literal["generic", "jira", "linear", "asana", "shortcut", "pivotal", "trello"]
 
 PRESETS: tuple[str, ...] = ("generic", "jira", "linear", "asana", "shortcut", "pivotal", "trello")
@@ -553,7 +555,9 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
     priority = parse_priority(priority_text)
     if priority is None:
         raw.problems.append(
-            RowProblem(row=line, field="priority", message=f"Unknown priority {priority_text!r}, left as none")
+            RowProblem(
+                row=line, field="priority", message=f"Unknown priority {cell_excerpt(priority_text)!r}, left as none"
+            )
         )
         priority = "none"
     raw.priority = priority
@@ -567,7 +571,9 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
         raw.due_date = parse_date(due_text)
         if raw.due_date is None:
             raw.problems.append(
-                RowProblem(row=line, field="due_date", message=f"Unreadable due date {due_text!r}, left empty")
+                RowProblem(
+                    row=line, field="due_date", message=f"Unreadable due date {cell_excerpt(due_text)!r}, left empty"
+                )
             )
 
     source_key = _cell(row, headers, mapping.get("source_key"))
@@ -587,7 +593,9 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
         if raw.created_at is None:
             raw.problems.append(
                 RowProblem(
-                    row=line, field="created_at", message=f"Unreadable created date {created_text!r}, used today"
+                    row=line,
+                    field="created_at",
+                    message=f"Unreadable created date {cell_excerpt(created_text)!r}, used today",
                 )
             )
     return raw
@@ -652,14 +660,14 @@ def plan_parent_links(rows: Sequence[RawRow]) -> ParentPlan:
                 problems[raw.line] = RowProblem(
                     row=raw.line,
                     field="parent",
-                    message=f"More than one row is titled {raw.parent!r}, left without a parent",
+                    message=f"More than one row is titled {cell_excerpt(raw.parent)!r}, left without a parent",
                 )
                 continue
         if line is None:
             problems[raw.line] = RowProblem(
                 row=raw.line,
                 field="parent",
-                message=f"No row in the file matches parent {raw.parent!r}, left without a parent",
+                message=f"No row in the file matches parent {cell_excerpt(raw.parent)!r}, left without a parent",
             )
         elif line == raw.line:
             problems[raw.line] = RowProblem(

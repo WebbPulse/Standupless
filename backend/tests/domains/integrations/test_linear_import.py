@@ -289,6 +289,17 @@ def test_an_import_carries_every_issue_field(
     assert ("assignee", "ENG-2: the assignee is not a member, left unassigned") in problems
 
 
+def test_a_huge_estimate_is_quoted_as_a_short_prefix(
+    client: TestClient, workspace: str, bucket: str, linear: FakeLinear
+) -> None:
+    """An estimate Linear answers as oversized text reaches the problem list as a prefix with an ellipsis."""
+    next(node for node in linear.issues[LINEAR_TEAM] if node["identifier"] == "ENG-2")["estimate"] = "x" * 256 * 1024
+
+    problems = {problem["field"]: problem["message"] for problem in start(client).json()["problems"]}
+
+    assert problems["estimate"] == f"ENG-2: estimate {'x' * 80}... is not on the team's scale, left empty"
+
+
 def test_an_import_carries_comments_links_and_planning(
     client: TestClient, repositories: Any, workspace: str, bucket: str, linear: FakeLinear
 ) -> None:
