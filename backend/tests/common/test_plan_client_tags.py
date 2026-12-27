@@ -13,7 +13,9 @@ from types import ModuleType
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "plan_client_tags.py"
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "plan_client_tags.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "tag-client-release.yml"
 
 MAIN_TIP = "m" * 40
 STAGING_TIP = "s" * 40
@@ -217,6 +219,41 @@ def test_main_tags_the_next_desktop_patch_on_each_release_and_moves_no_tag(repo:
         assert run_main(merge)[0] == []
     assert planned == [["desktop-v0.1.7", "mobile-v0.1.2"], ["desktop-v0.1.8", "mobile-v0.1.3"]]
     assert {tag: run_git(repo, "rev-parse", f"{tag}^{{commit}}") for tag in targets} == targets
+
+
+def tag_commit(repo: Path, sha: str, tags: list[str]) -> None:
+    """Create annotated tags at a commit, failing when one already exists, as the tag job does."""
+    for tag in tags:
+        run_git(repo, "tag", "-a", tag, sha, "-m", tag)
+
+
+def test_two_releases_merged_before_either_is_tagged_both_get_increasing_tags(repo: Path) -> None:
+    first = release(repo, cli="0.3.0", desktop="0.1.7")
+    second = release(repo, cli="0.3.0", desktop="0.1.7")
+    first_tags, _ = run_main(first)
+    tag_commit(repo, first, first_tags)
+    second_tags, _ = run_main(second)
+    tag_commit(repo, second, second_tags)
+    assert first_tags == ["desktop-v0.1.7", "mobile-v0.1.2"]
+    assert second_tags == ["desktop-v0.1.8", "mobile-v0.1.3"]
+    assert run_git(repo, "tag", "--points-at", first).split() == first_tags
+    assert run_git(repo, "tag", "--points-at", second).split() == second_tags
+
+
+def test_a_version_already_tagged_elsewhere_is_skipped_and_its_tag_stays_put(repo: Path) -> None:
+    base = run_git(repo, "rev-parse", "HEAD")
+    taken = ["desktop-v0.1.7", "mobile-v0.1.2"]
+    tag_commit(repo, base, taken)
+    merge = release(repo, cli="0.3.0", desktop="0.1.7")
+    tags, _ = run_main(merge)
+    tag_commit(repo, merge, tags)
+    assert tags == ["desktop-v0.1.8", "mobile-v0.1.3"]
+    assert {run_git(repo, "rev-parse", f"{tag}^{{commit}}") for tag in taken} == {base}
+
+
+def test_the_tag_workflow_queues_every_run_in_one_group() -> None:
+    expected = "\nconcurrency:\n  group: tag-client-release\n  cancel-in-progress: false\n  queue: max\n"
+    assert expected in WORKFLOW.read_text(encoding="utf-8")
 
 
 def test_main_tags_nothing_on_a_squashed_commit(repo: Path) -> None:

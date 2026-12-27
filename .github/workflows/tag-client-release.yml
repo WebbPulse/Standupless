@@ -20,8 +20,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: tag-client-release-${{ inputs.client || 'auto' }}
+  group: tag-client-release
   cancel-in-progress: false
+  queue: max
 
 jobs:
   on-main:
