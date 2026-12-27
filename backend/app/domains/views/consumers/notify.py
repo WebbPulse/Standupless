@@ -328,6 +328,7 @@ def write_notification(
 
     `new_value` is what the subject became, such as the status name a change moved
     to, so the row can say "moved to Done" without a read at render time.
+    `comment_excerpt` is text already cut by `excerpt`, once for every recipient.
     `coalesce_at`, when given, stands in for `created_at` in the id alone, so every
     record sharing it folds into one row.
 
@@ -393,10 +394,10 @@ def write_notification(
             recipient=recipient,
             urgent=is_urgent(issue),
             headline_key=headline_key,
-            excerpt=excerpt(comment_excerpt),
+            excerpt=comment_excerpt,
         )
     if chat:
-        hold_for_chat(repositories, row, headline_key=headline_key, excerpt=excerpt(comment_excerpt))
+        hold_for_chat(repositories, row, headline_key=headline_key, excerpt=comment_excerpt)
     deliver_push(repositories, row, recipient=recipient, urgent=is_urgent(issue))
     return True
 
@@ -457,15 +458,18 @@ def handle_issue_record(repositories: Repositories, record: Mapping[str, Any]) -
         plan(new_assignee, ASSIGNED, f"{issue_id}#assignee#{new_assignee}")
 
     previously_mentioned = set(_strings(old_image, "mentioned_user_ids"))
-    for user_id in _strings(new_image, "mentioned_user_ids"):
-        if user_id not in previously_mentioned:
-            plan(
-                user_id,
-                MENTIONED,
-                f"{issue_id}#mention#{user_id}",
-                comment_excerpt=_text(new_image, "body"),
-                headline_key="mentioned_in_description",
-            )
+    newly_mentioned = [
+        user_id for user_id in _strings(new_image, "mentioned_user_ids") if user_id not in previously_mentioned
+    ]
+    description_excerpt = excerpt(_text(new_image, "body")) if newly_mentioned else ""
+    for user_id in newly_mentioned:
+        plan(
+            user_id,
+            MENTIONED,
+            f"{issue_id}#mention#{user_id}",
+            comment_excerpt=description_excerpt,
+            headline_key="mentioned_in_description",
+        )
 
     team_events: list[tuple[str, str, str, dict[str, Any]]] = []
     if new_image.get("in_triage") and not (old_image and old_image.get("in_triage")):
@@ -664,7 +668,7 @@ def handle_comment_record(repositories: Repositories, record: Mapping[str, Any])
     display = actor_name(repositories, actor_id)
     created_at = _stamped_at(new_image)
 
-    body = _text(new_image, "body")
+    body_excerpt = excerpt(_text(new_image, "body"))
 
     mentioned = {user_id for user_id in _strings(new_image, "mentions") if user_id}
 
@@ -706,7 +710,7 @@ def handle_comment_record(repositories: Repositories, record: Mapping[str, Any])
                 actor_display=display,
                 created_at=created_at,
                 source_id=comment_id,
-                comment_excerpt=body,
+                comment_excerpt=body_excerpt,
                 source=_text(new_image, "source") or None,
             )
         )
@@ -757,7 +761,7 @@ def handle_comment_edit(repositories: Repositories, record: Mapping[str, Any]) -
         return 0
 
     display = actor_name(repositories, actor_id)
-    body = _text(new_image, "body")
+    body_excerpt = excerpt(_text(new_image, "body"))
     written = 0
     for recipient_id in cap_recipients(added, workspace_id=workspace_id, source=f"comment#{comment_id}"):
         written += int(
@@ -772,7 +776,7 @@ def handle_comment_edit(repositories: Repositories, record: Mapping[str, Any]) -
                 actor_display=display,
                 created_at=edited_at,
                 source_id=comment_id,
-                comment_excerpt=body,
+                comment_excerpt=body_excerpt,
                 source=_text(new_image, "source") or None,
             )
         )
@@ -835,7 +839,7 @@ def write_project_update_notification(
     recipient_id: str,
     update_id: str,
     health: str,
-    body: str,
+    body_excerpt: str,
     actor_id: str,
     actor_display: str,
     created_at: datetime | None,
@@ -846,7 +850,8 @@ def write_project_update_notification(
 
     The recipient must still see at least one of the project's teams, and that
     team is the one the row carries, so the inbox's visibility checks read it as
-    they read an issue's team. `report` is the update's progress report, which
+    they read an issue's team. `body_excerpt` is the update already cut by
+    `excerpt`, once for every recipient. `report` is the update's progress report, which
     the email lists under the excerpt. A recipient who unfollowed the project,
     from Pulse or from an email's unsubscribe link, still gets the inbox row but
     no email.
@@ -892,10 +897,10 @@ def write_project_update_notification(
 
     if email:
         hold_for_digest(
-            repositories, row, recipient=recipient, health=health, excerpt=excerpt(body), report=list(report or [])
+            repositories, row, recipient=recipient, health=health, excerpt=body_excerpt, report=list(report or [])
         )
     if chat:
-        hold_for_chat(repositories, row, health=health, excerpt=excerpt(body))
+        hold_for_chat(repositories, row, health=health, excerpt=body_excerpt)
     deliver_push(repositories, row, recipient=recipient)
     return True
 
@@ -1275,6 +1280,7 @@ def handle_planning_record(repositories: Repositories, record: Mapping[str, Any]
     created_at = _stamped_at(new_image)
     audience = [user_id for user_id in dict.fromkeys([project.lead_id or "", *project.member_ids]) if user_id]
     report = report_for_item(new_image)
+    body_excerpt = excerpt(_text(new_image, "body"))
     written = 0
     for recipient_id in cap_recipients(
         [user_id for user_id in audience if user_id != actor_id],
@@ -1288,7 +1294,7 @@ def handle_planning_record(repositories: Repositories, record: Mapping[str, Any]
                 recipient_id=recipient_id,
                 update_id=update_id,
                 health=_text(new_image, "health"),
-                body=_text(new_image, "body"),
+                body_excerpt=body_excerpt,
                 actor_id=actor_id,
                 actor_display=display,
                 created_at=created_at,
@@ -1349,7 +1355,7 @@ def handle_reaction_record(repositories: Repositories, record: Mapping[str, Any]
             actor_display=actor_name(repositories, actor_id),
             created_at=reacted_at,
             source_id=f"{comment_id}#reaction",
-            comment_excerpt=comment.body,
+            comment_excerpt=excerpt(comment.body),
             new_value=_text(new_image, "emoji") or None,
             coalesce_at=coalescing_window(reacted_at),
         )

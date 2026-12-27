@@ -7,10 +7,21 @@ cannot escape the HTML part.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from app.common.core.config import settings
-from app.domains.views.email import EXCERPT_LIMIT, excerpt, issue_url, render_notification
+from app.domains.views.email import (
+    CALLOUT_BLOCK,
+    EXCERPT_LIMIT,
+    EXCERPT_SOURCE_LIMIT,
+    MARKDOWN_IMAGE,
+    QUOTE_PREFIX,
+    excerpt,
+    issue_url,
+    render_notification,
+)
 
 KINDS = ("assigned", "mentioned", "commented", "status_changed")
 
@@ -131,3 +142,79 @@ def test_an_embedded_image_reads_as_a_label() -> None:
     """The content URL needs a token an email cannot carry, so embeds become labels."""
     body = "See ![shot.png](/api/workspaces/w/attachments/a/content?issue_id=i) and ![](/x?media=video) here"
     assert excerpt(body) == "See [Image: shot.png] and [Video] here"
+
+
+@pytest.mark.parametrize(
+    ("body", "shown"),
+    [
+        ('![a](/x "A title")', "[Image: a]"),
+        ("![a](/x_(1).png)", "[Image: a]"),
+        ("![a [draft](/x)", "[Image: a [draft]"),
+        ("![one](/1)![two](/2)", "[Image: one][Image: two]"),
+        ("![ left open ![b](/x)", "![ left open [Image: b]"),
+        ("![a]() and ![b", "![a]() and ![b"),
+    ],
+)
+def test_image_markdown_becomes_its_label(body: str, shown: str) -> None:
+    """Titles, brackets and parentheses are part of an embed, and an unfinished one stays as typed."""
+    assert excerpt(body) == shown
+
+
+def test_an_embed_the_source_cut_falls_inside_still_reads_as_a_label() -> None:
+    """An inline image longer than the source limit never shows its address."""
+    assert excerpt(f"See ![shot](data:image/png;base64,{'A' * EXCERPT_SOURCE_LIMIT})") == "See [Image: shot]..."
+
+
+def test_text_past_the_source_limit_is_marked_as_cut() -> None:
+    """A body whose opening collapses to little still says there was more."""
+    assert excerpt("Hi" + " " * EXCERPT_SOURCE_LIMIT + "there") == "Hi..."
+
+
+NEAR_MISSES = [
+    "![](",
+    "![",
+    "![a](b",
+    "![a](b ",
+    '![a](b "',
+    '![a](b "c" ',
+    "![a](b(",
+    "![a](b(c)",
+    "<![CDATA[",
+    "> [!NOTE]\n",
+    "> [!NOTE",
+    ">",
+    " ",
+]
+"""Openings that never finish, each of which a pattern could rescan the rest of the body from."""
+
+
+def _fill(unit: str, length: int) -> str:
+    """`unit` repeated to exactly `length` characters."""
+    return (unit * (length // len(unit) + 1))[:length]
+
+
+@pytest.mark.parametrize("unit", NEAR_MISSES)
+def test_the_longest_comment_is_excerpted_quickly(unit: str) -> None:
+    """One comment at the size limit cannot hold up the consumer every workspace shares."""
+    body = _fill(unit, 65_536)
+    started = time.perf_counter()
+    excerpt(body)
+    assert time.perf_counter() - started < 0.5
+
+
+def _pattern_seconds(body: str) -> float:
+    """The best of three timings of every excerpt pattern over the whole of `body`."""
+    timings: list[float] = []
+    for _ in range(3):
+        started = time.perf_counter()
+        for pattern in (MARKDOWN_IMAGE, CALLOUT_BLOCK, QUOTE_PREFIX):
+            pattern.sub("", body)
+        timings.append(time.perf_counter() - started)
+    return min(timings)
+
+
+@pytest.mark.parametrize("unit", NEAR_MISSES)
+def test_the_excerpt_patterns_grow_linearly(unit: str) -> None:
+    """The patterns are linear by themselves, not only because the excerpt cuts its source."""
+    short = _pattern_seconds(_fill(unit, 8_192))
+    assert _pattern_seconds(_fill(unit, 32_768)) / max(short, 0.0005) < 8

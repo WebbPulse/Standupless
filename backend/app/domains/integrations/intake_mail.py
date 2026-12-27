@@ -28,6 +28,9 @@ UNTITLED = "Untitled email"
 REFERENCES_MAX = 50
 """The most In-Reply-To and References ids one mail is checked against."""
 
+LIST_INDENT_MAX = 12
+"""The deepest list nesting shown by indentation; anything deeper sits at this level."""
+
 _ADDRESS_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To", "X-Forwarded-To")
 
 _RECEIVED_FOR = re.compile(r"\bfor\s+<?([^\s<>;]+@[^\s<>;]+)>?", re.IGNORECASE)
@@ -160,7 +163,7 @@ def trim_quoted(text: str) -> str:
             continue
         if any(pattern.match(line) for pattern in _QUOTE_STARTS[:3]):
             break
-        if _QUOTE_STARTS[3].match(line) and kept and not kept[-1].strip() and _header_block(lines[index:]):
+        if _QUOTE_STARTS[3].match(line) and kept and not kept[-1].strip() and _header_block(lines[index : index + 4]):
             break
         kept.append(line)
     return "\n".join(kept).strip()
@@ -222,7 +225,7 @@ class _Markdown(HTMLParser):
             if self._lists and self._lists[-1][0]:
                 marker = f"{self._lists[-1][0]}. "
                 self._lists[-1][0] += 1
-            self.out.append("\n" + "  " * max(len(self._lists) - 1, 0) + marker)
+            self.out.append("\n" + "  " * min(max(len(self._lists) - 1, 0), LIST_INDENT_MAX) + marker)
         elif tag in {"strong", "b"}:
             self.out.append("**")
         elif tag in {"em", "i"}:
