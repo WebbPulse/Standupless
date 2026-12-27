@@ -122,7 +122,8 @@ def _move_postings(
         issue_id: The issue that moved.
         new_image: The issue after the move.
         old_image: The issue before the move.
-        move_id: The stream record's identifier, the same on every retry.
+        move_id: The two teams and the stream record's identifier, the same on every
+            retry and shared by no other move.
         deadline: The batch's deadline, or `None` to run to the end.
 
     Raises:
@@ -381,7 +382,7 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any], deadlin
             issue_id,
             new_image,
             old_image,
-            move_id=record_id(record),
+            move_id=f"{old_team_id}#{team_id}#{record_id(record)}",
             deadline=deadline,
         )
         return

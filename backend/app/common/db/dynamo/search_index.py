@@ -628,7 +628,7 @@ class SearchIndexRepository:
         Args:
             workspace_id: The workspace the issue is in.
             issue_id: The issue that moved.
-            move_id: The stream record of the move, so a later move never resumes an earlier one.
+            move_id: Names one move by its teams and stream record, so no other move resumes it.
 
         Returns:
             The comment id to resume after, or `None` when the move was never interrupted.
@@ -642,7 +642,7 @@ class SearchIndexRepository:
         Args:
             workspace_id: The workspace the issue is in.
             issue_id: The issue that moved.
-            move_id: The stream record of the move.
+            move_id: Names one move by its teams and stream record.
             comment_id: The last comment whose postings are all under the new team.
         """
         self._repository.put({**_move_key(workspace_id, issue_id, move_id), "comment_id": comment_id})
@@ -653,7 +653,7 @@ class SearchIndexRepository:
         Args:
             workspace_id: The workspace the issue is in.
             issue_id: The issue that moved.
-            move_id: The stream record of the move.
+            move_id: Names one move by its teams and stream record.
         """
         self._repository.delete(_move_key(workspace_id, issue_id, move_id))
 
