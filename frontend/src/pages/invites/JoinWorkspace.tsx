@@ -1,14 +1,14 @@
 /**
  * The page a workspace invite link opens. The route sits outside
  * `ProtectedRoute` so a signed-out visitor sees what the link is for and can
- * sign in or create an account, each carrying a `returnTo` back here so the
- * token survives the round trip. Signed in, the page names the workspace the
+ * sign in or create an account, each carrying a `returnTo` back here. The token
+ * waits in this tab's session storage meanwhile, never in `returnTo`. Signed in, the page names the workspace the
  * link joins and adds the visitor as a member when they choose to join.
  */
 
 import type React from 'react';
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { joinInviteLink, previewInviteLink } from '../../api/workspaces';
 import AccountShell from '../../components/layout/AccountShell';
 import { ErrorAlert } from '../../components/ui/alert';
@@ -19,7 +19,9 @@ import PendingVerification from '../../components/auth/PendingVerification';
 import ProfileUnavailable from '../../components/auth/ProfileUnavailable';
 import { useAuth } from '../../hooks/useAuth';
 import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
+import { useInviteToken } from '../../hooks/useInviteToken';
 import { errorMessage, isEmailNotVerified } from '../../lib/errors';
+import { dropInviteToken } from '../../lib/inviteToken';
 import type { InviteLinkPreview } from '../../types/Api';
 
 /** The fallback wording for a link that opens no workspace. */
@@ -27,12 +29,10 @@ const DEAD_LINK =
   'This invite link is not valid. It may have been reset or turned off.';
 
 /** Names the workspace behind the link and joins it on request. */
-const JoinWorkspace: React.FC = () => {
-  const [params] = useSearchParams();
+const JoinPanel: React.FC<{ token: string }> = ({ token }) => {
   const location = useLocation();
   const { isAuthenticated, isLoading } = useAuth();
   const gate = useEmailVerificationGate();
-  const token = params.get('token');
   const [preview, setPreview] = useState<InviteLinkPreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -40,7 +40,7 @@ const JoinWorkspace: React.FC = () => {
   const [joined, setJoined] = useState(false);
 
   useEffect(() => {
-    if (isLoading || !isAuthenticated || gate !== 'clear' || token === null) {
+    if (isLoading || !isAuthenticated || gate !== 'clear') {
       return;
     }
     let cancelled = false;
@@ -56,20 +56,6 @@ const JoinWorkspace: React.FC = () => {
       cancelled = true;
     };
   }, [isLoading, isAuthenticated, gate, token]);
-
-  if (token === null) {
-    return (
-      <main className="flex min-h-screen flex-col items-center px-4 pt-[20vh] pb-12 text-center">
-        <div className="max-w-sm space-y-2">
-          <h1 className="text-xl font-semibold">Invite link</h1>
-          <p className="text-sm text-text-muted">
-            This link is missing its invite token. Ask whoever shared it to send
-            it again.
-          </p>
-        </div>
-      </main>
-    );
-  }
 
   if (isLoading) {
     return <Spinner label="Checking your session" />;
@@ -119,6 +105,7 @@ const JoinWorkspace: React.FC = () => {
     setJoinError(null);
     joinInviteLink(token)
       .then(() => {
+        dropInviteToken('join');
         setJoined(true);
       })
       .catch((error: unknown) => {
@@ -178,6 +165,27 @@ const JoinWorkspace: React.FC = () => {
       </div>
     </AccountShell>
   );
+};
+
+/** Finds the link's token, then offers the workspace it joins. */
+const JoinWorkspace: React.FC = () => {
+  const { token, moving } = useInviteToken('join');
+
+  if (moving) return <Spinner label="Opening your invite" />;
+  if (token === null) {
+    return (
+      <main className="flex min-h-screen flex-col items-center px-4 pt-[20vh] pb-12 text-center">
+        <div className="max-w-sm space-y-2">
+          <h1 className="text-xl font-semibold">Invite link</h1>
+          <p className="text-sm text-text-muted">
+            This page is missing its invite token. Open the invite link again,
+            or ask whoever shared it to send you a new one.
+          </p>
+        </div>
+      </main>
+    );
+  }
+  return <JoinPanel key={token} token={token} />;
 };
 
 export default JoinWorkspace;
