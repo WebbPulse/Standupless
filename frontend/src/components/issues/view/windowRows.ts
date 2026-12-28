@@ -325,22 +325,29 @@ const anchorIn = (node: HTMLElement, scroller: Element): Anchor | null => {
 };
 
 /**
- * Keeps the rows in view still when the rows held change: before the change
- * it remembers the first row in view, and after it scrolls by however far
- * that row moved. A group growing above the reader then leaves the reader's
- * rows where they were. Folding a group is not a change of the rows held, so
- * the row clicked stays under the pointer.
+ * Keeps the rows in view still when the list's layout changes under the
+ * reader: before the change it remembers the first row in view, and after it
+ * scrolls by however far that row moved. A group growing above the reader then
+ * leaves the reader's rows where they were. A change the reader made, such as
+ * folding a group, moves nothing, so what they clicked stays under the pointer.
+ *
+ * The row is remembered again on every scroll and whenever rows are drawn or
+ * dropped, since a long jump lands where no row is drawn yet.
  *
  * @param node - The list, which should set `overflow-anchor: none` so the
  *   browser's own anchoring does not move it twice.
- * @param held - A value that changes whenever the rows held change, such as
- *   their count.
+ * @param layout - A value that changes whenever the height of the list may,
+ *   as rows are read or a group's foot comes and goes.
+ * @param choices - A value that changes whenever the reader folds or regroups
+ *   the list.
  */
 export const useScrollAnchor = (
   node: HTMLElement | null,
-  held: unknown
+  layout: string,
+  choices: string
 ): void => {
   const anchor = useRef<Anchor | null>(null);
+  const chosen = useRef(choices);
 
   useEffect(() => {
     if (node === null) return undefined;
@@ -354,21 +361,26 @@ export const useScrollAnchor = (
       if (frame === 0) frame = requestAnimationFrame(record);
     };
     record();
+    const drawn = new MutationObserver(record);
+    drawn.observe(node, { childList: true, subtree: true });
     window.addEventListener('scroll', schedule, {
       capture: true,
       passive: true,
     });
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
+      drawn.disconnect();
       window.removeEventListener('scroll', schedule, { capture: true });
     };
   }, [node]);
 
   useLayoutEffect(() => {
+    const kept = chosen.current === choices;
+    chosen.current = choices;
     if (node === null) return;
     const scroller = scrollerOf(node);
     const last = anchor.current;
-    if (last !== null) {
+    if (kept && last !== null) {
       const row = node.querySelector<HTMLElement>(
         `[data-row-id="${CSS.escape(last.id)}"]`
       );
@@ -379,5 +391,5 @@ export const useScrollAnchor = (
       }
     }
     anchor.current = anchorIn(node, scroller);
-  }, [node, held]);
+  }, [node, layout, choices]);
 };

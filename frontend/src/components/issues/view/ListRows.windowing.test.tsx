@@ -4,7 +4,7 @@
  * rows are added above them.
  */
 
-import { act, render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../../api/issues';
@@ -13,6 +13,7 @@ import {
   type IssueContext,
   type IssueGroup,
 } from '../../../lib/issueView';
+import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import {
   createRowFocusStore,
   IssueViewEnvContext,
@@ -124,15 +125,22 @@ const todo = (rows: OrderedIssueRead[]): IssueGroup => ({
  *
  * @param groups - The groups, top down.
  * @param store - The focus store, or null.
+ * @param loadOf - Each group's paging, by its key; none by default.
+ * @param collapsed - The keys folded away; none by default.
  * @returns The tree.
  */
-const treeOf = (groups: IssueGroup[], store: RowFocusStore | null) => (
+const treeOf = (
+  groups: IssueGroup[],
+  store: RowFocusStore | null,
+  loadOf?: IssueViewEnv['groupLoad'],
+  collapsed: ReadonlySet<string> = new Set()
+) => (
   <MemoryRouter>
-    <IssueViewEnvContext.Provider value={env}>
+    <IssueViewEnvContext.Provider value={{ ...env, groupLoad: loadOf }}>
       <RowFocusContext.Provider value={store}>
         <ListRows
           sections={groups.map((group) => ({ group, subs: null }))}
-          collapsed={new Set()}
+          collapsed={collapsed}
           onToggle={vi.fn()}
         />
       </RowFocusContext.Provider>
@@ -297,40 +305,152 @@ describe('ListRows scroll anchoring', () => {
 
     expect(scrolled).toHaveBeenCalledWith(0, ROW * 5);
   });
+});
 
-  it('keeps the row in view still when a group above loads its next page', () => {
-    const rowsOf = (piece: HTMLElement): number =>
-      Number(piece.dataset['windowGap'] ?? piece.dataset['reservedRows'] ?? 1);
+describe('ListRows scroll anchoring below a longer group', () => {
+  /** The height of a foot that reserves no rows, in pixels. */
+  const FOOT = 16;
+
+  /** A page of the upper group that has more to read. */
+  const upperLoad: StatusGroupLoad = {
+    requested: true,
+    total: 200,
+    totalIsLowerBound: true,
+    loadedCount: 140,
+    hasMore: true,
+    isFetching: false,
+    error: null,
+    fetchNext: () => undefined,
+  };
+
+  const all = issues(200);
+  const upper = (count: number): IssueGroup => todo(all.slice(0, count));
+  const lower: IssueGroup = {
+    ...todo(all.slice(140)),
+    key: 'started:doing',
+    label: 'Doing',
+    category: 'started',
+  };
+
+  /**
+   * How tall one piece of the list stands.
+   *
+   * @param piece - A row, a gap, reserved rows or a foot.
+   * @returns Its height in pixels.
+   */
+  const heightOf = (piece: HTMLElement): number => {
+    const rows = piece.dataset['windowGap'] ?? piece.dataset['reservedRows'];
+    if (rows !== undefined) return Number(rows) * ROW;
+    return piece.dataset['groupFoot'] === undefined ? ROW : FOOT;
+  };
+
+  beforeEach(() => {
+    const pieceSelector =
+      '[data-row-id], [data-window-gap], [data-reserved-rows], [data-group-foot]';
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
       function (this: HTMLElement) {
+        const sum = (held: HTMLElement[]): number =>
+          held.reduce((height, piece) => height + heightOf(piece), 0);
         const pieces = [
-          ...document.querySelectorAll<HTMLElement>(
-            '[data-row-id], [data-window-gap], [data-reserved-rows]'
-          ),
+          ...document.querySelectorAll<HTMLElement>(pieceSelector),
         ];
+        if (this.tagName === 'UL') {
+          const above = pieces.filter(
+            (piece) =>
+              (this.compareDocumentPosition(piece) &
+                Node.DOCUMENT_POSITION_PRECEDING) !==
+              0
+          );
+          const own = [...this.querySelectorAll<HTMLElement>(pieceSelector)];
+          return rect(listTop + sum(above), sum(own));
+        }
         const at = pieces.indexOf(this);
-        if (at < 0) return rect(0, 0);
-        const above = pieces
-          .slice(0, at)
-          .reduce((sum, piece) => sum + rowsOf(piece), 0);
-        return rect(listTop + above * ROW, rowsOf(this) * ROW);
+        return at < 0
+          ? rect(0, 0)
+          : rect(listTop + sum(pieces.slice(0, at)), heightOf(this));
       }
     );
-    const all = issues(160);
-    const lower: IssueGroup = {
-      ...todo(all.slice(140)),
-      key: 'started:doing',
-      label: 'Doing',
-      category: 'started',
-    };
+    scrolled.mockImplementation((_left: number, top: number) => {
+      listTop -= top;
+    });
+  });
+
+  /**
+   * Where a row's top sits against the viewport.
+   *
+   * @param n - The issue's number.
+   * @returns The top edge, or null when the row is not drawn.
+   */
+  const topOf = (n: number): number | null =>
+    document
+      .querySelector(`[data-row-id="iss-${String(n)}"]`)
+      ?.getBoundingClientRect().top ?? null;
+
+  /** Waits until the idle fill has drawn or held open every row. */
+  const filled = (): Promise<void> =>
+    waitFor(
+      () => {
+        expect(document.querySelector('[data-reserved-rows]')).toBeNull();
+      },
+      { timeout: 15_000 }
+    );
+
+  it('keeps the row in view still when the group above loads its next page', () => {
+    const doing = { ...lower, issues: all.slice(140, 160) };
     listTop = -ROW * 45;
-    const view = render(treeOf([todo(all.slice(0, 40)), lower], null));
+    const view = render(treeOf([upper(40), doing], null));
 
-    view.rerender(treeOf([todo(all.slice(0, 140)), lower], null));
+    view.rerender(treeOf([upper(140), doing], null));
 
-    expect(
-      view.container.querySelector('[data-row-id="iss-146"]')
-    ).not.toBeNull();
+    expect(topOf(146)).toBe(0);
     expect(scrolled).toHaveBeenCalledWith(0, ROW * 100);
+  });
+
+  it("keeps the row in view still when the upper group's foot comes back", async () => {
+    const doing = { ...lower, issues: all.slice(140, 160) };
+    const loadOf = (key: string): StatusGroupLoad | undefined =>
+      key === lower.key ? undefined : upperLoad;
+    listTop = -ROW * 45 - FOOT;
+    const view = render(treeOf([upper(40), doing], null, loadOf));
+    expect(topOf(146)).toBe(0);
+
+    view.rerender(treeOf([upper(140), doing], null, loadOf));
+    expect(document.querySelector('[data-group-foot]')).toBeNull();
+    expect(topOf(146)).toBe(0);
+
+    await filled();
+    expect(document.querySelector('[data-group-foot]')).not.toBeNull();
+    expect(topOf(146)).toBe(0);
+  });
+
+  it('keeps the row in view still after one jump to rows not drawn yet', async () => {
+    const view = render(treeOf([upper(100), lower], null));
+    await filled();
+    await nextFrame();
+    expect(topOf(146)).toBeNull();
+
+    listTop = -ROW * 105;
+    window.dispatchEvent(new Event('scroll'));
+    await waitFor(() => {
+      expect(topOf(146)).toBe(0);
+    });
+
+    view.rerender(treeOf([upper(140), lower], null));
+
+    expect(topOf(146)).toBe(0);
+    expect(scrolled).toHaveBeenCalledWith(0, ROW * 40);
+  });
+
+  it('leaves the view where it is when the reader folds a group', () => {
+    const doing = { ...lower, issues: all.slice(140, 160) };
+    const loadOf = (): StatusGroupLoad => upperLoad;
+    listTop = -ROW * 45 - FOOT;
+    const view = render(treeOf([upper(40), doing], null, loadOf));
+
+    view.rerender(
+      treeOf([upper(40), doing], null, loadOf, new Set([upper(40).key]))
+    );
+
+    expect(scrolled).not.toHaveBeenCalled();
   });
 });
