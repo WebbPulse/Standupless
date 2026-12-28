@@ -13,78 +13,130 @@ const LOOM_ID = '0123456789abcdef0123456789abcdef';
 
 describe('parseVideoEmbed', () => {
   it.each([
-    [
-      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      'youtube',
-      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
-    ],
-    [
-      'https://youtube.com/watch?v=dQw4w9WgXcQ&list=PL1&t=1m30s',
-      'youtube',
-      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90',
-    ],
-    [
-      'https://youtu.be/dQw4w9WgXcQ?t=42',
-      'youtube',
-      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42',
-    ],
-    [
-      'https://www.youtube.com/shorts/dQw4w9WgXcQ',
-      'youtube',
-      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
-    ],
-    [
-      'https://m.youtube.com/watch?v=dQw4w9WgXcQ',
-      'youtube',
-      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
-    ],
-    [
-      `https://www.loom.com/share/${LOOM_ID}?sid=abc`,
-      'loom',
-      `https://www.loom.com/embed/${LOOM_ID}`,
-    ],
-    [
-      'https://vimeo.com/76979871',
-      'vimeo',
-      'https://player.vimeo.com/video/76979871',
-    ],
-    [
-      'https://vimeo.com/76979871/abcdef1234',
-      'vimeo',
-      'https://player.vimeo.com/video/76979871?h=abcdef1234',
-    ],
-    [
-      'https://player.vimeo.com/video/76979871?h=abcdef1234&autoplay=1',
-      'vimeo',
-      'https://player.vimeo.com/video/76979871?h=abcdef1234',
-    ],
-    [
-      'https://share.descript.com/view/AbC123xYz',
-      'descript',
-      'https://share.descript.com/embed/AbC123xYz',
-    ],
-  ])('reads %s', (url, provider, embedUrl) => {
+    {
+      label: 'a YouTube watch link',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      provider: 'youtube',
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+    },
+    {
+      label: 'a YouTube link with a playlist and start time',
+      url: 'https://youtube.com/watch?v=dQw4w9WgXcQ&list=PL1&t=1m30s',
+      provider: 'youtube',
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90',
+    },
+    {
+      label: 'a short YouTube link with a start time',
+      url: 'https://youtu.be/dQw4w9WgXcQ?t=42',
+      provider: 'youtube',
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42',
+    },
+    {
+      label: 'a YouTube Shorts link',
+      url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+      provider: 'youtube',
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+    },
+    {
+      label: 'a mobile YouTube link',
+      url: 'https://m.youtube.com/watch?v=dQw4w9WgXcQ',
+      provider: 'youtube',
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+    },
+    {
+      label: 'a Loom link',
+      url: `https://www.loom.com/share/${LOOM_ID}?sid=abc`,
+      provider: 'loom',
+      embedUrl: `https://www.loom.com/embed/${LOOM_ID}`,
+    },
+    {
+      label: 'a Vimeo link',
+      url: 'https://vimeo.com/76979871',
+      provider: 'vimeo',
+      embedUrl: 'https://player.vimeo.com/video/76979871',
+    },
+    {
+      label: 'an unlisted Vimeo link',
+      url: 'https://vimeo.com/76979871/abcdef1234',
+      provider: 'vimeo',
+      embedUrl: 'https://player.vimeo.com/video/76979871?h=abcdef1234',
+    },
+    {
+      label: 'a Vimeo player link',
+      url: 'https://player.vimeo.com/video/76979871?h=abcdef1234&autoplay=1',
+      provider: 'vimeo',
+      embedUrl: 'https://player.vimeo.com/video/76979871?h=abcdef1234',
+    },
+    {
+      label: 'a Descript link',
+      url: 'https://share.descript.com/view/AbC123xYz',
+      provider: 'descript',
+      embedUrl: 'https://share.descript.com/embed/AbC123xYz',
+    },
+  ])('reads $label', ({ url, provider, embedUrl }) => {
     expect(parseVideoEmbed(url)).toMatchObject({ provider, embedUrl, url });
   });
 
   it.each([
-    'https://example.com/watch?v=dQw4w9WgXcQ',
-    'https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ',
-    'https://evilyoutube.com/watch?v=dQw4w9WgXcQ',
-    'https://www.youtube.com/watch?v=short',
-    'https://www.youtube.com/watch?v=dQw4w9WgXcQ"onload=x',
-    'https://www.youtube.com/channel/UC123',
-    'https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ',
-    'https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ',
-    'javascript:alert(1)//youtube.com/watch?v=dQw4w9WgXcQ',
-    'https://www.loom.com/share/not-a-loom-id',
-    'https://vimeo.com/channels/staff/76979871',
-    'https://vimeo.com/76979871/<script>',
-    'https://share.descript.com/view/../../x',
-    'https://descript.com/view/AbC123xYz',
-    'see https://youtu.be/dQw4w9WgXcQ',
-    '',
-  ])('leaves %s a link', (url) => {
+    { label: 'another site', url: 'https://example.com/watch?v=dQw4w9WgXcQ' },
+    {
+      label: 'a lookalike domain suffix',
+      url: 'https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ',
+    },
+    {
+      label: 'a lookalike domain prefix',
+      url: 'https://evilyoutube.com/watch?v=dQw4w9WgXcQ',
+    },
+    {
+      label: 'a short YouTube id',
+      url: 'https://www.youtube.com/watch?v=short',
+    },
+    {
+      label: 'a YouTube id holding an attribute',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ"onload=x',
+    },
+    {
+      label: 'a YouTube channel',
+      url: 'https://www.youtube.com/channel/UC123',
+    },
+    {
+      label: 'an address with user info',
+      url: 'https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ',
+    },
+    {
+      label: 'an address with a port',
+      url: 'https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ',
+    },
+    {
+      label: 'a javascript address',
+      url: 'javascript:alert(1)//youtube.com/watch?v=dQw4w9WgXcQ',
+    },
+    {
+      label: 'an odd Loom id',
+      url: 'https://www.loom.com/share/not-a-loom-id',
+    },
+    {
+      label: 'a Vimeo channel',
+      url: 'https://vimeo.com/channels/staff/76979871',
+    },
+    {
+      label: 'a Vimeo hash holding markup',
+      url: 'https://vimeo.com/76979871/<script>',
+    },
+    {
+      label: 'a Descript path that climbs',
+      url: 'https://share.descript.com/view/../../x',
+    },
+    {
+      label: 'a Descript link on the bare domain',
+      url: 'https://descript.com/view/AbC123xYz',
+    },
+    {
+      label: 'a link after other text',
+      url: 'see https://youtu.be/dQw4w9WgXcQ',
+    },
+    { label: 'an empty string', url: '' },
+  ])('leaves $label a link', ({ url }) => {
     expect(parseVideoEmbed(url)).toBeNull();
   });
 
