@@ -9,7 +9,9 @@ that need a browser, IndexedDB and the deployed API together:
 - losing access to a private team purges its rows on the next pull (STUP-1151);
 - a status changed in a list shows while its PATCH is still unanswered (STUP-1152).
 
-The realtime case skips on a stage without a WebSocket API, such as the local stack.
+The realtime case skips on a stage without a WebSocket API, such as the local stack. The
+access case runs only on the local stack, because private teams need the Business plan and
+only there does the comp grant script reach the stage's table.
 
 Each case creates its own workspace through the product's routes and schedules it for
 deletion afterwards. In the access case an agent takes over the private team, because a
@@ -18,9 +20,12 @@ team's only admin cannot leave it.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
 
@@ -34,6 +39,9 @@ if TYPE_CHECKING:
     from playwright.sync_api import Browser, BrowserContext, Locator, Page, Request, Response, Route
 
 pytestmark = [pytest.mark.e2e_writes]
+
+BACKEND_DIRECTORY: Final = Path(__file__).resolve().parents[1]
+"""Where the comp grant script is run from."""
 
 TEAM_KEY: Final = "LS"
 """The key prefix of the team whose list each page shows."""
@@ -235,6 +243,24 @@ def _json_object(response: Any, what: str) -> dict[str, Any]:
     if not isinstance(body, dict):
         pytest.fail(f"{what} answered a non-object body")
     return dict(body)
+
+
+def _grant_business(slug: str) -> None:
+    """Hold a local workspace on the Business plan through the comp grant script.
+
+    Args:
+        slug: The workspace's slug.
+    """
+    command = [sys.executable, "scripts/grant_comp_plan.py", "--stage", "e2e-local", "--workspace", slug]
+    result = subprocess.run(
+        [*command, "--plan", "business", "--reason", "Local store e2e"],
+        cwd=BACKEND_DIRECTORY,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, f"the comp grant failed: {result.stdout[-400:]} {result.stderr[-400:]}"
 
 
 def _create_team(api: Any, base: str, name: str, key_prefix: str, *, private: bool) -> str:
@@ -501,6 +527,7 @@ def test_another_sessions_change_reaches_the_store_within_two_seconds(
 
 def test_losing_a_private_team_purges_its_rows_on_the_next_pull(
     api: Any,
+    e2e_env: Any,
     store_page: Page,
     workspace: SeededWorkspace,
 ) -> None:
@@ -510,9 +537,13 @@ def test_losing_a_private_team_purges_its_rows_on_the_next_pull(
 
     Args:
         api: The signed-in API client.
+        e2e_env: The run's environment.
         store_page: The signed-in page.
         workspace: The seeded workspace.
     """
+    if e2e_env.environment != "local":
+        pytest.skip("private teams need the Business plan, which only the local stack can grant without Stripe")
+    _grant_business(workspace.slug)
     base = workspace.base
     private_id = _create_team(api, base, f"{workspace.prefix}private", PRIVATE_TEAM_KEY, private=True)
     private_issue = _create_issue(api, base, private_id, "Private row")
