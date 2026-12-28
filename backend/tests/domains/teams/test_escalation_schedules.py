@@ -22,6 +22,7 @@ from app.common.composition.wiring import build_domain_app
 from app.common.core.config import settings
 from app.common.escalation_schedules import PendingStep, Wiring, wiring
 from app.domains.teams.consumers.escalation import build_router, handle_record
+from app.lambda_worker import WORKER_ROUTES
 from tests.domains.helpers import OWNER, add_member, add_team_member, make_team, make_workspace, sign_in
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -38,7 +39,7 @@ TEAM_BASE = f"/api/workspaces/{WORKSPACE}/teams/{TEAM}"
 
 GROUP = "standupless-test-escalation"
 
-TARGET_ARN = "arn:aws:lambda:us-west-2:123456789012:function:standupless-test-teams-escalation-consumer"
+TARGET_ARN = "arn:aws:lambda:us-west-2:123456789012:function:standupless-test-events:teams-escalation"
 
 ROLE_ARN = "arn:aws:iam::123456789012:role/standupless-test-escalation-scheduler"
 
@@ -280,6 +281,19 @@ def test_the_scheduler_role_names_the_group_and_the_consumer(monkeypatch: pytest
     monkeypatch.setattr(settings, "AWS_REGION", "us-west-2")
 
     assert wiring() == Wiring(group=GROUP, target_arn=TARGET_ARN, role_arn=ROLE_ARN)
+
+
+def test_the_schedule_target_alias_routes_to_the_escalation_consumer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The alias a schedule invokes is the events worker route that runs the escalation consumer."""
+    monkeypatch.setattr(settings, "ESCALATION_SCHEDULE_ROLE_ARN", ROLE_ARN)
+    monkeypatch.setattr(settings, "AWS_REGION", "us-west-2")
+
+    wired = wiring()
+
+    assert wired is not None
+    function, alias = wired.target_arn.rsplit(":", 2)[1:]
+    assert function == "standupless-test-events"
+    assert WORKER_ROUTES[alias] == "app.domains.teams.consumers.escalation_entrypoint"
 
 
 @pytest.mark.parametrize(

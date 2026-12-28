@@ -7,6 +7,13 @@ locals {
 
   escalation_schedule_users = ["teams", local.escalation_schedule_consumer]
 
+  escalation_schedule_target_alias = trimsuffix(local.escalation_schedule_consumer, "-consumer")
+
+  escalation_schedule_target_arns = concat(
+    local.backend_enabled ? [module.backend[0].workers["events"].extra_alias_arns[local.escalation_schedule_target_alias]] : [],
+    local.image_functions_enabled ? [module.lambda_domain[local.escalation_schedule_consumer].function_arn] : [],
+  )
+
   escalation_schedule_arn_pattern = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${local.escalation_schedule_group}/*"
 
   escalation_schedule_role_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.prefix}-escalation-scheduler"
@@ -65,7 +72,7 @@ resource "aws_iam_role" "escalation_scheduler" {
 }
 
 resource "aws_iam_role_policy" "escalation_scheduler" {
-  count = local.escalation_schedule_enabled && local.image_functions_enabled ? 1 : 0
+  count = local.escalation_schedule_enabled ? 1 : 0
 
   name = "invoke-teams-escalation-consumer"
   role = aws_iam_role.escalation_scheduler[0].id
@@ -77,7 +84,7 @@ resource "aws_iam_role_policy" "escalation_scheduler" {
         Sid      = "InvokeTheTeamsEscalationConsumer"
         Effect   = "Allow"
         Action   = "lambda:InvokeFunction"
-        Resource = module.lambda_domain[local.escalation_schedule_consumer].function_arn
+        Resource = local.escalation_schedule_target_arns
       },
     ]
   })

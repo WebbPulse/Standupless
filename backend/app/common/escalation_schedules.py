@@ -2,8 +2,8 @@
 
 Each pending step of a triggered alert's run has one `at()` schedule, named after
 the alert and the step it waits on. It fires when the step's delay runs out,
-invokes the teams escalation consumer with which alert and step it was made for,
-and deletes itself afterwards (`ActionAfterCompletion: DELETE`), so nothing is
+invokes the events worker's teams escalation alias with which alert and step it
+was made for, and deletes itself afterwards (`ActionAfterCompletion: DELETE`), so nothing is
 left running between alerts.
 
 The schedule is a wake-up call, not the state: the consumer re-reads the alert and
@@ -47,8 +47,11 @@ ROLE_SUFFIX = "-escalation-scheduler"
 GROUP_SUFFIX = "-escalation"
 """The schedule group's name after the shared resource prefix."""
 
-TARGET_SUFFIX = "-teams-escalation-consumer"
-"""The consumer function's name after the shared resource prefix."""
+TARGET_SUFFIX = "-events"
+"""The events worker function's name after the shared resource prefix."""
+
+TARGET_ALIAS = "teams-escalation"
+"""The events worker alias that routes an invocation to the teams escalation consumer."""
 
 RETRY_ATTEMPTS = 3
 """How many times Scheduler retries an invocation that failed to reach the consumer."""
@@ -148,7 +151,7 @@ class Wiring:
     """The schedule group holding one schedule per pending step."""
 
     target_arn: str
-    """The teams escalation consumer each schedule invokes."""
+    """The events worker alias each schedule invokes, which runs the teams escalation consumer."""
 
     role_arn: str
     """The role EventBridge Scheduler assumes to invoke the consumer."""
@@ -157,10 +160,10 @@ class Wiring:
 def wiring() -> Wiring | None:
     """This function's escalation wiring, derived from the scheduler role it may pass.
 
-    The role, the group and the consumer share one resource prefix, so the role's ARN
-    carries everything else: `arn:<partition>:iam::<account>:role/<prefix>` followed by
-    `ROLE_SUFFIX` names the group `<prefix>` + `GROUP_SUFFIX` and the consumer function
-    `<prefix>` + `TARGET_SUFFIX` in the function's own region. One variable rather than
+    The role, the group and the events worker share one resource prefix, so the role's
+    ARN carries everything else: `arn:<partition>:iam::<account>:role/<prefix>` followed
+    by `ROLE_SUFFIX` names the group `<prefix>` + `GROUP_SUFFIX` and the events worker
+    `<prefix>` + `TARGET_SUFFIX`, qualified by `TARGET_ALIAS`, in the function's own region. One variable rather than
     three keeps the merged backend environments under Lambda's 4 KB limit.
 
     Returns:
@@ -178,7 +181,7 @@ def wiring() -> Wiring | None:
     prefix = name.removesuffix(ROLE_SUFFIX)
     return Wiring(
         group=f"{prefix}{GROUP_SUFFIX}",
-        target_arn=f"arn:{partition}:lambda:{region}:{account}:function:{prefix}{TARGET_SUFFIX}",
+        target_arn=f"arn:{partition}:lambda:{region}:{account}:function:{prefix}{TARGET_SUFFIX}:{TARGET_ALIAS}",
         role_arn=role_arn,
     )
 
