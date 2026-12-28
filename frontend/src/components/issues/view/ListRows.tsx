@@ -115,7 +115,10 @@ import {
   useScrollAnchor,
   windowPieces,
 } from './windowRows';
-import { groupLoadCount } from '../../../lib/statusGroupLoading';
+import {
+  groupLoadCount,
+  type StatusGroupLoad,
+} from '../../../lib/statusGroupLoading';
 import {
   countedKeysOf,
   listGroupCount,
@@ -129,6 +132,7 @@ import {
   FILL_ROWS_STEP,
   FIRST_PAINT_ROWS,
   useFocusBeyondDrawn,
+  progressiveLimits,
   useProgressiveLimit,
   useScrollFocusedIntoView,
 } from './progressiveRender';
@@ -1000,6 +1004,18 @@ const sameRowProps = (
  */
 export const MemoIssueListRow = React.memo(IssueListRow, sameRowProps);
 
+/** What follows a group's rows. */
+interface GroupFoot {
+  /** The group's own paging, when it is read a page at a time. */
+  load: StatusGroupLoad | undefined;
+  /** The whole list's paging, when the group is part of one query. */
+  listLoad: StatusGroupLoad | undefined;
+  /** True once every row the group has read is drawn or held open. */
+  whole: boolean;
+  /** How many rows the group still has to read. */
+  unloaded: number;
+}
+
 /** Props for ListRows. */
 export interface ListRowsProps {
   sections: IssueSection[];
@@ -1197,10 +1213,6 @@ export const ListRows: React.FC<ListRowsProps> = ({
   const grabbed = React.useRef(false);
   const toggle = useLatestCallback(onToggle);
   const [listNode, setListNode] = React.useState<HTMLDivElement | null>(null);
-  useScrollAnchor(
-    listNode,
-    sections.reduce((sum, { group }) => sum + group.issues.length, 0)
-  );
   const { shown, hidden } = splitHiddenSections(sections, collapsed);
   const drags = onStateChange !== undefined && env.canEdit;
   const foldMany = (keys: readonly string[], folded: boolean): void => {
@@ -1262,20 +1274,70 @@ export const ListRows: React.FC<ListRowsProps> = ({
     FILL_ROWS_STEP,
     drag !== null || revealed
   );
-  const limits = new Map<string, number>();
+  const heldIds = React.useRef<ReadonlySet<string>>(new Set());
+  const limits = progressiveLimits(
+    drawnCells.map((key) => ({
+      key,
+      ids: (cells.get(key) ?? []).map((row) => row.issue.id),
+    })),
+    rowLimit,
+    heldIds.current
+  );
   const drawnIds = new Set<string>();
-  let budget = rowLimit;
   for (const key of drawnCells) {
     const rows = cells.get(key) ?? [];
-    const take = Math.min(budget, rows.length);
-    limits.set(key, take);
-    budget -= take;
-    for (const row of rows.slice(0, take)) drawnIds.add(row.issue.id);
+    for (const row of rows.slice(0, limits.get(key) ?? 0))
+      drawnIds.add(row.issue.id);
   }
+  React.useLayoutEffect(() => {
+    heldIds.current = drawnIds;
+  });
   const limitIn = (lane: string, column: string): number =>
     limits.get(cellKey(lane, column)) ?? 0;
   const drawnWhole = (lanes: readonly string[], column: string): boolean =>
     lanes.every((lane) => limitIn(lane, column) >= rowsIn(lane, column).length);
+  const footOf = ({ group, subs }: IssueSection): GroupFoot => {
+    const grouped = group.field !== 'none';
+    const load = grouped ? env.groupLoad?.(group.key) : undefined;
+    const listLoad =
+      grouped && load === undefined && subs === null && !nest
+        ? env.listLoad
+        : undefined;
+    const whole = drawnWhole(
+      subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
+      group.key
+    );
+    if (subs !== null || nest) return { load, listLoad, whole, unloaded: 0 };
+    if (load !== undefined)
+      return { load, listLoad, whole, unloaded: unreadInGroup(load) };
+    const unloaded =
+      listLoad === undefined
+        ? 0
+        : unreadInListGroup(
+            listLoad,
+            env.state,
+            group.key,
+            env.context.statuses
+          );
+    return { load, listLoad, whole, unloaded };
+  };
+  useScrollAnchor(
+    listNode,
+    JSON.stringify(
+      shown.map((section) => {
+        const { load, whole, unloaded } = footOf(section);
+        return [
+          section.group.issues.length,
+          whole,
+          unloaded,
+          load?.hasMore,
+          load?.isFetching,
+          load !== undefined && load.error !== null,
+        ];
+      })
+    ),
+    JSON.stringify([columnField, laneField, nest, [...collapsed].sort()])
+  );
   const focusBeyond = useFocusBeyondDrawn(
     (id) => !byId.has(id) || drawnIds.has(id)
   );
@@ -1537,28 +1599,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
       {shown.map(({ group, subs }) => {
         const grouped = group.field !== 'none';
         const folded = collapsed.has(group.key);
-        const load = grouped ? env.groupLoad?.(group.key) : undefined;
-        const listLoad =
-          grouped && load === undefined && subs === null && !nest
-            ? env.listLoad
-            : undefined;
-        const unloaded =
-          subs !== null || nest
-            ? 0
-            : load !== undefined
-              ? unreadInGroup(load)
-              : listLoad !== undefined
-                ? unreadInListGroup(
-                    listLoad,
-                    env.state,
-                    group.key,
-                    env.context.statuses
-                  )
-                : 0;
-        const whole = drawnWhole(
-          subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
-          group.key
-        );
+        const { load, listLoad, whole, unloaded } = footOf({ group, subs });
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
         const cell = { lane: ONE_LANE, column: group.key };
