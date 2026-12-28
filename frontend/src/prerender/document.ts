@@ -74,14 +74,17 @@ export const pageFileName = (path: string): string =>
   path === '/' ? 'index.html' : `${path.replace(/^\/+|\/+$/g, '')}/index.html`;
 
 /**
- * Hides the prerendered page when the shell is served for some other path.
+ * Hides the prerendered home page when the shell is served for some other path.
  * The root document doubles as the fallback for every app route, so a deep
- * link would otherwise show the home page until the app mounts.
+ * link would otherwise show the home page until the app mounts. Every other
+ * page's document is served at its own path alone, so it needs no guard, and
+ * leaving it out keeps one script hash per page out of the
+ * Content-Security-Policy, whose length CloudFront caps.
  */
-const staleGuard = (path: string): string =>
+const staleGuard = (): string =>
   `<style>html[data-prerender=stale] [data-prerendered]{display:none}</style>` +
   `<script>try{var p=location.pathname.replace(/\\/+$/,'')||'/';` +
-  `if(p!==${JSON.stringify(path)})document.documentElement.dataset.prerender='stale'}catch(e){}</script>`;
+  `if(p!=="/")document.documentElement.dataset.prerender='stale'}catch(e){}</script>`;
 
 /**
  * Sends a signed in visitor at the home page straight on to the workspace they
@@ -117,7 +120,7 @@ const setMeta = (
 
 /**
  * Fills the app shell for one page: its title, description, canonical and
- * social tags, the stale guard, the home page's resume redirect, and the
+ * social tags, the home page's stale guard and resume redirect, and the
  * rendered markup inside `#root`. The no JavaScript notice goes, since the
  * page now reads without it. Every replacement is a function, so a `$` in a
  * price is never read as a pattern.
@@ -147,8 +150,8 @@ export const pageDocument = (
       /<head(\s[^>]*)?>/,
       (open) => `${open}${resumeRedirectScript()}`
     );
+    html = html.replace('</head>', () => `${staleGuard()}</head>`);
   }
-  html = html.replace('</head>', () => `${staleGuard(page.path)}</head>`);
   html = html.replace(/\s*<noscript>[\s\S]*?<\/noscript>/, '');
   return html.replace(
     '<div id="root"></div>',

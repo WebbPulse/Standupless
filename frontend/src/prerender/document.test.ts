@@ -91,9 +91,19 @@ describe('pageDocument', () => {
     expect(html).not.toContain('<noscript>');
   });
 
-  it('hides the page when the shell is served for another path', () => {
-    expect(html).toContain('[data-prerendered]{display:none}');
-    expect(html).toContain('if(p!=="/pricing")');
+  it('hides the home page when the shell is served for another path', () => {
+    const root = pageDocument(
+      TEMPLATE,
+      { path: '/', title: 'Standupless', description: 'Home.' },
+      '<h1>Home</h1>'
+    );
+    expect(root).toContain('[data-prerendered]{display:none}');
+    expect(root).toContain('if(p!=="/")');
+  });
+
+  it('writes no inline script into a page served only at its own path', () => {
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('data-prerender=stale');
   });
 });
 
