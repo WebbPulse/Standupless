@@ -31,6 +31,7 @@ email_intake_enabled = true
 oauth_github_client_id = "Ov23liZzrfg6s7FT5wnh"
 oauth_google_client_id = "564116507829-vlse1e633244k5rdijm04g53gas1ojiu.apps.googleusercontent.com"
 oauth_apple_client_id  = "dev.standupless.web"
+oauth_apple_app_id     = "dev.standupless.app"
 oauth_apple_team_id    = "PFHGG295DL"
 oauth_apple_key_id     = "6PJ25VD4B3"
 

@@ -183,6 +183,12 @@ variable "oauth_apple_client_id" {
   default     = ""
 }
 
+variable "oauth_apple_app_id" {
+  description = "Primary App ID the Sign in with Apple Services ID is grouped under, which is the mobile app's bundle id. Apple account notifications may name it as their audience instead of the Services ID. Not a secret; set in env/<environment>.tfvars."
+  type        = string
+  default     = ""
+}
+
 variable "oauth_apple_team_id" {
   description = "Apple Developer team id that signs the Sign in with Apple client secret. Not a secret; set in env/<environment>.tfvars."
   type        = string
