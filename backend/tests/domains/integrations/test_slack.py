@@ -24,7 +24,7 @@ from app.domains.integrations.outbound.payloads import Links
 from app.domains.integrations.slack import api, commands, install, people, signature, transport
 from app.domains.integrations.slack.api import SlackError
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, make_workspace, sign_in
-from tests.domains.integrations.conftest import OTHER_TEAM, OTHER_WORKSPACE, TEAM, WORKSPACE
+from tests.domains.integrations.conftest import OTHER_TEAM, OTHER_WORKSPACE, TEAM, WORKSPACE, lose_admin
 
 SIGNING_SECRET = "a-test-slack-signing-secret"
 
@@ -321,6 +321,23 @@ def test_the_install_url_binds_its_state_to_the_browser_that_asked(
 
     assert query["slack"] == ["installed"]
     assert repositories.github.slack.get(WORKSPACE) is not None
+
+
+@pytest.mark.parametrize("change", ["member", "demoted", "suspended", "removed"])
+def test_a_state_whose_person_is_not_a_current_admin_binds_nothing(
+    slack_client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """A valid state for a member, or for an admin demoted, suspended or removed since, is refused."""
+    monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
+    user_id = MEMBER if change == "member" else ADMIN
+    state, _ = mint_state(WORKSPACE, user_id, audience=install.STATE_AUDIENCE, binder=BINDER)
+    lose_admin(repositories, change)
+
+    _, query = _callback(slack_client, code="a-code", state=state)
+
+    assert query["slack"] == ["not_admin"]
+    assert repositories.github.slack.get(WORKSPACE) is None
+    assert repositories.github.slack.bound_workspace(SLACK_TEAM) == ""
 
 
 @pytest.mark.parametrize("browser", ["", "another-browser"])
