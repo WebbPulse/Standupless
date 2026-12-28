@@ -12,6 +12,12 @@ locals {
   realtime_two_way_routes = ["heartbeat", "presence"]
 
   realtime_routes = local.realtime_enabled ? toset(["$connect", "$disconnect", "heartbeat", "presence", "presence_leave"]) : toset([])
+
+  realtime_worker_alias = "integrations-realtime"
+
+  realtime_target_arn = local.realtime_enabled ? module.backend[0].workers.events.extra_alias_arns[local.realtime_worker_alias] : null
+
+  realtime_target_invoke_arn = local.realtime_enabled ? "arn:aws:apigateway:${var.aws_region}:lambda:path/2015-03-31/functions/${local.realtime_target_arn}/invocations" : null
 }
 
 resource "aws_apigatewayv2_api" "realtime" {
@@ -26,15 +32,17 @@ resource "aws_apigatewayv2_api" "realtime" {
 }
 
 resource "aws_apigatewayv2_integration" "realtime" {
-  count = local.realtime_enabled && local.image_functions_enabled ? 1 : 0
+  count = local.realtime_enabled ? 1 : 0
 
   api_id                    = aws_apigatewayv2_api.realtime[0].id
   integration_type          = "AWS_PROXY"
   integration_method        = "POST"
-  integration_uri           = module.lambda_domain["integrations-realtime-consumer"].invoke_arn
+  integration_uri           = local.realtime_target_invoke_arn
   content_handling_strategy = "CONVERT_TO_TEXT"
   passthrough_behavior      = "WHEN_NO_MATCH"
   timeout_milliseconds      = 29000
+
+  depends_on = [aws_lambda_permission.realtime]
 }
 
 resource "aws_apigatewayv2_route" "realtime" {
@@ -42,7 +50,7 @@ resource "aws_apigatewayv2_route" "realtime" {
 
   api_id                              = aws_apigatewayv2_api.realtime[0].id
   route_key                           = each.key
-  target                              = local.image_functions_enabled ? "integrations/${aws_apigatewayv2_integration.realtime[0].id}" : null
+  target                              = "integrations/${aws_apigatewayv2_integration.realtime[0].id}"
   route_response_selection_expression = contains(local.realtime_two_way_routes, each.key) ? "$default" : null
 }
 
@@ -78,13 +86,18 @@ resource "aws_apigatewayv2_stage" "realtime" {
 }
 
 resource "aws_lambda_permission" "realtime" {
-  count = local.realtime_enabled && local.image_functions_enabled ? 1 : 0
+  count = local.realtime_enabled ? 1 : 0
 
   statement_id  = "AllowRealtimeWebSocketInvoke"
   action        = "lambda:InvokeFunction"
-  function_name = module.lambda_domain["integrations-realtime-consumer"].function_name
+  function_name = module.backend[0].workers.events.function_name
+  qualifier     = local.realtime_worker_alias
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.realtime[0].execution_arn}/*/*"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 module "realtime_certificate" {
