@@ -119,13 +119,13 @@ def report_secret_key(domains: "Sequence[composition.Domain]") -> None:
     """Log whether `SECRET_KEY` is a published literal, where a served domain requires it.
 
     A function serving no such domain may hold no grant on the app secret, so the key
-    is not read there.
+    is not read there. Elsewhere `check_signing_key` has already resolved and cached it.
 
     Args:
         domains: The domains the application serves.
     """
     if any("SECRET_KEY" in domain.requires_secrets for domain in domains):
-        log_secret_key_check(settings.SECRET_KEY)
+        log_secret_key_check(lambda: settings.SECRET_KEY)
 
 
 def warm_aws_clients() -> None:

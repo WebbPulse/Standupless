@@ -2,19 +2,25 @@
 
 The CI workflow and the test suites carry throwaway keys in plain text, so a deployed
 environment holding one of them would sign tokens anyone can forge. The report is a
-single yes or no: nothing derived from the key itself is ever logged.
+single yes, no or could not check: nothing derived from the key itself is ever logged.
 """
 
 from __future__ import annotations
 
 import hmac
 import logging
-from typing import Final
+from collections.abc import Callable
+from typing import Final, Literal
 
 logger = logging.getLogger(__name__)
 
 SECRET_KEY_CHECK_EVENT: Final = "startup.secret_key_checked"
 """The fixed event name a log query finds the result by."""
+
+COULD_NOT_CHECK: Final = "could_not_check"
+"""The result when no key is set or the check failed, so a `false` always means a real key was compared."""
+
+type SecretKeyCheckResult = bool | Literal["could_not_check"]
 
 KNOWN_SECRET_KEY_LITERALS: Final[tuple[str, ...]] = (
     "test-secret-key-for-ci",
@@ -41,18 +47,34 @@ def is_known_secret_key(secret_key: str) -> bool:
     return any(matches)
 
 
-def log_secret_key_check(secret_key: str) -> None:
-    """Log one event saying whether the configured key is a published literal.
+def _check(read_secret_key: Callable[[], str]) -> SecretKeyCheckResult:
+    """The check's result, with every failure reduced to the one fixed value.
 
-    An unset key logs nothing, so a `false` always means a real value was compared.
-    Startup continues either way.
+    The exception is dropped on purpose, because its message could quote the key.
 
     Args:
-        secret_key: The configured application secret, or `""` when none is set.
+        read_secret_key: Returns the configured secret, or `""` when none is set.
+
+    Returns:
+        Whether the key is a published literal, or `COULD_NOT_CHECK` when no key is set
+        or anything raised.
     """
-    if not secret_key:
-        return
+    try:
+        secret_key = read_secret_key()
+        return is_known_secret_key(secret_key) if secret_key else COULD_NOT_CHECK
+    except Exception:
+        return COULD_NOT_CHECK
+
+
+def log_secret_key_check(read_secret_key: Callable[[], str]) -> None:
+    """Log one event saying whether the configured key is a published literal.
+
+    Never raises for a key it cannot read or compare, so startup continues either way.
+
+    Args:
+        read_secret_key: Returns the configured secret, or `""` when none is set.
+    """
     logger.info(
         "secret key checked against known literals",
-        extra={"event": SECRET_KEY_CHECK_EVENT, "secret_key_known_literal": is_known_secret_key(secret_key)},
+        extra={"event": SECRET_KEY_CHECK_EVENT, "secret_key_known_literal": _check(read_secret_key)},
     )
