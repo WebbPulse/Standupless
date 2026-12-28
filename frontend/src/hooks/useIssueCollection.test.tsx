@@ -5,13 +5,17 @@
  */
 
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { invalidateQueries } from '@webbpulse/api-client/react';
+import {
+  clearPolledQueryCache,
+  invalidateQueries,
+} from '@webbpulse/api-client/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   IssueDeltaRead,
   IssueListFilters,
   OrderedIssueRead,
 } from '../api/issues';
+import type { StatusGroupPlan } from '../lib/statusGroupLoading';
 import type { IssueListRead } from '../types/Api';
 import { useIssueCollection } from './useIssueCollection';
 
@@ -337,5 +341,90 @@ describe('useIssueCollection first page', () => {
       expect(hook.result.current.issues).toHaveLength(105);
     });
     expect(hook.result.current.more?.error).toBeNull();
+  });
+});
+
+describe('useIssueCollection group paging during the first read', () => {
+  /** A list of two open groups, read one group at a time. */
+  const plan: StatusGroupPlan = {
+    active: ['st-todo', 'st-doing'],
+    deferred: [],
+  };
+
+  /** Lands the slow group's first page. */
+  let landSlowGroup: () => void;
+
+  beforeEach(() => {
+    clearPolledQueryCache();
+    listIssues.mockReset();
+    listIssueDelta.mockReset();
+    const slowGroup = new Promise<IssueListRead>((resolve) => {
+      landSlowGroup = () => {
+        resolve(
+          page({
+            issues: [
+              { ...issue('d', '2026-09-17T02:00:00Z'), status_id: 'st-doing' },
+            ],
+          })
+        );
+      };
+    });
+    listIssues.mockImplementation((_workspaceId, asked) => {
+      if (asked.cursor === 'c1')
+        return Promise.resolve(page({ issues: rowsFrom(100, 20) }));
+      return JSON.stringify(asked).includes('st-doing')
+        ? slowGroup
+        : Promise.resolve(
+            page({ issues: rowsFrom(0, 100), next_cursor: 'c1' })
+          );
+    });
+  });
+
+  /** Renders the list and waits for its fast group's rows alone. */
+  const mountEarly = async () => {
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(100);
+    });
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    return hook;
+  };
+
+  it('reads the page asked for early once the first read lands', async () => {
+    const hook = await mountEarly();
+    act(() => {
+      hook.result.current.groups?.get('st-todo')?.fetchNext();
+      hook.result.current.groups?.get('st-todo')?.fetchNext();
+    });
+    expect(listIssues).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      landSlowGroup();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(121);
+    });
+    expect(listIssues).toHaveBeenCalledTimes(3);
+    expect(listIssues.mock.calls[2]?.[1]).toMatchObject({ cursor: 'c1' });
+    expect(hook.result.current.groups?.get('st-todo')).toMatchObject({
+      hasMore: false,
+      isFetching: false,
+    });
+  });
+
+  it('reads no further page when none was asked for early', async () => {
+    const hook = await mountEarly();
+
+    act(() => {
+      landSlowGroup();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(101);
+    });
+    expect(listIssues).toHaveBeenCalledTimes(2);
   });
 });
