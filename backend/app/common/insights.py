@@ -3,7 +3,8 @@
 Held in `common` because the views route and the MCP tool answer the same body,
 and the integrations image may not import another domain's code. A breakdown is
 computed in the handler from the narrowest existing index the filters allow,
-bounded by `INSIGHTS_ROW_CAP`, so it costs no new index and no precomputed rows.
+bounded by `INSIGHTS_ROW_CAP`, or by `KEYED_COUNT_CAP` through one person's own
+index, so it costs no new index and no precomputed rows.
 Time measures read each issue's own lifecycle stamps, so they cost nothing more.
 Time series need a daily snapshot and are not computed here.
 """
@@ -36,7 +37,7 @@ from app.common.db.dynamo.team_config import STATUS_CATEGORIES, Status, status_o
 from app.common.estimates import estimate_points
 from app.common.filter_resolution import resolve_issue_filter, resolve_team_filters
 from app.common.issue_filters import IssueFilter, UnknownStatusCategory, build_issue_filter, subscribed_by_caller
-from app.common.issue_keyed_reads import keyed_rows
+from app.common.issue_keyed_reads import KEYED_COUNT_CAP, keyed_read
 from app.common.issue_keys import current_all
 from app.common.issue_privacy import issue_reader
 from app.common.issue_rules import unprocessable
@@ -171,8 +172,23 @@ def _scalar(value: Any) -> Optional[str]:
     return value if isinstance(value, str) and value else None
 
 
-def insight_rows(repositories: Repositories, context: AuthzContext, scope: InsightScope) -> tuple[list[Issue], bool]:
-    """The issues a scope selects, at most `INSIGHTS_ROW_CAP` of them, and whether more were left unread.
+@dataclass(frozen=True)
+class InsightRows:
+    """The issues one breakdown counts and how far its read went.
+
+    Attributes:
+        issues: The issues that passed every filter.
+        truncated: Whether the scope held candidates past `row_cap` that were left unread.
+        row_cap: The most candidates this read would take, which depends on the index it used.
+    """
+
+    issues: list[Issue]
+    truncated: bool
+    row_cap: int
+
+
+def insight_rows(repositories: Repositories, context: AuthzContext, scope: InsightScope) -> InsightRows:
+    """The issues a scope selects, up to the cap of the index read, and whether more were left unread.
 
     Read the way the issue list reads: a person index when one filter names one
     person, each status's archived partition for an archive. Otherwise the
@@ -180,11 +196,12 @@ def insight_rows(repositories: Repositories, context: AuthzContext, scope: Insig
     filters can match rather than every row of the scope: the project index when
     they name projects or exclude unattached issues, the admitted board columns
     when they narrow statuses, and each team's whole key index only when nothing
-    narrows the read.
+    narrows the read. A person index is read up to `KEYED_COUNT_CAP`, since it
+    already holds only that person's issues, and every other read up to `INSIGHTS_ROW_CAP`.
     """
     teams = scope.team_ids
     if not teams:
-        return [], False
+        return InsightRows(issues=[], truncated=False, row_cap=INSIGHTS_ROW_CAP)
     require_customer_list_reader(context, any(item.needs_customers for item in scope.filters), None)
     workspace_id = context.workspace_id
     first = scope.filters[0]
@@ -194,20 +211,23 @@ def insight_rows(repositories: Repositories, context: AuthzContext, scope: Insig
     if _narrows_statuses(filters) or any(item.needs_categories for item in filters):
         statuses = {team: repositories.team_config.list_statuses(workspace_id, team) for team in teams}
 
-    window = INSIGHTS_ROW_CAP + 1
+    row_cap = INSIGHTS_ROW_CAP
     candidates: list[Issue]
-    keyed = keyed_rows(repositories, context, first, scope.subscribed, teams)
+    keyed = keyed_read(repositories, context, first, scope.subscribed, teams, max_items=KEYED_COUNT_CAP)
     if keyed is not None:
-        candidates = keyed
-    elif archived_only:
-        candidates = archived_rows(repositories, workspace_id, teams, window)
+        row_cap = KEYED_COUNT_CAP
+        candidates = keyed.rows
+        truncated = keyed.capped
     else:
-        candidates = current_all(
-            repositories.teams, _narrowest_rows(repositories, workspace_id, teams, filters, statuses, window)
-        )
-
-    truncated = len(candidates) > INSIGHTS_ROW_CAP
-    candidates = candidates[:INSIGHTS_ROW_CAP]
+        window = row_cap + 1
+        if archived_only:
+            found = archived_rows(repositories, workspace_id, teams, window)
+        else:
+            found = current_all(
+                repositories.teams, _narrowest_rows(repositories, workspace_id, teams, filters, statuses, window)
+            )
+        truncated = len(found) > row_cap
+        candidates = found[:row_cap]
 
     categories: dict[str, str] = {}
     if any(item.needs_categories for item in filters):
@@ -217,7 +237,7 @@ def insight_rows(repositories: Repositories, context: AuthzContext, scope: Insig
     matched = [
         issue for issue in candidates if readable(issue) and all(item.matches(issue, categories) for item in filters)
     ]
-    return matched, truncated
+    return InsightRows(issues=matched, truncated=truncated, row_cap=row_cap)
 
 
 def _narrowest_rows(
@@ -531,7 +551,8 @@ def build_insights(
     """
     if segment_by == group_by:
         segment_by = None
-    issues, truncated = insight_rows(repositories, context, scope)
+    read = insight_rows(repositories, context, scope)
+    issues = read.issues
     workspace_id = context.workspace_id
     timed = measure in TIME_MEASURES
     durations: dict[str, float] = {}
@@ -628,8 +649,8 @@ def build_insights(
         issue_count=len(issues),
         groups=groups,
         segment_totals=segment_buckets(segment_by, segment_tallies) if segment_by else [],
-        truncated=truncated,
-        row_cap=INSIGHTS_ROW_CAP,
+        truncated=read.truncated,
+        row_cap=read.row_cap,
         durations=summarize_hours(durations.values()) if timed else None,
         points=points,
     )

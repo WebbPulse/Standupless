@@ -20,6 +20,9 @@ pytestmark = pytest.mark.usefixtures("business_plan")
 
 PROJECT = "01JB0000000000000000PROJ01"
 
+PERSON_FILTERS = ("creator_id", "assignee_id", "subscriber_id")
+"""The filters a person index answers on its own."""
+
 
 def insights(client: TestClient, workspace: str, **params: Any) -> "dict[str, Any]":
     """Read one breakdown, failing loudly on a refusal."""
@@ -58,6 +61,24 @@ def make_project(repositories: Any, workspace: str) -> None:
             created_by=OWNER,
         )
     )
+
+
+def seed_personal_issues(issues_client: TestClient, repositories: Any, workspace: str, count: int) -> None:
+    """Hold `count` issues the owner created, is assigned and follows, copied from one made through the route.
+
+    Args:
+        issues_client: A client signed in as the owner.
+        repositories: The repository bundle the copies are written through.
+        workspace: The workspace seeded.
+        count: How many issues the owner ends up with.
+    """
+    created = seed_issue(issues_client, workspace, title="Mine", assignee_id=OWNER)
+    first = repositories.issues.get(workspace, created["id"])
+    repositories.subscriptions.subscribe(workspace, first.issue_id, TEAM, OWNER, "creator")
+    for index in range(1, count):
+        copy = first.model_copy(update={"issue_id": f"01JB00000000000000C{index:07d}", "number": first.number + index})
+        repositories.issues.create(copy)
+        repositories.subscriptions.subscribe(workspace, copy.issue_id, TEAM, OWNER, "creator")
 
 
 @pytest.fixture
@@ -316,3 +337,47 @@ def test_project_names_read_no_more_as_unrelated_projects_grow(
     assert [(group["key"], group["label"]) for group in after["groups"]] == [(PROJECT, "Scope")]
     assert before["groups"] == after["groups"]
     assert sum(rows_read) == read_before
+
+
+def test_a_person_with_over_a_thousand_issues_is_counted_in_full(
+    client: TestClient, issues_client: TestClient, workspace: str, repositories: Any, statuses: Any
+) -> None:
+    """Creator, assignee and subscriber breakdowns count past the thousand rows a list reads from the same index."""
+    held = 1_003
+    sign_in(issues_client, OWNER)
+    seed_personal_issues(issues_client, repositories, workspace, held)
+
+    sign_in(client, OWNER)
+    answers = {name: insights(client, workspace, group_by="status", **{name: "me"}) for name in PERSON_FILTERS}
+
+    assert {name: (body["issue_count"], body["truncated"]) for name, body in answers.items()} == dict.fromkeys(
+        PERSON_FILTERS, (held, False)
+    )
+
+
+@pytest.mark.parametrize("name", PERSON_FILTERS)
+@pytest.mark.parametrize(("held", "truncated"), [(5, False), (6, True)])
+def test_a_person_read_past_its_cap_answers_truncated(
+    client: TestClient,
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    held: int,
+    truncated: bool,
+) -> None:
+    """A person index holding more than the cap says so and names that cap; one ending on it is complete."""
+    import app.common.insights as module
+
+    monkeypatch.setattr(module, "KEYED_COUNT_CAP", 5)
+    sign_in(issues_client, OWNER)
+    seed_personal_issues(issues_client, repositories, workspace, held)
+
+    sign_in(client, OWNER)
+    payload = insights(client, workspace, **{name: "me"})
+
+    assert payload["issue_count"] == 5
+    assert payload["truncated"] is truncated
+    assert payload["row_cap"] == 5
