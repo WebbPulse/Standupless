@@ -195,23 +195,6 @@ def e2e_openapi_document() -> Mapping[str, Any]:
 
 
 @pytest.fixture(scope="session")
-def browser_artifacts_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A private directory for the plugin's failure traces and screenshots.
-
-    Overrides the plugin's fixture. A Playwright trace records every request's headers, so
-    it holds the signed staging gate cookies, and the shared e2e workflow uploads the
-    plugin's default directory as an artifact of a public repository.
-
-    Args:
-        tmp_path_factory: Pytest's session temporary directory factory.
-
-    Returns:
-        A directory under pytest's temporary root, which no workflow step uploads.
-    """
-    return tmp_path_factory.mktemp("browser-artifacts")
-
-
-@pytest.fixture(scope="session")
 def published_artifacts_dir(e2e_env: E2EEnvironment) -> Path:
     """The directory the shared e2e workflow uploads as a public artifact.
 
