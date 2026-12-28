@@ -47,6 +47,7 @@ def derived_fields() -> tuple[str, ...]:
         "email_from",
         "ses_configuration_set",
         "oauth_redirect_uris",
+        "apple_notification_audiences",
     )
 
 
@@ -67,17 +68,19 @@ def test_staging_derives_its_identity_fields(monkeypatch: pytest.MonkeyPatch) ->
         "email_from": "no-reply@staging.test",
         "ses_configuration_set": "standupless-staging",
         "oauth_redirect_uris": [f"{ISSUER}/oauth/callback"],
+        "apple_notification_audiences": ["dev.standupless.app.staging"],
     }
 
 
 def test_production_derives_the_production_site(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Production derives its own origin and support address."""
+    """Production derives its own origin, support address and Apple notification audience."""
     derived = derived_identity_fields(product_settings(monkeypatch, "production"))
 
     assert derived["environment"] == "production"
     assert derived["frontend_base_url"] == "https://standupless.dev"
     assert derived["webauthn_origins"] == ["https://standupless.dev"]
     assert derived["support_email"] == "support@standupless.dev"
+    assert derived["apple_notification_audiences"] == ["dev.standupless.app"]
 
 
 def test_an_identity_variable_wins_over_its_derived_value(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,4 +128,5 @@ def test_the_built_settings_carry_the_derived_values(monkeypatch: pytest.MonkeyP
     assert built.mcp_include_granted_scopes is True
     assert built.webauthn_origins == ["https://staging.standupless.dev"]
     assert built.oauth_redirect_uris == [f"{ISSUER}/oauth/callback"]
+    assert built.apple_notification_audiences == ["dev.standupless.app.staging"]
     assert built.registration_attributes == ["display_name"]

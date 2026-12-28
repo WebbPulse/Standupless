@@ -447,8 +447,6 @@ locals {
         IDENTITY_APPLE_TEAM_ID       = var.oauth_apple_team_id
         IDENTITY_APPLE_KEY_ID        = var.oauth_apple_key_id
 
-        IDENTITY_APPLE_NOTIFICATION_AUDIENCES = jsonencode(compact([var.oauth_apple_app_id, var.oauth_apple_client_id]))
-
         IDENTITY_DESKTOP_HANDOFF_SCHEMES = jsonencode(var.desktop_handoff_schemes)
 
         IDENTITY_E2E_USER_IDS = jsonencode(var.identity_e2e_user_ids)
