@@ -1321,6 +1321,14 @@ export interface IssueRead {
    */
   status_changed_at?: string | null;
   /**
+   * When a release shipped every linked pull request while a `Refs` kept the
+   * issue open. Null otherwise, and once the issue moves or new unreleased
+   * work is linked. Optional so a row read before it was stored reads as none.
+   */
+  release_held_at?: string | null;
+  /** The pull request that made that release, as `owner/repo#number`. */
+  release_held_by?: string | null;
+  /**
    * How many relations the issue carries, every kind counted. Optional so a
    * row read before it was counted reads as none.
    */

@@ -130,6 +130,31 @@ def test_parent_and_sub_issue_filters(client: TestClient, workspace: str, reposi
     assert _ids(_list(client, workspace, parent_id_not=parent["id"])) == {parent["id"], loose["id"]}
 
 
+def test_release_held_lists_flagged_issues_until_their_status_moves(
+    client: TestClient, workspace: str, repositories: Any, statuses: Any
+) -> None:
+    """The flag shows on the issue and in the filter, survives an edit, and goes when the status changes."""
+    sign_in(client, OWNER)
+    held = create_issue(client, workspace, title="Held")
+    other = create_issue(client, workspace, title="Other")
+    row = repositories.issues.get(workspace, held["id"])
+    assert repositories.issues.hold_release(row, "acme/app#90", row.created_at)
+
+    listed = _list(client, workspace, release_held="true")
+    assert _ids(listed) == {held["id"]}
+    assert _ids(_list(client, workspace, release_held="false")) == {other["id"]}
+
+    path = f"/api/workspaces/{workspace}/issues/{held['id']}"
+    edited = client.patch(path, json={"title": "Held still"}).json()
+    assert edited["release_held_by"] == "acme/app#90"
+    assert edited["release_held_at"] is not None
+
+    moved = client.patch(path, json={"status_id": statuses["completed"].status_id}).json()
+    assert moved["release_held_by"] is None
+    assert moved["release_held_at"] is None
+    assert _ids(_list(client, workspace, release_held="true")) == set()
+
+
 def test_issue_id_keeps_only_the_named_issues(client: TestClient, workspace: str, statuses: Any) -> None:
     """`issue_id` is set membership, the filter a one-off key list saves as a view."""
     sign_in(client, OWNER)

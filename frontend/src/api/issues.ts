@@ -193,6 +193,8 @@ export interface IssueListFilters {
   is_blocked?: 'true' | 'false';
   /** `true` for open issues that block another. */
   is_blocking?: 'true' | 'false';
+  /** `true` for issues fully released but held open by `Refs`. */
+  release_held?: 'true' | 'false';
   /** Issues holding a link of any of these types. */
   has_relation?: FilterValues<LinkType>;
   /** Issues these customers asked for; `none` is issues no customer asked for. */

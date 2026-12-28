@@ -10,6 +10,7 @@ import type React from 'react';
 import { useTriageOn } from '../../hooks/useTriageTeams';
 import { cn } from '@webbpulse/ui';
 import type { Assignable } from '../../lib/issuePeople';
+import { isReleaseHeld } from '../../lib/releaseHold';
 import { liveSlaStatus } from '../../lib/sla';
 import { shownStatusId } from '../../lib/triageStatus';
 import type { EstimateOptions } from '../../lib/validation';
@@ -29,6 +30,7 @@ import {
   PriorityPicker,
   StatusPicker,
 } from './PropertyPickers';
+import ReleaseHeldBadge from './ReleaseHeldBadge';
 import SlaBadge from './SlaBadge';
 
 /** Props for PropertyRow: the property's name and its picker. */
@@ -199,6 +201,14 @@ export const IssueFields: React.FC<IssueFieldsProps> = ({
           <PropertyRow label="SLA">
             <div className="flex min-h-7 items-center px-2">
               <SlaBadge issue={issue} />
+            </div>
+          </PropertyRow>
+        )}
+
+        {isReleaseHeld(issue) && (
+          <PropertyRow label="Release">
+            <div className="flex min-h-7 items-center px-2">
+              <ReleaseHeldBadge issue={issue} />
             </div>
           </PropertyRow>
         )}

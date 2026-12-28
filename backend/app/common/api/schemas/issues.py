@@ -479,6 +479,16 @@ class IssueRead(BaseModel):
         default=None,
         description="When the issue joined its current cycle, null with no cycle or when the moment is unknown.",
     )
+    release_held_at: Optional[datetime] = Field(
+        default=None,
+        description=(
+            "When a release shipped every linked pull request while a `Refs` kept the issue open, null otherwise and"
+            " once the issue moves or new unreleased work is linked."
+        ),
+    )
+    release_held_by: Optional[str] = Field(
+        default=None, description="The pull request that made that release, as `owner/repo#number`."
+    )
     external_ref: Optional[str] = None
     requester: Optional[IssueRequesterRead] = Field(
         default=None,
@@ -548,6 +558,8 @@ class IssueRead(BaseModel):
             cancelled_at=issue.cancelled_at,
             status_changed_at=issue.entered_status_at(),
             cycle_added_at=issue.cycle_added_at if issue.cycle_id else None,
+            release_held_at=issue.release_held_at,
+            release_held_by=issue.release_held_by,
             external_ref=issue.external_ref,
             requester=IssueRequesterRead.from_requester(issue.requester),
             private=issue.private,

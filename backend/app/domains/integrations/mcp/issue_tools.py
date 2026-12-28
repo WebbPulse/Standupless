@@ -244,7 +244,13 @@ FILTER_ARGUMENTS: tuple[str, ...] = (
 )
 """The issue list filter arguments the tools take, by the HTTP list's query parameter names."""
 
-BOOLEAN_FILTER_ARGUMENTS: tuple[str, ...] = ("is_blocked", "is_blocking", "has_sub_issues", "customer_important")
+BOOLEAN_FILTER_ARGUMENTS: tuple[str, ...] = (
+    "is_blocked",
+    "is_blocking",
+    "has_sub_issues",
+    "customer_important",
+    "release_held",
+)
 """The filter arguments taken as booleans and passed through as sent, for the filter to check."""
 
 SCALAR_FILTER_ARGUMENTS: tuple[str, ...] = (
@@ -328,6 +334,13 @@ def _filter_properties(*, with_assignee: bool = True) -> dict[str, Any]:
         "has_sub_issues": {
             "type": "boolean",
             "description": "True for issues with at least one sub-issue, false for issues with none",
+        },
+        "release_held": {
+            "type": "boolean",
+            "description": (
+                "True for open issues whose linked pull requests have all been released but that a `Refs` "
+                "keeps open, false for the rest"
+            ),
         },
         "project_id_not": one_or_many("In none of these projects"),
         "project_milestone_id_not": one_or_many("In none of these project milestones"),

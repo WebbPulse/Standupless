@@ -142,6 +142,8 @@ REPLACE_REMOVABLE_ATTRIBUTES: tuple[str, ...] = (
     "triage_entered_at",
     "triaged_at",
     "status_changed_at",
+    "release_held_at",
+    "release_held_by",
     "external_ref",
     "import_batch_id",
 )
@@ -388,6 +390,8 @@ class Issue(BaseModel):
     triage_entered_at: datetime | None = None
     triaged_at: datetime | None = None
     status_changed_at: datetime | None = None
+    release_held_at: datetime | None = None
+    release_held_by: str | None = None
     external_ref: str | None = None
     import_batch_id: str | None = None
     requester: IssueRequester | None = None
@@ -566,6 +570,8 @@ def as_issue_item(issue: Issue) -> dict[str, Any]:
         "triage_entered_at",
         "triaged_at",
         "status_changed_at",
+        "release_held_at",
+        "release_held_by",
         "external_ref",
         "import_batch_id",
         "requester",
@@ -1830,6 +1836,72 @@ class IssueRepository:
                 },
                 expression_values={":changed": changed_stamp(), **REVISION_STEP},
                 condition=Attr("issue_id").exists() & Attr("status_id").eq(issue.status_id),
+                return_values="NONE",
+            )
+        except ConditionFailed:
+            return False
+        return True
+
+    def hold_release(self, issue: Issue, pull_request: str, held_at: datetime) -> bool:
+        """Record that a release shipped all of one issue's linked work while `Refs` kept it open.
+
+        Leaves `updated_at` alone, since nobody edited the issue and a redelivered
+        merge is ordered against that stamp, but stamps `changed_at` so synced
+        clients pick it up. Writes nothing when the same pull request is already
+        recorded or the issue left the status and team it was read in.
+
+        Args:
+            issue: The issue as read, still in the status the release left it in.
+            pull_request: The release, as `owner/repo#number`.
+            held_at: When the release merged.
+
+        Returns:
+            Whether the row was written.
+        """
+        try:
+            self._repository.update(
+                {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+                update_expression="SET #at = :at, #by = :by, #changed = :changed, " + REVISION_BUMP,
+                expression_names={
+                    "#at": "release_held_at",
+                    "#by": "release_held_by",
+                    "#changed": CHANGED_AT,
+                    "#rev": REVISION,
+                },
+                expression_values={
+                    ":at": serialize_datetime(held_at),
+                    ":by": pull_request,
+                    ":changed": changed_stamp(),
+                    **REVISION_STEP,
+                },
+                condition=Attr("issue_id").exists()
+                & Attr("deleted_at").not_exists()
+                & Attr("status_id").eq(issue.status_id)
+                & Attr("team_id").eq(issue.team_id)
+                & (Attr("release_held_by").not_exists() | Attr("release_held_by").ne(pull_request)),
+                return_values="NONE",
+            )
+        except ConditionFailed:
+            return False
+        return True
+
+    def clear_release_hold(self, issue: Issue) -> bool:
+        """Drop one issue's release hold because unreleased work is linked again, answering whether it had one.
+
+        Leaves `updated_at` alone and stamps `changed_at`, as `hold_release` does.
+        """
+        try:
+            self._repository.update(
+                {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+                update_expression="REMOVE #at, #by SET #changed = :changed, " + REVISION_BUMP,
+                expression_names={
+                    "#at": "release_held_at",
+                    "#by": "release_held_by",
+                    "#changed": CHANGED_AT,
+                    "#rev": REVISION,
+                },
+                expression_values={":changed": changed_stamp(), **REVISION_STEP},
+                condition=Attr("issue_id").exists() & Attr("release_held_at").exists(),
                 return_values="NONE",
             )
         except ConditionFailed:

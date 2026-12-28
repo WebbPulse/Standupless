@@ -92,6 +92,7 @@ export interface ViewFilterNegations {
   parent_id_not?: string | string[];
   issue_id?: string | string[];
   has_sub_issues?: 'true' | 'false';
+  release_held?: 'true' | 'false';
   completed_after?: string;
   completed_before?: string;
   cycle_added?: string | string[];
@@ -312,6 +313,7 @@ const SCALAR_FILTER_KEYS = new Set([
   'is_blocked',
   'is_blocking',
   'has_sub_issues',
+  'release_held',
   'completed_after',
   'completed_before',
   'cycle_added_after',
