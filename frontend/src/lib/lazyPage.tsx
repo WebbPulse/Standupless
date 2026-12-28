@@ -8,13 +8,17 @@
  * on screen until the next one can draw. `preload` fetches the chunk ahead of
  * a visit.
  *
+ * `preloadMatchedPages` starts the chunks of the page a path opens, for a route
+ * whose guard holds back its render.
+ *
  * `prefetchWhenIdle` warms the chunks a person is likely to open next, one at
  * a time, only after the page has loaded and a quiet delay has passed, so the
  * prefetch never competes with the first view's own reads on a slow link.
  */
 
-import { lazy, type ComponentType } from 'react';
+import { isValidElement, lazy, type ComponentType } from 'react';
 import type React from 'react';
+import { matchRoutes, type RouteObject } from 'react-router-dom';
 
 /** A module whose default export is a page that takes no props. */
 export interface PageModule {
@@ -48,6 +52,35 @@ export const lazyPage = (load: () => Promise<PageModule>): LazyPage => {
   const Loaded = lazy(preload);
   const Page: React.FC = () => <Loaded />;
   return Object.assign(Page, { preload });
+};
+
+/**
+ * Whether a route element's type is a page built with {@link lazyPage}.
+ *
+ * @param type - The element's component or tag name.
+ * @returns True when the page has a chunk to preload.
+ */
+const isLazyPage = (type: unknown): type is LazyPage =>
+  typeof type === 'function' && 'preload' in type;
+
+/**
+ * Starts loading every lazy page and layout a path renders, without waiting
+ * for a guard above them to let them render. A chunk that fails to load is
+ * asked for again by the render that needs it, which reports the failure.
+ *
+ * @param routes - The route table.
+ * @param pathname - The path to match against it.
+ */
+export const preloadMatchedPages = (
+  routes: RouteObject[],
+  pathname: string
+): void => {
+  for (const { route } of matchRoutes(routes, pathname) ?? []) {
+    const { element } = route;
+    if (isValidElement(element) && isLazyPage(element.type)) {
+      element.type.preload().catch(() => undefined);
+    }
+  }
 };
 
 /** How long after the page's load event the prefetch waits before starting. */

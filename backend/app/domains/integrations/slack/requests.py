@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.issues import TITLE_MAX, IssueCreate
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.slack import SlackInstallation
 from app.common.db.dynamo.team_templates import FormFieldBlueprint, IssueTemplate
@@ -440,10 +441,10 @@ def _raw_answer(field: FormFieldBlueprint, values: Mapping[str, Any]) -> Optiona
             isinstance(option, Mapping) and option.get("value") == CHECKED for option in chosen
         )
     if field.type == "select":
-        index = selected(values, block_id, FIELD_ACTION)
-        if not index.isdigit() or int(index) >= len(field.options):
+        index = bounded_int(selected(values, block_id, FIELD_ACTION), ID_DIGITS)
+        if index is None or index >= len(field.options):
             return None
-        return field.options[int(index)].value
+        return field.options[index].value
     answer = text(values, block_id, FIELD_ACTION).strip()
     return answer or None
 

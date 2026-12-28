@@ -28,6 +28,8 @@ from typing import Literal, Mapping, Optional, Sequence
 
 from pydantic import BaseModel
 
+from app.common.cell_excerpt import cell_excerpt
+
 Preset = Literal["generic", "jira", "linear", "asana", "shortcut", "pivotal", "trello"]
 
 PRESETS: tuple[str, ...] = ("generic", "jira", "linear", "asana", "shortcut", "pivotal", "trello")
@@ -429,16 +431,32 @@ def parse_completed(value: str) -> bool:
     return bool(text) and text not in FALSE_WORDS
 
 
-_EMAIL = re.compile(r"[^\s,;<>]+@[^\s,;<>]+")
+_CELL_WORD = re.compile(r"[^\s,;<>]++")
+
+
+def _first_email(text: str) -> Optional[str]:
+    """The first word with an `@` between other characters, read in one pass over the text.
+
+    Args:
+        text: The cell to read, of any length.
+
+    Returns:
+        The whole word holding the `@`, or `None` when no word has one inside it.
+    """
+    for found in _CELL_WORD.finditer(text):
+        word = found.group(0)
+        if word.find("@", 1, -1) != -1:
+            return word
+    return None
 
 
 def first_assignee(value: str) -> str:
     """The one person a cell names: the first email when it lists several, else the cell itself."""
     text = value.strip()
     if ("," in text or ";" in text) and "@" in text:
-        found = _EMAIL.search(text)
-        if found:
-            return found.group(0)
+        email = _first_email(text)
+        if email:
+            return email
     return text
 
 
@@ -452,13 +470,29 @@ def status_category(value: str) -> Optional[str]:
     return STATUS_CATEGORY_WORDS.get(value.strip().lower())
 
 
-_JS_ZONE_NAME = re.compile(r"\s*\([^)]*\)\s*$")
+TIMESTAMP_MAX = 320
+"""The longest text tried as a timestamp once its zone name is gone, far past any shape a tracker exports."""
+
+
+def _without_zone_name(text: str) -> str:
+    """The text without the parenthesised zone name JavaScript puts at the end of a date.
+
+    Args:
+        text: A timestamp with no surrounding whitespace, of any length.
+
+    Returns:
+        The text before the closing group, or the text unchanged when it does not end in one.
+    """
+    if not text.endswith(")"):
+        return text
+    opening = text.find("(", text.rfind(")", 0, -1) + 1)
+    return text if opening == -1 else text[:opening].rstrip()
 
 
 def parse_datetime(value: str) -> Optional[datetime]:
     """A timestamp in any of the shapes trackers export, in UTC, or `None` when it is none of them."""
-    text = _JS_ZONE_NAME.sub("", value.strip())
-    if not text:
+    text = _without_zone_name(value.strip())
+    if not text or len(text) > TIMESTAMP_MAX:
         return None
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -521,7 +555,9 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
     priority = parse_priority(priority_text)
     if priority is None:
         raw.problems.append(
-            RowProblem(row=line, field="priority", message=f"Unknown priority {priority_text!r}, left as none")
+            RowProblem(
+                row=line, field="priority", message=f"Unknown priority {cell_excerpt(priority_text)!r}, left as none"
+            )
         )
         priority = "none"
     raw.priority = priority
@@ -535,7 +571,9 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
         raw.due_date = parse_date(due_text)
         if raw.due_date is None:
             raw.problems.append(
-                RowProblem(row=line, field="due_date", message=f"Unreadable due date {due_text!r}, left empty")
+                RowProblem(
+                    row=line, field="due_date", message=f"Unreadable due date {cell_excerpt(due_text)!r}, left empty"
+                )
             )
 
     source_key = _cell(row, headers, mapping.get("source_key"))
@@ -555,7 +593,9 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
         if raw.created_at is None:
             raw.problems.append(
                 RowProblem(
-                    row=line, field="created_at", message=f"Unreadable created date {created_text!r}, used today"
+                    row=line,
+                    field="created_at",
+                    message=f"Unreadable created date {cell_excerpt(created_text)!r}, used today",
                 )
             )
     return raw
@@ -620,14 +660,14 @@ def plan_parent_links(rows: Sequence[RawRow]) -> ParentPlan:
                 problems[raw.line] = RowProblem(
                     row=raw.line,
                     field="parent",
-                    message=f"More than one row is titled {raw.parent!r}, left without a parent",
+                    message=f"More than one row is titled {cell_excerpt(raw.parent)!r}, left without a parent",
                 )
                 continue
         if line is None:
             problems[raw.line] = RowProblem(
                 row=raw.line,
                 field="parent",
-                message=f"No row in the file matches parent {raw.parent!r}, left without a parent",
+                message=f"No row in the file matches parent {cell_excerpt(raw.parent)!r}, left without a parent",
             )
         elif line == raw.line:
             problems[raw.line] = RowProblem(

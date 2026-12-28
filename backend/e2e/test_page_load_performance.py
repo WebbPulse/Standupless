@@ -496,7 +496,7 @@ def test_page_load_at_production_scale(
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
     page_budget: PageBudgetHarness,
-    browser_artifacts_dir: Path,
+    published_artifacts_dir: Path,
     e2e_env: E2EEnvironment,
 ) -> None:
     """Each page is loaded cold several times in the production-scale workspace and recorded.
@@ -513,7 +513,7 @@ def test_page_load_at_production_scale(
         prod_scale_context: The browser context signed in as the durable e2e user.
         prod_scale_workspace: The production-scale workspace.
         page_budget: The shared page-load harness.
-        browser_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
+        published_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
         e2e_env: The run's environment.
     """
     path = case.path(prod_scale_workspace)
@@ -530,7 +530,7 @@ def test_page_load_at_production_scale(
             prod_scale_context.browser,
             prod_scale_context,
             lambda: page_budget.measure(prod_scale_context, path, marker, name=f"trace_{case.name}"),
-            trace_paths(browser_artifacts_dir, case.name),
+            trace_paths(published_artifacts_dir, case.name),
             case.name,
             clock=time.time,
         )

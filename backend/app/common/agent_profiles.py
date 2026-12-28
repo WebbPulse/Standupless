@@ -49,6 +49,7 @@ from app.common.api.schemas.agent_profiles import (
     AgentProfileVersionListRead,
     AgentProfileVersionRead,
 )
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.core.config import settings
 from app.common.db.dynamo.agent_profiles import ProfileHead, ProfileVersion
 from app.common.db.dynamo.audit import RETENTION
@@ -556,10 +557,10 @@ def read_profile(
     head = _require_head(repositories, user_id, name)
     number = head.latest_version
     if raw_version is not None and str(raw_version).strip() not in ("", "latest"):
-        try:
-            number = int(raw_version)
-        except (TypeError, ValueError) as exc:
-            raise AgentProfileError("version is a version number, or latest.") from exc
+        wanted = bounded_int(str(raw_version).strip(), ID_DIGITS)
+        if wanted is None:
+            raise AgentProfileError("version is a version number, or latest.")
+        number = wanted
     row = repositories.agent_profiles.get_version(user_id, name, number)
     if row is None:
         raise ProfileNotFound(f"Version {number} of {name} is not kept.")

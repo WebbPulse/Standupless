@@ -165,13 +165,16 @@ export const teamMembersKey = (teamId: string): QueryKey => [
   teamId,
 ];
 
-/** Builds the reusable link anyone opens to join a workspace as a member. */
+/**
+ * Builds the reusable link anyone opens to join a workspace as a member. The
+ * token goes in the fragment, which a browser never sends to a server.
+ */
 export const workspaceJoinLink = (token: string): string =>
-  `${globalThis.location.origin}/join?token=${encodeURIComponent(token)}`;
+  `${globalThis.location.origin}/join#token=${encodeURIComponent(token)}`;
 
-/** Builds the link an invited person opens to redeem their invite. */
+/** Builds the link an invited person opens to redeem their invite, likewise. */
 export const inviteLink = (token: string): string =>
-  `${globalThis.location.origin}/invites/accept?token=${encodeURIComponent(token)}`;
+  `${globalThis.location.origin}/invites/accept#token=${encodeURIComponent(token)}`;
 
 /**
  * One issue list. Every filter the read varies on is its own segment, so a
@@ -568,7 +571,7 @@ export const documentsKey = (
   parentId: string
 ): QueryKey => ['documents', workspaceId, parentKind, parentId];
 
-/** Every document the caller can read, as the command palette lists them. */
+/** The most recently edited documents the caller can read, as the pickers open on them. */
 export const workspaceDocumentsKey = (workspaceId: string): QueryKey => [
   'workspaceDocuments',
   workspaceId,

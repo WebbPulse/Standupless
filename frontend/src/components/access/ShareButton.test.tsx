@@ -56,7 +56,7 @@ const listed = (over: Partial<ShareLinkRead> = {}): ShareLinkRead => ({
 const created: ShareLinkCreatedRead = {
   ...listed(),
   token: 'shr_abcdef',
-  url: 'https://standupless.dev/shared/shr_abcdef',
+  url: 'https://standupless.dev/shared#shr_abcdef',
 };
 
 const renderButton = (props: Partial<ShareButtonProps> = {}) =>
@@ -134,13 +134,13 @@ describe('the share popover', () => {
       });
     });
     expect(await screen.findByLabelText('Share link')).toHaveValue(
-      'https://standupless.dev/shared/shr_abcdef'
+      'https://standupless.dev/shared#shr_abcdef'
     );
     expect(liveRegionContent()).toContain('This link is shown once');
     expect(liveRegionContent()).not.toContain('shr_abcdef');
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
-        'https://standupless.dev/shared/shr_abcdef'
+        'https://standupless.dev/shared#shr_abcdef'
       );
     });
     expect(

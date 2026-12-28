@@ -132,6 +132,9 @@ PUBLIC_ROUTES = {
     ("POST", "/api/billing/stripe/webhook"),
     ("GET", "/api/email/unsubscribe"),
     ("POST", "/api/email/unsubscribe"),
+    ("POST", "/api/shared/issue"),
+    ("POST", "/api/shared/target"),
+    ("POST", "/api/shared/view"),
     ("GET", "/api/shared/{token}"),
     ("GET", "/api/shared/{token}/issue"),
     ("GET", "/api/shared/{token}/view"),
@@ -176,9 +179,10 @@ only Slack's `v0` signature over the raw body, verified before anything is parse
 The Stripe webhook likewise arrives with only its signature over the raw body,
 and names no workspace until that signature has verified.
 
-The three `/api/shared` reads take a capability token in the path, which is the
-whole credential. Each resolves to exactly one stored row and none of them accepts
-an id, so a reader holding one token cannot name a second target.
+The `/api/shared` reads take a capability token, in the body for the `POST` reads
+and in the path for the deprecated `GET` ones, which is the whole credential. Each
+resolves to exactly one stored row and none of them accepts an id, so a reader
+holding one token cannot name a second target.
 
 The attachment content route is loaded by `<img>` and `<video>` elements, which
 send no identity header. A signed media token in the query is its credential: it

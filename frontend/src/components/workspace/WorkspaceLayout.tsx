@@ -58,6 +58,7 @@ import { CreatePlanningContext } from '../../hooks/useCreatePlanning';
 import { usePublishCustomEmoji } from '../../hooks/useCustomEmojiList';
 import type { CreatePlanningState } from '../../hooks/useCreatePlanning';
 import { useTeam } from '../../hooks/useTeam';
+import { useTeamRouteReads } from '../../hooks/useTeamRouteReads';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import {
   canCreateTeam,
@@ -313,6 +314,7 @@ const WorkspaceOverlays: React.FC = () => {
     rememberAppRoute(slug, location.pathname, location.search, location.hash);
   }, [slug, location.pathname, location.search, location.hash]);
   useWorkspaceSwitchCacheClear(workspaceId);
+  useTeamRouteReads();
   useQueryPersistence(user?.id, routeSlug, workspaceId);
   useLocalStore(user?.id, workspaceId);
   const secondaryOpen = useSecondaryReadsOpen();

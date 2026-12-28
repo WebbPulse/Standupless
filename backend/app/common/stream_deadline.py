@@ -22,8 +22,8 @@ import time
 from contextvars import ContextVar
 from typing import Any, Callable, Final, Mapping, Protocol
 
-from fastapi import Request
-from webbpulse.events import batch_item_failures, event_records, record_id
+from fastapi import APIRouter, Depends, Request
+from webbpulse.events import batch_item_failures, event_records, record_id, register_stream_consumer
 from webbpulse.http import LAMBDA_CONTEXT_HEADER
 
 _log = logging.getLogger(__name__)
@@ -41,6 +41,10 @@ class Expiring(Protocol):
     def expired(self) -> bool:
         """Whether no new record should be started."""
         ...
+
+
+class DeadlineReached(Exception):
+    """Raised by a record handler that stopped partway because the batch's time is spent."""
 
 
 class Deadline:
@@ -134,7 +138,9 @@ def handle_records_until(
     A record whose handler raises is named in `batchItemFailures` as the shared
     `handle_records` does. Once `deadline` has expired no further record is
     started, and every record not yet handled is named too, so the mapping resumes
-    from the first unfinished record rather than redoing the finished ones.
+    from the first unfinished record rather than redoing the finished ones. A long
+    record may watch the deadline itself and raise `DeadlineReached` to stop partway,
+    which defers it and every record after it in the same way.
 
     Args:
         event: The Lambda event carrying the batch's `Records`.
@@ -150,13 +156,15 @@ def handle_records_until(
     handled = 0
     deferred = 0
     for index, record in enumerate(records):
-        if deadline.expired():
+        try:
+            if deadline.expired():
+                raise DeadlineReached
+            handler(record)
+        except DeadlineReached:
             remaining = records[index:]
             deferred = len(remaining)
             failures.extend(record_id(item) for item in remaining)
             break
-        try:
-            handler(record)
         except Exception:
             _log.exception(
                 "Handling a stream record failed; the event source mapping will retry it.",
@@ -177,3 +185,26 @@ def handle_records_until(
         },
     )
     return batch_item_failures(failures)
+
+
+def deadline_stream_router(handler: RecordHandler, *, log_event: str) -> APIRouter:
+    """A stream consumer's router that runs `handler` per record until the invocation's deadline.
+
+    Mounted at the root with no API prefix, because the Lambda Web Adapter posts the
+    invocation to its own pass-through path.
+
+    Args:
+        handler: Called once per record, raising to have it retried.
+        log_event: The structured `event` name of the batch summary log line.
+
+    Returns:
+        A router whose stream route answers the `ReportBatchItemFailures` envelope.
+    """
+    router = APIRouter(dependencies=[Depends(capture_deadline)])
+
+    def consume(event: Mapping[str, Any]) -> Mapping[str, list[dict[str, str]]]:
+        """Handle one batch until the deadline `capture_deadline` held."""
+        return handle_records_until(event, handler, current_deadline(), log_event=log_event)
+
+    register_stream_consumer(router, consume, per_record=False, log_event=log_event)
+    return router

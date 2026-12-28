@@ -559,7 +559,7 @@ def test_an_invite_mails_the_accept_link(client: TestClient, repositories: Any, 
     assert [message.to for message in recorder.sent] == ["new@example.com"]
     sent = recorder.sent[0]
     assert "Mine" in sent.subject
-    assert f"{settings.frontend_base_url}/invites/accept?token={token}" in sent.text
+    assert f"{settings.frontend_base_url}/invites/accept#token={token}" in sent.text
     assert "—" not in sent.text and "—" not in sent.html
 
 

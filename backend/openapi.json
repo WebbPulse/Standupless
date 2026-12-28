@@ -13896,8 +13896,23 @@
         "type": "object"
       },
       "IssueSyncListRead": {
-        "description": "The issue list route's body: a page, plus the cursor a polling client resumes from.\n\n`synced_at` is the cursor to send back as `updated_since`. A delta read answers\nthe changed issues that match under `issues`, the ids to drop from the cached\nlist under `removed_ids`, and `resync_required` when the client must read the\nlist in full instead. A full read carries `synced_at` alone, so every existing\ncaller reads the same body it always did.\n\nThe first page of a full read also carries `total` and `total_is_lower_bound`\nfor the whole list, and `status_totals` when the total is exact and known per\nstatus, so group headers show real counts rather than the loaded page's.\n`group_totals` does the same per assignee or project when the read names a\n`totals_by`.",
+        "description": "The issue list route's body: a page, plus the cursor a polling client resumes from.\n\n`synced_at` is the cursor to send back as `updated_since`. A delta read answers\nthe changed issues that match under `issues`, the ids to drop from the cached\nlist under `removed_ids`, and `resync_required` when the client must read the\nlist in full instead. A full read carries `synced_at` alone, so every existing\ncaller reads the same body it always did.\n\nThe first page of a full read also carries `total` and `total_is_lower_bound`\nfor the whole list, and `status_totals` when the total is exact and known per\nstatus, so group headers show real counts rather than the loaded page's.\n`group_totals` does the same per assignee or project when the read names a\n`totals_by`, or per Focus section with `totals_by=focus`, when every page also\ncarries `focus_sections`, the section of each issue it answers.",
         "properties": {
+          "focus_sections": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `totals_by=focus`, the Focus section each issue on this page landed in, by issue id; null otherwise.",
+            "title": "Focus Sections"
+          },
           "group_totals": {
             "anyOf": [
               {
@@ -13910,7 +13925,7 @@
                 "type": "null"
               }
             ],
-            "description": "The whole list's count per assignee or project id named by `totals_by`, `none` for issues with neither, on the first page when known exactly; null otherwise.",
+            "description": "The whole list's count per assignee or project id named by `totals_by`, `none` for issues with neither, on the first page when known exactly; null otherwise. With `totals_by=focus`, the count per Focus section.",
             "title": "Group Totals"
           },
           "issues": {
@@ -25020,6 +25035,54 @@
         "title": "ShareLinkRead",
         "type": "object"
       },
+      "ShareTokenBody": {
+        "description": "The body an anonymous read takes: the share token, kept out of the address.",
+        "properties": {
+          "token": {
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShareTokenBody",
+        "type": "object"
+      },
+      "ShareViewBody": {
+        "description": "The body `POST /api/shared/view` takes: the share token and which page to read.",
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "token": {
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ShareViewBody",
+        "type": "object"
+      },
       "SharedComment": {
         "description": "One comment on a shared issue.\n\n`author_name` is a display name and never a user id or an email, so a share\ncannot be used to harvest the membership of the workspace it came from.",
         "properties": {
@@ -25325,6 +25388,101 @@
           "shared_at"
         ],
         "title": "SharedTarget",
+        "type": "object"
+      },
+      "SharedTeamConfigListRead": {
+        "description": "The body answered with `share_workspace_rows`: the workspace statuses and labels once, then each team.\n\n`workspace_statuses` and `workspace_labels` are the workspace's shown\nstatuses and labels as a team that overrides none of them sees them, each in\nits team route's order, and are empty when no team is answered.",
+        "properties": {
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/SharedTeamConfigRead"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "workspace_labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Workspace Labels",
+            "type": "array"
+          },
+          "workspace_statuses": {
+            "items": {
+              "$ref": "#/components/schemas/StatusRead"
+            },
+            "title": "Workspace Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspace_statuses",
+          "workspace_labels",
+          "teams"
+        ],
+        "title": "SharedTeamConfigListRead",
+        "type": "object"
+      },
+      "SharedTeamConfigRead": {
+        "description": "One team's statuses, labels, members and cycles, its statuses and labels as differences from the workspace's.\n\nA team's statuses, as its statuses route answers them, are the body's\n`workspace_statuses` without the ids in `hidden_status_ids`, with each entry\nof `statuses` added or put in place of the workspace status of the same id,\nordered by `position`, then `name`, then `id`. Its labels are built the same\nway from `workspace_labels`, `hidden_label_ids` and `labels`, ordered by the\nlowercased `name`, then `id`.\n\n`statuses` and `labels` therefore hold only the team's own rows, its parent\nteam's, and the workspace rows it renames or describes. `cycles` is as\n`TeamConfigRead` gives it.",
+        "properties": {
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleRead"
+            },
+            "title": "Cycles",
+            "type": "array"
+          },
+          "hidden_label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Label Ids",
+            "type": "array"
+          },
+          "hidden_status_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Status Ids",
+            "type": "array"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelRead"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/TeamMemberRead"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/StatusRead"
+            },
+            "title": "Statuses",
+            "type": "array"
+          },
+          "team_id": {
+            "title": "Team Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "statuses",
+          "labels",
+          "hidden_status_ids",
+          "hidden_label_ids",
+          "members",
+          "cycles"
+        ],
+        "title": "SharedTeamConfigRead",
         "type": "object"
       },
       "SharedViewPage": {
@@ -28586,7 +28744,7 @@
         "type": "object"
       },
       "TeamConfigListRead": {
-        "description": "The body the workspace team config route answers with, one entry per team the caller finds.",
+        "description": "The full body, one entry per team the caller finds, each with its full statuses and labels.\n\nDeprecated: it is answered to callers that do not ask with\n`share_workspace_rows`, and goes once those clients have aged out.",
         "properties": {
           "teams": {
             "items": {
@@ -37743,10 +37901,137 @@
         ]
       }
     },
+    "/api/shared/issue": {
+      "post": {
+        "description": "The one issue the token in the body names, with its comments.",
+        "operationId": "read_shared_issue_api_shared_issue_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedIssue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Read Shared Issue",
+        "tags": [
+          "shared"
+        ]
+      }
+    },
+    "/api/shared/target": {
+      "post": {
+        "description": "What the token in the body resolves to: its kind, title, team and workspace name.",
+        "operationId": "read_shared_target_api_shared_target_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedTarget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Read Shared Target",
+        "tags": [
+          "shared"
+        ]
+      }
+    },
+    "/api/shared/view": {
+      "post": {
+        "description": "One page of the issues the token in the body lists.",
+        "operationId": "read_shared_view_api_shared_view_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareViewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedViewPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "summary": "Read Shared View",
+        "tags": [
+          "shared"
+        ]
+      }
+    },
     "/api/shared/{token}": {
       "get": {
-        "description": "What one token resolves to, and the minimum needed to render a heading.\n\nLoaded first by the public page so the client knows which of the two follow-up\nreads to make. It answers names rather than ids, so learning that a token is\nvalid teaches nothing that can be spent on another route.",
-        "operationId": "read_shared_target_api_shared__token__get",
+        "deprecated": true,
+        "description": "The same answer as `POST /api/shared/target`, for a page loaded before it existed.",
+        "operationId": "read_shared_target_by_path_api_shared__token__get",
         "parameters": [
           {
             "in": "path",
@@ -37781,7 +38066,7 @@
             "description": "Request validation failed."
           }
         },
-        "summary": "Read Shared Target",
+        "summary": "Read Shared Target By Path",
         "tags": [
           "shared"
         ]
@@ -37789,8 +38074,9 @@
     },
     "/api/shared/{token}/issue": {
       "get": {
-        "description": "The one issue a token names, with its comments.\n\nA token for a view answers the shared 404 rather than a 400, so the two kinds of\ntoken are indistinguishable to someone probing with a guessed value.",
-        "operationId": "read_shared_issue_api_shared__token__issue_get",
+        "deprecated": true,
+        "description": "The same answer as `POST /api/shared/issue`, for a page loaded before it existed.",
+        "operationId": "read_shared_issue_by_path_api_shared__token__issue_get",
         "parameters": [
           {
             "in": "path",
@@ -37825,7 +38111,7 @@
             "description": "Request validation failed."
           }
         },
-        "summary": "Read Shared Issue",
+        "summary": "Read Shared Issue By Path",
         "tags": [
           "shared"
         ]
@@ -37833,8 +38119,9 @@
     },
     "/api/shared/{token}/view": {
       "get": {
-        "description": "One page of the issues a shared view or filter selects, inside its one team.\n\nThe team comes off the link rather than off the view, so a view edited to\npoint somewhere else after the link was minted still reads the team the\nshare was published against. That is what keeps a share's blast radius fixed at\nthe moment a person decided to publish it.\n\nA saved view's link applies the view's live filter and sort, so the reader sees\nwhat the view shows its team. A filter link replays the snapshot it was minted\nwith. Either way only issues the filter selects are listed, and a filter whose\nteam no longer agrees with the link's answers the 404 rather than widening.",
-        "operationId": "read_shared_view_api_shared__token__view_get",
+        "deprecated": true,
+        "description": "The same answer as `POST /api/shared/view`, for a page loaded before it existed.",
+        "operationId": "read_shared_view_by_path_api_shared__token__view_get",
         "parameters": [
           {
             "in": "path",
@@ -37897,7 +38184,7 @@
             "description": "Request validation failed."
           }
         },
-        "summary": "Read Shared View",
+        "summary": "Read Shared View By Path",
         "tags": [
           "shared"
         ]
@@ -53747,7 +54034,7 @@
     },
     "/api/workspaces/{workspace_id}/issues": {
       "get": {
-        "description": "One page of the issues the caller may see, filtered and sorted.\n\nEvery id filter repeats, ORing its values, and `none` matches the unset field\nwhere the field can be unset. Filters are applied after the key read rather\nthan through an index, so adding one costs no GSI. The cursor is a position in\nthe filtered, sorted set and is bound to the filter, so a cursor carried to a\ndifferent filter starts over rather than skipping rows.\n\nThe exception is a filter on one person: `subscriber_id=me`, one `creator_id`\nor one `assignee_id` reads that person's own index instead of every team, which\nis what the My issues tabs ask for. Any other `subscriber_id` is matched after\nthe read, against the subscriptions of each person it names.\n\n`match=any` keeps an issue meeting any one condition rather than all of them.\n`groups` is a JSON array of condition objects, each holding these same filter\nnames plus its own `match`, and each counting as one condition, which is how\n\"status is Todo and (label is Bug or priority is Urgent)\" is said. A group may\nhold groups of its own, two levels at most, so a client can wrap its own\nconditions in one group under the list's fixed scope. `content`\nmatches title and description text, `label_id_all` wants every label named,\nand `completed_after` and `completed_before` bound the day an issue was done.\n`cycle_added` keeps the issues added to their cycle at `planned`, before it\nstarted or within its first day, or `after_start`, and `cycle_added_not` drops\nthem, while `cycle_added_after` and `cycle_added_before` bound the day an issue\njoined its cycle; an issue in no cycle meets none of them.\nThe `completed_desc` sort puts the latest `completed_at` first and issues not\ncompleted last.\n`customer_id` keeps the issues one of the named customers asked for and\n`customer_id_not` drops them, `none` standing for no customer request and\n`important` for an important one, and the `customer_requests_desc`,\n`customer_important_desc` and `customer_revenue_desc` sorts put the most\nrequested, most importantly requested or highest revenue issues first.\n`customer_status_id` and `customer_tier_id` keep the issues an asking\ncustomer holds one of the named statuses or tiers, their `_not` forms drop\nthem, and `none` stands for no customer request. `customer_revenue_min` and\n`_max`, and `customer_size_min` and `_max`, keep the issues one asking\ncustomer falls within, inclusive. `customer_request_count_min` and `_max`\nbound the request count, and `customer_important` keeps the issues with an\nimportant request, or with `false` the rest.\n`release_id` keeps the issues that shipped in one of the named releases and\n`release_id_not` drops them, `none` standing for an issue in no release.\nGuests may use neither.\n\nArchived issues are left out unless `include_archived` is set, and\n`archived_only` lists nothing but them, the archive view. That read goes\nstraight to each status's archived partition of the status index rather than\nreading every issue of the team and dropping the live ones. Issues awaiting\ntriage are left out the same way unless `include_triage` is set, and\n`triage_only` lists nothing but them.\n\n`issue_id` keeps only the named issues, and `key` names them by key instead,\nup to 100 in one read, each resolved as the by-key read resolves it, so a\none-off list of keys costs one request; a key naming nothing is skipped.\n\n`include_sub_teams` with a `team_id` rolls that team's sub-teams the caller\nmay see into the list, so a parent team's views show its sub-teams' issues.\n`reverse` turns the sort around, issues lacking the sorted value still last.\n`completed_by_recency` lists the completed and cancelled issues after the open\nones, newest closed first, whatever the sort.\nEach sub-issue carries its parent's `parent_key` and `parent_title`, so a row\nlisted apart from its parent can still name it.\n\nEvery body carries `synced_at`. Sent back as `updated_since` with the same\nfilter, it turns the read into a delta: only the issues changed since, every\none in the list's sort order and unpaged, plus `removed_ids` for issues that\nleft the filter, were archived or were deleted. `resync_required` asks for a\nfull read instead, when the cursor is older than deletions are remembered or\nthe delta is too large to carry. A delta costs one key-bounded query per team\non the change feed index, so a poll that finds nothing reads almost nothing.\n\nThe first page of a full read carries `total` and `total_is_lower_bound` for\nthe whole list, read from the maintained counts when the filter is a team,\nstatus, assignee, creator or project scope, so it never walks the list; see\n`issue_list_total`. `status_totals` holds the exact count per status when the\ncounts answered. `totals_by=assignee` or `totals_by=project` adds `group_totals`,\nthe exact count per assignee or project id with `none` for the rest, when the\ncounts can split the list that way. Later pages and delta reads carry no total.\n\nA delta answer carries a weak `ETag` over its body. Two polls that find the\nsame thing answer the same body, so a poll that sends the tag back in\n`If-None-Match` gets a 304 with no body instead. A full read carries none,\nbecause its cursor moves with the clock.",
+        "description": "One page of the issues the caller may see, filtered and sorted.\n\nEvery id filter repeats, ORing its values, and `none` matches the unset field\nwhere the field can be unset. Filters are applied after the key read rather\nthan through an index, so adding one costs no GSI. The cursor is a position in\nthe filtered, sorted set and is bound to the filter, so a cursor carried to a\ndifferent filter starts over rather than skipping rows.\n\nThe exception is a filter on one person: `subscriber_id=me`, one `creator_id`\nor one `assignee_id` reads that person's own index instead of every team, which\nis what the My issues tabs ask for. Any other `subscriber_id` is matched after\nthe read, against the subscriptions of each person it names.\n\n`match=any` keeps an issue meeting any one condition rather than all of them.\n`groups` is a JSON array of condition objects, each holding these same filter\nnames plus its own `match`, and each counting as one condition, which is how\n\"status is Todo and (label is Bug or priority is Urgent)\" is said. A group may\nhold groups of its own, two levels at most, so a client can wrap its own\nconditions in one group under the list's fixed scope. `content`\nmatches title and description text, `label_id_all` wants every label named,\nand `completed_after` and `completed_before` bound the day an issue was done.\n`cycle_added` keeps the issues added to their cycle at `planned`, before it\nstarted or within its first day, or `after_start`, and `cycle_added_not` drops\nthem, while `cycle_added_after` and `cycle_added_before` bound the day an issue\njoined its cycle; an issue in no cycle meets none of them.\nThe `completed_desc` sort puts the latest `completed_at` first and issues not\ncompleted last.\n`customer_id` keeps the issues one of the named customers asked for and\n`customer_id_not` drops them, `none` standing for no customer request and\n`important` for an important one, and the `customer_requests_desc`,\n`customer_important_desc` and `customer_revenue_desc` sorts put the most\nrequested, most importantly requested or highest revenue issues first.\n`customer_status_id` and `customer_tier_id` keep the issues an asking\ncustomer holds one of the named statuses or tiers, their `_not` forms drop\nthem, and `none` stands for no customer request. `customer_revenue_min` and\n`_max`, and `customer_size_min` and `_max`, keep the issues one asking\ncustomer falls within, inclusive. `customer_request_count_min` and `_max`\nbound the request count, and `customer_important` keeps the issues with an\nimportant request, or with `false` the rest.\n`release_id` keeps the issues that shipped in one of the named releases and\n`release_id_not` drops them, `none` standing for an issue in no release.\nGuests may use neither.\n\nArchived issues are left out unless `include_archived` is set, and\n`archived_only` lists nothing but them, the archive view. That read goes\nstraight to each status's archived partition of the status index rather than\nreading every issue of the team and dropping the live ones. Issues awaiting\ntriage are left out the same way unless `include_triage` is set, and\n`triage_only` lists nothing but them.\n\n`issue_id` keeps only the named issues, and `key` names them by key instead,\nup to 100 in one read, each resolved as the by-key read resolves it, so a\none-off list of keys costs one request; a key naming nothing is skipped.\n\n`include_sub_teams` with a `team_id` rolls that team's sub-teams the caller\nmay see into the list, so a parent team's views show its sub-teams' issues.\n`reverse` turns the sort around, issues lacking the sorted value still last.\n`completed_by_recency` lists the completed and cancelled issues after the open\nones, newest closed first, whatever the sort.\nEach sub-issue carries its parent's `parent_key` and `parent_title`, so a row\nlisted apart from its parent can still name it.\n\nEvery body carries `synced_at`. Sent back as `updated_since` with the same\nfilter, it turns the read into a delta: only the issues changed since, every\none in the list's sort order and unpaged, plus `removed_ids` for issues that\nleft the filter, were archived or were deleted. `resync_required` asks for a\nfull read instead, when the cursor is older than deletions are remembered or\nthe delta is too large to carry. A delta costs one key-bounded query per team\non the change feed index, so a poll that finds nothing reads almost nothing.\n\nThe first page of a full read carries `total` and `total_is_lower_bound` for\nthe whole list, read from the maintained counts when the filter is a team,\nstatus, assignee, creator or project scope, so it never walks the list; see\n`issue_list_total`. `status_totals` holds the exact count per status when the\ncounts answered. `totals_by=assignee` or `totals_by=project` adds `group_totals`,\nthe exact count per assignee or project id with `none` for the rest, when the\ncounts can split the list that way. Later pages and delta reads carry no total.\n\n`totals_by=focus` reads a list of one person's assigned, created or subscribed\nissues in Focus order, the My issues grouping: section by section, most\npressing first, so rows only ever arrive in or below the section being read.\nIts first page carries `group_totals` per section and `status_totals`, both\nexact unless the person holds more issues than one keyed read gathers, and\nevery page carries `focus_sections`, each issue's section. Any other list,\none narrowed to a team or one with no single person to key it by, reads as it\nwould with no `totals_by`, so a view grouped by Focus keeps working with the\ncounts it had; see `focus_page`.\n\nA delta answer carries a weak `ETag` over its body. Two polls that find the\nsame thing answer the same body, so a poll that sends the tag back in\n`If-None-Match` gets a 304 with no body instead. A full read carries none,\nbecause its cursor moves with the clock.",
         "operationId": "list_issues_api_workspaces__workspace_id__issues_get",
         "parameters": [
           {
@@ -55108,7 +55395,8 @@
                 {
                   "enum": [
                     "assignee",
-                    "project"
+                    "project",
+                    "focus"
                   ],
                   "type": "string"
                 },
@@ -66658,7 +66946,7 @@
     },
     "/api/workspaces/{workspace_id}/teams/config": {
       "get": {
-        "description": "Every team the caller finds, with its statuses, labels, members and cycles, in one answer.\n\nA page over several teams reads this once rather than four routes a team. The\nreads behind it do not grow with the team count. The answer carries a weak\n`ETag`, so an unchanged poll gets a 304. The body is encoded once by\npydantic-core, since a workspace of many teams answers tens of thousands of\nlabels and FastAPI's encoder walk over them cost seconds. The path sits under the teams\nprefix the gateway already routes to this function, and the router is\nregistered ahead of the one serving `/teams/{team_id}`, which a ULID team id\ncan never read as `config`.\n\nArgs:\n    request: The incoming request, for its `If-None-Match`.\n    context: The caller's resolved authorization.\n    repositories: The request's repository bundle.\n\nReturns:\n    The `TeamConfigListRead` body, or a 304 when it is unchanged.",
+        "description": "Every team the caller finds, with its statuses, labels, members and cycles, in one answer.\n\nA page over several teams reads this once rather than four routes a team. The\nreads behind it do not grow with the team count. With `share_workspace_rows`\nthe workspace statuses and labels are answered once rather than in every\nteam, which keeps a workspace of many teams under Lambda's response size\nlimit; without it, the deprecated full body is answered, for clients built\nbefore that shape. The answer carries a weak\n`ETag`, so an unchanged poll gets a 304. The body is encoded once by\npydantic-core, since a workspace of many teams answers tens of thousands of\nlabels and FastAPI's encoder walk over them cost seconds. The path sits under the teams\nprefix the gateway already routes to this function, and the router is\nregistered ahead of the one serving `/teams/{team_id}`, which a ULID team id\ncan never read as `config`.\n\nArgs:\n    request: The incoming request, for its `If-None-Match`.\n    context: The caller's resolved authorization.\n    repositories: The request's repository bundle.\n    share_workspace_rows: Whether to answer the `SharedTeamConfigListRead`\n        shape rather than the deprecated full `TeamConfigListRead`.\n\nReturns:\n    The body in the shape asked for, or a 304 when it is unchanged.",
         "operationId": "list_team_config_api_workspaces__workspace_id__teams_config_get",
         "parameters": [
           {
@@ -66670,6 +66958,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "share_workspace_rows",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Share Workspace Rows",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -66677,7 +66975,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TeamConfigListRead"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SharedTeamConfigListRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TeamConfigListRead"
+                    }
+                  ],
+                  "title": "Response List Team Config Api Workspaces  Workspace Id  Teams Config Get"
                 }
               }
             },

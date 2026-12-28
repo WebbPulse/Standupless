@@ -20,6 +20,7 @@ import { TeamConfigReadSchema } from '../api/schemas.generated';
 import { listStatuses } from '../api/teams';
 import type { PlannedStatus } from '../lib/statusGroupLoading';
 import { statusesKey, teamConfigKey } from '../lib/queryKeys';
+import type { StatusRead } from '../types/Api';
 import { prefetchTeamConfig } from './useTeamConfig';
 
 /** How often the team's own statuses are re-read while the config is still out. */
@@ -36,11 +37,10 @@ const TeamConfigReadArraySchema = z.array(TeamConfigReadSchema);
  * @param fromTeam - The team's statuses from its own route, if read.
  * @returns The statuses to plan the groups with, empty while neither is known.
  */
-export const planningStatuses = (
-  fromConfig: readonly PlannedStatus[],
-  fromTeam: readonly PlannedStatus[] | null | undefined
-): readonly PlannedStatus[] =>
-  fromConfig.length > 0 ? fromConfig : (fromTeam ?? []);
+export const planningStatuses = <T extends PlannedStatus>(
+  fromConfig: readonly T[],
+  fromTeam: readonly T[] | null | undefined
+): readonly T[] => (fromConfig.length > 0 ? fromConfig : (fromTeam ?? []));
 
 /**
  * Reads a team's statuses for planning its group reads, before the page's
@@ -85,8 +85,8 @@ export const prefetchGroupStatuses = async (
 export const useGroupStatuses = (
   workspaceId: string,
   teamId: string | undefined,
-  fromConfig: readonly PlannedStatus[]
-): readonly PlannedStatus[] => {
+  fromConfig: readonly StatusRead[]
+): readonly StatusRead[] => {
   const auth = useQueryAuth();
   const id = teamId ?? '';
   const { data } = usePolledQuery(

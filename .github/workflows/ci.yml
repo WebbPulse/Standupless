@@ -39,6 +39,7 @@ jobs:
               - 'frontend/**'
               - 'cli/tests/fixtures/branch_names.json'
               - 'terraform/cloudfront.tf'
+              - 'terraform/cloudfront_functions/**'
               - 'backend/openapi.json'
               - '.github/workflows/ci.yml'
             cli:

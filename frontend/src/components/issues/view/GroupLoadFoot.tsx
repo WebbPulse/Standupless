@@ -3,7 +3,9 @@
  * next page once it comes within reach of the viewport, holds a row-sized
  * placeholder while the page is read, and offers a retry when the read fails.
  * A closed group that has not been read yet is asked for only here, so Done
- * and Canceled cost nothing until they are opened or scrolled to.
+ * and Canceled cost nothing until they are opened or scrolled to. A foot
+ * that reserves rows stands as tall as the rows still to read, so the group
+ * keeps its full height while its pages land.
  */
 
 import type React from 'react';
@@ -13,6 +15,7 @@ import { errorMessage } from '../../../lib/errors';
 import Button from '../../ui/button';
 import { LIST_END_REACH } from '../../ui/list-end-foot';
 import { Skeleton } from '../../ui/skeleton';
+import { reservedRowsStyle } from './reservedRows';
 
 /** Props for {@link GroupLoadFoot}. */
 export interface GroupLoadFootProps {
@@ -20,6 +23,13 @@ export interface GroupLoadFootProps {
   load: StatusGroupLoad;
   /** The group's name, for the retry's label. */
   label: string;
+  /** How many rows still to read the foot holds space for; none by default. */
+  reserve?: number | undefined;
+  /**
+   * False where another foot offers the retry for the same read, as a group
+   * of a list read as one query does; true by default.
+   */
+  retries?: boolean | undefined;
 }
 
 /**
@@ -29,6 +39,8 @@ export interface GroupLoadFootProps {
 export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   load,
   label,
+  reserve = 0,
+  retries = true,
 }) => {
   const { hasMore, isFetching, error, fetchNext } = load;
   const failed = error !== null;
@@ -40,7 +52,7 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   });
 
   if (!hasMore) return null;
-  if (failed) {
+  if (failed && retries) {
     return (
       <div
         role="alert"
@@ -51,6 +63,17 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
           Retry
         </Button>
       </div>
+    );
+  }
+  if (reserve > 0) {
+    return (
+      <div
+        ref={trigger.ref}
+        data-group-foot=""
+        data-reserved-rows={reserve}
+        aria-busy={isFetching}
+        style={reservedRowsStyle(reserve)}
+      />
     );
   }
   return (

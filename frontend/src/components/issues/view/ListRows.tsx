@@ -103,6 +103,18 @@ import {
 import { ParentPrefix, SubIssueProgressChip, TreeGuides } from './SubIssueCues';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import GroupLoadFoot from './GroupLoadFoot';
+import {
+  reservedRowsStyle,
+  unreadInGroup,
+  unreadInListGroup,
+} from './reservedRows';
+import {
+  usePinnedFocus,
+  useRevealPinned,
+  useRowWindow,
+  useScrollAnchor,
+  windowPieces,
+} from './windowRows';
 import { groupLoadCount } from '../../../lib/statusGroupLoading';
 import {
   countedKeysOf,
@@ -705,6 +717,12 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
   const parent =
     depth === 0 ? (env.parentOf?.(issue) ?? parentRefOf(issue)) : undefined;
   const showsProgress = shows('sub_issues') && issue.progress.total > 0;
+  const parentCrowds =
+    tree !== undefined ||
+    selecting ||
+    archived ||
+    (issue.blocked_by_open_count ?? 0) > 0 ||
+    (issue.blocking_count ?? 0) > 0;
   const note = env.rowNote?.(issue);
   const titleTip = useTruncationTooltip<HTMLAnchorElement>({ chain: prefetch });
   const coarse = useCoarsePointer();
@@ -854,7 +872,10 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
         <ParentPrefix
           slug={env.slug}
           parent={parent}
-          className={tree === undefined ? undefined : 'ml-2'}
+          className={cn(
+            tree !== undefined && 'ml-2',
+            parentCrowds && 'max-sm:hidden'
+          )}
         />
       )}
       <Link
@@ -883,26 +904,38 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
             : { paddingLeft: tree.depth * INDENT }
         }
         className={cn(
-          'min-w-0 truncate font-medium after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
+          'min-w-0 truncate font-medium max-sm:shrink-[9999] after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
+          depth === 1 ? 'max-sm:min-w-27.5' : 'max-sm:min-w-22',
           archived ? 'text-text-muted' : 'text-text'
         )}
       >
         {issue.title}
       </Link>
       {titleTip.tip}
-      {showsProgress && <SubIssueProgressChip progress={issue.progress} />}
-      {note !== undefined && note !== null && (
-        <span
-          data-slot="note"
-          className="min-w-0 shrink-[2] truncate text-xs text-text-faint max-sm:hidden"
-        >
-          {note}
-        </span>
-      )}
-      <span aria-hidden="true" className="flex-1" />
-      {archived && <ArchivedMarker />}
-      <RelationMarkers issue={issue} />
-      <span className="flex shrink-0 items-center gap-1.5">
+      <span
+        data-slot="cues"
+        className="max-sm:flex max-sm:h-5 max-sm:min-w-0 max-sm:flex-auto max-sm:flex-wrap max-sm:content-start max-sm:items-center max-sm:justify-end max-sm:gap-x-2 max-sm:overflow-hidden sm:contents"
+      >
+        {showsProgress && <SubIssueProgressChip progress={issue.progress} />}
+        {note !== undefined && note !== null && (
+          <span
+            data-slot="note"
+            className="min-w-0 shrink-[2] truncate text-xs text-text-faint max-sm:hidden"
+          >
+            {note}
+          </span>
+        )}
+        <span aria-hidden="true" className="flex-1 max-sm:hidden" />
+        {archived && <ArchivedMarker />}
+        <RelationMarkers
+          issue={issue}
+          className="max-sm:-order-1 max-sm:h-5 max-sm:items-center"
+        />
+      </span>
+      <span
+        data-slot="chips"
+        className="flex shrink-0 items-center gap-1.5 max-md:hidden"
+      >
         <MetaChips issue={issue} withProgress={false} />
       </span>
       {shows('assignee') && <AssigneeCell issue={issue} />}
@@ -1028,10 +1061,41 @@ const DropLine: React.FC = () => (
  * Only the first `limit` rows are drawn; tree guides are worked out over all
  * of them so a drawn row's guide is the same before and after the rest fill in.
  */
+/**
+ * Holds the space of rows not drawn yet, as tall as that many list rows.
+ * Draws nothing for none.
+ */
+const ReservedRows: React.FC<{ rows: number }> = ({ rows }) =>
+  rows > 0 ? (
+    <div
+      aria-hidden="true"
+      data-reserved-rows={rows}
+      style={reservedRowsStyle(rows)}
+    />
+  ) : null;
+
+/**
+ * Holds the height of rows a windowed list leaves undrawn, inside the list.
+ */
+const WindowGap: React.FC<{ rows: number }> = ({ rows }) => (
+  <li
+    aria-hidden="true"
+    data-window-gap={rows}
+    style={{ height: `calc(var(--spacing-row) * ${String(rows)})` }}
+  />
+);
+
+/**
+ * One group's rows. Of the rows the progressive fill has drawn, only those
+ * near the viewport, and the focused row, are in the page; gaps hold the
+ * height of the rest. A drag draws every row, so each drop slot exists.
+ */
 const Rows: React.FC<{
   rows: TreeRow<OrderedIssueRead>[];
   /** How many of the rows to draw. */
   limit: number;
+  /** False to draw every row up to the limit, as during a drag. */
+  windowed: boolean;
   label: string;
   nest: boolean;
   collapsed: ReadonlySet<string>;
@@ -1044,6 +1108,7 @@ const Rows: React.FC<{
 }> = ({
   rows,
   limit,
+  windowed,
   label,
   nest,
   collapsed,
@@ -1054,32 +1119,60 @@ const Rows: React.FC<{
   onDrop,
 }) => {
   const guides = nest ? treeGuides(rows) : [];
+  const drawn = rows.slice(0, limit);
+  const view = useRowWindow(drawn.length, windowed);
+  const ids = drawn.map((row) => row.issue.id);
+  const pinned = usePinnedFocus(ids, view.range);
+  useRevealPinned(
+    view.node,
+    ids,
+    view.range,
+    pinned === null ? null : (ids[pinned] ?? null)
+  );
+  const pieces = windowPieces(view.range, drawn.length, pinned);
   return (
-    <ul aria-label={label} onDragOver={onDragOver} onDrop={onDrop}>
-      {rows.slice(0, limit).map((row, index) => (
-        <React.Fragment key={row.issue.id}>
-          {line === index && <DropLine />}
-          <MemoIssueListRow
-            issue={row.issue}
-            drag={rowDrag?.(row.issue, index)}
-            tree={
-              nest
-                ? {
-                    depth: row.depth,
-                    childCount: row.childCount,
-                    expanded: !collapsed.has(foldedParentKey(row.issue.id)),
-                    onToggle: () => {
-                      onToggle(foldedParentKey(row.issue.id));
-                    },
-                    guide: guides[index],
-                  }
-                : undefined
-            }
-          />
-        </React.Fragment>
-      ))}
-      {line !== null && line >= rows.length && <DropLine />}
-    </ul>
+    <>
+      <ul
+        ref={view.ref}
+        aria-label={label}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+      >
+        {pieces.flatMap((piece, at) =>
+          piece.kind === 'gap'
+            ? [<WindowGap key={`gap-${String(at)}`} rows={piece.rows} />]
+            : drawn.slice(piece.start, piece.end).map((row, offset) => {
+                const index = piece.start + offset;
+                return (
+                  <React.Fragment key={row.issue.id}>
+                    {line === index && <DropLine />}
+                    <MemoIssueListRow
+                      issue={row.issue}
+                      drag={rowDrag?.(row.issue, index)}
+                      tree={
+                        nest
+                          ? {
+                              depth: row.depth,
+                              childCount: row.childCount,
+                              expanded: !collapsed.has(
+                                foldedParentKey(row.issue.id)
+                              ),
+                              onToggle: () => {
+                                onToggle(foldedParentKey(row.issue.id));
+                              },
+                              guide: guides[index],
+                            }
+                          : undefined
+                      }
+                    />
+                  </React.Fragment>
+                );
+              })
+        )}
+        {line !== null && line >= rows.length && <DropLine />}
+      </ul>
+      <ReservedRows rows={rows.length - limit} />
+    </>
   );
 };
 
@@ -1103,6 +1196,11 @@ export const ListRows: React.FC<ListRowsProps> = ({
   const [headerTarget, setHeaderTarget] = React.useState<string | null>(null);
   const grabbed = React.useRef(false);
   const toggle = useLatestCallback(onToggle);
+  const [listNode, setListNode] = React.useState<HTMLDivElement | null>(null);
+  useScrollAnchor(
+    listNode,
+    sections.reduce((sum, { group }) => sum + group.issues.length, 0)
+  );
   const { shown, hidden } = splitHiddenSections(sections, collapsed);
   const drags = onStateChange !== undefined && env.canEdit;
   const foldMany = (keys: readonly string[], folded: boolean): void => {
@@ -1428,9 +1526,11 @@ export const ListRows: React.FC<ListRowsProps> = ({
 
   return (
     <div
+      ref={setListNode}
       style={
         {
           [KEY_WIDTH_VAR]: String(keyColumnCh(shown)),
+          overflowAnchor: 'none',
         } as React.CSSProperties
       }
     >
@@ -1438,6 +1538,27 @@ export const ListRows: React.FC<ListRowsProps> = ({
         const grouped = group.field !== 'none';
         const folded = collapsed.has(group.key);
         const load = grouped ? env.groupLoad?.(group.key) : undefined;
+        const listLoad =
+          grouped && load === undefined && subs === null && !nest
+            ? env.listLoad
+            : undefined;
+        const unloaded =
+          subs !== null || nest
+            ? 0
+            : load !== undefined
+              ? unreadInGroup(load)
+              : listLoad !== undefined
+                ? unreadInListGroup(
+                    listLoad,
+                    env.state,
+                    group.key,
+                    env.context.statuses
+                  )
+                : 0;
+        const whole = drawnWhole(
+          subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
+          group.key
+        );
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
         const cell = { lane: ONE_LANE, column: group.key };
@@ -1476,6 +1597,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
                 <Rows
                   rows={rowsIn(ONE_LANE, group.key)}
                   limit={limitIn(ONE_LANE, group.key)}
+                  windowed={drag === null}
                   label={group.label}
                   nest={nest}
                   collapsed={collapsed}
@@ -1516,6 +1638,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
                         <Rows
                           rows={rowsIn(sub.key, group.key)}
                           limit={limitIn(sub.key, group.key)}
+                          windowed={drag === null}
                           label={`${group.label}, ${sub.label}`}
                           nest={nest}
                           collapsed={collapsed}
@@ -1530,12 +1653,22 @@ export const ListRows: React.FC<ListRowsProps> = ({
                   );
                 })
               ))}
-            {!folded &&
-              load !== undefined &&
-              drawnWhole(
-                subs === null ? [ONE_LANE] : subs.map((sub) => sub.key),
-                group.key
-              ) && <GroupLoadFoot load={load} label={group.label} />}
+            {!folded && !whole && <ReservedRows rows={unloaded} />}
+            {!folded && whole && load !== undefined && (
+              <GroupLoadFoot
+                load={load}
+                label={group.label}
+                reserve={unloaded}
+              />
+            )}
+            {!folded && whole && listLoad !== undefined && unloaded > 0 && (
+              <GroupLoadFoot
+                load={listLoad}
+                label={group.label}
+                reserve={unloaded}
+                retries={false}
+              />
+            )}
           </section>
         );
       })}

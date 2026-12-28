@@ -497,6 +497,7 @@ def walk_page(
     last: Optional[Callable[[Issue], bool]] = None,
     completed_by_recency: bool = False,
     fill: Optional[FillBudget] = None,
+    fills: Optional[Callable[[Issue], bool]] = None,
 ) -> tuple[list[Issue], Optional[str]]:
     """One page of the issues `keep` admits, in `key` order, and the next cursor.
 
@@ -519,7 +520,9 @@ def walk_page(
     page holds `limit` matches or the fill bound is spent, so a page comes back
     short with a cursor only when the bound stopped the walk. The cursor then
     records how many issues its stretch covered, so a later page of the same
-    stretch rereads exactly those issues and its order holds.
+    stretch rereads exactly those issues and its order holds. `fills` narrows which
+    kept issues count towards that limit, so weak matches in the first stretch do
+    not end the walk before stronger ones further on are read.
     """
     position = resume_key(cursor, scope) or {}
     start = (_position(position, "t"), _position(position, "b"))
@@ -533,11 +536,14 @@ def walk_page(
     kept = [issue for issue in rows if keep(issue)]
     if fill is not None and offset == 0 and mark is None:
         deadline = time.monotonic() + fill.seconds
-        while end is not None and len(kept) < limit and stretch < fill.rows and time.monotonic() < deadline:
+        filled = sum(1 for issue in kept if fills is None or fills(issue))
+        while end is not None and filled < limit and stretch < fill.rows and time.monotonic() < deadline:
             grow = min(step, fill.rows - stretch)
             more, end = walk_teams(repositories, workspace_id, teams, end, grow)
             stretch += grow
-            kept.extend(issue for issue in more if keep(issue))
+            admitted = [issue for issue in more if keep(issue)]
+            kept.extend(admitted)
+            filled += sum(1 for issue in admitted if fills is None or fills(issue))
     ordered = merge_sorted(kept, key, descending=descending)
     if last is not None:
         ordered = [issue for issue in ordered if not last(issue)] + [issue for issue in ordered if last(issue)]

@@ -11,6 +11,7 @@ import type {
 import apiClient, { type RequestOptions } from './client';
 import { untilMergeComplete } from '../lib/labelMerge';
 import { conditionalGet, type ReadContext } from './conditional';
+import { expandTeamConfigs, TeamConfigBodySchema } from '../lib/teamConfig';
 import type { IssueListSort } from './issues';
 import type {
   CompletedWindow,
@@ -66,7 +67,6 @@ import {
   SlaSettingsReadSchema,
   StatusListReadSchema,
   StatusReadSchema,
-  TeamConfigListReadSchema,
   TeamDisplayDefaultsReadSchema,
   TeamListReadSchema,
   TeamMemberListReadSchema,
@@ -336,14 +336,25 @@ export const deleteTeam = async (
   await apiClient.delete(teamPath(workspaceId, teamId));
 };
 
+/**
+ * The request options of the team config read, which asks for the workspace
+ * statuses and labels once rather than in every team.
+ */
+const teamConfigOptions = (signal: AbortSignal | undefined): RequestOptions => {
+  const query = { share_workspace_rows: true };
+  return signal === undefined ? { query } : { query, signal };
+};
+
 /** The route every team's statuses, labels, members and cycles are read from at once. */
 export const teamConfigPath = (workspaceId: string): string =>
   `/workspaces/${workspaceId}/teams/config`;
 
 /**
  * Lists every team the caller finds with its statuses, labels, members and
- * cycles, in one request however many teams the workspace has. Handed a
- * polled query's context, the read is conditional on the held ETag.
+ * cycles, in one request however many teams the workspace has. It asks for the
+ * workspace statuses and labels once, and rebuilds each team's full lists from
+ * them; a backend that still answers the full lists reads the same. Handed a polled query's context, the read is conditional
+ * on the held ETag.
  */
 export function listTeamConfigs(
   workspaceId: string,
@@ -359,10 +370,10 @@ export function listTeamConfigs(
 ): Promise<TeamConfigRead[] | PolledResponse<TeamConfigRead[] | undefined>> {
   return conditionalGet<TeamConfigListRead, TeamConfigRead[]>(
     teamConfigPath(workspaceId),
-    TeamConfigListReadSchema,
-    signalOptions,
+    TeamConfigBodySchema,
+    teamConfigOptions,
     context,
-    (body) => (Array.isArray(body?.teams) ? body.teams : [])
+    expandTeamConfigs
   );
 }
 

@@ -105,14 +105,24 @@ export const listDocuments = async (
   return rows(response.data);
 };
 
-/** Lists every document the caller can read, for the command palette. */
+/**
+ * Lists one page of the documents the caller can read, most recently edited
+ * first. The limit is required, because the route answers its largest page
+ * without one.
+ *
+ * @param workspaceId - The workspace to list.
+ * @param query - How many documents to read.
+ * @param signal - Aborts the read.
+ * @returns The page's documents.
+ */
 export const listWorkspaceDocuments = async (
   workspaceId: string,
+  query: { limit: number },
   signal?: AbortSignal
 ): Promise<DocumentSummaryRead[]> => {
   const response = await apiClient.get<DocumentListRead>(
     workspaceDocumentsPath(workspaceId),
-    { ...signalOptions(signal), parse: DocumentListReadSchema }
+    { query, ...signalOptions(signal), parse: DocumentListReadSchema }
   );
   return rows(response.data);
 };

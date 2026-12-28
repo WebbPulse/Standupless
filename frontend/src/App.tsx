@@ -9,8 +9,9 @@
  * not a platform admin with the same 404 as a path this application does not
  * serve, which the page renders as not found.
  *
- * `/shared/:token` sits outside both, because a reader holding a share token
- * has no session to protect and no workspace slug to resolve. Putting it inside
+ * `/shared` sits outside both, because a reader holding a share token has no
+ * session to protect and no workspace slug to resolve. `/shared/:token` is the
+ * address of links sent before the token moved to the fragment. Putting it inside
  * either would make an anonymous read depend on who was asking.
  *
  * Every page under `/w/:slug` sits inside the pathless `WorkspaceLayout`
@@ -50,8 +51,17 @@
 
 import type React from 'react';
 import { Suspense, useEffect } from 'react';
-import { Route, Routes } from 'react-router-dom';
-import { lazyPage, prefetchWhenIdle } from './lib/lazyPage';
+import {
+  createRoutesFromElements,
+  Route,
+  Routes,
+  useLocation,
+} from 'react-router-dom';
+import {
+  lazyPage,
+  preloadMatchedPages,
+  prefetchWhenIdle,
+} from './lib/lazyPage';
 import Spinner from './components/ui/spinner';
 import GuestRoute from './components/routes/GuestRoute';
 import ProtectedRoute from './components/routes/ProtectedRoute';
@@ -239,8 +249,8 @@ const MemberDetail = lazyPage(() => import('./pages/members/MemberDetail'));
 const LIKELY_NEXT_PAGES = [Inbox, Reviews, Projects, Views, Cycles, TeamTriage];
 
 /** The route table itself. */
-const AppRoutes: React.FC = () => (
-  <Routes>
+const ROUTES = (
+  <>
     <Route path="/" element={<Landing />} />
     <Route element={<ShellPublicRoute />}>
       <Route path={PRIVACY_PATH} element={<Privacy />} />
@@ -262,6 +272,7 @@ const AppRoutes: React.FC = () => (
       </Route>
     </Route>
 
+    <Route path="/shared" element={<SharedView />} />
     <Route path="/shared/:token" element={<SharedView />} />
 
     <Route path="/verify-email" element={<VerifyEmail />} />
@@ -433,19 +444,31 @@ const AppRoutes: React.FC = () => (
     </Route>
 
     <Route path="*" element={<NotFound />} />
-  </Routes>
+  </>
 );
+
+/** The same table as the matcher reads it. */
+const ROUTE_OBJECTS = createRoutesFromElements(ROUTES);
 
 /**
  * Maps every path this application serves onto its page. The root boundary
  * shows the page spinner for a lazy page outside the workspace while its chunk
  * loads; pages under `/w/:slug` suspend inside the workspace layout instead.
+ *
+ * The chunk of the page the URL names starts loading as the app mounts, beside
+ * the session check rather than after it. A guarded page is not rendered until
+ * the session is back, so left to render itself it would ask for its chunk,
+ * and then its data, a full round trip later than it could.
  */
 const App: React.FC = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    preloadMatchedPages(ROUTE_OBJECTS, pathname);
+  }, [pathname]);
   useEffect(() => prefetchWhenIdle(LIKELY_NEXT_PAGES), []);
   return (
     <Suspense fallback={<Spinner />}>
-      <AppRoutes />
+      <Routes>{ROUTES}</Routes>
     </Suspense>
   );
 };

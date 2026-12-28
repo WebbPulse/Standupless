@@ -558,6 +558,12 @@ def test_a_closed_pull_request_is_not_forward_only() -> None:
         ("Merge pull request #12 from WebbPulse/abc-1-work\n\nABC-1 work", 12),
         ("ABC-1 Add a thing", None),
         ("Mentions (#5) in the middle of a title", None),
+        ("ABC-1 Add a thing (#999999999)", 999999999),
+        (f"ABC-1 Add a thing (#{'1' * 10})", None),
+        (f"ABC-1 Add a thing (#{'1' * 39})", None),
+        (f"ABC-1 Add a thing (#{'1' * 4301})", None),
+        (f"Merge pull request #{'1' * 39} from acme/work", None),
+        ("ABC-1 Add a thing (#012)", None),
         ("", None),
     ],
 )

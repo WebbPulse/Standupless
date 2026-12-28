@@ -146,7 +146,9 @@ export const ParentPrefix: React.FC<ParentPrefixProps> = ({
       className
     )}
   >
-    <span className="shrink-0 font-mono">{parent.key}</span>
+    <span className="shrink-0 font-mono max-sm:min-w-0 max-sm:shrink max-sm:truncate">
+      {parent.key}
+    </span>
     {parent.title && (
       <span className="hidden min-w-0 truncate sm:inline">{parent.title}</span>
     )}

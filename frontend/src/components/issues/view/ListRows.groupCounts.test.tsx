@@ -63,6 +63,18 @@ const context: IssueContext = {
   cycles: [],
 };
 
+/** Three teams that all use the one workspace Todo status. */
+const sharedContext: IssueContext = {
+  ...context,
+  statuses: ['team-1', 'team-2', 'team-3'].map((teamId) => ({
+    id: 'st-todo',
+    name: 'Todo',
+    category: 'unstarted',
+    position: 0,
+    team_id: teamId,
+  })),
+};
+
 /**
  * The paging of a list read as one query.
  *
@@ -88,18 +100,20 @@ const listLoad = (overrides: Partial<StatusGroupLoad>): StatusGroupLoad => ({
  * @param load - The list's paging.
  * @param groupKey - The group's key.
  * @param issues - The group's rows held.
+ * @param shown - The lists the view draws from.
  */
 const renderFigure = (
   state: Partial<ViewState>,
   load: StatusGroupLoad,
   groupKey: string,
-  issues: OrderedIssueRead[]
+  issues: OrderedIssueRead[],
+  shown: IssueContext = context
 ): void => {
   const env: IssueViewEnv = {
     slug: 'acme',
     state: { ...defaultViewState(), ...state },
-    context,
-    forTeam: () => context,
+    context: shown,
+    forTeam: () => shown,
     scaleFor: () => 'off',
     canEdit: false,
     update: vi.fn(),
@@ -149,6 +163,18 @@ describe('GroupFigure on a list read as one query', () => {
       listLoad({ unread: { 'st-todo': 9 } }),
       'unstarted:todo',
       [issue('a', null)]
+    );
+
+    expect(screen.getByText('10')).toBeInTheDocument();
+  });
+
+  it('counts a status several teams share once', () => {
+    renderFigure(
+      { groupBy: 'status' },
+      listLoad({ unread: { 'st-todo': 9 } }),
+      'unstarted:todo',
+      [issue('a', null)],
+      sharedContext
     );
 
     expect(screen.getByText('10')).toBeInTheDocument();

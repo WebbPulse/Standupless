@@ -22,13 +22,16 @@ share the workspace's `PLANNING` slot, each kind under its own namespace: a
 project or initiative posts its name alone and its name with its description
 apart, so name matches can be read first, and a document posts its own words
 apart from the words of its parent's name. Search reads these postings only once
-the backfill has written the `planning_ready` marker.
+the backfill has written the `planning_ready` marker, and reads rows from the
+last `RECENT_WINDOW` directly beside them, since the consumer posts a new row
+seconds after it is written.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
 
 from boto3.dynamodb.conditions import Key
@@ -268,6 +271,12 @@ class SearchQuery:
         prefix = self.prefix
         return prefix is None or any(token.startswith(prefix) for token in held)
 
+    def matches_some(self, tokens: Iterable[str]) -> bool:
+        """Whether some terms hold at least one of the query's words, or a word the prefix starts."""
+        held = set(tokens)
+        prefix = self.prefix
+        return bool(self.words & held) or (prefix is not None and any(token.startswith(prefix) for token in held))
+
     def matches_text(self, *parts: str | None) -> bool:
         """Whether some text, tokenized as the index tokenizes it, matches the query."""
         return self.matches(_tokens(*parts))
@@ -411,6 +420,15 @@ DOCUMENT_PARENT = "dp:"
 DOCUMENT_TERM_CAP = 1000
 """The most words and prefixes one document posts, as many as the terms its summary row keeps."""
 
+MOVES = "~moves"
+"""The team slot holding how far each unfinished team move got, which no team id names and no search reads."""
+
+RECENT_WINDOW = timedelta(minutes=5)
+"""How far back a posted search also reads planning rows directly, well past the consumer's usual few seconds."""
+
+RECENT_ROWS_MAX = 100
+"""The most recent rows of one kind a posted search reads directly, newest first."""
+
 PLANNING_READY_PARTITION = "_migrations"
 """The partition the planning backfill's marker lives in, which no workspace id names."""
 
@@ -523,6 +541,11 @@ def legacy_terms(image: Mapping[str, Any]) -> set[str]:
     return set(_tokens(*_issue_parts(image))) | _ref_terms(image)
 
 
+def _move_key(workspace_id: str, issue_id: str, move_id: str) -> dict[str, str]:
+    """The key of one team move's progress row."""
+    return {"ws_team": search_partition(workspace_id, MOVES), "term_doc": term_doc(issue_id, move_id)}
+
+
 class SearchIndexRepository:
     """Maintains and reads the term postings of one team at a time."""
 
@@ -613,6 +636,41 @@ class SearchIndexRepository:
             )
         if added:
             self._repository.put_many([{"ws_team": partition, "term_doc": term_doc(term, issue_id)} for term in added])
+
+    def move_progress(self, workspace_id: str, issue_id: str, move_id: str) -> str | None:
+        """The last comment an interrupted team move refiled.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: Names one move by its teams and stream record, so no other move resumes it.
+
+        Returns:
+            The comment id to resume after, or `None` when the move was never interrupted.
+        """
+        row = self._repository.get(_move_key(workspace_id, issue_id, move_id))
+        return str(row["comment_id"]) if row is not None else None
+
+    def save_move_progress(self, workspace_id: str, issue_id: str, move_id: str, comment_id: str) -> None:
+        """Record the last comment a team move refiled before it was interrupted.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: Names one move by its teams and stream record.
+            comment_id: The last comment whose postings are all under the new team.
+        """
+        self._repository.put({**_move_key(workspace_id, issue_id, move_id), "comment_id": comment_id})
+
+    def clear_move_progress(self, workspace_id: str, issue_id: str, move_id: str) -> None:
+        """Drop the progress of a team move that has finished.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: Names one move by its teams and stream record.
+        """
+        self._repository.delete(_move_key(workspace_id, issue_id, move_id))
 
     def planning_ready(self) -> bool:
         """Whether every project, initiative and document is posted, so search may answer them from postings.

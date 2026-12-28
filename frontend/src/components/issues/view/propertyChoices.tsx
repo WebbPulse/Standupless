@@ -270,7 +270,10 @@ export const propertyChoices = ({
     }
     case 'labels': {
       multiple = true;
-      empty = 'No labels in this team yet.';
+      empty =
+        env.listsPending === true
+          ? 'Labels are still loading.'
+          : 'No labels in this team yet.';
       const seen = new Set<string>();
       const grouped = pickableLabels(labels).sort(
         (left, right) =>
@@ -398,7 +401,10 @@ export const propertyChoices = ({
           (issues.some((issue) => issue.cycle_id === cycle.cycle_id) ||
             (cycle.status !== 'completed' && cycle.status !== 'cancelled'))
       );
-      empty = 'No cycles in this team yet.';
+      empty =
+        env.listsPending === true
+          ? 'Cycles are still loading.'
+          : 'No cycles in this team yet.';
       options = [
         { value: CLEAR, label: 'No cycle', icon: <NoneMark /> },
         ...pickerCycleOrder(cycles).map((cycle) => ({

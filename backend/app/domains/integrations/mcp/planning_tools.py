@@ -41,6 +41,7 @@ from app.common.api.schemas.planning import (
     ProjectUpdatePatch,
     ProjectUpdateRead,
 )
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.cycle_rollover import end_cycle_today, start_cycle_today_read
 from app.common.cycle_schedule import RELATIVE_CYCLES, relative_cycle
 from app.common.cycle_writes import create_cycle, delete_cycle, list_cycles, update_cycle
@@ -642,8 +643,8 @@ def _project_payload(call: ToolCall, *, nullable_fields: bool) -> dict[str, Any]
 
 def _interval(value: Any) -> int:
     """A project update cadence in days, refused unless it is one of the allowed options."""
-    if isinstance(value, str) and value.strip().isdigit():
-        value = int(value.strip())
+    if isinstance(value, str):
+        value = bounded_int(value.strip(), ID_DIGITS)
     if isinstance(value, bool) or not isinstance(value, int) or value not in INTERVAL_OPTIONS:
         options = ", ".join(str(option) for option in INTERVAL_OPTIONS)
         raise ToolError(f"update_interval_days must be one of: {options}")

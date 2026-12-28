@@ -8,12 +8,14 @@ team. And magic words count only in the pull request title and body, never in a
 commit message, so that a rebase which rewrites history cannot reclose an issue
 somebody deliberately reopened.
 
-As in Linear, only a key in the branch name, in the title, in a commit's subject
-line, or right after a magic word moves an issue's status. A key the body or a
-commit's body mentions in passing still links the pull request to the issue, and
-moves nothing. A key named after a contributing word such as `Refs` or `Updates`
-moves as the pull request opens but never finishes the issue on its merge. A key
-named after `Relates to` or `Related to` only links.
+Only a key in the branch name, a key that opens the title or a commit's subject line or
+ends it in brackets, or a key right after a magic word moves an issue's status. A key
+mentioned in passing anywhere else, later in the title or in a body, still links the
+pull request to the issue, and moves nothing. A release or back-merge pull request moves
+only the work it carries, never the ticket its own title or branch names. A key named
+after a contributing word such as `Refs` or `Updates` moves as the pull request opens
+but never finishes the issue on its merge. A key named after `Relates to` or `Related
+to` only links.
 
 A closing word finishes an issue, and so does a key the pull request names bare in
 its branch or title, as Linear treats an ID there: its merge may take a team's
@@ -31,13 +33,16 @@ import re
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_key_search import FoundKey as FoundKey
 from app.common.issue_key_search import commit_subject as commit_subject
 from app.common.issue_key_search import extract as extract
 from app.common.issue_key_search import find_closing as find_closing
 from app.common.issue_key_search import find_keys as find_keys
+from app.common.issue_key_search import is_promotion_branch as is_promotion_branch
+from app.common.issue_key_search import own_keys as own_keys
 
-_PULL_CITATION = re.compile(r"^Merge pull request #(\d+)\b|\(#(\d+)\)\s*$")
+_PULL_CITATION = re.compile(rf"^Merge pull request #({KEY_NUMBER})\b|\(#({KEY_NUMBER})\)\s*$")
 """How a commit's first line names the pull request it came from, as a squash or a merge commit writes it."""
 
 

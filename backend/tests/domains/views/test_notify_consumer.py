@@ -9,6 +9,8 @@ than a second badge.
 
 from __future__ import annotations
 
+import json
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -16,11 +18,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from webbpulse.dynamodb import table_name
-from webbpulse.http import REQUEST_CONTEXT_HEADER
+from webbpulse.http import LAMBDA_CONTEXT_HEADER, REQUEST_CONTEXT_HEADER
 
+from app.common import stream_deadline
 from app.common.core.config import settings
 from app.common.db.dynamo.comments import Comment
 from app.common.db.dynamo.comments import ws_issue as comment_partition
+from app.common.stream_deadline import RESERVE_SECONDS, Deadline
 from app.domains.views.consumers.digest import FlushSummary, flush_due
 from app.domains.views.consumers.notify import (
     build_router,
@@ -625,6 +629,81 @@ def test_a_failing_record_comes_back_as_a_batch_item_failure(
 
     assert response.status_code == 200
     assert response.json() == {"batchItemFailures": [{"itemIdentifier": "4100000000000000000001"}]}
+
+
+def _assignments(workspace: str, *sequences: str) -> "dict[str, Any]":
+    """A batch assigning one issue per sequence number to the member."""
+    return {
+        "Records": [
+            _record(
+                ISSUES_ARN,
+                "MODIFY",
+                new=_image(workspace_id=workspace, issue_id=f"01JB{sequence}", assignee_id=MEMBER),
+                event_id=f"event-{sequence}",
+                sequence_number=sequence,
+            )
+            for sequence in sequences
+        ]
+    }
+
+
+def test_a_batch_that_runs_out_of_time_returns_only_its_unprocessed_records(
+    repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Records finished before the deadline stay done and the rest come back, in order, for retry."""
+    import app.domains.views.consumers.notify as notify
+
+    clock = [0.0]
+    handled: list[str] = []
+
+    def spend_a_second(_: Any, record: "dict[str, Any]") -> int:
+        handled.append(record["dynamodb"]["SequenceNumber"])
+        clock[0] += 1.0
+        return 0
+
+    def two_seconds(raw: str | None) -> Deadline:
+        return Deadline(2.0, clock=lambda: clock[0])
+
+    monkeypatch.setattr(notify, "handle_issue_record", spend_a_second)
+    monkeypatch.setattr(stream_deadline, "deadline_from_context", two_seconds)
+
+    app = FastAPI()
+    app.include_router(notify.build_router(repositories))
+    with TestClient(app) as consumer:
+        response = consumer.post("/events", json=_assignments(workspace, "101", "102", "103", "104"))
+
+    assert response.status_code == 200
+    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "103"}, {"itemIdentifier": "104"}]}
+    assert handled == ["101", "102"]
+
+
+def test_the_notify_route_honours_the_lambda_deadline_header(
+    repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A function deadline inside the reserve, as the adapter forwards it, starts no record."""
+    import app.domains.views.consumers.notify as notify
+
+    handled: list[Any] = []
+
+    def record_call(_: Any, record: "dict[str, Any]") -> int:
+        handled.append(record)
+        return 0
+
+    monkeypatch.setattr(notify, "handle_issue_record", record_call)
+    deadline_ms = int((time.time() + RESERVE_SECONDS / 2) * 1000)
+
+    app = FastAPI()
+    app.include_router(notify.build_router(repositories))
+    with TestClient(app) as consumer:
+        response = consumer.post(
+            "/events",
+            json=_assignments(workspace, "101", "102"),
+            headers={LAMBDA_CONTEXT_HEADER: json.dumps({"request_id": "r", "deadline": deadline_ms})},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"batchItemFailures": [{"itemIdentifier": "101"}, {"itemIdentifier": "102"}]}
+    assert handled == []
 
 
 def test_a_notification_carries_the_source_of_the_change(

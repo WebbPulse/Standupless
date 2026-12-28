@@ -890,9 +890,30 @@ export interface TeamConfigRead {
   cycles: CycleRead[];
 }
 
-/** The body the workspace team config route answers with, one entry per team the caller finds. */
+/**
+ * One team's entry in the workspace team config body: its statuses and labels
+ * are only the rows that differ from the workspace's, beside the ids of the
+ * workspace rows it hides. `expandTeamConfigs` rebuilds the full lists.
+ */
+export interface TeamConfigEntryRead {
+  team_id: string;
+  statuses: StatusRead[];
+  labels: LabelRead[];
+  hidden_status_ids: string[];
+  hidden_label_ids: string[];
+  members: TeamMemberRead[];
+  cycles: CycleRead[];
+}
+
+/**
+ * The body the workspace team config route answers when asked with
+ * `share_workspace_rows`: the workspace statuses and labels once, and one
+ * entry per team the caller finds.
+ */
 export interface TeamConfigListRead {
-  teams: TeamConfigRead[];
+  workspace_statuses: StatusRead[];
+  workspace_labels: LabelRead[];
+  teams: TeamConfigEntryRead[];
 }
 
 /** A role grant on one team member. */
@@ -1351,9 +1372,12 @@ export interface IssueListRead {
   status_totals?: Record<string, number> | null;
   /**
    * The whole list's count per assignee or project id named by `totals_by`,
-   * `none` for issues with neither, on the first page when known exactly.
+   * `none` for issues with neither, on the first page when known exactly;
+   * with `totals_by=focus`, the count per Focus section.
    */
   group_totals?: Record<string, number> | null;
+  /** With `totals_by=focus`, the Focus section each issue on the page landed in, by issue id. */
+  focus_sections?: Record<string, string> | null;
 }
 
 /** A new issue submission. The key is allocated by the server. */

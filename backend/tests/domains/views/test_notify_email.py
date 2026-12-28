@@ -16,8 +16,10 @@ from webbpulse.identity.email import RecordingEmailSender
 
 from app.common.core.config import settings
 from app.common.email import reset_email_sender
+from app.domains.views.consumers import notify
 from app.domains.views.consumers.notify import handle_record
-from tests.domains.helpers import MEMBER, OWNER, sign_in
+from app.domains.views.email import excerpt
+from tests.domains.helpers import ADMIN, MEMBER, OWNER, sign_in
 from tests.domains.views.conftest import TEAM, seed_issue
 from tests.domains.views.test_notify_consumer import (
     COMMENTS_ARN,
@@ -234,3 +236,47 @@ def test_the_arn_still_has_to_name_a_known_table(
     flush_digests(repositories)
 
     assert recorder.sent == []
+
+
+def test_a_comment_is_excerpted_once_however_many_it_reaches(
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    recorder: RecordingEmailSender,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The excerpt is the same for everyone, so its cost does not grow with the audience."""
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Named", assignee_id=OWNER)
+    comment_id = "01JB0000000000000000000C3"
+    put_comment(repositories, workspace, issue["id"], comment_id, author_id=OWNER, body="over to you")
+    read: list[str] = []
+
+    def counted(body: str) -> str:
+        """The real excerpt, noting each body it was asked to cut."""
+        read.append(body)
+        return excerpt(body)
+
+    monkeypatch.setattr(notify, "excerpt", counted)
+    handle_record(
+        repositories,
+        _record(
+            COMMENTS_ARN,
+            "INSERT",
+            new=_image(
+                workspace_id=workspace,
+                issue_id=issue["id"],
+                comment_id=comment_id,
+                author_id=OWNER,
+                team_id=TEAM,
+                body="over to you",
+                mentions=[ADMIN, MEMBER],
+            ),
+        ),
+    )
+    flush_digests(repositories)
+
+    assert sorted(item.to for item in recorder.sent) == ["admin@example.com", "member@example.com"]
+    assert all("over to you" in item.text for item in recorder.sent)
+    assert read == ["over to you"]

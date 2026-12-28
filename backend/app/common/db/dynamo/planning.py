@@ -34,6 +34,9 @@ PROJECT_ORDER_INDEX = "workspace_id-project_order-index"
 
 PROJECT_ORDER_ATTRIBUTE = "project_order"
 
+ULID_TIME_LENGTH = 10
+"""The leading characters of a ULID that hold its creation time."""
+
 MIGRATION_PARTITION = "_migrations"
 """A partition no workspace id can take, holding one marker row per finished data migration."""
 
@@ -1726,6 +1729,50 @@ class PlanningRepository:
             [{"workspace_id": workspace_id, "planning_key": project_key(project_id)} for project_id in wanted]
         )
         return [as_project(item) for item in items if is_current_project(item)]
+
+    def recent_projects(self, workspace_id: str, since: datetime, *, limit: int) -> list[Project]:
+        """The current projects created since a moment, newest first.
+
+        Project ids are ULIDs, so this is one strongly consistent query of the ids
+        minted since then, and it answers a project the instant it is created.
+
+        Args:
+            workspace_id: The workspace the projects belong to.
+            since: The earliest creation time to answer.
+            limit: The most rows to read.
+
+        Returns:
+            The projects found, at most `limit`.
+        """
+        items = self._created_since(workspace_id, PROJECT_KEY_PREFIX, since, limit)
+        return [as_project(item) for item in items if is_current_project(item)]
+
+    def recent_initiatives(self, workspace_id: str, since: datetime, *, limit: int) -> list[Initiative]:
+        """The initiatives created since a moment, newest first, read as `recent_projects` reads projects.
+
+        Args:
+            workspace_id: The workspace the initiatives belong to.
+            since: The earliest creation time to answer.
+            limit: The most rows to read.
+
+        Returns:
+            The initiatives found, at most `limit`.
+        """
+        items = self._created_since(workspace_id, INITIATIVE_KEY_PREFIX, since, limit)
+        return [as_initiative(item) for item in items if is_initiative(item)]
+
+    def _created_since(self, workspace_id: str, prefix: str, since: datetime, limit: int) -> list[dict[str, Any]]:
+        """The newest rows under one ULID keyed prefix whose id was minted at or after `since`."""
+        if not workspace_id or limit <= 0:
+            return []
+        page = self._repository.query(
+            Key("workspace_id").eq(workspace_id)
+            & Key("planning_key").between(f"{prefix}{new_ulid(since)[:ULID_TIME_LENGTH]}", f"{prefix}~"),
+            limit=limit,
+            ascending=False,
+            consistent=True,
+        )
+        return list(page.items)
 
     def get_milestone(self, workspace_id: str, project_id: str, milestone_id: str) -> ProjectMilestone | None:
         """One milestone of one project, or `None`.

@@ -22,6 +22,7 @@ from urllib.parse import quote
 import httpx
 from webbpulse.integrations.github import GitHubError, GitHubNotFound
 
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.domains.integrations.github_issues import _identifier, _is_sha, _object, _request, repository_path
 
 DEPLOYMENT_PAGE_SIZE = 30
@@ -264,21 +265,30 @@ _PASSED_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 
 @dataclass(frozen=True)
 class DeploymentRun:
-    """One deployment of a commit: its id, its newest status, and the Actions job behind it, if any."""
+    """One deployment of a commit: its id, its newest status, and the Actions job behind it, if any.
+
+    `unreadable_job` marks a status that links an Actions job whose id is too long
+    to be one, which is not the same as having no job behind it.
+    """
 
     deployment_id: int
     state: str | None
     job_id: int | None
+    unreadable_job: bool = False
 
 
-def _job_id(status: Mapping[str, Any]) -> int | None:
-    """The Actions job a deployment status links to, or `None` when something else deployed it."""
+def _linked_job(status: Mapping[str, Any]) -> tuple[int | None, bool]:
+    """The Actions job a deployment status links to, and whether it links one whose id cannot be read.
+
+    `(None, False)` means something other than Actions deployed it.
+    """
     for name in ("log_url", "target_url"):
         value = status.get(name)
         match = _JOB_LINK.search(value) if isinstance(value, str) else None
         if match is not None:
-            return int(match.group(1))
-    return None
+            job_id = bounded_int(match.group(1), ID_DIGITS)
+            return job_id, job_id is None
+    return None, False
 
 
 def _deployment_runs(
@@ -299,7 +309,8 @@ def _deployment_runs(
         statuses = _request("GET", statuses_path, token=token, client=client)
         newest = statuses[0] if isinstance(statuses, list) and statuses and isinstance(statuses[0], Mapping) else {}
         state = newest.get("state")
-        runs.append(DeploymentRun(deployment_id, state if isinstance(state, str) else None, _job_id(newest)))
+        job_id, unreadable_job = _linked_job(newest)
+        runs.append(DeploymentRun(deployment_id, state if isinstance(state, str) else None, job_id, unreadable_job))
     return sorted(runs, key=lambda run: run.deployment_id, reverse=True)
 
 
@@ -358,12 +369,13 @@ def deploy_verdict(
     job's deployment only when the job starts: the first job's success can arrive
     while it is the only deployment there is. So the workflow run behind each
     deployment is judged whole. Anything unfinished answers running, before any
-    failure, since a re-run in progress may yet pass.
+    failure, since a re-run in progress may yet pass. A deployment whose Actions job
+    cannot be read counts as unfinished, since nothing shows its run has ended.
     """
     if not _is_sha(sha):
         raise ValueError("a deploy verdict needs a commit sha")
     runs = _deployment_runs(token, repository_id, sha, environment, client=client)
-    if not runs:
+    if not runs or any(run.unreadable_job for run in runs):
         return DEPLOY_RUNNING
     verdicts = {
         _external_verdict([run for run in runs if run.job_id is None]),

@@ -17,6 +17,7 @@ vi.mock('../../api/documents', () => ({
 }));
 
 vi.mock('../../api/views', () => ({
+  searchAll: () => Promise.resolve({ results: [], documents: [] }),
   search: () => Promise.resolve([]),
 }));
 

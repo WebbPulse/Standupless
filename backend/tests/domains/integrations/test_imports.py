@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from webbpulse.audit import AuditQuery
 
 from app.common import issue_import
+from app.common.csv_import import MAX_CELL_BYTES
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.team_config import Label, label_key
 from app.domains.integrations.consumers import import_jobs
@@ -147,6 +148,20 @@ def test_the_dry_run_reports_every_row_and_writes_nothing(
     assert first["source_key"] == "PROJ-1"
     assert team_issues(repositories) == []
     assert [label.name for label in repositories.team_config.list_labels(WORKSPACE, TEAM)] == ["BUG"]
+
+
+def test_the_dry_run_quotes_only_the_start_of_a_huge_cell(client: TestClient, workspace: str, bucket: str) -> None:
+    """A status, assignee or estimate filling the largest cell is quoted as a short prefix in its row problem."""
+    sign_in(client, ADMIN)
+    huge = "x" * MAX_CELL_BYTES
+    csv = f"Summary,Status,Assignee,Story points\nFix login,{huge},{huge},{huge}\n"
+
+    response = client.post(f"/api/workspaces/{WORKSPACE}/imports/preview", json=body(csv))
+
+    assert response.status_code == 200, response.text
+    problems = {problem["field"]: problem["message"] for problem in response.json()["problems"]}
+    assert set(problems) == {"status", "assignee", "estimate"}
+    assert all(len(message) < 200 and f"'{'x' * 80}...'" in message for message in problems.values())
 
 
 def test_an_import_writes_new_keys_and_keeps_the_source_key(

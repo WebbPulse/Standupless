@@ -322,3 +322,14 @@ def test_an_initiative_names_who_last_wrote_its_description(
     [row] = listed["initiatives"]
     assert row["description"] == "Second"
     assert row["description_updated_by"] == MEMBER
+
+
+def test_an_oversized_update_cadence_names_the_options(
+    client: TestClient, repositories: Any, planning: dict[str, str]
+) -> None:
+    """A cadence too long to read is refused like any other the tool does not offer."""
+    secret = mint_for(repositories, MEMBER, PROJECTS)
+
+    refused = refusal(tool(client, secret, "create_initiative", {"name": "Grow", "update_interval_days": "1" * 4301}))
+
+    assert "update_interval_days must be one of" in refused

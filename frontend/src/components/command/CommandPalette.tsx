@@ -117,7 +117,6 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { useQueryAuth } from '@webbpulse/auth/react';
-import { listWorkspaceDocuments } from '../../api/documents';
 import { getIssueByKey } from '../../api/issues';
 import { listFavorites } from '../../api/favorites';
 import { listCycles } from '../../api/planning';
@@ -140,8 +139,10 @@ import {
   useCustomerPages,
   useCustomerSearch,
 } from '../../hooks/useCustomerPages';
+import { useDocumentChoices } from '../../hooks/useDocumentChoices';
 import { useInitiatives } from '../../hooks/useInitiatives';
-import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
+import { useProjectMatches, withProjects } from '../../hooks/useProjectLookup';
+import { usePagedWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
 import type { PalettePicker } from '../../hooks/useCommandPalette';
 import { isFeatureOn } from '../../lib/features';
 import { LOG_OUT_KEYS } from '../../lib/logOut';
@@ -223,7 +224,6 @@ import {
   statusesKey,
   templatesKey,
   viewsKey,
-  workspaceDocumentsKey,
 } from '../../lib/queryKeys';
 import {
   hasIndexableTerm,
@@ -256,7 +256,6 @@ import {
   TemplateListReadSchema,
 } from '../../api/schemas.generated';
 import {
-  DocumentSummaryReadArraySchema,
   FavoriteReadArraySchema,
   SearchResultReadArraySchema,
   StatusReadArraySchema,
@@ -680,7 +679,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
       parse: SearchResultReadArraySchema,
       intervalMs: POLL_MS,
       enabled,
-      queryKey: searchKey(workspaceId, deferred, ''),
+      queryKey: searchKey(workspaceId, deferred, '', 'issues'),
       auth,
     }
   );
@@ -689,16 +688,10 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const customersOn = isFeatureOn(workspace, 'customers');
   const documentsOn = isFeatureOn(workspace, 'documents');
 
-  const { data: documents } = usePolledQuery(
-    ({ signal }) => listWorkspaceDocuments(workspaceId, signal),
-    {
-      parse: DocumentSummaryReadArraySchema,
-      intervalMs: POLL_MS,
-      enabled:
-        documentsOn && page === 'root' && workspaceId !== '' && deferred !== '',
-      queryKey: workspaceDocumentsKey(workspaceId),
-      auth,
-    }
+  const { documents } = useDocumentChoices(
+    workspaceId,
+    deferred,
+    documentsOn && page === 'root' && deferred !== '' && !isKey
   );
 
   const members = useWorkspaceMembers(
@@ -745,10 +738,19 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
     }
   );
 
-  const { projects } = useWorkspaceProjects(
+  const { projects: firstProjects } = usePagedWorkspaceProjects(
     workspaceId,
     '',
-    searching || page === 'projects'
+    page === 'projects'
+  );
+  const { projects: foundProjects, isSearching: projectsSearching } =
+    useProjectMatches(workspaceId, deferred, searching || page === 'projects');
+  const projects = useMemo(
+    () =>
+      page === 'projects'
+        ? withProjects(firstProjects, foundProjects)
+        : foundProjects,
+    [page, firstProjects, foundProjects]
   );
 
   const { data: cycleList } = usePolledQuery(
@@ -1894,7 +1896,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
 
     if (!isKey && deferred !== '' && documentsOn) {
       const found = rank(
-        (documents ?? []).map((row) => ({
+        documents.map((row) => ({
           id: `document-${row.document_id}`,
           label: row.title,
           hint: row.parent_name,
@@ -2135,7 +2137,7 @@ const PaletteBody: React.FC<Omit<CommandPaletteProps, 'open'>> = ({
   const empty =
     page === 'root' && deferred !== '' && !isKey && !indexable
       ? `Type at least ${String(MIN_TERM)} characters to search.`
-      : isLoading && enabled
+      : (isLoading && enabled) || (page === 'projects' && projectsSearching)
         ? 'Searching'
         : page === 'template' && (templateList?.templates.length ?? 0) === 0
           ? 'This team has no templates yet.'

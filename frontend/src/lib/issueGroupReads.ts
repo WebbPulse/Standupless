@@ -83,18 +83,23 @@ export interface PageRun {
 /**
  * The value a list's per-group counts are keyed by for one issue: its
  * assignee or project id when the read was grouped by one, `none` when the
- * issue has neither, and otherwise `triage` for an issue waiting in triage
+ * issue has neither, the Focus section the server placed it in when the read
+ * was grouped by Focus, and otherwise `triage` for an issue waiting in triage
  * and its status id for any other.
  *
  * @param issue - The issue.
  * @param query - The list's filters, naming the grouping counted.
+ * @param sections - The Focus section of each issue on the page read, by id.
  * @returns The key its group is counted under.
  */
 export const unreadKeyOf = (
   issue: OrderedIssueRead,
-  query: IssueListFilters
+  query: IssueListFilters,
+  sections?: Readonly<Record<string, string>> | null
 ): string => {
   switch (query.totals_by) {
+    case 'focus':
+      return sections?.[issue.id] ?? NONE;
     case 'assignee':
       return issue.assignee_id ?? NONE;
     case 'project':
@@ -123,18 +128,18 @@ const pageGroupTotals = (
  * Takes a page's rows off the counts still unread, never below zero.
  *
  * @param unread - The counts still unread, by key.
- * @param issues - The rows a page read.
+ * @param page - The page read, its rows and the Focus section of each.
  * @param query - The list's filters, naming the grouping counted.
  * @returns The counts left unread.
  */
 const readOff = (
   unread: Readonly<Record<string, number>>,
-  issues: readonly OrderedIssueRead[],
+  page: Pick<IssueListRead, 'issues' | 'focus_sections'>,
   query: IssueListFilters
 ): Record<string, number> => {
   const left: Record<string, number> = { ...unread };
-  for (const issue of issues) {
-    const key = unreadKeyOf(issue, query);
+  for (const issue of page.issues) {
+    const key = unreadKeyOf(issue, query, page.focus_sections);
     const held = left[key];
     if (held !== undefined) left[key] = Math.max(0, held - 1);
   }
@@ -205,7 +210,7 @@ export const readPageRun = async (
       syncedAt = page.synced_at ?? null;
       unread = pageGroupTotals(page, query);
     }
-    if (unread !== null) unread = readOff(unread, page.issues, query);
+    if (unread !== null) unread = readOff(unread, page, query);
   }
   return run();
 };
