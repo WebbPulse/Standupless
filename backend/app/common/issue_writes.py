@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable, Collection, Mapping, Optional, Union
@@ -47,10 +47,10 @@ from app.common.issue_archive import archive_issue, unarchive_issue
 from app.common.issue_descriptions import get_description_version, record_description_version, seal_latest_version
 from app.common.issue_filters import ME, NONE, IssueFilter, estimate_value
 from app.common.issue_group_pages import GROUP_SORTS, group_page, group_status
-from app.common.issue_keyed_overflow import person_index_overflows
-from app.common.issue_keyed_reads import keyed_rows, project_rows
+from app.common.issue_keyed_reads import project_rows
 from app.common.issue_keys import current_all
 from app.common.issue_mentions import record_issue_mentions
+from app.common.issue_person_reads import match_subscriptions, person_read
 from app.common.issue_privacy import issue_reader
 from app.common.issue_rules import (
     TRIAGE_STATUS_ID,
@@ -373,16 +373,15 @@ def list_issues(
         return [], None
 
     require_customer_list_reader(context, wanted.needs_customers, sort)
-    overflows = subscribed and person_index_overflows(repositories, context, wanted, subscribed)
-    if overflows:
-        wanted = replace(wanted, subscriber_ids=frozenset({context.user_id}))
     wanted = resolve_issue_filter(repositories, context.workspace_id, teams, wanted, sort=sort)
-    overflows = overflows or (not subscribed and person_index_overflows(repositories, context, wanted, subscribed))
+    person = person_read(repositories, context, wanted, subscribed, teams)
+    if person.overflows and subscribed:
+        wanted = match_subscriptions(repositories, context, wanted)
     categories = team_categories or TeamCategories(repositories, context.workspace_id)
     needs_categories = wanted.needs_categories
 
     mode = "subscribed" if subscribed else "all"
-    if overflows:
+    if person.overflows:
         mode += "+walk"
     direction = "reverse" if reverse else "forward"
     if completed_by_recency:
@@ -392,7 +391,7 @@ def list_issues(
     )
     ranks = status_ranks(repositories, context.workspace_id, teams) if sort == "status_asc" else None
     readable = issue_reader(repositories, context)
-    keyed = None if overflows else keyed_rows(repositories, context, wanted, subscribed, teams)
+    keyed = person.rows
     if keyed is None:
         keyed = project_rows(repositories, context.workspace_id, wanted, teams)
     if keyed is None and wanted.archived_only:

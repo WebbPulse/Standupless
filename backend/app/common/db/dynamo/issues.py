@@ -2052,26 +2052,6 @@ class IssueRepository:
         )
         return [str(item["issue_id"]) for item in items]
 
-    def count_created_by(self, workspace_id: str, user_id: str, *, up_to: int) -> int:
-        """How many issues one person created in one workspace, counted no further than `up_to`."""
-        if not workspace_id or not user_id:
-            return 0
-        return self._repository.count(
-            Key("created_by").eq(user_id) & Key("workspace_id").eq(workspace_id),
-            index_name=CREATOR_INDEX,
-            up_to=up_to,
-        )
-
-    def count_for_assignee(self, workspace_id: str, assignee_id: str, *, up_to: int) -> int:
-        """How many issues are assigned to one person in one workspace, counted no further than `up_to`."""
-        if not workspace_id or not assignee_id:
-            return 0
-        return self._repository.count(
-            Key("ws_assignee").eq(ws_assignee(workspace_id, assignee_id)),
-            index_name=ASSIGNEE_UPDATED_INDEX,
-            up_to=up_to,
-        )
-
     def iter_for_assignee(self, workspace_id: str, assignee_id: str, *, max_items: int = 1000) -> list[Issue]:
         """Every issue assigned to one person in one workspace, newest first and capped."""
         if not workspace_id or not assignee_id:
