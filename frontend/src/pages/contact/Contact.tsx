@@ -16,7 +16,7 @@ import PublicShell from '../../components/layout/PublicShell';
 import { PUBLIC_CONTAINER } from '../../components/layout/publicStyles';
 import TextLink from '../../components/ui/link';
 import { cn } from '@webbpulse/ui';
-import { LEGAL_CONTACT_EMAIL } from '../../lib/legal';
+import { LEGAL_CONTACT_EMAIL, LEGAL_OPERATOR } from '../../lib/legal';
 import { PRIVACY_PATH, REFUNDS_PATH } from '../../lib/paths';
 
 /** The document title while this page is showing. */
@@ -89,8 +89,8 @@ const Contact: React.FC = () => {
               Contact
             </h1>
             <p className="max-w-md text-[17px] leading-relaxed text-text-muted">
-              Standupless is built and run by an individual software engineer.
-              Every message reaches that person directly.
+              Standupless is built and run by {LEGAL_OPERATOR}. One address
+              answers every kind of question.
             </p>
           </div>
           <a

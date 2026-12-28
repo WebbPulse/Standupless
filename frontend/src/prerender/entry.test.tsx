@@ -50,7 +50,7 @@ describe('buildSite', () => {
     expect(file('refunds/index.html')).toContain(
       'Cancellation and Refund Policy'
     );
-    expect(file('contact/index.html')).toContain('tyler@webbpulse.com');
+    expect(file('contact/index.html')).toContain('support@webbpulse.com');
     expect(file('download/index.html')).toContain(
       'releases/download/desktop-latest/Standupless-mac.dmg'
     );
@@ -59,6 +59,26 @@ describe('buildSite', () => {
     expect(file('index.html')).toContain(
       'Issues, cycles and projects for software teams'
     );
+  });
+
+  it('names WebbPulse as the operator on the policy and contact pages', () => {
+    for (const page of ['terms', 'privacy', 'contact']) {
+      expect(file(`${page}/index.html`)).toMatch(
+        /run by (?:<!-- -->)?WebbPulse/
+      );
+    }
+  });
+
+  it('names no individual on any public page or in its footer', () => {
+    const pages = files.filter((entry) => entry.fileName.endsWith('.html'));
+    expect(pages).toHaveLength(7);
+    for (const { contents } of pages) {
+      expect(contents).toContain('<footer');
+      expect(contents).not.toMatch(/tyler/i);
+      expect(contents).not.toMatch(
+        /an individual|personal project|the person who runs|founder/i
+      );
+    }
   });
 
   it('leaves the signed out marker off every page', () => {

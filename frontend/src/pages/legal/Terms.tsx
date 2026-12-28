@@ -20,7 +20,7 @@ import {
   useLegalDocumentTitle,
 } from './frame';
 import { PRICING_PATH, PRIVACY_PATH, REFUNDS_PATH } from '../../lib/paths';
-import { LEGAL_GOVERNING_STATE } from '../../lib/legal';
+import { LEGAL_GOVERNING_STATE, LEGAL_OPERATOR } from '../../lib/legal';
 
 /** The terms of service page. */
 const Terms: React.FC = () => {
@@ -34,10 +34,10 @@ const Terms: React.FC = () => {
     >
       <LegalSection {...legalSectionStyle} heading="1. Who we are">
         <p>
-          Standupless is a personal project run by an individual software
-          engineer, not a company. These terms have not been reviewed by a
-          lawyer. By creating an account or using Standupless you agree to them.
-          Questions go to <ContactLink className={CONTACT_LINK_CLASS} />.
+          Standupless is run by {LEGAL_OPERATOR}. These terms have not been
+          reviewed by a lawyer. By creating an account or using Standupless you
+          agree to them. Questions go to{' '}
+          <ContactLink className={CONTACT_LINK_CLASS} />.
         </p>
       </LegalSection>
 
@@ -144,9 +144,9 @@ const Terms: React.FC = () => {
 
       <LegalSection {...legalSectionStyle} heading="9. Limits on liability">
         <p>
-          To the extent the law allows, Standupless and the person who runs it
-          are not liable for indirect or consequential losses, or for lost data,
-          profits or business, arising from your use of the service.
+          To the extent the law allows, {LEGAL_OPERATOR} is not liable for
+          indirect or consequential losses, or for lost data, profits or
+          business, arising from your use of the service.
         </p>
       </LegalSection>
 

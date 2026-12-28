@@ -30,7 +30,7 @@ def _trim(text: str, room: int) -> str:
 
 
 def branch_name(key: str, title: str, branch_format: str = DEFAULT_BRANCH_FORMAT, handle: str = "") -> str:
-    """`eng-12-fix-the-login-page`, `tyler/eng-12-fix-the-login-page` or `eng-12`, never over `BRANCH_MAX`.
+    """`eng-12-fix-the-login-page`, `sam/eng-12-fix-the-login-page` or `eng-12`, never over `BRANCH_MAX`.
 
     The handle is shortened before the key is ever cut, and a format needing a
     handle falls back to the key and title when there is none.
