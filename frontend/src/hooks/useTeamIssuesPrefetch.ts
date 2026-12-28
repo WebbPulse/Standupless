@@ -6,11 +6,18 @@
  * itself lays it in, under the key the mounted collection reads. A team with
  * no default, the common case, then paints from that read; one whose default
  * names another display reads once more, for that display.
+ *
+ * On a warm load the display defaults come from this device in the same pass
+ * as the team and the last rows read, so there is no wait to read beside. The
+ * page then holds its issue view back for one task, in which the read goes
+ * out for the team's own display, because drawing that view from the rows on
+ * the device keeps the main thread busy and nothing it asks for leaves until
+ * it is done. Only the first issue view of a page load is held, when a
+ * placeholder is already on screen; later ones open at once.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { IssueListFilters } from '../api/issues';
-import type { ViewLayout } from '../api/views';
 import {
   parseViewState,
   viewStateQuery,
@@ -23,7 +30,7 @@ import {
   statusGroupPlan,
   viewGroupsByStatus,
 } from '../lib/statusGroupLoading';
-import { teamDefaultState } from '../lib/teamDisplay';
+import { currentLocalStore } from '../lib/localStore/current';
 import { readScopeDisplay, withScopeDisplay } from '../lib/teamIssueScope';
 import { prefetchIssueCollection } from './useIssueCollection';
 import { prefetchGroupStatuses } from './useGroupStatuses';
@@ -35,19 +42,31 @@ export interface TeamIssuesFirstRead {
   scopeKey: string;
   /** The fixed part of the query, such as the team and the preset. */
   scope: IssueListFilters;
-  layout: ViewLayout;
   /** The URL's search parameters as the page holds them. */
   params: URLSearchParams;
   /** Where the viewer's display for this preset is remembered. */
   displayKey: string;
+  /**
+   * The display the page opens with under the URL's: the team's default once
+   * its display defaults are known, the built-in display until then.
+   */
+  base: ViewState;
 }
 
+/** Whether an issue view has been let through since the page loaded. */
+let openedThisLoad = false;
+
+/** Forgets that an issue view was let through, as a new page load starts. */
+export const resetTeamIssuesOpened = (): void => {
+  openedThisLoad = false;
+};
+
 /**
- * The display a team page opens with before its display defaults are known:
- * the built-in display for the layout, the remembered display for the preset
- * when the URL sets none of its own, and whatever the URL sets on top.
+ * The display a team page opens with: its base display, the remembered
+ * display for the preset when the URL sets none of its own, and whatever the
+ * URL sets on top.
  *
- * @param read - The page's scope, layout, URL and memory key.
+ * @param read - The page's scope, URL, memory key and base display.
  * @returns The view state the page opens with.
  */
 const teamIssuesFirstState = (
@@ -56,13 +75,13 @@ const teamIssuesFirstState = (
   const params =
     withScopeDisplay(read.params, readScopeDisplay(read.displayKey)) ??
     read.params;
-  return parseViewState(params, teamDefaultState(read.layout, null));
+  return parseViewState(params, read.base);
 };
 
 /**
- * The query a team page opens with before its display defaults are known.
+ * The query a team page opens with.
  *
- * @param read - The page's scope, layout, URL and memory key.
+ * @param read - The page's scope, URL, memory key and base display.
  * @returns The list filters and sort the page's collection will read.
  */
 export const teamIssuesFirstQuery = (
@@ -100,27 +119,42 @@ const prefetchStatusGroups = async (
 };
 
 /**
- * Prefetches the team page's first issues read while `read` is given, and
- * claims the secondary-reads gate so the shell's badges wait behind it. Pass
- * null once the display defaults have landed, when the page reads for itself.
- * `scope` should keep its identity between renders, as a memoized value does.
+ * Prefetches the team page's first issues read, and claims the secondary-reads
+ * gate so the shell's badges wait behind it. While the display defaults are
+ * still out the read is made beside them. Once they are known, the first issue
+ * view of the page load is held back until the read has been sent; a view the
+ * local store may answer, and every later view, is not held and reads for
+ * itself. `scope` and `base` should keep their identity between renders, as
+ * memoized values do.
  *
  * @param read - What the first read is for, or null to start nothing.
+ * @param defaultsReady - Whether the display defaults are known, so the page
+ *   could mount its issue view.
+ * @returns False while the page should hold its issue view back for the read.
  */
 export const useTeamIssuesPrefetch = (
-  read: TeamIssuesFirstRead | null
-): void => {
+  read: TeamIssuesFirstRead | null,
+  defaultsReady: boolean
+): boolean => {
+  const [opened, setOpened] = useState(openedThisLoad);
   const workspaceId = read?.workspaceId ?? '';
+  const holding =
+    read !== null &&
+    defaultsReady &&
+    !opened &&
+    currentLocalStore(workspaceId) === null;
+  const active = read !== null && (!defaultsReady || holding);
   const scopeKey = read?.scopeKey ?? '';
   const scope = read?.scope;
-  const layout = read?.layout;
+  const base = read?.base;
   const search = read?.params.toString();
   const displayKey = read?.displayKey;
   useEffect(() => {
     if (
+      !active ||
       workspaceId === '' ||
       scope === undefined ||
-      layout === undefined ||
+      base === undefined ||
       search === undefined ||
       displayKey === undefined
     ) {
@@ -128,7 +162,7 @@ export const useTeamIssuesPrefetch = (
     }
     const state = teamIssuesFirstState({
       scope,
-      layout,
+      base,
       params: new URLSearchParams(search),
       displayKey,
     });
@@ -146,7 +180,18 @@ export const useTeamIssuesPrefetch = (
       return;
     }
     void prefetchIssueCollection(workspaceId, scopeKey, query);
-  }, [workspaceId, scopeKey, scope, layout, search, displayKey]);
+  }, [active, workspaceId, scopeKey, scope, base, search, displayKey]);
+  useEffect(() => {
+    if (!holding) return undefined;
+    const sent = setTimeout(() => {
+      openedThisLoad = true;
+      setOpened(true);
+    }, 0);
+    return () => {
+      clearTimeout(sent);
+    };
+  }, [holding]);
+  return !holding;
 };
 
 export default useTeamIssuesPrefetch;
