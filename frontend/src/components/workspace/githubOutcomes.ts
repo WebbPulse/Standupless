@@ -78,6 +78,12 @@ export const GITHUB_OUTCOMES: Record<string, GithubOutcome | undefined> = {
     message:
       'Standupless could not check that your GitHub account can reach that installation. Press Connect GitHub to try again.',
   },
+  not_admin: {
+    tone: 'danger',
+    title: 'GitHub was not connected',
+    message:
+      'Only a workspace admin can connect GitHub. Ask an admin to connect it.',
+  },
   unbound: {
     tone: 'info',
     title: 'Not connected to a workspace',

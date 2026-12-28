@@ -39,6 +39,12 @@ export const DISCORD_OUTCOMES: Record<string, ReturnOutcome | undefined> = {
     message:
       'That Discord server is connected to another Standupless workspace. Remove it there first.',
   },
+  not_admin: {
+    tone: 'danger',
+    title: 'Discord was not connected',
+    message:
+      'Only a workspace admin can connect Discord. Ask an admin to connect it.',
+  },
   not_configured: {
     tone: 'danger',
     title: 'Discord is not available',

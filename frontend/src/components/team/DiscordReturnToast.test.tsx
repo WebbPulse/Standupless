@@ -30,6 +30,7 @@ describe('the Discord return toast', () => {
       'error',
       'invalid_state',
       'discord_guild_taken',
+      'not_admin',
       'not_configured',
     ]) {
       expect(DISCORD_OUTCOMES[code]).toBeDefined();
