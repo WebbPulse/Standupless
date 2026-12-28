@@ -101,7 +101,7 @@ describe('withEmailNotVerifiedSignal', () => {
     expect(emailNotVerifiedToken()).toBeNull();
   });
 
-  it('records nothing for a refusal of a request with no bearer', async () => {
+  it('records nothing for a refusal of a signed-out request', async () => {
     await answering(json(REFUSAL, 403))('https://api.test/api/workspaces');
 
     expect(emailNotVerifiedToken()).toBeNull();

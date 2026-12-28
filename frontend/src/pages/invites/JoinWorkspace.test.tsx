@@ -111,9 +111,12 @@ describe('JoinWorkspace', () => {
     expect(previewInviteLink).not.toHaveBeenCalled();
   });
 
-  it.each(['/join#token=tok-abc', '/join?token=tok-abc'])(
-    'keeps the token from %s in this tab and out of the way back',
-    async (address) => {
+  it.each([
+    { label: 'the URL fragment', address: '/join#token=tok-abc' },
+    { label: 'the query string', address: '/join?token=tok-abc' },
+  ])(
+    'keeps the token from $label in this tab and out of the way back',
+    async ({ address }) => {
       useAuthMock.mockReturnValue(session());
       const signedOut = renderPage(address);
 

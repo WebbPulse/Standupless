@@ -19,10 +19,16 @@ describe('parseRealtimeUrl', () => {
     expect(parseRealtimeUrl('ws://localhost:3001')).toBe('ws://localhost:3001');
   });
 
-  it.each([undefined, '', 'https://example.com', 'wss://host/path?token=x', 3])(
-    'refuses %s',
-    (value) => {
-      expect(parseRealtimeUrl(value)).toBe('');
-    }
-  );
+  it.each([
+    { label: 'a missing value', value: undefined },
+    { label: 'an empty string', value: '' },
+    { label: 'an https URL', value: 'https://example.com' },
+    {
+      label: 'a wss URL with a query string',
+      value: 'wss://host/path?token=x',
+    },
+    { label: 'a number', value: 3 },
+  ])('refuses $label', ({ value }) => {
+    expect(parseRealtimeUrl(value)).toBe('');
+  });
 });

@@ -148,9 +148,12 @@ describe('AcceptInvite', () => {
     expect(acceptInvite).not.toHaveBeenCalled();
   });
 
-  it.each(['/invites/accept#token=tok-abc', '/invites/accept?token=tok-abc'])(
-    'redeems the token from %s once the visitor is back from signing in',
-    async (address) => {
+  it.each([
+    { label: 'the URL fragment', address: '/invites/accept#token=tok-abc' },
+    { label: 'the query string', address: '/invites/accept?token=tok-abc' },
+  ])(
+    'redeems the token from $label once the visitor is back from signing in',
+    async ({ address }) => {
       useAuthMock.mockReturnValue(session());
       const signedOut = renderPage(address);
       expect(screen.getByText(/^login /)).not.toHaveTextContent('tok-abc');
