@@ -21,6 +21,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.discord import DiscordInstallation, discord_install_key
 from app.domains.integrations.chat.destinations import turn_off
 from app.domains.integrations.discord import api
+from app.domains.integrations.install_admin import NOT_ADMIN, is_current_admin
 
 _log = logging.getLogger(__name__)
 
@@ -57,9 +58,12 @@ class BotUnavailable(Exception):
 def bind(repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]) -> DiscordInstallation:
     """Record the server an install answer names as this workspace's installation, or `InstallRejected`.
 
+    The person must be an admin of the workspace now, not only when the install started.
     The user access token the answer also carries is never stored: the bot acts
     with the App's own token, so the installer's grant is not needed again.
     """
+    if not is_current_admin(repositories, workspace_id, user_id):
+        raise InstallRejected(NOT_ADMIN)
     guild = answer.get("guild") or {}
     guild_id = str(guild.get("id", "") if isinstance(guild, Mapping) else "")
     if not guild_id.isdigit():

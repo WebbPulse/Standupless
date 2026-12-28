@@ -18,8 +18,14 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import Installation, install_key
 from app.domains.integrations import github_api, github_oauth, install_state
 from app.domains.integrations.install_state import GITHUB_BINDING, mint_state
-from tests.domains.helpers import ADMIN, OWNER, make_workspace, sign_in
-from tests.domains.integrations.conftest import INSTALLATION_ID, OTHER_WORKSPACE, WORKSPACE, FakeInstallationClient
+from tests.domains.helpers import ADMIN, MEMBER, OWNER, make_workspace, sign_in
+from tests.domains.integrations.conftest import (
+    INSTALLATION_ID,
+    OTHER_WORKSPACE,
+    WORKSPACE,
+    FakeInstallationClient,
+    lose_admin,
+)
 
 APP_ID = "123456"
 
@@ -191,6 +197,24 @@ def test_a_state_minted_without_a_binder_binds_nothing(
 
     assert query["github"] == ["invalid_state"]
     assert repositories.github.get_installation(WORKSPACE) is None
+
+
+@pytest.mark.parametrize("change", ["member", "demoted", "suspended", "removed"])
+def test_a_state_whose_person_is_not_a_current_admin_binds_nothing(
+    client: TestClient, workspace: str, repositories: Any, github: FakeInstallationClient, change: str
+) -> None:
+    """A valid state for a member, or for an admin demoted, suspended or removed since, is refused."""
+    user_id = MEMBER if change == "member" else ADMIN
+    state, _ = mint_state(WORKSPACE, user_id, binder=BINDER)
+    lose_admin(repositories, change)
+
+    path, query = _callback(client, code="a-code", installation_id=INSTALLATION_ID, setup_action="install", state=state)
+
+    assert path == "/w/acme/settings"
+    assert query["github"] == ["not_admin"]
+    assert repositories.github.installation_by_id(INSTALLATION_ID) is None
+    assert repositories.github.get_installation(WORKSPACE) is None
+    assert github.clients == 0
 
 
 def test_a_state_is_redeemed_once(

@@ -24,6 +24,7 @@ from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import Installation, Repository_, RepositoryReleaseSource, install_key, repo_key
 from app.domains.integrations import github_api
+from app.domains.integrations.install_admin import NOT_ADMIN, is_current_admin
 
 if TYPE_CHECKING:  # pragma: no cover
     from webbpulse.integrations.github import AppInstallation, GitHubAppClient
@@ -135,6 +136,8 @@ def bind_installation(
     """Bind a just finished install to the workspace whose signed state came back.
 
     Answers `installed` or `updated`, or raises `BindRejected` naming why not. The
+    person who started the install must be an admin of the workspace now, not only
+    when the state was minted, which is checked before GitHub is asked anything. The
     installation must be this App's, must not already belong to another workspace,
     and the workspace must not already hold a different one. An installation not yet
     bound anywhere must also have been created after the state was minted, judged
@@ -149,6 +152,8 @@ def bind_installation(
     A workspace still holding an installation GitHub no longer knows, because the
     uninstall webhook has not landed yet, is cleared so a reinstall can bind.
     """
+    if not is_current_admin(repositories, workspace_id, installed_by):
+        raise BindRejected(NOT_ADMIN)
     with github_api.app_client() as client:
         return _bind(
             client,

@@ -17,6 +17,7 @@ from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.slack import SlackInstallation, slack_install_key
 from app.domains.integrations.chat.destinations import turn_off
+from app.domains.integrations.install_admin import NOT_ADMIN, is_current_admin
 from app.domains.integrations.slack import api
 from app.domains.integrations.slack.tokens import TokenKeyMissing, open_token, sealed_fields
 
@@ -47,7 +48,12 @@ class BotUnavailable(Exception):
 
 
 def bind(repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]) -> SlackInstallation:
-    """Record the `oauth.v2.access` answer as this workspace's installation, or `InstallRejected`."""
+    """Record the `oauth.v2.access` answer as this workspace's installation, or `InstallRejected`.
+
+    The person must be an admin of the workspace now, not only when the install started.
+    """
+    if not is_current_admin(repositories, workspace_id, user_id):
+        raise InstallRejected(NOT_ADMIN)
     if answer.get("is_enterprise_install"):
         raise InstallRejected("enterprise_unsupported")
     team = answer.get("team") or {}

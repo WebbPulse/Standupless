@@ -27,7 +27,7 @@ from app.domains.integrations.discord import api, commands, install, people, sig
 from app.domains.integrations.discord.api import DiscordError
 from app.domains.integrations.install_state import DISCORD_INSTALL_BINDING, mint_state, read_state
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, make_workspace, sign_in
-from tests.domains.integrations.conftest import OTHER_TEAM, OTHER_WORKSPACE, TEAM, WORKSPACE
+from tests.domains.integrations.conftest import OTHER_TEAM, OTHER_WORKSPACE, TEAM, WORKSPACE, lose_admin
 
 PRIVATE_KEY = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"standupless-test-discord").digest())
 
@@ -317,6 +317,23 @@ def test_the_install_url_binds_its_state_to_the_browser_that_asked(
 
     assert query["discord"] == ["installed"]
     assert repositories.github.discord.get(WORKSPACE) is not None
+
+
+@pytest.mark.parametrize("change", ["member", "demoted", "suspended", "removed"])
+def test_a_state_whose_person_is_not_a_current_admin_binds_nothing(
+    discord_client: TestClient, workspace: str, repositories: Any, discord: FakeDiscord, change: str
+) -> None:
+    """A valid state for a member, or for an admin demoted, suspended or removed since, is refused."""
+    user_id = MEMBER if change == "member" else ADMIN
+    state, _ = mint_state(WORKSPACE, user_id, audience=install.STATE_AUDIENCE, binder=BINDER)
+    lose_admin(repositories, change)
+
+    _, query = _callback(discord_client, code="a-code", state=state)
+
+    assert query["discord"] == ["not_admin"]
+    assert repositories.github.discord.get(WORKSPACE) is None
+    assert repositories.github.discord.bound_workspace(GUILD) == ""
+    assert discord.paths("PUT") == []
 
 
 @pytest.mark.parametrize("browser", ["", "another-browser"])
