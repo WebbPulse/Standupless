@@ -1,8 +1,13 @@
 /**
- * The share popover beside the thing being looked at: publish, copy, revoke.
+ * The share popover beside the thing being looked at: copy the workspace link
+ * first, then publish, copy and revoke public ones.
  *
- * It lives beside the target rather than in settings, because minting a link is
- * an act of publication and the person doing it should be looking at what they
+ * The workspace link is the page's own address, which carries an unsaved
+ * filter, so copying it creates nothing and calls nothing. Publishing sits
+ * below it as the rarer, separate act.
+ *
+ * Publishing lives beside the target rather than in settings, because minting a public
+ * link is an act of publication and the person doing it should be looking at what they
  * are about to publish. The token comes back on the create response and on no
  * other, so the fresh URL is copied straight away and held in state until the
  * popover closes; afterwards the live links are listed without their tokens and
@@ -25,7 +30,14 @@ import {
   useMutationWithRefetch,
   usePolledQuery,
 } from '@webbpulse/api-client/react';
-import { LuCheck, LuCopy, LuGlobe, LuLink, LuShare2 } from 'react-icons/lu';
+import {
+  LuCheck,
+  LuCopy,
+  LuGlobe,
+  LuLink,
+  LuShare2,
+  LuUsers,
+} from 'react-icons/lu';
 import { Link, useParams } from 'react-router-dom';
 import {
   createShareLink,
@@ -33,6 +45,7 @@ import {
   revokeShareLink,
 } from '../../api/access';
 import { dateLabel, isLinkLive } from '../../lib/accessDisplay';
+import { copyText } from '../../lib/copyIssue';
 import { errorMessage } from '../../lib/errors';
 import { shareLinksSettingsPath } from '../../lib/paths';
 import { shareLinksKey } from '../../lib/queryKeys';
@@ -61,6 +74,8 @@ export interface ShareButtonProps {
   targetId: string;
   /** The filter a `filter` share publishes. Ignored for every other kind. */
   snapshot?: ShareSnapshot | undefined;
+  /** The workspace address to copy. Leave unset to copy the page's own, filters included. */
+  internalUrl?: string | undefined;
   /** Opens the popover from elsewhere, such as an overflow menu. Leave unset to let the button hold its own state. */
   open?: boolean | undefined;
   /** Hears the popover open and close, for a caller that controls `open`. */
@@ -101,8 +116,8 @@ const createBody = (
   };
 };
 
-/** Copies text to the clipboard, answering whether it took. */
-const copyText = async (text: string): Promise<boolean> => {
+/** Writes text to the clipboard, answering whether it took. */
+const writeClipboard = async (text: string): Promise<boolean> => {
   try {
     await globalThis.navigator.clipboard.writeText(text);
     return true;
@@ -111,12 +126,13 @@ const copyText = async (text: string): Promise<boolean> => {
   }
 };
 
-/** A trigger and the popover that publishes, copies and revokes links. */
+/** A trigger and the popover that copies the workspace link and manages public ones. */
 export const ShareButton: React.FC<ShareButtonProps> = ({
   workspaceId,
   targetType,
   targetId,
   snapshot,
+  internalUrl,
   open: controlled,
   onOpenChange: onOpenChangeProp,
   showTrigger = true,
@@ -127,6 +143,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
   const open = controlled ?? ownOpen;
   const [url, setUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [internalCopied, setInternalCopied] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [isMinting, setIsMinting] = useState(false);
 
@@ -160,8 +177,15 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
     if (!next) {
       setUrl(null);
       setCopied(false);
+      setInternalCopied(false);
       setError(null);
     }
+  };
+
+  const onCopyInternal = (): void => {
+    copyText(internalUrl ?? globalThis.location.href, 'Link copied', () => {
+      setInternalCopied(true);
+    });
   };
 
   const onCreate = (): void => {
@@ -171,7 +195,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
     createShareLink(workspaceId, createBody(targetType, targetId, snapshot))
       .then(async (link) => {
         setUrl(link.url);
-        setCopied(await copyText(link.url));
+        setCopied(await writeClipboard(link.url));
         invalidateQueries(queryKey);
       })
       .catch((failure: unknown) => {
@@ -184,7 +208,7 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
 
   const onCopy = (): void => {
     if (url === null) return;
-    void copyText(url).then(setCopied);
+    void writeClipboard(url).then(setCopied);
   };
 
   return (
@@ -204,6 +228,36 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
       }
     >
       <div className="space-y-3 p-3">
+        <div className="flex items-start gap-2.5">
+          <LuUsers
+            aria-hidden="true"
+            className="mt-0.5 h-4 w-4 shrink-0 text-text-muted"
+          />
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-medium text-text">
+              Share in the workspace
+            </h2>
+            <p className="text-xs text-text-muted">
+              Only people with access to the workspace can open this link.
+            </p>
+          </div>
+        </div>
+        <Button
+          variant="primary"
+          size="sm"
+          className="w-full justify-center"
+          onClick={onCopyInternal}
+        >
+          {internalCopied ? (
+            <LuCheck aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <LuLink aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
+          {internalCopied ? 'Link copied' : 'Copy link'}
+        </Button>
+      </div>
+
+      <div className="space-y-3 border-t border-line p-3">
         <div className="flex items-start gap-2.5">
           <LuGlobe
             aria-hidden="true"
@@ -231,13 +285,13 @@ export const ShareButton: React.FC<ShareButtonProps> = ({
 
         {url === null ? (
           <Button
-            variant="primary"
+            variant="secondary"
             size="sm"
             className="w-full justify-center"
             disabled={isMinting}
             onClick={onCreate}
           >
-            <LuLink aria-hidden="true" className="h-3.5 w-3.5" />
+            <LuGlobe aria-hidden="true" className="h-3.5 w-3.5" />
             {isMinting ? 'Creating link' : 'Create public link'}
           </Button>
         ) : (
