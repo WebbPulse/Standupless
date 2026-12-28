@@ -717,6 +717,12 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
   const parent =
     depth === 0 ? (env.parentOf?.(issue) ?? parentRefOf(issue)) : undefined;
   const showsProgress = shows('sub_issues') && issue.progress.total > 0;
+  const parentCrowds =
+    tree !== undefined ||
+    selecting ||
+    archived ||
+    (issue.blocked_by_open_count ?? 0) > 0 ||
+    (issue.blocking_count ?? 0) > 0;
   const note = env.rowNote?.(issue);
   const titleTip = useTruncationTooltip<HTMLAnchorElement>({ chain: prefetch });
   const coarse = useCoarsePointer();
@@ -866,7 +872,10 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
         <ParentPrefix
           slug={env.slug}
           parent={parent}
-          className={tree === undefined ? undefined : 'ml-2'}
+          className={cn(
+            tree !== undefined && 'ml-2',
+            parentCrowds && 'max-sm:hidden'
+          )}
         />
       )}
       <Link
@@ -895,26 +904,38 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
             : { paddingLeft: tree.depth * INDENT }
         }
         className={cn(
-          'min-w-0 truncate font-medium after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
+          'min-w-0 truncate font-medium max-sm:shrink-[9999] after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent',
+          depth === 1 ? 'max-sm:min-w-27.5' : 'max-sm:min-w-22',
           archived ? 'text-text-muted' : 'text-text'
         )}
       >
         {issue.title}
       </Link>
       {titleTip.tip}
-      {showsProgress && <SubIssueProgressChip progress={issue.progress} />}
-      {note !== undefined && note !== null && (
-        <span
-          data-slot="note"
-          className="min-w-0 shrink-[2] truncate text-xs text-text-faint max-sm:hidden"
-        >
-          {note}
-        </span>
-      )}
-      <span aria-hidden="true" className="flex-1" />
-      {archived && <ArchivedMarker />}
-      <RelationMarkers issue={issue} />
-      <span className="flex shrink-0 items-center gap-1.5">
+      <span
+        data-slot="cues"
+        className="max-sm:flex max-sm:h-5 max-sm:min-w-0 max-sm:flex-auto max-sm:flex-wrap max-sm:content-start max-sm:items-center max-sm:justify-end max-sm:gap-x-2 max-sm:overflow-hidden sm:contents"
+      >
+        {showsProgress && <SubIssueProgressChip progress={issue.progress} />}
+        {note !== undefined && note !== null && (
+          <span
+            data-slot="note"
+            className="min-w-0 shrink-[2] truncate text-xs text-text-faint max-sm:hidden"
+          >
+            {note}
+          </span>
+        )}
+        <span aria-hidden="true" className="flex-1 max-sm:hidden" />
+        {archived && <ArchivedMarker />}
+        <RelationMarkers
+          issue={issue}
+          className="max-sm:-order-1 max-sm:h-5 max-sm:items-center"
+        />
+      </span>
+      <span
+        data-slot="chips"
+        className="flex shrink-0 items-center gap-1.5 max-md:hidden"
+      >
         <MetaChips issue={issue} withProgress={false} />
       </span>
       {shows('assignee') && <AssigneeCell issue={issue} />}
