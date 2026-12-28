@@ -1,10 +1,10 @@
 /**
  * A long list draws only the rows near the viewport, holds the height of the
- * rest, always draws the focused row, and keeps the rows in view still when
- * rows are added above them.
+ * rest, always draws the focused row, draws every row while one is dragged,
+ * and keeps the rows in view still when rows are added above them.
  */
 
-import { act, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../../api/issues';
@@ -127,21 +127,26 @@ const todo = (rows: OrderedIssueRead[]): IssueGroup => ({
  * @param store - The focus store, or null.
  * @param loadOf - Each group's paging, by its key; none by default.
  * @param collapsed - The keys folded away; none by default.
+ * @param drags - True to let the rows be dragged; false by default.
  * @returns The tree.
  */
 const treeOf = (
   groups: IssueGroup[],
   store: RowFocusStore | null,
   loadOf?: IssueViewEnv['groupLoad'],
-  collapsed: ReadonlySet<string> = new Set()
+  collapsed: ReadonlySet<string> = new Set(),
+  drags = false
 ) => (
   <MemoryRouter>
-    <IssueViewEnvContext.Provider value={{ ...env, groupLoad: loadOf }}>
+    <IssueViewEnvContext.Provider
+      value={{ ...env, groupLoad: loadOf, canEdit: drags }}
+    >
       <RowFocusContext.Provider value={store}>
         <ListRows
           sections={groups.map((group) => ({ group, subs: null }))}
           collapsed={collapsed}
           onToggle={vi.fn()}
+          onStateChange={drags ? vi.fn() : undefined}
         />
       </RowFocusContext.Provider>
     </IssueViewEnvContext.Provider>
@@ -153,10 +158,11 @@ const treeOf = (
  *
  * @param group - The group.
  * @param store - The focus store, or null.
+ * @param drags - True to let the rows be dragged; false by default.
  * @returns The tree.
  */
-const tree = (group: IssueGroup, store: RowFocusStore | null) =>
-  treeOf([group], store);
+const tree = (group: IssueGroup, store: RowFocusStore | null, drags = false) =>
+  treeOf([group], store, undefined, undefined, drags);
 
 /** Lets a frame pass, so measurements scheduled for it run. */
 const nextFrame = () =>
@@ -285,6 +291,36 @@ describe('ListRows windowing', () => {
     expect(ids).toContain('iss-55');
     expect(ids.length + gaps).toBe(60);
     expect(intoView).toHaveBeenCalled();
+  });
+
+  it('draws every row while one is dragged, and windows again after', async () => {
+    const view = render(tree(todo(issues(60)), null, true));
+    await nextFrame();
+    expect(windowOf(view.container).ids).toHaveLength(40);
+    const row = view.container.querySelector('[data-row-id="iss-1"]');
+    if (row === null) throw new Error('the first row is not drawn');
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: vi.fn(),
+      setDragImage: vi.fn(),
+      effectAllowed: 'all',
+      dropEffect: 'none',
+    };
+
+    fireEvent.dragStart(row, { dataTransfer });
+    await nextFrame();
+
+    expect(windowOf(view.container)).toEqual({
+      ids: issues(60).map(({ id }) => id),
+      gaps: 0,
+    });
+
+    fireEvent.dragEnd(row, { dataTransfer });
+    await nextFrame();
+
+    const { ids, gaps } = windowOf(view.container);
+    expect(ids).toHaveLength(40);
+    expect(gaps).toBe(20);
   });
 });
 
