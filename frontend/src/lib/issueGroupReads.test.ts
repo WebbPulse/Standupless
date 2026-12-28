@@ -6,7 +6,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IssueListFilters, OrderedIssueRead } from '../api/issues';
-import type { IssueListRead } from '../types/Api';
+import type { IssueListRead, StatusRead } from '../types/Api';
+import { countedKeysOf, listGroupCount } from './groupTotals';
 import {
   foldGroupDelta,
   readGroupRun,
@@ -359,6 +360,47 @@ describe('readPageRun', () => {
     );
 
     expect(run.paging.unread).toEqual({ 'proj-1': 0 });
+  });
+
+  it('keeps a shared status at its true total as pages from several teams land', async () => {
+    const statuses = ['team-1', 'team-2', 'team-3'].map(
+      (teamId): StatusRead & { team_id: string } => ({
+        id: 'todo',
+        name: 'Todo',
+        category: 'unstarted',
+        position: 0,
+        team_id: teamId,
+      })
+    );
+    listIssues
+      .mockResolvedValueOnce({
+        issues: [
+          issue('a', 'todo'),
+          { ...issue('b', 'todo'), team_id: 'team-2' },
+        ],
+        next_cursor: 'c1',
+        total: 6,
+        total_is_lower_bound: false,
+        status_totals: { todo: 6 },
+      })
+      .mockResolvedValueOnce({
+        issues: [
+          { ...issue('c', 'todo'), team_id: 'team-3' },
+          { ...issue('d', 'todo'), team_id: 'team-2' },
+        ],
+        next_cursor: 'c2',
+      });
+    const keys = countedKeysOf('status', 'unstarted:todo', statuses);
+
+    const first = await readPageRun('ws-1', QUERY, null, 1, 2, signal);
+    const second = await readPageRun('ws-1', QUERY, first.paging, 1, 2, signal);
+
+    expect(
+      listGroupCount({ ...first.paging, hasMore: true }, keys, 2).total
+    ).toBe(6);
+    expect(
+      listGroupCount({ ...second.paging, hasMore: true }, keys, 4).total
+    ).toBe(6);
   });
 
   it('holds no counts when page one counted no groups', async () => {

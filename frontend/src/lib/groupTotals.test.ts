@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusRead } from '../types/Api';
 import { FOCUS_FIELD } from './focusGrouping';
+import { expandTeamConfigs } from './teamConfig';
 import {
   countedKeysOf,
   listGroupCount,
@@ -65,6 +66,33 @@ describe('countedKeysOf', () => {
     expect(countedKeysOf('status', 'unstarted:todo', STATUSES)).toEqual([
       'a-todo',
       'b-todo',
+    ]);
+  });
+
+  it('names a workspace status once however many teams share it', () => {
+    const shared: StatusRead = {
+      id: 'ws-todo',
+      name: 'Todo',
+      category: 'unstarted',
+      position: 0,
+    };
+    const statuses = expandTeamConfigs({
+      workspace_statuses: [shared],
+      workspace_labels: [],
+      teams: Array.from({ length: 15 }, (_, index) => ({
+        team_id: `team-${index}`,
+        statuses: [],
+        labels: [],
+        members: [],
+        cycles: [],
+        hidden_status_ids: index === 0 ? ['ws-todo'] : [],
+        hidden_label_ids: [],
+      })),
+    }).flatMap((team) => team.statuses);
+
+    expect(statuses).toHaveLength(14);
+    expect(countedKeysOf('status', 'unstarted:todo', statuses)).toEqual([
+      'ws-todo',
     ]);
   });
 

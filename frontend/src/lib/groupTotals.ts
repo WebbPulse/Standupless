@@ -65,6 +65,8 @@ export const withGroupTotals = (
 /**
  * The keys page one's counts hold one group's issues under: the status ids
  * a status group merges, or the assignee or project id a group stands for.
+ * Each key is named once: a workspace status is listed under every team that
+ * uses it, and page one already counts it across all of them.
  *
  * @param field - The field the view's top-level groups are drawn by.
  * @param groupKey - The group's key.
@@ -79,9 +81,13 @@ export const countedKeysOf = (
   if (groupTotalsBy(field) !== undefined) return [groupKey];
   if (field !== 'status') return null;
   if (groupKey === TRIAGE_GROUP_KEY) return [TRIAGE_STATUS_ID];
-  return statuses
-    .filter((status) => statusGroupKey(status) === groupKey)
-    .map((status) => status.id);
+  return [
+    ...new Set(
+      statuses
+        .filter((status) => statusGroupKey(status) === groupKey)
+        .map((status) => status.id)
+    ),
+  ];
 };
 
 /**
