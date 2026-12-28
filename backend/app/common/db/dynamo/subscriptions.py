@@ -162,6 +162,16 @@ class SubscriptionRepository:
             str(item["ws_issue"])[len(prefix) :] for item in items if str(item.get("ws_issue", "")).startswith(prefix)
         ]
 
+    def count_for_user(self, workspace_id: str, user_id: str, *, up_to: int) -> int:
+        """How many issues one person follows in one workspace, counted no further than `up_to`."""
+        if not workspace_id or not user_id:
+            return 0
+        return self._repository.count(
+            Key("user_id").eq(user_id) & Key("workspace_id").eq(workspace_id),
+            index_name=USER_INDEX,
+            up_to=up_to,
+        )
+
     def delete_for_issue(self, workspace_id: str, issue_id: str) -> int:
         """Remove every subscription of one issue, returning how many rows went.
 
