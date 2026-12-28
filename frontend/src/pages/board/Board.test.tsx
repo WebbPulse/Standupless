@@ -886,9 +886,18 @@ describe('the board while the team config is still being read', () => {
 
     await waitFor(() => {
       expect(
-        new Set(listIssues.mock.calls.map(([query]) => query['status_id']))
+        new Set(
+          listIssues.mock.calls
+            .filter(([query]) => query['limit'] !== 1)
+            .map(([query]) => query['status_id'])
+        )
       ).toEqual(new Set(['st-doing', 'st-todo']));
     });
+    expect(
+      listIssues.mock.calls
+        .filter(([query]) => query['limit'] === 1)
+        .map(([query]) => query['status_id'])
+    ).toEqual(['st-done']);
     expect(
       await screen.findByRole('list', { name: 'Todo' })
     ).toBeInTheDocument();
