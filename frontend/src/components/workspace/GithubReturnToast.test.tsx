@@ -38,6 +38,7 @@ describe('the GitHub return toast', () => {
       'not_found',
       'not_yours',
       'unverified',
+      'not_admin',
       'unbound',
       'error',
     ]) {

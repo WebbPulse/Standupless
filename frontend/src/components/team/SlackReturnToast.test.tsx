@@ -31,6 +31,7 @@ describe('the Slack return toast', () => {
       'invalid_state',
       'enterprise_unsupported',
       'slack_team_taken',
+      'not_admin',
       'not_configured',
     ]) {
       expect(SLACK_OUTCOMES[code]).toBeDefined();
