@@ -326,6 +326,7 @@ class IssueFilter:
     parent_ids: FilterValues = field(default_factory=frozenset)
     parent_ids_not: FilterValues = field(default_factory=frozenset)
     has_sub_issues: Optional[bool] = None
+    release_held: Optional[bool] = None
     subscriber_ids: FilterValues = field(default_factory=frozenset)
     subscriber_ids_not: FilterValues = field(default_factory=frozenset)
     cycle_ids: FilterValues = field(default_factory=frozenset)
@@ -606,6 +607,8 @@ class IssueFilter:
             yield _included(self.parent_ids, self.parent_ids_not, issue.parent_id)
         if self.has_sub_issues is not None:
             yield (issue.progress.total > 0) == self.has_sub_issues
+        if self.release_held is not None:
+            yield (issue.release_held_at is not None) == self.release_held
         if self.subscriber_ids or self.subscriber_ids_not:
             yield self._subscribers_hold(issue.issue_id)
         if self.cycle_ids or self.cycle_ids_not:
@@ -883,6 +886,7 @@ def build_issue_filter(
     parent_id: Iterable[str] | str | None = None,
     parent_id_not: Iterable[str] | str | None = None,
     has_sub_issues: object = None,
+    release_held: object = None,
     subscriber_id: Iterable[str] | str | None = None,
     subscriber_id_not: Iterable[str] | str | None = None,
     cycle_id: Iterable[str] | str | None = None,
@@ -944,7 +948,8 @@ def build_issue_filter(
     category outside the fixed five, and its `UnknownSlaStatus` subclass for an
     SLA status outside the fixed four. `is_blocked` and `is_blocking` take a bool
     or `true` and `false`, and `has_relation` a link type, each refused with
-    `InvalidFilterValue` otherwise. `customer_id` keeps the issues one of the
+    `InvalidFilterValue` otherwise. `release_held` keeps the issues a release
+    shipped every linked pull request of while `Refs` held them open. `customer_id` keeps the issues one of the
     named customers asked for, and `customer_id_not` drops them, `none` standing
     for an issue no customer asked for and `important` for one with an important
     request. `customer_status_id` and `customer_tier_id` keep the issues an
@@ -995,6 +1000,7 @@ def build_issue_filter(
         parent_ids=_values(parent_id),
         parent_ids_not=_values(parent_id_not),
         has_sub_issues=_boolean("has_sub_issues", has_sub_issues),
+        release_held=_boolean("release_held", release_held),
         subscriber_ids=_values(subscriber_id, me=user_id, nullable=False),
         subscriber_ids_not=_values(subscriber_id_not, me=user_id, nullable=False),
         cycle_ids=_values(cycle_id),

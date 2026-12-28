@@ -28387,6 +28387,31 @@
             "title": "Relation Count",
             "type": "integer"
           },
+          "release_held_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a release shipped every linked pull request while a `Refs` kept the issue open, null otherwise and once the issue moves or new unreleased work is linked.",
+            "title": "Release Held At"
+          },
+          "release_held_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pull request that made that release, as `owner/repo#number`.",
+            "title": "Release Held By"
+          },
           "requester": {
             "anyOf": [
               {
@@ -35842,6 +35867,31 @@
             "default": 0,
             "title": "Relation Count",
             "type": "integer"
+          },
+          "release_held_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a release shipped every linked pull request while a `Refs` kept the issue open, null otherwise and once the issue moves or new unreleased work is linked.",
+            "title": "Release Held At"
+          },
+          "release_held_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pull request that made that release, as `owner/repo#number`.",
+            "title": "Release Held By"
           },
           "requester": {
             "anyOf": [
@@ -54414,6 +54464,22 @@
           },
           {
             "in": "query",
+            "name": "release_held",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Release Held"
+            }
+          },
+          {
+            "in": "query",
             "name": "priority",
             "required": false,
             "schema": {
@@ -56121,6 +56187,22 @@
                 }
               ],
               "title": "Has Sub Issues"
+            }
+          },
+          {
+            "in": "query",
+            "name": "release_held",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Release Held"
             }
           },
           {
@@ -76601,6 +76683,22 @@
                 }
               ],
               "title": "Has Sub Issues"
+            }
+          },
+          {
+            "in": "query",
+            "name": "release_held",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Release Held"
             }
           },
           {

@@ -3161,6 +3161,181 @@ def test_a_duplicate_delivery_racing_the_first_records_its_release_hold_once(
     assert release_holds(repositories, issue) == [f"{REPOSITORY_FULL_NAME}#7"]
 
 
+def release_hold(repositories: Any, issue: Any) -> str | None:
+    """The release the issue is flagged as held open after, or `None` when it is not flagged."""
+    row = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert row is not None
+    assert (row.release_held_at is None) == (row.release_held_by is None)
+    return row.release_held_by
+
+
+def release_refs_work(repositories: Any, pr_commits: PullRequestCommits) -> None:
+    """Merge one `Refs ABC-1` pull request into staging and release it to main."""
+    merge_into_staging(repositories, number=10, title="First slice", body="Refs ABC-1", branch="slice-10")
+    merge_promotion(repositories, pr_commits, ["First slice (#10)\n\nRefs ABC-1"])
+
+
+def test_a_release_flags_the_issue_its_refs_pull_requests_leave_open(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """The issue names the release and its time, and neither its status nor `updated_at` moves."""
+    merge_into_staging(repositories, number=10, title="First slice", body="Refs ABC-1", branch="slice-10")
+    assert release_hold(repositories, issue) is None
+    before = repositories.issues.get(WORKSPACE, issue.issue_id)
+
+    merge_promotion(repositories, pr_commits, ["First slice (#10)\n\nRefs ABC-1"])
+
+    after = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert after.release_held_by == f"{REPOSITORY_FULL_NAME}#90"
+    assert after.release_held_at is not None
+    assert after.status_id == before.status_id == preset["On Staging"]
+    assert after.updated_at == before.updated_at
+
+
+def test_a_merge_straight_to_the_default_branch_flags_a_refs_issue_and_a_redelivery_changes_nothing(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A team that releases from the feature pull request gets the same flag, written once."""
+    place(repositories, issue, preset["In Review"])
+    delivery = sqs_record(merged_event("ABC-1: a change", base="main", body="Refs ABC-1"))
+
+    events.handle_record(repositories, delivery)
+    first = repositories.issues.get(WORKSPACE, issue.issue_id)
+    events.handle_record(repositories, delivery)
+
+    second = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert first.release_held_by == f"{REPOSITORY_FULL_NAME}#7"
+    assert second == first
+    assert second.read_revision() == first.read_revision()
+
+
+def test_a_release_does_not_flag_an_issue_with_unreleased_work(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """Another linked pull request still open keeps the issue unflagged."""
+    merge_into_staging(repositories, number=10, title="First slice", body="Refs ABC-1", branch="slice-10")
+    open_pull_request(repositories, number=11, title="Second slice", body="Refs ABC-1")
+
+    merge_promotion(repositories, pr_commits, ["First slice (#10)\n\nRefs ABC-1"])
+
+    assert release_hold(repositories, issue) is None
+
+
+def test_a_release_does_not_flag_an_issue_it_closes(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """`Fixes` in the same release finishes the issue, so nothing is held."""
+    merge_into_staging(repositories, number=10, title="First slice", body="Refs ABC-1", branch="slice-10")
+    merge_into_staging(repositories, number=11, title="Last slice", body="Fixes ABC-1", branch="slice-11")
+
+    merge_promotion(repositories, pr_commits, ["First slice (#10)\n\nRefs ABC-1", "Last slice (#11)\n\nFixes ABC-1"])
+
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+    assert release_hold(repositories, issue) is None
+
+
+def test_a_release_does_not_flag_an_issue_only_mentioned(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A key named in passing carries no work, so its release says nothing about the issue."""
+    place(repositories, issue, preset["On Staging"])
+    merge_into_staging(repositories, number=10, title="Tidy logging", body="Background in ABC-1.", branch="tidy")
+
+    merge_promotion(repositories, pr_commits, ["Tidy logging (#10)"])
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    assert release_hold(repositories, issue) is None
+
+
+def test_a_new_pull_request_clears_the_release_flag_even_when_the_status_stays(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """Unreleased work linked again means the issue is no longer waiting on a decision."""
+    release_refs_work(repositories, pr_commits)
+    place(repositories, issue, preset["In Review"])
+    row = repositories.issues.get(WORKSPACE, issue.issue_id)
+    repositories.issues.hold_release(row, f"{REPOSITORY_FULL_NAME}#91", row.updated_at)
+    assert release_hold(repositories, issue) == f"{REPOSITORY_FULL_NAME}#91"
+
+    open_pull_request(repositories, number=12, title="Next slice", body="Refs ABC-1")
+
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+    assert release_hold(repositories, issue) is None
+
+
+def test_a_pull_request_that_only_mentions_the_issue_keeps_the_release_flag(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A bare mention links no work, so the hold still stands."""
+    release_refs_work(repositories, pr_commits)
+
+    open_pull_request(repositories, number=12, title="Tidy logging", body="Background in ABC-1.")
+
+    assert release_hold(repositories, issue) == f"{REPOSITORY_FULL_NAME}#90"
+
+
+def test_new_work_merged_after_the_release_clears_the_flag_when_its_opening_was_missed(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A merge into staging that is the first word of its pull request still counts as unreleased work."""
+    release_refs_work(repositories, pr_commits)
+    row = repositories.issues.get(WORKSPACE, issue.issue_id)
+    repositories.issues.clear_release_hold(row)
+    repositories.issues.hold_release(row, f"{REPOSITORY_FULL_NAME}#90", utc_now() - timedelta(days=1))
+
+    merge_into_staging(repositories, number=12, title="Next slice", body="Refs ABC-1", branch="slice-12")
+
+    assert release_hold(repositories, issue) is None
+
+
 def wait_in_triage(repositories: Any, issue: Any) -> None:
     """Put one issue in its team's triage inbox before the delivery under test was raised."""
     row = repositories.issues.get(WORKSPACE, issue.issue_id)

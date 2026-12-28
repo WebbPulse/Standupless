@@ -494,6 +494,7 @@ def _issue_filters(
     estimate: list[str] | None = None,
     estimate_not: list[str] | None = None,
     delegate: str | None = None,
+    release_held: bool = False,
 ) -> dict[str, Any]:
     """The issue list query params for the shared filter options of `issue list` and `issue export`."""
     params: dict[str, Any] = {}
@@ -527,6 +528,8 @@ def _issue_filters(
         params["estimate_not"] = list(estimate_not)
     if search:
         params["q"] = search
+    if release_held:
+        params["release_held"] = True
     return params
 
 
@@ -555,6 +558,9 @@ def issue_list(
         list[str] | None, typer.Option("--estimate-not", help="Leave out this estimate, `none` for unestimated.")
     ] = None,
     search: Annotated[str | None, typer.Option("--search", "-q", help="Match text in the key or title.")] = None,
+    release_held: Annotated[
+        bool, typer.Option("--release-held", help="Only issues fully released but held open by `Refs`.")
+    ] = False,
     include_all: Annotated[
         bool, typer.Option("--all", help="Include issues in triage and completed and cancelled issues.")
     ] = False,
@@ -585,6 +591,7 @@ def issue_list(
         estimate=estimate,
         estimate_not=estimate_not,
         search=search,
+        release_held=release_held,
         include_closed=include_all,
         delegate=delegate,
     )
@@ -630,6 +637,9 @@ def issue_export(
         list[str] | None, typer.Option("--estimate-not", help="Leave out this estimate, `none` for unestimated.")
     ] = None,
     search: Annotated[str | None, typer.Option("--search", "-q", help="Match text in the key or title.")] = None,
+    release_held: Annotated[
+        bool, typer.Option("--release-held", help="Only issues fully released but held open by `Refs`.")
+    ] = False,
     open_only: Annotated[bool, typer.Option("--open", help="Only backlog, unstarted and started issues.")] = False,
     archived: Annotated[bool, typer.Option("--archived", help="Include archived issues.")] = False,
     out: Annotated[Path | None, typer.Option("--output", "-o", help="Write the CSV here instead of stdout.")] = None,
@@ -664,6 +674,7 @@ def issue_export(
             estimate=estimate,
             estimate_not=estimate_not,
             search=search,
+            release_held=release_held,
             include_closed=not open_only,
         )
     )

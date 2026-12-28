@@ -656,8 +656,9 @@ def _handle_pull_request(
             )
             if applied is not None:
                 repositories.github.update_link(workspace_id, link_id, applied_status_id=applied)
+        noted = False
         if work is not None and work.shipped and held and (match.holds_on_merge or work.held):
-            _note_release_hold(
+            noted = _note_release_hold(
                 repositories,
                 workspace_id,
                 issue,
@@ -666,6 +667,8 @@ def _handle_pull_request(
                 pull_request=f"{repository.get('full_name', '')}#{pull_request.get('number', '')}",
                 event_at=event_at,
             )
+        if not noted and moves and _brings_unreleased_work(issue, state, newly_moving=newly_moving, event_at=event_at):
+            repositories.issues.clear_release_hold(issue)
 
     if tracked is not None:
         pr_status.propagate(repositories, workspace_id, tracked)
@@ -1505,8 +1508,10 @@ def _note_release_hold(
     Written only when the team's merge rule for `base_branch` would have taken the
     issue into a completed status and the issue is not finished already, so an
     issue held on staging stays quiet and one held at release says why it did not
-    close. The merge's link is marked first, so a redelivered webhook records
-    nothing a second time.
+    close. The issue is flagged with the release, which lists filter on, and an
+    activity entry is added. The flag names its pull request and the merge's link
+    is marked before the entry, so a redelivered webhook records nothing a second
+    time.
 
     Args:
         repositories: The repositories, for the team, its rules and the activity.
@@ -1518,7 +1523,7 @@ def _note_release_hold(
         event_at: When the merge was raised, which a later hand edit outranks.
 
     Returns:
-        Whether the entry was recorded.
+        Whether the merge holds the issue, on a redelivery too.
     """
     if is_retired(repositories.teams.get(workspace_id, issue.team_id)):
         return False
@@ -1533,8 +1538,9 @@ def _note_release_hold(
     current = by_id.get(issue.status_id)
     if current is not None and current.category in linking.FINISHED_CATEGORIES:
         return False
+    repositories.issues.hold_release(issue, pull_request, event_at)
     if not repositories.github.claim_release_note(workspace_id, link_id):
-        return False
+        return True
     repositories.activity.record(
         build_activity(
             workspace_id,
@@ -1550,6 +1556,30 @@ def _note_release_hold(
         )
     )
     return True
+
+
+def _brings_unreleased_work(issue: Any, state: str, *, newly_moving: bool, event_at: datetime) -> bool:
+    """Whether a pull request that did not release a held issue links work the hold does not cover.
+
+    An open or draft pull request always does. A merged one does only when it was
+    not linked before and merged after the release, so a late copy of a merge the
+    release already shipped leaves the hold in place.
+
+    Args:
+        issue: The issue as read before this delivery.
+        state: The link state the delivery reports.
+        newly_moving: Whether the pull request carried no work for the issue before.
+        event_at: When the delivery was raised.
+
+    Returns:
+        Whether the issue's release hold no longer describes its linked work.
+    """
+    held_at = getattr(issue, "release_held_at", None)
+    if held_at is None:
+        return False
+    if state in ("open", "draft"):
+        return True
+    return state == "merged" and newly_moving and event_at > held_at
 
 
 def _held_merge_may_take(rule: Any, statuses: Sequence[Any]) -> bool:

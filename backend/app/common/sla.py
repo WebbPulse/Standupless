@@ -457,6 +457,7 @@ def stamp_status_change(previous: Issue | None, updated: Issue, now: datetime | 
 
     A new issue enters its status when it is created. A move of status, of team
     or into or out of triage is a new status, and any other edit keeps the stamp.
+    A new status also answers the release hold, so the move drops it.
     """
     if previous is None:
         updated.status_changed_at = updated.status_changed_at or updated.created_at
@@ -468,6 +469,8 @@ def stamp_status_change(previous: Issue | None, updated: Issue, now: datetime | 
     ):
         return
     updated.status_changed_at = now or utc_now()
+    updated.release_held_at = None
+    updated.release_held_by = None
 
 
 def stamp_triage(previous: Issue | None, updated: Issue, now: datetime | None = None) -> None:
