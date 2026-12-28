@@ -12,7 +12,8 @@ that need a browser, IndexedDB and the deployed API together:
 The realtime case skips on a stage without a WebSocket API, such as the local stack.
 
 Each case creates its own workspace through the product's routes and schedules it for
-deletion afterwards. The access case also creates a second user, and removes them.
+deletion afterwards. In the access case an agent takes over the private team, because a
+team's only admin cannot leave it.
 """
 
 from __future__ import annotations
@@ -25,9 +26,7 @@ from urllib.parse import urlparse
 
 import pytest
 from webbpulse.e2e.browser import sign_in
-from webbpulse.e2e.ephemeral import create_ephemeral_user, describe_delete_failure
 from webbpulse.e2e.gate import GateCookies
-from webbpulse.e2e.identity import login
 from webbpulse.e2e.xdist import worker_id
 
 if TYPE_CHECKING:
@@ -396,29 +395,6 @@ def store_page(
         context.close()
 
 
-@pytest.fixture
-def second_user(anon: Any, e2e_env: Any, admin_mint_token: str) -> Iterator[Any]:
-    """Another person's signed-in session, removed afterwards.
-
-    Args:
-        anon: The signed-out API client.
-        e2e_env: The run's environment.
-        admin_mint_token: The token the ephemeral user route takes.
-
-    Yields:
-        Their identity session.
-    """
-    if e2e_env.read_only or not admin_mint_token:
-        pytest.skip("handing a team over needs a second user, which needs a writable environment and an admin token")
-    user = create_ephemeral_user(anon, run_id=f"{e2e_env.run_id}-store", admin_token=admin_mint_token)
-    if user is None:
-        pytest.skip("this deployment does not offer the ephemeral user route")
-    try:
-        yield login(anon, user.credentials.email, user.credentials.password)
-    finally:
-        describe_delete_failure(anon, user, admin_token=admin_mint_token)
-
-
 def _wait_for_store(page: Page, workspace_id: str, check: str, arg: object, timeout_ms: float | None = None) -> None:
     """Wait until the workspace's store in IndexedDB passes a check.
 
@@ -525,7 +501,6 @@ def test_another_sessions_change_reaches_the_store_within_two_seconds(
 
 def test_losing_a_private_team_purges_its_rows_on_the_next_pull(
     api: Any,
-    second_user: Any,
     store_page: Page,
     workspace: SeededWorkspace,
 ) -> None:
@@ -535,18 +510,15 @@ def test_losing_a_private_team_purges_its_rows_on_the_next_pull(
 
     Args:
         api: The signed-in API client.
-        second_user: The person who keeps the private team once the run user leaves it.
         store_page: The signed-in page.
         workspace: The seeded workspace.
     """
     base = workspace.base
     private_id = _create_team(api, base, f"{workspace.prefix}private", PRIVATE_TEAM_KEY, private=True)
     private_issue = _create_issue(api, base, private_id, "Private row")
-    link = _json_object(api.post(f"{base}/invite-link"), "enabling the invite link")
-    joined = second_user.client.post("/api/invites/link/join", json={"token": link["token"]})
-    _json_object(joined, "joining through the invite link")
-    member = f"{base}/teams/{private_id}/members/{second_user.user_id}"
-    _json_object(api.put(member, json={"role": "admin"}), "making the second user a team admin")
+    agent = _json_object(api.post(f"{base}/agents", json={"name": "store-keeper"}), "creating an agent")
+    member = f"{base}/teams/{private_id}/members/{agent['id']}"
+    _json_object(api.put(member, json={"role": "admin"}), "making the agent a team admin")
 
     page = store_page
     _open_list(page, workspace, [workspace.team_id, private_id], [workspace.issue, private_issue])
