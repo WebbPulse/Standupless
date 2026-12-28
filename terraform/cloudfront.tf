@@ -1,9 +1,9 @@
 # Sources the frontend's Content-Security-Policy adds to the spa-frontend baseline.
 #
 # The script hashes cover the inline scripts in frontend/index.html (theme, accent
-# and text size, boot splash phase) and the ones src/prerender/document.ts writes (the
-# signed in resume redirect, and the stale guard of each of the seven
-# prerendered pages, whose hash embeds the page path). A change to any of them
+# and text size, boot splash phase), the early session refresh from
+# src/lib/bootRefreshScript.ts, and the ones src/prerender/document.ts writes into
+# the root document (the signed in resume redirect and the stale guard). A change to any of them
 # changes its hash, and the frontend CI build fails until this list matches:
 # frontend/cspHashes.ts hashes every inline script in the built documents.
 #
@@ -63,12 +63,6 @@ locals {
     "'sha256-4MQNBc6RSFN2mGB+NaKKjSSSdL16z9fLsAV5oB+LLwo='",
     "'sha256-OJ51BiuphfP+CCkdfbfEQjk0YXcMl7sov6F3sFWxcno='",
     "'sha256-7/80D4r4ucpgYeiI1HmNzb88iy+cYVm1gu3nv2axxH8='",
-    "'sha256-aHeq0umUK6AtDNMDQ0RY0YvqRFR3YYji35k2ABaI/6M='",
-    "'sha256-ChWfZNYpq0mUC+g91dI4j8XZsRTpPGYsqvn2r2hsON0='",
-    "'sha256-ouafaCW7NY8n2lKq3jeiBh14cdz7gT2veexCzPtntMY='",
-    "'sha256-PTuDwv46i7kmEzDGtfY2T+JFwNHS9Wxcpb2pOeAUMdY='",
-    "'sha256-sPzfPNHQfqNsP+Y1/h5pToifvmVhLmykN+PjzZoRGls='",
-    "'sha256-WzFm13Km/xTT5Nnqv/eZvRg5zFDyHXiRlwyFEtb6joo='",
     "'sha256-hJDdZrhYO/Sz0zRsk7PDpi1eKISqDF3mDuMaO05uz8Q='",
     "'sha256-7y11iL3EEXHE6qKG6oIk8Cs56YDSzVCdjtiF9H6SwkQ='",
   ]
