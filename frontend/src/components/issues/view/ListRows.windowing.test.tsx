@@ -120,18 +120,18 @@ const todo = (rows: OrderedIssueRead[]): IssueGroup => ({
 });
 
 /**
- * The list's tree, under an optional focus store.
+ * The list's tree over several groups, under an optional focus store.
  *
- * @param group - The group.
+ * @param groups - The groups, top down.
  * @param store - The focus store, or null.
  * @returns The tree.
  */
-const tree = (group: IssueGroup, store: RowFocusStore | null) => (
+const treeOf = (groups: IssueGroup[], store: RowFocusStore | null) => (
   <MemoryRouter>
     <IssueViewEnvContext.Provider value={env}>
       <RowFocusContext.Provider value={store}>
         <ListRows
-          sections={[{ group, subs: null }]}
+          sections={groups.map((group) => ({ group, subs: null }))}
           collapsed={new Set()}
           onToggle={vi.fn()}
         />
@@ -139,6 +139,16 @@ const tree = (group: IssueGroup, store: RowFocusStore | null) => (
     </IssueViewEnvContext.Provider>
   </MemoryRouter>
 );
+
+/**
+ * The list's tree over one group, under an optional focus store.
+ *
+ * @param group - The group.
+ * @param store - The focus store, or null.
+ * @returns The tree.
+ */
+const tree = (group: IssueGroup, store: RowFocusStore | null) =>
+  treeOf([group], store);
 
 /** Lets a frame pass, so measurements scheduled for it run. */
 const nextFrame = () =>
@@ -286,5 +296,41 @@ describe('ListRows scroll anchoring', () => {
     view.rerender(tree(todo(issues(20)), null));
 
     expect(scrolled).toHaveBeenCalledWith(0, ROW * 5);
+  });
+
+  it('keeps the row in view still when a group above loads its next page', () => {
+    const rowsOf = (piece: HTMLElement): number =>
+      Number(piece.dataset['windowGap'] ?? piece.dataset['reservedRows'] ?? 1);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        const pieces = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-row-id], [data-window-gap], [data-reserved-rows]'
+          ),
+        ];
+        const at = pieces.indexOf(this);
+        if (at < 0) return rect(0, 0);
+        const above = pieces
+          .slice(0, at)
+          .reduce((sum, piece) => sum + rowsOf(piece), 0);
+        return rect(listTop + above * ROW, rowsOf(this) * ROW);
+      }
+    );
+    const all = issues(160);
+    const lower: IssueGroup = {
+      ...todo(all.slice(140)),
+      key: 'started:doing',
+      label: 'Doing',
+      category: 'started',
+    };
+    listTop = -ROW * 45;
+    const view = render(treeOf([todo(all.slice(0, 40)), lower], null));
+
+    view.rerender(treeOf([todo(all.slice(0, 140)), lower], null));
+
+    expect(
+      view.container.querySelector('[data-row-id="iss-146"]')
+    ).not.toBeNull();
+    expect(scrolled).toHaveBeenCalledWith(0, ROW * 100);
   });
 });

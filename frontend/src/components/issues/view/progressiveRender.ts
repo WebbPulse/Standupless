@@ -104,6 +104,51 @@ export const useProgressiveLimit = (
     : { limit: Math.min(drawn, total), complete: false };
 };
 
+/** One group's rows, in order, for {@link progressiveLimits}. */
+export interface ProgressiveGroup {
+  /** The group's key. */
+  key: string;
+  /** Its row ids, in order. */
+  ids: readonly string[];
+}
+
+/**
+ * Shares a progressive limit between groups. Each group first keeps every row
+ * it has drawn, so rows landing in a group above never take a lower group's
+ * rows out of the page; what is left of the limit then goes to the groups from
+ * the top down. The groups together may draw more than the limit when the rows
+ * already drawn exceed it.
+ *
+ * @param groups - The groups, top down.
+ * @param limit - How many rows the groups share.
+ * @param drawn - The ids of the rows drawn last.
+ * @returns How many rows each group draws, by its key.
+ */
+export const progressiveLimits = (
+  groups: readonly ProgressiveGroup[],
+  limit: number,
+  drawn: ReadonlySet<string>
+): Map<string, number> => {
+  const limits = new Map<string, number>();
+  let budget = limit;
+  for (const { key, ids } of groups) {
+    const kept = ids.reduce(
+      (last, id, index) => (drawn.has(id) ? index + 1 : last),
+      0
+    );
+    limits.set(key, kept);
+    budget -= kept;
+  }
+  for (const { key, ids } of groups) {
+    if (budget <= 0) break;
+    const kept = limits.get(key) ?? 0;
+    const more = Math.min(budget, ids.length - kept);
+    limits.set(key, kept + more);
+    budget -= more;
+  }
+  return limits;
+};
+
 /**
  * Whether the view's keyboard focus sits on a row that is not drawn. Reads
  * the view's focus store as a boolean, so the list re-renders only when the

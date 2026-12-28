@@ -129,6 +129,7 @@ import {
   FILL_ROWS_STEP,
   FIRST_PAINT_ROWS,
   useFocusBeyondDrawn,
+  progressiveLimits,
   useProgressiveLimit,
   useScrollFocusedIntoView,
 } from './progressiveRender';
@@ -1241,16 +1242,24 @@ export const ListRows: React.FC<ListRowsProps> = ({
     FILL_ROWS_STEP,
     drag !== null || revealed
   );
-  const limits = new Map<string, number>();
+  const heldIds = React.useRef<ReadonlySet<string>>(new Set());
+  const limits = progressiveLimits(
+    drawnCells.map((key) => ({
+      key,
+      ids: (cells.get(key) ?? []).map((row) => row.issue.id),
+    })),
+    rowLimit,
+    heldIds.current
+  );
   const drawnIds = new Set<string>();
-  let budget = rowLimit;
   for (const key of drawnCells) {
     const rows = cells.get(key) ?? [];
-    const take = Math.min(budget, rows.length);
-    limits.set(key, take);
-    budget -= take;
-    for (const row of rows.slice(0, take)) drawnIds.add(row.issue.id);
+    for (const row of rows.slice(0, limits.get(key) ?? 0))
+      drawnIds.add(row.issue.id);
   }
+  React.useLayoutEffect(() => {
+    heldIds.current = drawnIds;
+  });
   const limitIn = (lane: string, column: string): number =>
     limits.get(cellKey(lane, column)) ?? 0;
   const drawnWhole = (lanes: readonly string[], column: string): boolean =>
