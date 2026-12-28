@@ -209,10 +209,11 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
           ...(rollUp ? ['sub-teams'] : []),
           ...(preset === 'all' ? [] : [preset]),
         ].join(':');
-  useTeamIssuesPrefetch(
-    displayKey === undefined || defaultsReady
+  const readSent = useTeamIssuesPrefetch(
+    displayKey === undefined
       ? null
-      : { workspaceId, scopeKey, scope, layout, params, displayKey }
+      : { workspaceId, scopeKey, scope, params, displayKey, base },
+    defaultsReady
   );
 
   if (teamRead.status === 'ready' && (notFound || team === null)) {
@@ -271,7 +272,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     );
   }
 
-  if (!defaultsReady || !displaySettled) {
+  if (!defaultsReady || !displaySettled || !readSent) {
     return (
       <WorkspaceShell
         title={<TeamTitle name={team.name} keyPrefix={team.key_prefix} />}
