@@ -58,18 +58,21 @@ import { errorMessage } from '../lib/errors';
 import { mergeIssueDelta } from '../lib/issueDelta';
 import {
   foldGroupDelta,
+  readClosedTotals,
   readGroupRun,
   readGroups,
   readPageRun,
   withGroupRun,
   withMoreRows,
+  type ClosedTotals,
   type GroupCursor,
   type GroupCursors,
   type GroupStart,
+  type GroupsRead,
   type PageRun,
 } from '../lib/issueGroupReads';
 import {
-  sortsWithinLoaded,
+  closedGroupTotalQuery,
   type StatusGroupLoad,
   type StatusGroupPlan,
 } from '../lib/statusGroupLoading';
@@ -117,6 +120,8 @@ interface CollectionRead {
   etag: string | undefined;
   /** Each status group's paging, for a list read one status group at a time. */
   groups?: GroupCursors | undefined;
+  /** The counts of the closed groups not read yet, by status id. */
+  closedTotals?: ClosedTotals | undefined;
 }
 
 /** The shape of a {@link GroupCursor} as the polled cache hands it back. */
@@ -136,6 +141,12 @@ const CollectionReadShape = z.object({
   fullAt: z.number(),
   etag: z.union([z.string(), z.undefined()]),
   groups: z.record(z.string(), GroupCursorShape).optional(),
+  closedTotals: z
+    .record(
+      z.string(),
+      GroupCursorShape.pick({ total: true, totalIsLowerBound: true })
+    )
+    .optional(),
 });
 
 /**
@@ -191,11 +202,6 @@ export interface IssueCollection {
    * at a time. Absent for a list read as one query.
    */
   groups?: ReadonlyMap<string, StatusGroupLoad> | undefined;
-  /**
-   * True when the list is read by status group under a sort the server has no
-   * index for, so each group is ordered only within its loaded rows.
-   */
-  sortedWithinLoaded?: boolean | undefined;
 }
 
 /** Hands over the rows read so far while later pages are still being read. */
@@ -358,7 +364,10 @@ const groupStarts = (
 
 /**
  * One poll of a list read by status group: a delta over the rows held when
- * they are fresh and can place it, otherwise every group read again.
+ * they are fresh and can place it, otherwise every group read again, with the
+ * closed groups left unread counted beside them. The rows are handed to
+ * `onFirstPage` before the counts are waited on, so a slow count holds up no
+ * row.
  */
 const readGroupedCollection = async (
   workspaceId: string,
@@ -390,24 +399,33 @@ const readGroupedCollection = async (
       if (signal.aborted) throw cause;
     }
   }
+  const starts = groupStarts(plan, groups === undefined ? null : held, opened);
+  const asked = new Set(starts.map((start) => start.statusId));
+  const uncounted = plan.deferred.filter(
+    (id) => !asked.has(id) && closedGroupTotalQuery(query, id) !== null
+  );
+  const counting = readClosedTotals(workspaceId, query, uncounted, signal);
+  const asRead = (rows: GroupsRead): CollectionRead => ({
+    ...rows,
+    more: null,
+    fullAt: Date.now(),
+    etag: undefined,
+  });
   const read = await readGroups(
     workspaceId,
     query,
-    groupStarts(plan, groups === undefined ? null : held, opened),
+    starts,
     PAGE_SIZE,
     signal,
     onFirstPage === undefined
       ? undefined
       : (partial) => {
-          onFirstPage({
-            ...partial,
-            more: null,
-            fullAt: Date.now(),
-            etag: undefined,
-          });
+          onFirstPage(asRead(partial));
         }
   );
-  return { ...read, more: null, fullAt: Date.now(), etag: undefined };
+  if (uncounted.length === 0) return asRead(read);
+  onFirstPage?.(asRead(read));
+  return { ...asRead(read), closedTotals: await counting };
 };
 
 /**
@@ -914,6 +932,7 @@ export const useIssueCollection = (
   }, [local, plan, paging, issues.length, activity, fetchMore]);
 
   const heldGroups = shown?.groups;
+  const closedTotals = shown?.closedTotals;
   useEffect(() => {
     if (heldGroups === undefined) return;
     for (const statusId of openedRef.current) {
@@ -929,14 +948,15 @@ export const useIssueCollection = (
     const loads = new Map<string, StatusGroupLoad>();
     for (const statusId of [...plan.active, ...plan.deferred]) {
       const group = heldGroups?.[statusId];
+      const counted = group ?? closedTotals?.[statusId];
       const requested =
         group !== undefined ||
         plan.active.includes(statusId) ||
         activity.fetching.has(statusId);
       loads.set(statusId, {
         requested,
-        total: group?.total ?? null,
-        totalIsLowerBound: group?.totalIsLowerBound ?? false,
+        total: counted?.total ?? null,
+        totalIsLowerBound: counted?.totalIsLowerBound ?? false,
         loadedCount: counts.get(statusId) ?? 0,
         hasMore: group === undefined || group.cursor !== null,
         isFetching: activity.fetching.has(statusId),
@@ -953,6 +973,7 @@ export const useIssueCollection = (
     local,
     issues,
     heldGroups,
+    closedTotals,
     activity,
     loadingMore,
     awaitGroup,
@@ -1099,10 +1120,6 @@ export const useIssueCollection = (
     archive,
     archivedOnly,
     groups,
-    sortedWithinLoaded:
-      plan === null
-        ? undefined
-        : local === null && sortsWithinLoaded(query.sort),
   };
 };
 

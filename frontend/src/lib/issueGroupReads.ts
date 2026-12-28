@@ -15,7 +15,7 @@ import {
 } from '../api/issues';
 import type { IssueListRead } from '../types/Api';
 import { TRIAGE_STATUS_ID } from './statusAppearance';
-import { statusGroupQuery } from './statusGroupLoading';
+import { closedGroupTotalQuery, statusGroupQuery } from './statusGroupLoading';
 
 /** Where one status group's paging stands. */
 export interface GroupCursor {
@@ -39,10 +39,18 @@ export interface GroupCursor {
 /** Every requested group's paging, by status id. */
 export type GroupCursors = Readonly<Record<string, GroupCursor>>;
 
+/** How many issues one closed group holds, counted without reading its rows. */
+export type GroupTotal = Pick<GroupCursor, 'total' | 'totalIsLowerBound'>;
+
+/** The counts of closed groups whose rows are not read, by status id. */
+export type ClosedTotals = Readonly<Record<string, GroupTotal>>;
+
 /** The rows of a grouped read and where each group's paging stands. */
 export interface GroupedRows {
   issues: OrderedIssueRead[];
   groups: GroupCursors;
+  /** The counts of the closed groups not read yet; absent when not counted. */
+  closedTotals?: ClosedTotals | undefined;
 }
 
 /** A run of one group's pages. */
@@ -348,14 +356,51 @@ export const readGroups = async (
 };
 
 /**
+ * Counts closed groups without reading their rows, one bounded read each. A
+ * group whose count fails or cannot be had cheaply is left out, so its header
+ * shows no count and the list itself never fails for it.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param query - The list's filters.
+ * @param statusIds - The closed groups to count.
+ * @param signal - Aborts the reads.
+ * @returns The counts by status id.
+ */
+export const readClosedTotals = async (
+  workspaceId: string,
+  query: IssueListFilters,
+  statusIds: readonly string[],
+  signal: AbortSignal
+): Promise<ClosedTotals> => {
+  const totals: Record<string, GroupTotal> = {};
+  await Promise.all(
+    statusIds.map(async (statusId) => {
+      const counted = closedGroupTotalQuery(query, statusId);
+      if (counted === null) return;
+      try {
+        const page = await listIssues(workspaceId, counted, signal);
+        if (page.total === undefined || page.total === null) return;
+        totals[statusId] = {
+          total: page.total,
+          totalIsLowerBound: page.total_is_lower_bound === true,
+        };
+      } catch {
+        return;
+      }
+    })
+  );
+  return totals;
+};
+
+/**
  * Moves an exact total by one row, leaving a floor or an uncounted group as
  * it is.
  *
- * @param group - The group's paging.
+ * @param group - The group's paging or count.
  * @param by - The change, +1 or -1.
  * @returns The group with its total moved.
  */
-const shiftTotal = (group: GroupCursor, by: number): GroupCursor =>
+const shiftTotal = <T extends GroupTotal>(group: T, by: number): T =>
   group.total === null || group.totalIsLowerBound
     ? group
     : { ...group, total: Math.max(0, group.total + by) };
@@ -364,7 +409,8 @@ const shiftTotal = (group: GroupCursor, by: number): GroupCursor =>
  * Folds a delta into grouped rows when the rows held can place every change:
  * each changed or removed issue is held, so its old group is known. A row
  * that moves to a group not read leaves the rows; a row moving between read
- * groups moves its count with it. Answers null when the delta names an issue
+ * groups moves its count with it, as does one moving to or from a closed group
+ * that is only counted. Answers null when the delta names an issue
  * not held, whose old group cannot be told, so the caller reads the groups
  * again rather than show a count the rows do not back.
  *
@@ -380,9 +426,13 @@ export const foldGroupDelta = (
 ): GroupedRows | null => {
   const byId = new Map(held.issues.map((issue) => [issue.id, issue]));
   const groups: Record<string, GroupCursor> = { ...held.groups };
+  const closedTotals: Record<string, GroupTotal> = { ...held.closedTotals };
   const shift = (statusId: string, by: number): void => {
     const group = groups[statusId];
+    const counted = closedTotals[statusId];
     if (group !== undefined) groups[statusId] = shiftTotal(group, by);
+    else if (counted !== undefined)
+      closedTotals[statusId] = shiftTotal(counted, by);
   };
   const gone = new Set<string>();
   for (const id of removedIds) {
@@ -408,5 +458,6 @@ export const foldGroupDelta = (
       .filter((issue) => !gone.has(issue.id))
       .map((issue) => fresh.get(issue.id) ?? issue),
     groups,
+    ...(held.closedTotals === undefined ? {} : { closedTotals }),
   };
 };

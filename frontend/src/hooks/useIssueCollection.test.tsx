@@ -428,3 +428,67 @@ describe('useIssueCollection group paging during the first read', () => {
     expect(listIssues).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('useIssueCollection closed group totals', () => {
+  /** A list with one open group and one closed group left unread. */
+  const plan: StatusGroupPlan = { active: ['st-todo'], deferred: ['st-done'] };
+
+  /** Lands the closed group's count. */
+  let landCount: () => void;
+
+  beforeEach(() => {
+    clearPolledQueryCache();
+    listIssues.mockReset();
+    listIssueDelta.mockReset();
+    const count = new Promise<IssueListRead>((resolve) => {
+      landCount = () => {
+        resolve(
+          page({
+            issues: [
+              { ...issue('z', '2026-09-17T02:00:00Z'), status_id: 'st-done' },
+            ],
+            next_cursor: 'c1',
+            total: 1240,
+            total_is_lower_bound: false,
+          })
+        );
+      };
+    });
+    listIssues.mockImplementation((_workspaceId, asked) =>
+      asked.status_id === 'st-done'
+        ? count
+        : Promise.resolve(page({ issues: rowsFrom(0, 3), total: 3 }))
+    );
+  });
+
+  it('draws the open rows before the count and reads no closed row', async () => {
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(3);
+    });
+    expect(hook.result.current.groups?.get('st-done')?.total).toBeNull();
+
+    act(() => {
+      landCount();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.groups?.get('st-done')).toMatchObject({
+        requested: false,
+        total: 1240,
+        totalIsLowerBound: false,
+        loadedCount: 0,
+        hasMore: true,
+      });
+    });
+    expect(hook.result.current.issues).toHaveLength(3);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(
+      listIssues.mock.calls
+        .map(([, asked]) => asked)
+        .find((asked) => asked.status_id === 'st-done')
+    ).toEqual({ team_id: 'team-1', status_id: 'st-done', limit: 1 });
+  });
+});
