@@ -81,6 +81,18 @@ const context: IssueContext = {
   cycles: [],
 };
 
+/** Three teams that all use the one workspace Todo status. */
+const sharedContext: IssueContext = {
+  ...context,
+  statuses: ['team-1', 'team-2', 'team-3'].map((teamId) => ({
+    id: 'st-todo',
+    name: 'Todo',
+    category: 'unstarted',
+    position: 0,
+    team_id: teamId,
+  })),
+};
+
 /**
  * A group's or a list's paging.
  *
@@ -104,16 +116,18 @@ const paging = (overrides: Partial<StatusGroupLoad>): StatusGroupLoad => ({
  *
  * @param state - The view's grouping.
  * @param loads - The status group paging, or the one-query paging.
+ * @param shown - The lists the view draws from.
  * @returns The env.
  */
 const envFor = (
   state: Partial<ViewState>,
-  loads: { group?: StatusGroupLoad; list?: StatusGroupLoad }
+  loads: { group?: StatusGroupLoad; list?: StatusGroupLoad },
+  shown: IssueContext = context
 ): IssueViewEnv => ({
   slug: 'acme',
   state: { ...defaultViewState(), ...state },
-  context,
-  forTeam: () => context,
+  context: shown,
+  forTeam: () => shown,
   scaleFor: () => 'off',
   canEdit: false,
   update: vi.fn(),
@@ -236,6 +250,30 @@ describe('ListRows reserving rows not read yet', () => {
     );
 
     expect(heightInRows(view.container)).toEqual({ drawn: 2, reserved: 40 });
+  });
+
+  it('holds a status several teams share at one height as pages land', () => {
+    const state = { groupBy: 'status' as const };
+    const view = draw(
+      envFor(
+        state,
+        { list: paging({ loadedCount: 2, unread: { 'st-todo': 40 } }) },
+        sharedContext
+      ),
+      todo(issues(2))
+    );
+    expect(heightInRows(view.container)).toEqual({ drawn: 2, reserved: 40 });
+
+    view.rerender(
+      envFor(
+        state,
+        { list: paging({ loadedCount: 5, unread: { 'st-todo': 37 } }) },
+        sharedContext
+      ),
+      todo(issues(5))
+    );
+
+    expect(heightInRows(view.container)).toEqual({ drawn: 5, reserved: 37 });
   });
 
   it('holds the rows read but not drawn yet by the progressive fill', () => {
