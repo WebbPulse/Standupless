@@ -285,7 +285,7 @@ def focus_page(
         )
     moment = now or utc_now()
     categories = TeamCategories(repositories, context.workspace_id)
-    rows, _ = list_issues(
+    rows, unread = list_issues(
         repositories,
         context,
         wanted,
@@ -319,7 +319,7 @@ def focus_page(
     next_cursor = (
         encode_start_key({"i": page[-1].issue_id, "o": end}, scope=scope) if page and end < len(ordered) else None
     )
-    floor = len(rows) >= KEYED_READ_CAP
+    floor = unread is not None or len(rows) >= KEYED_READ_CAP
     return FocusPage(
         rows=page,
         sections={issue.issue_id: sections[issue.issue_id] for issue in page},

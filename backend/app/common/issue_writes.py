@@ -47,9 +47,10 @@ from app.common.issue_archive import archive_issue, unarchive_issue
 from app.common.issue_descriptions import get_description_version, record_description_version, seal_latest_version
 from app.common.issue_filters import ME, NONE, IssueFilter, estimate_value
 from app.common.issue_group_pages import GROUP_SORTS, group_page, group_status
-from app.common.issue_keyed_reads import keyed_rows, project_rows
+from app.common.issue_keyed_reads import project_rows
 from app.common.issue_keys import current_all
 from app.common.issue_mentions import record_issue_mentions
+from app.common.issue_person_reads import match_subscriptions, person_read
 from app.common.issue_privacy import issue_reader
 from app.common.issue_rules import (
     TRIAGE_STATUS_ID,
@@ -347,7 +348,9 @@ def list_issues(
     A filter on one person, or `subscribed` for the caller's own subscriptions,
     reads that person's index instead of every team, and a filter on named
     projects reads each team's partition of the project index for them; the mode is part of the
-    cursor scope, since the keyed and fanned out sets differ. `include_sub_teams`
+    cursor scope, since the keyed and fanned out sets differ. A person holding more
+    issues than one keyed read gathers is listed from the teams like any other
+    filter, so every match is reached across the pages. `include_sub_teams`
     rolls the named team's visible sub-teams into the list, and `reverse` turns the
     sort around, issues lacking the sorted value still last. `completed_by_recency`
     lists the closed issues after the open ones, newest closed first. With no team
@@ -371,10 +374,15 @@ def list_issues(
 
     require_customer_list_reader(context, wanted.needs_customers, sort)
     wanted = resolve_issue_filter(repositories, context.workspace_id, teams, wanted, sort=sort)
+    person = person_read(repositories, context, wanted, subscribed, teams)
+    if person.overflows and subscribed:
+        wanted = match_subscriptions(repositories, context, wanted)
     categories = team_categories or TeamCategories(repositories, context.workspace_id)
     needs_categories = wanted.needs_categories
 
     mode = "subscribed" if subscribed else "all"
+    if person.overflows:
+        mode += "+walk"
     direction = "reverse" if reverse else "forward"
     if completed_by_recency:
         direction += "+recency"
@@ -383,7 +391,7 @@ def list_issues(
     )
     ranks = status_ranks(repositories, context.workspace_id, teams) if sort == "status_asc" else None
     readable = issue_reader(repositories, context)
-    keyed = keyed_rows(repositories, context, wanted, subscribed, teams)
+    keyed = person.rows
     if keyed is None:
         keyed = project_rows(repositories, context.workspace_id, wanted, teams)
     if keyed is None and wanted.archived_only:
