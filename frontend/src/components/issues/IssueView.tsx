@@ -717,6 +717,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
             workspaceId={workspaceId}
             targetType="issue"
             targetId={issue.id}
+            internalUrl={issueUrl(slug, issue.key)}
             {...(wide
               ? {}
               : {
