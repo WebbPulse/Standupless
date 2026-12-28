@@ -19,9 +19,8 @@ import {
   subscribeToRefetch,
   usePolledQuery,
 } from '@webbpulse/api-client/react';
-import { z } from 'zod';
 import { listTeamConfigs } from '../api/teams';
-import { TeamConfigReadSchema } from '../api/schemas.generated';
+import { TeamConfigArraySchema } from '../lib/teamConfig';
 import {
   cyclesKey,
   labelsKey,
@@ -40,9 +39,6 @@ export const TEAM_CONFIG_READ = 'teams-config';
 /** How often the config is re-read when the caller names no interval. */
 const POLL_MS = 60000;
 
-/** Checks the polled team config list. */
-const TeamConfigReadArraySchema = z.array(TeamConfigReadSchema);
-
 /**
  * Reads every team's config into the shared cache under the key
  * {@link useTeamConfig} reads, unless the cache already holds a fresh one,
@@ -58,7 +54,7 @@ export const prefetchTeamConfig = async (
   await prefetchPolledQuery(key, ({ signal }) =>
     listTeamConfigs(workspaceId, signal)
   );
-  return getPolledQueryData(key, TeamConfigReadArraySchema);
+  return getPolledQueryData(key, TeamConfigArraySchema);
 };
 
 /** How a caller reads the config. */
@@ -137,7 +133,7 @@ export const useTeamConfig = (
   const result = usePolledQuery(
     (context) => listTeamConfigs(workspaceId, context),
     {
-      parse: TeamConfigReadArraySchema,
+      parse: TeamConfigArraySchema,
       intervalMs: options.intervalMs ?? POLL_MS,
       enabled,
       queryKey,

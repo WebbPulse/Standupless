@@ -57,7 +57,7 @@ from app.common.issue_rules import (
     unprocessable,
     visible_team_ids,
 )
-from app.common.issue_writes import apply_patch, store_patch
+from app.common.issue_writes import apply_patch, check_accept, leave_triage, store_patch
 from app.common.plan_features import Feature, enforce_feature
 from app.common.relation_effects import cancelled_status
 from app.common.triage_duty import can_be_on_duty, require_priority
@@ -407,9 +407,7 @@ def _leave(
     """
     attributes = {"status_id": status_id, **(extra or {})}
     updated = apply_patch(repositories, context, issue, attributes, accepting=outcome == "accepted")
-    updated.in_triage = False
-    updated.snoozed_until = None
-    updated.snoozed_by = None
+    leave_triage(updated)
     return store_patch(repositories, context, issue, updated, triage_outcome=outcome)
 
 
@@ -449,6 +447,35 @@ def accept(repositories: Repositories, context: AuthzContext, issue_id: str, pay
     if payload.comment:
         create_comment(repositories, context, stored.issue_id, payload.comment)
     return stored
+
+
+def accept_on_transition(repositories: Repositories, moved: Issue, category: Optional[str]) -> Optional[str]:
+    """Take an issue a sync rule is moving out of triage, as accepting it into that status would.
+
+    A pull request or merge request that moves a waiting issue has shown the
+    work is real, so the move is an implicit accept, held to the same priority
+    and required-field rules a person's accept is. A move into a cancelled
+    status reads as a decline and skips those rules, as a person's would. An
+    issue its team would refuse to accept stays in triage.
+
+    Args:
+        repositories: The tables to read the team and its triage settings from.
+        moved: The waiting issue as the move would store it, taken out of triage in place.
+        category: The category of the status the move lands in.
+
+    Returns:
+        The triage outcome to record, `accepted` or `declined`, or None when the
+        issue stays in triage.
+    """
+    if not moved.in_triage:
+        return None
+    if category != "cancelled":
+        try:
+            check_accept(repositories, moved)
+        except HTTPException:
+            return None
+    leave_triage(moved)
+    return "declined" if category == "cancelled" else "accepted"
 
 
 def decline(repositories: Repositories, context: AuthzContext, issue_id: str, payload: TriageDecline) -> Issue:

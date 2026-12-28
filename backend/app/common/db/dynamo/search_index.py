@@ -16,13 +16,23 @@ starts. Prefixes come from the earliest words first and stop at `PREFIX_CAP`
 per issue, so one issue holds at most `TERM_CAP + PREFIX_CAP` postings plus its
 source key. A query matches its last word as a prefix and every other word
 whole, as `SearchQuery` describes.
+
+Projects, initiatives and documents belong to no single team, so their postings
+share the workspace's `PLANNING` slot, each kind under its own namespace: a
+project or initiative posts its name alone and its name with its description
+apart, so name matches can be read first, and a document posts its own words
+apart from the words of its parent's name. Search reads these postings only once
+the backfill has written the `planning_ready` marker, and reads rows from the
+last `RECENT_WINDOW` directly beside them, since the consumer posts a new row
+seconds after it is written.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable, Iterator, Mapping
+from datetime import timedelta
+from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
 
 from boto3.dynamodb.conditions import Key
 from webbpulse.dynamodb import Repository
@@ -127,6 +137,11 @@ STOPWORDS = frozenset(
 """Common English words at or above `MIN_TERM_LENGTH` that would post against most issues, never posted whole."""
 
 _SPLIT = re.compile(r"[^a-z0-9]+")
+
+Row = TypeVar("Row")
+
+PostingMatch = Callable[[list[list[str]]], Iterator[str]]
+"""Posting ids matching every clause in one slot, newest first, read lazily."""
 
 
 def search_partition(workspace_id: str, team_id: str) -> str:
@@ -256,6 +271,12 @@ class SearchQuery:
         prefix = self.prefix
         return prefix is None or any(token.startswith(prefix) for token in held)
 
+    def matches_some(self, tokens: Iterable[str]) -> bool:
+        """Whether some terms hold at least one of the query's words, or a word the prefix starts."""
+        held = set(tokens)
+        prefix = self.prefix
+        return bool(self.words & held) or (prefix is not None and any(token.startswith(prefix) for token in held))
+
     def matches_text(self, *parts: str | None) -> bool:
         """Whether some text, tokenized as the index tokenizes it, matches the query."""
         return self.matches(_tokens(*parts))
@@ -369,6 +390,145 @@ def comment_terms(image: Mapping[str, Any]) -> set[str]:
     return {comment_term(term) for term in indexed_terms(truncate_body(body if isinstance(body, str) else None))}
 
 
+PLANNING = "~planning"
+"""The team slot a workspace's projects, initiatives and documents are posted under, since none of them is one team's.
+
+No team id starts with `~`, so the partition never meets a real team's. A
+search reads it for a caller allowed to read projects and checks each hit's
+visibility as it fetches it, so the reads follow the hits rather than how many
+projects, initiatives and documents the workspace holds.
+"""
+
+PROJECT_NAME = "pn:"
+"""The namespace of a project's name terms, which rank a project ahead of a description match."""
+
+PROJECT_TEXT = "pt:"
+"""The namespace of a project's name and description terms together."""
+
+INITIATIVE_NAME = "in:"
+"""The namespace of an initiative's name terms."""
+
+INITIATIVE_TEXT = "it:"
+"""The namespace of an initiative's name and description terms together."""
+
+DOCUMENT_OWN = "do:"
+"""The namespace of a document's own terms, its title and its stored body terms."""
+
+DOCUMENT_PARENT = "dp:"
+"""The namespace of the terms a document's parent lends it through its name."""
+
+DOCUMENT_TERM_CAP = 1000
+"""The most words and prefixes one document posts, as many as the terms its summary row keeps."""
+
+MOVES = "~moves"
+"""The team slot holding how far each unfinished team move got, which no team id names and no search reads."""
+
+RECENT_WINDOW = timedelta(minutes=5)
+"""How far back a posted search also reads planning rows directly, well past the consumer's usual few seconds."""
+
+RECENT_ROWS_MAX = 100
+"""The most recent rows of one kind a posted search reads directly, newest first."""
+
+PLANNING_READY_PARTITION = "_migrations"
+"""The partition the planning backfill's marker lives in, which no workspace id names."""
+
+PLANNING_READY_KEY = "planning_names"
+"""The marker the planning backfill writes once every project, initiative and document is posted."""
+
+
+def planning_term(namespace: str, term: str) -> str:
+    """The posting term one word or prefix of a planning row is filed under, in one namespace."""
+    return f"{namespace}{term}"
+
+
+def planning_clauses(query: SearchQuery, *namespaces: str) -> list[list[str]]:
+    """The query's clauses with each term offered under every namespace, any one satisfying the clause."""
+    return [
+        [planning_term(namespace, term) for term in clause for namespace in namespaces] for clause in query.clauses()
+    ]
+
+
+def named_terms(name_namespace: str, text_namespace: str, name: str | None, description: str | None) -> set[str]:
+    """The name terms under one namespace and the name and description terms under another.
+
+    A name match ranks ahead of a description match, so a search reads the name
+    postings first and the wider ones only to fill the page.
+    """
+    names = {planning_term(name_namespace, term) for term in indexed_terms(name)}
+    texts = {planning_term(text_namespace, term) for term in indexed_terms(name, truncate_body(description))}
+    return names | texts
+
+
+def project_terms(name: str | None, description: str | None) -> set[str]:
+    """The postings of one project, its name terms and its name and description terms."""
+    return named_terms(PROJECT_NAME, PROJECT_TEXT, name, description)
+
+
+def initiative_terms(name: str | None, description: str | None) -> set[str]:
+    """The postings of one initiative, its name terms and its name and description terms."""
+    return named_terms(INITIATIVE_NAME, INITIATIVE_TEXT, name, description)
+
+
+def document_own_terms(title: str | None, terms: Iterable[str]) -> set[str]:
+    """The postings of one document's own text: its title first, then the body terms its summary row keeps."""
+    return {
+        planning_term(DOCUMENT_OWN, term)
+        for term in indexed_terms(title, *terms, cap=DOCUMENT_TERM_CAP, prefix_cap=DOCUMENT_TERM_CAP)
+    }
+
+
+def parent_name_terms(name: str | None) -> set[str]:
+    """The postings a parent's name lends each of its documents."""
+    return {planning_term(DOCUMENT_PARENT, term) for term in indexed_terms(name)}
+
+
+def document_doc(document_id: str, parent_kind: str, parent_id: str) -> str:
+    """The posting id of one document: its own id first, so postings read newest document first, then its parent."""
+    return f"{document_id}#{parent_kind}#{parent_id}"
+
+
+def split_document_doc(doc: str) -> tuple[str, str, str] | None:
+    """A document posting id as its document id, parent kind and parent id, or `None` when it is malformed."""
+    parts = doc.split("#")
+    if len(parts) != 3 or not all(parts):
+        return None
+    return parts[0], parts[1], parts[2]
+
+
+def take_posted(
+    matches: Iterator[str],
+    limit: int,
+    fetch: Callable[[list[str]], dict[str, Row]],
+    keep: Callable[[Row], bool],
+    skip: frozenset[str] = frozenset(),
+) -> list[tuple[str, Row]]:
+    """Fetch matched rows until `limit` are kept, never more than the shortfall at once.
+
+    A posting whose row is gone, one in `skip`, or one `keep` turns away is passed
+    over and the next match is fetched in its place, so reads follow the hits
+    rather than the slot's size.
+
+    Args:
+        matches: Posting ids, newest first.
+        limit: The most rows to answer.
+        fetch: Reads a batch of posting ids, answering the rows found by posting id.
+        keep: Whether one fetched row belongs among the hits.
+        skip: Posting ids already answered elsewhere, never fetched again.
+
+    Returns:
+        Each kept posting id with its row, in posting order.
+    """
+    wanted = (doc for doc in matches if doc not in skip)
+    hits: list[tuple[str, Row]] = []
+    while len(hits) < limit:
+        batch = [doc for _, doc in zip(range(limit - len(hits)), wanted)]
+        if not batch:
+            break
+        found = fetch(batch)
+        hits.extend((doc, found[doc]) for doc in batch if doc in found and keep(found[doc]))
+    return hits
+
+
 def legacy_terms(image: Mapping[str, Any]) -> set[str]:
     """Every term an older indexer could have posted for one image, stopwords and all.
 
@@ -381,12 +541,18 @@ def legacy_terms(image: Mapping[str, Any]) -> set[str]:
     return set(_tokens(*_issue_parts(image))) | _ref_terms(image)
 
 
+def _move_key(workspace_id: str, issue_id: str, move_id: str) -> dict[str, str]:
+    """The key of one team move's progress row."""
+    return {"ws_team": search_partition(workspace_id, MOVES), "term_doc": term_doc(issue_id, move_id)}
+
+
 class SearchIndexRepository:
     """Maintains and reads the term postings of one team at a time."""
 
     def __init__(self, repository: Repository | None = None) -> None:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(SEARCH_INDEX, repository)
+        self._planning_ready = False
 
     def postings(self, workspace_id: str, team_id: str, term: str, *, limit: int = POSTING_CAP) -> list[str]:
         """Every issue id posted under one term in one team."""
@@ -455,12 +621,74 @@ class SearchIndexRepository:
         """Write the terms an edit added and delete the ones it took away.
 
         Only the difference is written, so editing one word of a long body costs two
-        rows rather than a rewrite of the issue's whole term set.
+        rows rather than a rewrite of the issue's whole term set. Both sides go in
+        `BatchWriteItem` chunks of 25 with unprocessed items retried, rather than one
+        request per term, which kept a new issue's few hundred postings from fitting a
+        stream batch inside the consumer's timeout. A term on both sides is written,
+        as it was when deletes ran before puts.
         """
-        for term in sorted(set(departed)):
-            self.remove(workspace_id, team_id, term, issue_id)
-        for term in sorted(set(appeared)):
-            self.add(workspace_id, team_id, term, issue_id)
+        partition = search_partition(workspace_id, team_id)
+        added = sorted(set(appeared))
+        removed = sorted(set(departed) - set(added))
+        if removed:
+            self._repository.delete_many(
+                [{"ws_team": partition, "term_doc": term_doc(term, issue_id)} for term in removed]
+            )
+        if added:
+            self._repository.put_many([{"ws_team": partition, "term_doc": term_doc(term, issue_id)} for term in added])
+
+    def move_progress(self, workspace_id: str, issue_id: str, move_id: str) -> str | None:
+        """The last comment an interrupted team move refiled.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: Names one move by its teams and stream record, so no other move resumes it.
+
+        Returns:
+            The comment id to resume after, or `None` when the move was never interrupted.
+        """
+        row = self._repository.get(_move_key(workspace_id, issue_id, move_id))
+        return str(row["comment_id"]) if row is not None else None
+
+    def save_move_progress(self, workspace_id: str, issue_id: str, move_id: str, comment_id: str) -> None:
+        """Record the last comment a team move refiled before it was interrupted.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: Names one move by its teams and stream record.
+            comment_id: The last comment whose postings are all under the new team.
+        """
+        self._repository.put({**_move_key(workspace_id, issue_id, move_id), "comment_id": comment_id})
+
+    def clear_move_progress(self, workspace_id: str, issue_id: str, move_id: str) -> None:
+        """Drop the progress of a team move that has finished.
+
+        Args:
+            workspace_id: The workspace the issue is in.
+            issue_id: The issue that moved.
+            move_id: Names one move by its teams and stream record.
+        """
+        self._repository.delete(_move_key(workspace_id, issue_id, move_id))
+
+    def planning_ready(self) -> bool:
+        """Whether every project, initiative and document is posted, so search may answer them from postings.
+
+        Read from the marker the planning backfill writes. Until then search keeps
+        matching them against a read of every row. A true answer is kept for the
+        life of this repository, since the marker is never removed.
+        """
+        if self._planning_ready:
+            return True
+        marker = self._repository.get({"ws_team": PLANNING_READY_PARTITION, "term_doc": PLANNING_READY_KEY})
+        self._planning_ready = marker is not None
+        return self._planning_ready
+
+    def mark_planning_ready(self) -> None:
+        """Record that every project, initiative and document is posted, switching search onto the postings."""
+        self._repository.put({"ws_team": PLANNING_READY_PARTITION, "term_doc": PLANNING_READY_KEY})
+        self._planning_ready = True
 
     def delete_team_page(self, workspace_id: str, team_id: str, *, limit: int = 100) -> int:
         """Remove one page of a team's postings and its marker, returning how many went.

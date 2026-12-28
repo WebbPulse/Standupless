@@ -165,12 +165,32 @@ const dependencyOrder = (
 };
 
 /**
+ * A JSON value written as a JavaScript literal that is safe to embed in
+ * generated source: `JSON.stringify` with the characters that could end a
+ * script element or a line, or open a comment, escaped.
+ *
+ * @param value - The value to write.
+ * @returns The literal's source.
+ */
+export const codeLiteral = (value: Json): string =>
+  JSON.stringify(value)
+    .replace(/</g, '\\u003C')
+    .replace(/>/g, '\\u003E')
+    .replace(/\//g, '\\u002F')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
+/** What every generated identifier must look like. */
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/**
  * Gives each component a short TypeScript name: the last segment of a module
  * qualified name, and for two components sharing that segment, the one under
  * `app__common__` keeps it while the other is prefixed with its module.
  *
  * @param names - The component names.
  * @returns Each component's exported identifier.
+ * @throws Error for a name that does not make a valid identifier.
  */
 const identifiers = (names: string[]): Map<string, string> => {
   const byShort = new Map<string, string[]>();
@@ -188,7 +208,13 @@ const identifiers = (names: string[]): Map<string, string> => {
       const prefix = keepsShort
         ? ''
         : module.charAt(0).toUpperCase() + module.slice(1);
-      result.set(name, `${prefix}${short}Schema`);
+      const identifier = `${prefix}${short}Schema`;
+      if (!IDENTIFIER.test(identifier)) {
+        throw new Error(
+          `Component ${codeLiteral(name)} does not make an identifier`
+        );
+      }
+      result.set(name, identifier);
     }
   }
   return result;
@@ -201,7 +227,7 @@ const identifiers = (names: string[]): Map<string, string> => {
  * @returns The key, quoted when it is not a plain identifier.
  */
 const propertyKey = (key: string): string =>
-  /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key);
+  IDENTIFIER.test(key) ? key : codeLiteral(key);
 
 /**
  * The zod expression for one JSON schema.
@@ -232,7 +258,7 @@ const expression = (schema: Json, names: Map<string, string>): string => {
     return union(anyOf, names);
   }
   if ('const' in schema && schema['const'] !== undefined) {
-    return `z.literal(${JSON.stringify(schema['const'])})`;
+    return `z.literal(${codeLiteral(schema['const'])})`;
   }
   const values = schema['enum'];
   if (Array.isArray(values)) {
@@ -281,11 +307,11 @@ const enumeration = (values: Json[]): string => {
     (value): value is string => typeof value === 'string'
   );
   if (strings.length === values.length) {
-    return `z.enum([${strings.map((value) => JSON.stringify(value)).join(', ')}])`;
+    return `z.enum([${strings.map((value) => codeLiteral(value)).join(', ')}])`;
   }
   const literals = values.map(
     (value) =>
-      `${value === null ? 'z.null()' : `z.literal(${JSON.stringify(value)})`}`
+      `${value === null ? 'z.null()' : `z.literal(${codeLiteral(value)})`}`
   );
   const [only] = literals;
   return literals.length === 1 && only !== undefined
@@ -309,7 +335,7 @@ const typed = (
   switch (type) {
     case 'string':
       return typeof schema[PREFIX_KEY] === 'string'
-        ? `z.templateLiteral([${JSON.stringify(schema[PREFIX_KEY])}, z.string()])`
+        ? `z.templateLiteral([${codeLiteral(schema[PREFIX_KEY])}, z.string()])`
         : 'z.string()';
     case 'integer':
     case 'number':
@@ -436,7 +462,7 @@ const optional = (value: string, property: Json): string => {
   if (fallback === undefined) {
     return value;
   }
-  const literal = JSON.stringify(fallback);
+  const literal = codeLiteral(fallback);
   return typeof fallback === 'object' && fallback !== null
     ? `${value}.default(() => (${literal}))`
     : `${value}.default(${literal})`;

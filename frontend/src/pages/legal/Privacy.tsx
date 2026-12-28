@@ -19,6 +19,7 @@ import {
   legalSectionStyle,
   useLegalDocumentTitle,
 } from './frame';
+import { LEGAL_OPERATOR } from '../../lib/legal';
 import { TERMS_PATH } from '../../lib/paths';
 
 /** The privacy policy page. */
@@ -33,10 +34,9 @@ const Privacy: React.FC = () => {
     >
       <LegalSection {...legalSectionStyle} heading="1. Who runs Standupless">
         <p>
-          Standupless is a personal project run by an individual software
-          engineer, not a company. It is in active development. This policy has
-          not been reviewed by a lawyer; it is an honest description of how the
-          service handles data. Questions go to{' '}
+          Standupless is run by {LEGAL_OPERATOR}. It is in active development.
+          This policy has not been reviewed by a lawyer; it is an honest
+          description of how the service handles data. Questions go to{' '}
           <ContactLink className={CONTACT_LINK_CLASS} />.
         </p>
       </LegalSection>

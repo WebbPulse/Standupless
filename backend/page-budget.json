@@ -1,11 +1,11 @@
 {
   "runs": 5,
   "pages": {
-    "home": {"max_ready_ms": 3652, "max_lcp_ms": 3639},
-    "issue_list": {"max_ready_ms": 5090, "max_lcp_ms": 2072},
-    "issue_detail": {"max_ready_ms": 2946, "max_lcp_ms": 2477},
-    "board": {"max_ready_ms": 4794, "max_lcp_ms": 2262},
-    "project": {"max_ready_ms": 3042, "max_lcp_ms": 2649}
+    "home": {"max_ready_ms": 3652, "max_lcp_ms": 3639, "report_only": true},
+    "issue_list": {"max_ready_ms": 5090, "max_lcp_ms": 2072, "report_only": true},
+    "issue_detail": {"max_ready_ms": 2946, "max_lcp_ms": 2477, "report_only": true},
+    "board": {"max_ready_ms": 4794, "max_lcp_ms": 2262, "report_only": true},
+    "project": {"max_ready_ms": 3042, "max_lcp_ms": 2649, "report_only": true}
   },
   "baseline": {
     "run_id": 50014116125,

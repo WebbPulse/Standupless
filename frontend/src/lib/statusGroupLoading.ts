@@ -203,6 +203,12 @@ export interface StatusGroupLoad {
   total: number | null;
   /** True when `total` is a floor rather than the exact count. */
   totalIsLowerBound: boolean;
+  /**
+   * For a list read as one query, how many issues are not read yet by status
+   * id, or by the assignee or project id it was grouped by; null or absent
+   * when page one counted no groups.
+   */
+  unread?: Readonly<Record<string, number>> | null;
   /** How many of the group's rows are loaded. */
   loadedCount: number;
   /** True while the group has a page left to read, or has not been read. */

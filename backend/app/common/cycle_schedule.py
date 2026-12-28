@@ -34,6 +34,7 @@ from typing import Iterable
 
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common.bounded_digits import bounded_int
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import IssueRepository
 from app.common.db.dynamo.planning import Cycle, PlanningRepository, cycle_key
@@ -55,8 +56,11 @@ SCHEDULE_FIELDS: tuple[str, ...] = ("duration_weeks", "cooldown_weeks", "start_w
 RELATIVE_CYCLES: tuple[str, ...] = ("current", "next", "previous")
 """Cycle references resolved against a team's schedule on the day they are read."""
 
-TRAILING_NUMBER = re.compile(r"(\d+)\s*$")
+TRAILING_NUMBER = re.compile(r"(?<!\d)(\d++)\s*+$")
 """A number at the end of a cycle name, which starts a new numbering sequence."""
+
+CYCLE_NUMBER_DIGITS = 9
+"""The most digits a cycle name's number may have and still renumber the cycles after it."""
 
 
 @dataclass
@@ -161,9 +165,9 @@ def automatic_name(number: int) -> str:
 
 
 def trailing_number(name: str) -> int | None:
-    """The number a cycle name ends in, or `None` when it ends in none."""
+    """The number a cycle name ends in, or `None` when it ends in none or in one too long to number cycles by."""
     found = TRAILING_NUMBER.search(name)
-    return int(found.group(1)) if found else None
+    return bounded_int(found.group(1), CYCLE_NUMBER_DIGITS) if found else None
 
 
 def next_number(existing: list[Cycle]) -> int:

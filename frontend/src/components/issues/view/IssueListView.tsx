@@ -74,6 +74,7 @@ import {
   usePublishIssueSubject,
 } from '../../../hooks/useIssueSubject';
 import type { IssueContextState } from '../../../hooks/useIssueContext';
+import { useProjectsById, withProjects } from '../../../hooks/useProjectLookup';
 import { usePeekIssue } from '../../../hooks/usePeekIssue';
 import { useQuickActions } from '../../../hooks/useQuickActions';
 import { useShortcut } from '../../../hooks/useShortcuts';
@@ -409,15 +410,25 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     () => (byParent ? parentsIn(loaded) : undefined),
     [byParent, loaded]
   );
+  const rowProjectIds = useMemo(
+    () => loaded.map((issue) => issue.project_id),
+    [loaded]
+  );
+  const rowProjects = useProjectsById(
+    workspaceId,
+    rowProjectIds,
+    listContext.projects
+  );
   const context = useMemo(
     () => ({
       ...listContext,
+      projects: withProjects(listContext.projects, rowProjects),
       ...(parents === undefined ? {} : { parents }),
       ...(byCustomer && customerRequests !== undefined
         ? { customerRequests: customerRequests.byIssue }
         : {}),
     }),
-    [parents, byCustomer, listContext, customerRequests?.byIssue]
+    [parents, byCustomer, listContext, rowProjects, customerRequests?.byIssue]
   );
 
   const [ownFolds, toggleOwnFold] = useStoredSet(undefined);
@@ -1576,12 +1587,15 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     refreshCustomers(issue.id);
   };
 
+  const listsPending =
+    lists.statusesOnly === true && lists.read.status === 'pending';
   const env = useMemo<IssueViewEnv>(
     () => ({
       slug,
       state,
       context,
       forTeam,
+      listsPending,
       scaleFor,
       countsUnestimated,
       ...(estimateOptionsFor === undefined ? {} : { estimateOptionsFor }),
@@ -1613,6 +1627,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
       state,
       context,
       forTeam,
+      listsPending,
       scaleFor,
       countsUnestimated,
       estimateOptionsFor,
@@ -1758,23 +1773,28 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     ],
   ];
 
-  const listsFailed = lists.read.status === 'error';
+  const statusesOnly = lists.statusesOnly === true;
+  const configFailed = lists.read.status === 'error';
+  const listsFailed = configFailed && !statusesOnly;
   const loading =
     !listsFailed &&
-    (lists.isLoading || (collection.isLoading && loaded.length === 0));
+    ((lists.isLoading && !statusesOnly) ||
+      (collection.isLoading && loaded.length === 0));
   const placeholderShown = useDelayedPending(loading);
   const estimates = targets.some((issue) => scaleFor(issue.team_id) !== 'off');
 
+  const listsError = configFailed ? (
+    <div className="px-4 py-4 lg:px-6">
+      <LoadError
+        message="Couldn't load the statuses, labels and members of these teams."
+        onRetry={lists.read.retry}
+      />
+    </div>
+  ) : null;
+
   let body: React.ReactNode;
   if (listsFailed) {
-    body = (
-      <div className="px-4 py-4 lg:px-6">
-        <LoadError
-          message="Couldn't load the statuses, labels and members of these teams."
-          onRetry={lists.read.retry}
-        />
-      </div>
-    );
+    body = listsError;
   } else if (loading) {
     body = (
       <div
@@ -1974,6 +1994,7 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
           if (peekedKey === null) setFocusedId(null);
         }}
       >
+        {!listsFailed && listsError}
         {body}
       </div>
       {command !== null && commandIssues.length > 0 && (

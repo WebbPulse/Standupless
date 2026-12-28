@@ -25,6 +25,7 @@ from app.common.api.schemas.planning import (
     ProjectHealthField,
     ProjectRead,
 )
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.date_resolution import DATE_RESOLUTIONS, date_label
 from app.common.description_editors import description_editor_json
 from app.common.initiative_progress import initiative_progress
@@ -150,8 +151,8 @@ def _update_json(update: InitiativeUpdateRead) -> dict[str, Any]:
 
 def _interval(value: Any) -> int:
     """An update cadence in days, refused unless it is one of the allowed options."""
-    if isinstance(value, str) and value.strip().isdigit():
-        value = int(value.strip())
+    if isinstance(value, str):
+        value = bounded_int(value.strip(), ID_DIGITS)
     if isinstance(value, bool) or not isinstance(value, int) or value not in INTERVAL_OPTIONS:
         options = ", ".join(str(option) for option in INTERVAL_OPTIONS)
         raise ToolError(f"update_interval_days must be one of: {options}")

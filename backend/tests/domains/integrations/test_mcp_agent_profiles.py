@@ -36,6 +36,10 @@ def test_a_profile_saves_restores_and_rolls_back(client: TestClient, repositorie
     listed = answer(tool(client, secret, "list_agent_profiles"))
     versions = answer(tool(client, secret, "list_agent_profile_versions", {"name": "laptop"}))
 
+    for unreadable in ("1" * 1100, "1" * 4301, "\u00b2"):
+        refused = refusal(tool(client, secret, "get_agent_profile", {"name": "laptop", "version": unreadable}))
+        assert "version is a version number, or latest." in refused
+
     assert (first["version"], second["version"]) == (1, 2)
     assert latest["version"] == 2
     assert latest["files"][0]["content"].endswith("Updated.\n")

@@ -87,7 +87,7 @@ export const IssueParentLine: React.FC<IssueParentLineProps> = ({
             event.preventDefault();
             onOpenIssue({ id: parent.id, key: parent.key });
           }}
-          className="-mx-1 -mb-3 flex h-6 w-fit max-w-full items-center gap-1.5 rounded-sm px-1 text-xs text-text-muted transition-colors duration-100 hover:bg-raised hover:text-text print:hidden"
+          className="-mx-1 mb-3 flex h-6 w-fit max-w-full items-center gap-1.5 rounded-sm px-1 text-xs text-text-muted transition-colors duration-100 hover:bg-raised hover:text-text print:hidden"
         >
           <StatusIcon
             status={status}

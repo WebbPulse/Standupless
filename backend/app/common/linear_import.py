@@ -47,6 +47,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common.cell_excerpt import cell_excerpt
 from app.common.core.config import settings
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.csv_import import RowProblem, parse_datetime
@@ -1275,7 +1276,7 @@ def _estimate(context: TeamContext, value: Any, identifier: str, result: StepRes
     try:
         return check_estimate(text, context.lookup.team)
     except HTTPException:
-        result.warn("estimate", f"{identifier}: estimate {text} is not on the team's scale, left empty")
+        result.warn("estimate", f"{identifier}: estimate {cell_excerpt(text)} is not on the team's scale, left empty")
         return None
 
 

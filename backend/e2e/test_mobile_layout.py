@@ -3,7 +3,8 @@
 STUP-764, STUP-767, STUP-769 and STUP-771 fixed how the app lays out inside the iOS and
 Android shells. Their unit and guard tests pin the CSS rules and class names, but none of
 them renders the result at phone size, so a change that keeps the class and breaks the
-layout would pass them. These cases render it.
+layout would pass them. These cases render it. STUP-1308 adds the issue list row, whose
+title a parent key and a run of chips used to cover.
 
 Each case runs in a phone context: a 390x844 viewport with `is_mobile` and `has_touch`,
 which makes Chromium match `(pointer: coarse)` the way a touch screen does. The shell's
@@ -19,19 +20,21 @@ product's own routes and scheduled for deletion afterwards.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
 
 if TYPE_CHECKING:
     from playwright._impl._api_structures import SetCookieParam
-    from playwright.sync_api import Browser, BrowserContext, Locator, Page
+    from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route
 
 pytestmark = [pytest.mark.e2e_writes]
 
@@ -134,6 +137,62 @@ OUTER_SCROLLER_SCRIPT: Final = """
 """
 """The bottom edge of the outermost scroller holding the panel's rows, and its end spacer's height."""
 
+ROW_WIDTHS: Final = (360, 375, 390, 430)
+"""The phone widths a crowded issue row is measured at, in CSS pixels."""
+
+MIN_TITLE_WIDTH: Final = 80
+"""The narrowest a row's title may be drawn and still read, in pixels."""
+
+CROWDED_TITLE: Final = "Keep issue titles readable in narrow list rows on phones"
+"""The title of the crowded rows, long enough to need every pixel a phone gives it."""
+
+EVERY_PROPERTY: Final = (
+    "id,status,priority,assignee,labels,sub_issues,project,links,estimate,"
+    "start_date,due_date,sla,created_at,updated_at,time_in_status"
+)
+"""The `props` parameter that turns on every row property the seed fills."""
+
+BREACHED_SLA: Final = {
+    "sla_status": "breached",
+    "sla_started_at": "2026-01-01T00:00:00+00:00",
+    "sla_breaches_at": "2026-01-02T00:00:00+00:00",
+}
+"""The fields an issue past its SLA deadline carries, which draw the widest SLA chip."""
+
+ROW_LAYOUT_SCRIPT: Final = """
+(row) => {
+  const bounds = row.getBoundingClientRect();
+  const title = row.querySelector("a[data-hover='parent']");
+  const drawn = (element) => {
+    const box = element.getBoundingClientRect();
+    let [left, top, right, bottom] = [box.left, box.top, box.right, box.bottom];
+    for (let node = element.parentElement; node !== null && node !== row; node = node.parentElement) {
+      if (getComputedStyle(node).overflowX === 'visible') continue;
+      const clip = node.getBoundingClientRect();
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    return { left, right, seen: right - left > 0.5 && bottom - top > 0.5 };
+  };
+  const titleBox = drawn(title);
+  const others = [...row.querySelectorAll('*')]
+    .filter((element) => !title.contains(element) && !element.contains(title))
+    .filter((element) => element.closest('.sr-only, [data-slot="tree"]') === null)
+    .map((element) => ({ name: element.textContent || element.tagName, box: drawn(element) }))
+    .filter(({ box }) => box.seen);
+  const covers = (box) => Math.min(box.right, titleBox.right) - Math.max(box.left, titleBox.left) > 1;
+  return {
+    titleWidth: titleBox.right - titleBox.left,
+    covering: others.filter(({ box }) => covers(box)).map(({ name }) => name),
+    outside: others.filter(({ box }) => box.right > bounds.right + 1).map(({ name }) => name),
+    overflow: row.scrollWidth - row.clientWidth,
+  };
+}
+"""
+"""How wide a row draws its title, and what else in the row covers it or leaves the row."""
+
 HAS_FOCUS_SCRIPT: Final = "(element) => element.contains(document.activeElement)"
 """True when the element or something inside it holds the document's focus."""
 
@@ -143,6 +202,7 @@ class PhoneWorkspace:
     """What the seed created for the phone cases.
 
     Attributes:
+        workspace_id: The workspace's id.
         slug: The workspace's slug, the `/w/:slug` route segment.
         parent_id: The parent issue's id.
         parent_key: The parent issue's key.
@@ -151,6 +211,7 @@ class PhoneWorkspace:
         document_id: The project document the document editor case opens.
     """
 
+    workspace_id: str
     slug: str
     parent_id: str
     parent_key: str
@@ -282,6 +343,7 @@ def phone_workspace(
             "document",
         )
         yield PhoneWorkspace(
+            workspace_id=workspace_id,
             slug=str(workspace.get("slug") or slug),
             parent_id=parent_id,
             parent_key=str(parent["key"]),
@@ -556,3 +618,168 @@ def test_sub_issue_tree_guides_line_up_across_rows(phone_page: Page, phone_works
         assert abs(elbow["x"] - stub["x"]) <= TOLERANCE, (
             f"{key}'s elbow sits at x={elbow['x']}, off {phone_workspace.parent_key}'s stub at x={stub['x']}"
         )
+
+
+@dataclass(frozen=True)
+class CrowdedRows:
+    """The issues whose rows carry more than a phone has room for.
+
+    Attributes:
+        team_key: The key prefix of the team that holds them.
+        issue_ids: The issues' ids by what crowds their row.
+    """
+
+    team_key: str
+    issue_ids: dict[str, str]
+
+
+@pytest.fixture(scope="module")
+def crowded_rows(api: Any, phone_workspace: PhoneWorkspace) -> CrowdedRows:
+    """A second team whose issues have a parent, labels, relations and dates.
+
+    The parent sits in another status group than all but one of its sub-issues, so those rows
+    list apart from it and name it themselves, while the last one nests under it.
+    SLAs need a paid plan, so `breached_page` adds them to the list the page reads instead.
+
+    Args:
+        api: The signed-in API client.
+        phone_workspace: The seeded workspace.
+
+    Returns:
+        The crowded issues.
+    """
+    base = f"/api/workspaces/{phone_workspace.workspace_id}"
+    team_key = "PHROW"
+    team = _created(api.post(f"{base}/teams", json={"name": "Phone rows", "key_prefix": team_key}), "team")
+    team_id = _identifier(team, "id", "team_id")
+    label_ids = [
+        _identifier(
+            _created(api.post(f"{base}/labels", json={"name": name, "color": "#5e6ad2"}), "label"), "id", "label_id"
+        )
+        for name in ("phone-dogfooding", "phone-frontend", "phone-accessibility", "phone-polish")
+    ]
+    project = _created(api.post(f"{base}/projects", json={"name": "Phone rows", "team_ids": [team_id]}), "project")
+    statuses = _created(api.get(f"{base}/teams/{team_id}/statuses"), "status list")["statuses"]
+    started = next(status for status in statuses if status["category"] == "started")
+    started_id = _identifier(started, "id", "status_id")
+    parent_issue = _created(
+        api.post(
+            f"{base}/issues",
+            json={"team_id": team_id, "title": CROWDED_TITLE, "status_id": started_id, "label_ids": label_ids},
+        ),
+        "parent issue",
+    )
+    parent_id = _identifier(parent_issue, "id", "issue_id")
+    parent: dict[str, Any] = {"parent_id": parent_id}
+    nested: dict[str, Any] = {**parent, "status_id": started_id, "label_ids": label_ids}
+    every: dict[str, Any] = {
+        **parent,
+        "label_ids": label_ids,
+        "project_id": _identifier(project, "project_id", "id"),
+        "start_date": "2026-01-05",
+        "due_date": "2026-01-09",
+    }
+    issue_ids: dict[str, str] = {"sub-issues": parent_id}
+    for name, fields in (("parent", parent), ("nested", nested), ("sla", {}), ("every chip", every)):
+        body = {"team_id": team_id, "title": CROWDED_TITLE, **fields}
+        issue_ids[name] = _identifier(_created(api.post(f"{base}/issues", json=body), "issue"), "id", "issue_id")
+    crowded = issue_ids["every chip"]
+    for link_type, target in zip(("blocked_by", "blocks"), phone_workspace.child_ids, strict=True):
+        _created(
+            api.post(f"{base}/issues/{crowded}/links", json={"type": link_type, "target_issue_id": target}), "link"
+        )
+    return CrowdedRows(team_key=team_key, issue_ids=issue_ids)
+
+
+def _with_breached_sla(value: Any, issue_ids: frozenset[str]) -> Any:
+    """A decoded API answer with a breached SLA on every issue named, at any depth.
+
+    Args:
+        value: The decoded JSON.
+        issue_ids: The issues to put past their deadline.
+
+    Returns:
+        The same JSON with those issues' SLA fields filled in.
+    """
+    if isinstance(value, list):
+        return [_with_breached_sla(item, issue_ids) for item in value]
+    if not isinstance(value, dict):
+        return value
+    filled = {key: _with_breached_sla(item, issue_ids) for key, item in value.items()}
+    if "title" in filled and (filled.get("id") in issue_ids or filled.get("issue_id") in issue_ids):
+        filled.update(BREACHED_SLA)
+    return filled
+
+
+@pytest.fixture
+def breached_page(phone_page: Page, crowded_rows: CrowdedRows) -> Iterator[Page]:
+    """The phone page, with its issue reads answered as if every crowded row had breached its SLA.
+
+    Teardown runs before `phone_page` closes the page. It removes the route and ignores errors from
+    the handlers still running, because a `route.fetch()` that outlives its page is disposed under
+    the handler and would fail whichever Playwright call the worker makes next, in another test.
+    Waiting for them instead fails when several reads are in flight: removing the last route
+    releases the held requests, so a later handler finds its own already handled.
+
+    Args:
+        phone_page: The phone page, before navigation.
+        crowded_rows: The crowded issues; all but the parent get the SLA.
+
+    Yields:
+        The page, routed.
+    """
+    issue_ids = frozenset(crowded_rows.issue_ids.values()) - {crowded_rows.issue_ids["parent"]}
+
+    def answer(route: Route) -> None:
+        """Fill the SLA fields into a read's JSON, and pass on a write or a read that cannot be fetched."""
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        try:
+            response = route.fetch()
+            is_json = response.ok and "json" in response.headers.get("content-type", "")
+            body = _with_breached_sla(response.json(), issue_ids) if is_json else None
+        except PlaywrightError:
+            route.continue_()
+            return
+        if is_json:
+            route.fulfill(response=response, json=body)
+        else:
+            route.fulfill(response=response)
+
+    phone_page.route(re.compile(r"/api/workspaces/[^/]+/issues(\?|$)"), answer)
+    try:
+        yield phone_page
+    finally:
+        phone_page.unroute_all(behavior="ignoreErrors")
+
+
+@pytest.mark.parametrize("width", ROW_WIDTHS)
+def test_crowded_issue_rows_keep_a_readable_title(
+    breached_page: Page, phone_workspace: PhoneWorkspace, crowded_rows: CrowdedRows, width: int
+) -> None:
+    """STUP-1308: a parent key, an SLA and every chip leave a row's title readable, uncovered and in the row.
+
+    Args:
+        breached_page: The phone page, reading breached SLAs.
+        phone_workspace: The seeded workspace.
+        crowded_rows: The crowded issues.
+        width: The phone width to measure at.
+    """
+    breached_page.set_viewport_size({"width": width, "height": PHONE_HEIGHT})
+    breached_page.goto(f"/w/{phone_workspace.slug}/team/{crowded_rows.team_key}?props={EVERY_PROPERTY}")
+    _assert_mobile_shell(breached_page)
+    problems: list[str] = []
+    for name, issue_id in crowded_rows.issue_ids.items():
+        row = breached_page.locator(f"[data-row-id='{issue_id}']")
+        row.wait_for(state="visible")
+        if name != "parent":
+            row.locator("[data-sla-status='breached']").wait_for(state="attached")
+        layout = row.evaluate(ROW_LAYOUT_SCRIPT)
+        if layout["titleWidth"] < MIN_TITLE_WIDTH:
+            problems.append(f"{name}: the title is {layout['titleWidth']}px wide")
+        if layout["covering"]:
+            problems.append(f"{name}: {layout['covering']} cover the title")
+        if layout["outside"] or layout["overflow"] > TOLERANCE:
+            problems.append(f"{name}: {layout['outside']} leave the row, which overflows by {layout['overflow']}px")
+    assert not problems, f"at {width}px wide: " + "; ".join(problems)

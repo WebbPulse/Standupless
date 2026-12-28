@@ -10,7 +10,7 @@ read would let an invisible team's rows influence a page boundary.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from webbpulse.dynamodb import encode_start_key
@@ -43,7 +43,8 @@ from app.common.issue_archive import archive_issue as archive_issue_row
 from app.common.issue_archive import unarchive_issue as unarchive_issue_row
 from app.common.issue_changes import list_issue_changes, sync_cursor
 from app.common.issue_conversion import convert_to_project, duplicate_issue
-from app.common.issue_filters import UnknownStatusCategory, build_issue_filter, subscribed_by_caller
+from app.common.issue_filters import IssueFilter, UnknownStatusCategory, build_issue_filter, subscribed_by_caller
+from app.common.issue_focus import focus_page, person_scoped
 from app.common.issue_key_lists import issue_ids_for_keys
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
@@ -68,6 +69,9 @@ router = APIRouter()
 
 Values = Annotated[Optional[list[str]], Query()]
 """A repeatable query parameter: `k=a&k=b` is any of `a` or `b`, and one `k=a` still works."""
+
+ListTotalsBy = Literal["assignee", "project", "focus"]
+"""The groupings a list's first page counts per group: two from the count slices, and Focus from the rows."""
 
 
 @router.get("/{workspace_id}/issues", response_model=IssueSyncListRead)
@@ -152,6 +156,7 @@ def list_issues(
     sort: Annotated[SortField, Query()] = "updated_desc",
     reverse: Annotated[bool, Query()] = False,
     completed_by_recency: Annotated[bool, Query()] = False,
+    totals_by: Annotated[Optional[ListTotalsBy], Query()] = None,
     cursor: Annotated[Optional[str], Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
     updated_since: Annotated[Optional[datetime], Query()] = None,
@@ -230,7 +235,19 @@ def list_issues(
     the whole list, read from the maintained counts when the filter is a team,
     status, assignee, creator or project scope, so it never walks the list; see
     `issue_list_total`. `status_totals` holds the exact count per status when the
-    counts answered. Later pages and delta reads carry no total.
+    counts answered. `totals_by=assignee` or `totals_by=project` adds `group_totals`,
+    the exact count per assignee or project id with `none` for the rest, when the
+    counts can split the list that way. Later pages and delta reads carry no total.
+
+    `totals_by=focus` reads a list of one person's assigned, created or subscribed
+    issues in Focus order, the My issues grouping: section by section, most
+    pressing first, so rows only ever arrive in or below the section being read.
+    Its first page carries `group_totals` per section and `status_totals`, both
+    exact unless the person holds more issues than one keyed read gathers, and
+    every page carries `focus_sections`, each issue's section. Any other list,
+    one narrowed to a team or one with no single person to key it by, reads as it
+    would with no `totals_by`, so a view grouped by Focus keeps working with the
+    counts it had; see `focus_page`.
 
     A delta answer carries a weak `ETag` over its body. Two polls that find the
     same thing answer the same body, so a poll that sends the tag back in
@@ -340,6 +357,19 @@ def list_issues(
         return conditional_response(request, delta)
 
     synced_at = sync_cursor()
+    if totals_by == "focus" and team_id is None and person_scoped(wanted, subscribed):
+        return _focus_list(
+            repositories,
+            context,
+            wanted,
+            sort=sort,
+            cursor=cursor,
+            limit=limit,
+            subscribed=subscribed,
+            reverse=reverse,
+            completed_by_recency=completed_by_recency,
+            synced_at=synced_at,
+        )
     rows, next_cursor = list_issues_page(
         repositories,
         context,
@@ -369,10 +399,69 @@ def list_issues(
             subscribed=subscribed,
             loaded=rows,
             has_more=next_cursor is not None,
+            group_by=None if totals_by == "focus" else totals_by,
         )
         body.total = counted.total.count
         body.total_is_lower_bound = counted.total.is_lower_bound
         body.status_totals = counted.status_totals
+        body.group_totals = counted.group_totals
+    return body
+
+
+def _focus_list(
+    repositories: Repositories,
+    context: AuthzContext,
+    wanted: IssueFilter,
+    *,
+    sort: SortField,
+    cursor: Optional[str],
+    limit: int,
+    subscribed: bool,
+    reverse: bool,
+    completed_by_recency: bool,
+    synced_at: datetime,
+) -> IssueSyncListRead:
+    """One page of a person-keyed list in Focus order, as the list route answers it.
+
+    Args:
+        repositories: The request's repositories.
+        context: The caller.
+        wanted: The list's filter.
+        sort: The list's sort, which orders rows within a section.
+        cursor: The cursor of the page before, or `None` for the first page.
+        limit: The most rows the page holds.
+        subscribed: Whether the list is the caller's own subscriptions.
+        reverse: Whether the sort runs the other way round.
+        completed_by_recency: Whether closed issues order newest closed first.
+        synced_at: The cursor a polling client resumes from.
+
+    Returns:
+        The page, with its totals on the first page.
+
+    """
+    page = focus_page(
+        repositories,
+        context,
+        wanted,
+        sort=sort,
+        cursor=cursor,
+        limit=limit,
+        subscribed=subscribed,
+        reverse=reverse,
+        completed_by_recency=completed_by_recency,
+    )
+    parents = parents_of(repositories.issues, repositories.teams, context.workspace_id, page.rows)
+    body = IssueSyncListRead(
+        items=[IssueRead.from_row(issue, parents.get(issue.parent_id or "")) for issue in page.rows],
+        next_cursor=page.next_cursor,
+        synced_at=synced_at,
+        focus_sections=dict(page.sections),
+    )
+    if cursor is None:
+        body.total = page.total
+        body.total_is_lower_bound = page.total_is_lower_bound
+        body.status_totals = page.status_totals
+        body.group_totals = page.section_totals
     return body
 
 

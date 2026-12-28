@@ -92,6 +92,20 @@ def test_a_team_path_takes_a_prefix(teams_client: TestClient, workspace: str) ->
     assert missing.json()["message"] == team_not_found_message("NOPE")
 
 
+@pytest.mark.parametrize("read", ["statuses", "display-defaults"])
+def test_the_reads_a_team_page_opens_with_answer_a_prefix_as_they_do_an_id(
+    teams_client: TestClient, workspace: str, statuses: Any, read: str
+) -> None:
+    """The web app starts these by prefix on a cold load, then files them under the team's id."""
+    sign_in(teams_client, OWNER)
+
+    by_prefix = teams_client.get(f"/api/workspaces/{workspace}/teams/ABC/{read}")
+    by_id = teams_client.get(f"/api/workspaces/{workspace}/teams/{TEAM}/{read}")
+
+    assert by_prefix.status_code == 200, by_prefix.text
+    assert by_prefix.json() == by_id.json()
+
+
 def test_the_rewrites_leave_ids_and_other_fields_alone() -> None:
     """Only prefix-shaped team references are resolved, and nothing else is touched."""
     resolve = {"ABC": TEAM, "abc": TEAM, "XYZ": OTHER_TEAM}.get

@@ -233,6 +233,9 @@ ROUTE_TEMPLATES: Mapping[str, Tuple[str, ...]] = {
         "/events",
     ),
     "views": (
+        "/api/shared/issue",
+        "/api/shared/target",
+        "/api/shared/view",
         "/api/shared/{token}",
         "/api/shared/{token}/issue",
         "/api/shared/{token}/view",

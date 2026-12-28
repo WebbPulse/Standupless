@@ -11,6 +11,7 @@ from typing import Any
 
 from app.common import recurring_issues
 from app.common.api.schemas.recurring import RecurringCreate, RecurringRead, RecurringUpdate
+from app.common.bounded_digits import ID_DIGITS, bounded_int
 from app.common.db.dynamo.team_recurring import RecurringIssue
 from app.domains.integrations.mcp.template_tools import template_ref
 from app.domains.integrations.mcp.toolkit import Tool, ToolCall, enum, object_schema, string
@@ -30,8 +31,9 @@ def _weekday(value: Any) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     text = str(value).strip().casefold()
-    if text.isdigit():
-        return int(text)
+    number = bounded_int(text, ID_DIGITS)
+    if number is not None:
+        return number
     for index, name in enumerate(WEEKDAY_NAMES):
         if len(text) >= 3 and name.startswith(text):
             return index

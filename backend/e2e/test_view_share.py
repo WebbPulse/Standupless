@@ -97,17 +97,17 @@ def test_a_view_share_lists_its_issues_anonymously(api: Any, anon: Any, standard
     assert link.status_code == 201, link.text[:400]
     token = link.json()["token"]
 
-    heading = anon.get(f"/api/shared/{token}")
+    heading = anon.post("/api/shared/target", json={"token": token})
     assert heading.status_code == 200, heading.text[:400]
     assert heading.json()["target_type"] == "view"
 
-    page = anon.get(f"/api/shared/{token}/view")
+    page = anon.post("/api/shared/view", json={"token": token})
     assert page.status_code == 200, page.text[:400]
     rows = page.json()["issues"]
     assert "On the roadmap" in [row["title"] for row in rows]
     assert all(not {"id", "issue_id", "team_id"} & set(row) for row in rows)
-    assert anon.get(f"/api/shared/{token}/issue").status_code == 404
+    assert anon.post("/api/shared/issue", json={"token": token}).status_code == 404
 
     revoked = api.delete(f"{path}/{link.json()['token_hash']}")
     assert revoked.status_code == 204, revoked.text[:400]
-    assert anon.get(f"/api/shared/{token}/view").status_code == 404
+    assert anon.post("/api/shared/view", json={"token": token}).status_code == 404

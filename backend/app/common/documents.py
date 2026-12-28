@@ -57,9 +57,22 @@ from app.common.db.dynamo.documents import (
     summary_keys,
 )
 from app.common.db.dynamo.planning import Initiative, Project
-from app.common.db.dynamo.search_index import SearchQuery, ranked_terms
+from app.common.db.dynamo.search_index import (
+    DOCUMENT_OWN,
+    DOCUMENT_PARENT,
+    RECENT_ROWS_MAX,
+    RECENT_WINDOW,
+    PostingMatch,
+    SearchQuery,
+    document_doc,
+    planning_clauses,
+    ranked_terms,
+    split_document_doc,
+    take_posted,
+)
 from app.common.db.dynamo.teams import Team
 from app.common.initiative_writes import load_initiative
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_privacy import can_see_issue
 from app.common.planning_rules import (
     can_see_initiative,
@@ -80,7 +93,7 @@ MENTIONS_MAX = 50
 TERMS_MAX = 1000
 """The most distinct search terms one document keeps, taken from the title first and then the body."""
 
-MENTION_PATTERN = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,5})-(\d{1,9})(?![0-9])")
+MENTION_PATTERN = re.compile(rf"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{{1,5}})-({KEY_NUMBER})")
 """An issue key as a person writes one in prose or a link: an uppercase team prefix and a number."""
 
 
@@ -580,6 +593,91 @@ def search_documents(
     through_parent.sort(key=lambda row: row.updated_at, reverse=True)
     hits = [*own, *through_parent]
     return [_summary(rights, parents[(row.parent_kind, row.parent_id)], row) for row in hits[:limit]]
+
+
+def search_posted_documents(
+    repositories: Repositories,
+    context: AuthzContext,
+    query: SearchQuery,
+    limit: int,
+    match: PostingMatch,
+    parents: PageParents,
+) -> list[DocumentSummaryRead]:
+    """Readable documents matching the query, answered from their postings rather than a read of every document.
+
+    Ranked as `search_documents` ranks: documents matching on their own terms
+    first, then those that need their parent's name, each group most recently
+    edited first. Each hit is checked against the current row and its parent's
+    current name, so a stale posting never answers. Documents edited in the last
+    `RECENT_WINDOW` are matched from their rows as well, so one is found before the
+    search consumer has posted it. Such a row must hold one of the query's words
+    itself, so its parent is read only when it could be a hit; a document matching
+    through its parent's name alone waits for its posting. Reads grow with the hits
+    and the parents they name, never with the workspace's documents.
+
+    Args:
+        repositories: The repositories to read from.
+        context: The caller and their workspace.
+        query: The parsed search.
+        limit: The most documents to answer.
+        match: The posting ids in the planning slot that match some clauses.
+        parents: The parents read so far in this request, deciding visibility per hit.
+
+    Returns:
+        The matching documents, at most `limit`.
+    """
+    if not query:
+        return []
+    workspace_id = context.workspace_id
+
+    def fetch(docs: list[str]) -> dict[str, Document]:
+        """The summaries some posting ids name, by posting id."""
+        keys: list[str] = []
+        for doc in docs:
+            parts = split_document_doc(doc)
+            if parts is not None:
+                keys.append(document_key(parts[1], parts[2], parts[0]))
+        rows = repositories.documents.get_summaries(workspace_id, keys)
+        return {document_doc(row.document_id, row.parent_kind, row.parent_id): row for row in rows}
+
+    def own(row: Document) -> bool:
+        """Whether a readable document matches on its own terms."""
+        return query.matches(row.terms) and parents.readable(row)
+
+    def through_parent(row: Document) -> bool:
+        """Whether a readable document matches only once its parent's name is added."""
+        if query.matches(row.terms):
+            return False
+        parent = parents.parent(row.parent_kind, row.parent_id)
+        return parent is not None and query.matches([*row.terms, *ranked_terms(parent.name)])
+
+    owned = take_posted(match(planning_clauses(query, DOCUMENT_OWN)), limit, fetch, own)
+    lent = take_posted(
+        match(planning_clauses(query, DOCUMENT_OWN, DOCUMENT_PARENT)),
+        limit - len(owned),
+        fetch,
+        through_parent,
+        frozenset(doc for doc, _ in owned),
+    )
+    seen = {doc for doc, _ in (*owned, *lent)}
+    recent = repositories.documents.edited_since(workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX)
+    for row in recent:
+        doc = document_doc(row.document_id, row.parent_kind, row.parent_id)
+        if doc in seen or not query.matches_some(row.terms):
+            continue
+        if own(row):
+            owned.append((doc, row))
+        elif through_parent(row):
+            lent.append((doc, row))
+    rights = Rights(repositories, context)
+    hits: list[DocumentSummaryRead] = []
+    for group in (owned, lent):
+        rows = sorted((row for _, row in group), key=lambda row: row.updated_at, reverse=True)
+        for row in rows:
+            parent = parents.parent(row.parent_kind, row.parent_id)
+            if parent is not None:
+                hits.append(_summary(rights, parent, row))
+    return hits[:limit]
 
 
 def _load(repositories: Repositories, context: AuthzContext, document_id: str) -> tuple[Parent, Document, DocumentBody]:

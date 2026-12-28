@@ -50,6 +50,9 @@ from app.domains.planning.project_history import project_burn_up, project_projec
 
 router = APIRouter()
 
+MAX_NAME_QUERY = 200
+"""The longest name search the project list takes."""
+
 
 @router.get("/{workspace_id}/projects", response_model=ProjectListRead)
 def list_projects(
@@ -78,6 +81,8 @@ def list_projects(
     target_date_after: Annotated[Optional[str], Query()] = None,
     updated_within_days: Annotated[Optional[int], Query(ge=1, le=MAX_UPDATE_AGE_DAYS)] = None,
     not_updated_within_days: Annotated[Optional[int], Query(ge=1, le=MAX_UPDATE_AGE_DAYS)] = None,
+    ids: Annotated[Optional[list[str]], Query()] = None,
+    q: Annotated[Optional[str], Query(max_length=MAX_NAME_QUERY)] = None,
 ) -> CursorPage[ProjectRead]:
     """One page of the workspace's projects the caller can see, by target date, undated last.
 
@@ -109,6 +114,13 @@ def list_projects(
     `updated_within_days` keeps the projects whose newest project update is at
     most that many days old and `not_updated_within_days` the rest, a project
     never updated among them.
+
+    `q` keeps the projects whose name contains it, case ignored, so a picker
+    opens on the first page and finds the rest through the server. `ids` instead
+    answers the named projects the caller can see, at most 100, archived ones
+    included, in the order named and with no next cursor, so a page of issues
+    resolves its project chips in one bounded read. It refuses a cursor and the
+    customer and dependency filters.
     """
     window, next_cursor = list_project_page(
         repositories,
@@ -137,6 +149,8 @@ def list_projects(
             updated_within_days=updated_within_days,
             not_updated_within_days=not_updated_within_days,
         ),
+        ids=ids,
+        name_query=q,
     )
     return ProjectListRead(items=window, next_cursor=next_cursor)
 

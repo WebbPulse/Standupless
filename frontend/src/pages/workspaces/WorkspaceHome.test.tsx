@@ -34,7 +34,6 @@ import WorkspaceHome from './WorkspaceHome';
 import { clearHomeCache } from './home/homeCache';
 import { READY_READ } from '../../test/readState';
 import type { ReadState } from '../../lib/readState';
-import { findPlaceholderText } from '@webbpulse/vitest-config/pending';
 
 const contextRead = vi.fn<() => ReadState>();
 
@@ -629,7 +628,7 @@ describe('WorkspaceHome while its reads are pending or failed', () => {
     consoleError.mockRestore();
   });
 
-  it('shows the team config error with a retry instead of rows without statuses', async () => {
+  it('shows the team config error with a retry above the rows it already drew', async () => {
     const retry = vi.fn();
     contextRead.mockReturnValue({
       status: 'error',
@@ -642,13 +641,13 @@ describe('WorkspaceHome while its reads are pending or failed', () => {
       "Couldn't load the statuses, labels and members of your teams."
     );
     expect(
-      screen.queryByRole('list', { name: 'Your open issues' })
-    ).not.toBeInTheDocument();
+      screen.getByRole('list', { name: 'Your open issues' })
+    ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('holds the placeholder while the team config read is pending', async () => {
+  it('draws the rows while the team config read is pending', async () => {
     contextRead.mockReturnValue({
       status: 'pending',
       error: null,
@@ -656,15 +655,10 @@ describe('WorkspaceHome while its reads are pending or failed', () => {
     });
     renderPage();
 
-    const placeholder = (
-      await screen.findByLabelText('Loading your home')
-    ).closest('[data-pending]');
-    await waitFor(() => {
-      expect(placeholder).toHaveAttribute('data-pending', 'shown');
-    });
-    expect(findPlaceholderText(document.body)).toEqual([]);
     expect(
-      screen.queryByRole('list', { name: 'Your open issues' })
-    ).not.toBeInTheDocument();
+      await screen.findByRole('list', { name: 'Your open issues' })
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading your home')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

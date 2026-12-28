@@ -41,7 +41,10 @@ import { keysBound } from '../../test/shortcuts';
 import Team from './Team';
 import TeamArchive from './TeamArchive';
 import { teamConfigsFrom } from '../../test/teamConfigs';
-import { TOOLBAR_ROW_HEIGHT } from '../../components/ui/skeleton';
+import {
+  FILTER_ROW_HEIGHT,
+  TOOLBAR_ROW_HEIGHT,
+} from '../../components/ui/skeleton';
 
 const listTeams = vi.fn<() => Promise<TeamRead[]>>();
 const listStatuses = vi.fn<() => Promise<StatusRead[]>>();
@@ -93,13 +96,18 @@ vi.mock('../../api/issues', async () => {
   };
 });
 
+/** What the workspace team config read waits on before it answers. */
+let configGate: Promise<void> = Promise.resolve();
+
 vi.mock('../../api/teams', () => ({
   listTeamConfigs: () =>
-    teamConfigsFrom(['team-1'], {
-      statuses: () => listStatuses(),
-      labels: () => listLabels(),
-      members: () => listTeamMembers(),
-    }),
+    configGate.then(() =>
+      teamConfigsFrom(['team-1'], {
+        statuses: () => listStatuses(),
+        labels: () => listLabels(),
+        members: () => listTeamMembers(),
+      })
+    ),
   listTeams: () => listTeams(),
   listStatuses: () => listStatuses(),
   listLabels: () => listLabels(),
@@ -338,6 +346,7 @@ beforeEach(() => {
   ]) {
     spy.mockReset();
   }
+  configGate = Promise.resolve();
   getDisplayDefaults.mockResolvedValue(noDefaults);
   updateDisplayDefaults.mockResolvedValue(noDefaults);
   useWorkspaceMock.mockReset();
@@ -414,6 +423,42 @@ describe('the toolbar', () => {
       screen.queryByRole('status', { name: 'Loading toolbar' })
     ).not.toBeInTheDocument();
   });
+
+  it('holds a row for the filters in the URL before it can draw them', async () => {
+    let release: (value: TeamDisplayDefaultsRead) => void = () => undefined;
+    getDisplayDefaults.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      })
+    );
+    renderPage('/w/mine/team/ENG?f=priority:high');
+
+    await screen.findByRole('status', { name: 'Loading team' });
+    const held = document.querySelector('header [data-filter-row]');
+    expect(held).toHaveClass(...FILTER_ROW_HEIGHT.split(' '));
+
+    release(noDefaults);
+
+    await screen.findByRole('button', { name: /^Filter/ });
+    const drawn = document.querySelector('header [data-filter-row]');
+    expect(drawn).not.toBe(held);
+    expect(drawn).toHaveClass(...FILTER_ROW_HEIGHT.split(' '));
+  });
+
+  it('holds no filter row when the URL has no filters', async () => {
+    getDisplayDefaults.mockReturnValue(new Promise(() => undefined));
+    renderPage();
+
+    await screen.findByRole('status', { name: 'Loading team' });
+    expect(document.querySelector('[data-filter-row]')).toBeNull();
+  });
+
+  it('keeps its controls on one line, so a late one cannot wrap it', async () => {
+    renderPage();
+
+    const filter = await screen.findByRole('button', { name: /Filter/ });
+    expect(filter.closest('[data-toolbar-row]')).toHaveClass('sm:flex-nowrap');
+  });
 });
 
 describe('the list', () => {
@@ -480,6 +525,97 @@ describe('the list', () => {
     expect(openCreate).toHaveBeenCalledWith(
       expect.objectContaining({ teamId: 'team-1' })
     );
+  });
+});
+
+describe('the first page', () => {
+  /** A labelled, assigned issue whose names only the team config holds. */
+  const owned = issue({
+    id: 'iss-9',
+    key: 'ENG-9',
+    number: 9,
+    title: 'Trim the boot path',
+    assignee_id: 'user-2',
+    label_ids: ['lab-1'],
+  });
+
+  beforeEach(() => {
+    listLabels.mockResolvedValue([
+      { id: 'lab-1', name: 'Perf', color: '#ff0000' },
+    ]);
+    listTeamMembers.mockResolvedValue([
+      {
+        user_id: 'user-2',
+        email: 'ada@example.com',
+        display_name: 'Ada',
+        role: 'member',
+        added_at: '2026-09-17T00:00:00Z',
+      },
+    ]);
+    listIssues.mockImplementation((query) => {
+      if (query['cursor'] !== undefined) return new Promise(() => undefined);
+      return Promise.resolve({
+        issues: query['status_id'] === 'st-todo' ? [owned] : [],
+        next_cursor: query['status_id'] === 'st-todo' ? 'page-2' : null,
+      });
+    });
+  });
+
+  it('draws its rows before later pages or the team config answer', async () => {
+    let release: () => void = () => undefined;
+    configGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderPage();
+
+    const todo = await screen.findByRole('region', { name: 'Todo' });
+    expect(within(todo).getByText('Trim the boot path')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading issues')).not.toBeInTheDocument();
+    expect(
+      within(todo).getByRole('button', { name: 'Assignee: Loading assignee' })
+    ).toBeDisabled();
+    expect(within(todo).queryByText('Perf')).not.toBeInTheDocument();
+    const drawn = row('iss-9');
+
+    await act(async () => {
+      release();
+      await configGate;
+    });
+
+    expect(await within(todo).findByText('Perf')).toBeInTheDocument();
+    expect(
+      within(todo).getByRole('button', { name: 'Assignee: Ada' })
+    ).toBeEnabled();
+    expect(row('iss-9')).toBe(drawn);
+  });
+
+  it('keeps its rows under an error when the team config fails', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    configGate = Promise.reject(new Error('boom'));
+    configGate.catch(() => undefined);
+    renderPage();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't load the statuses, labels and members of these teams."
+    );
+    expect(await screen.findByText('Trim the boot path')).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it('waits for the team config when rows are also grouped by assignee', async () => {
+    configGate = new Promise<void>(() => undefined);
+    renderPage('/w/mine/team/ENG?sub=assignee');
+
+    await waitFor(() => {
+      expect(listIssues).toHaveBeenCalled();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('Loading issues')).toBeInTheDocument();
+    expect(screen.queryByText('Trim the boot path')).not.toBeInTheDocument();
   });
 });
 

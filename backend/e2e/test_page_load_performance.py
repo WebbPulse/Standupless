@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from first_row import RowPage, wait_for_first_row
 from page_budget_expectation import unrecorded_budget_reason
 from perf_trace import capture_page_trace, should_trace, trace_paths
 from read_only_session import guard_if_read_only
@@ -118,8 +119,8 @@ def _identifier(body: dict[str, Any], *names: str) -> str:
     pytest.fail(f"no identifier among {names} in keys {sorted(body)}")
 
 
-def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str) -> tuple[str, str]:
-    """A generic-preset CSV of `count` issues and the title of its first row.
+def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str) -> str:
+    """A generic-preset CSV of `count` issues.
 
     Every third issue is assigned to the run's user and in progress, so the home page has a
     focus list that spans every team, and
@@ -132,7 +133,7 @@ def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str
         assignee_email: The run user's email.
 
     Returns:
-        The CSV text and the first row's title.
+        The CSV text.
     """
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -150,7 +151,7 @@ def _issue_csv(team_key: str, count: int, labels: list[str], assignee_email: str
                 str((index % 5) + 1),
             ]
         )
-    return buffer.getvalue(), f"Perf {team_key} issue 0000"
+    return buffer.getvalue()
 
 
 def _await_import(api: Any, workspace_id: str, import_id: str) -> None:
@@ -215,14 +216,13 @@ def seeded_workspace(
         labels = [f"perf-label-{index:02d}" for index in range(label_count)]
         team_ids: list[str] = []
         team_keys: list[str] = []
-        first_titles: dict[str, str] = {}
         for index in range(teams):
             key = f"P{chr(ord('A') + index)}"
             team = _created(api.post(f"{base}/teams", json={"name": f"{prefix}perf {key}", "key_prefix": key}), "team")
             team_ids.append(_identifier(team, "id", "team_id"))
             team_keys.append(key)
         for team_id, key in zip(team_ids, team_keys, strict=True):
-            text, first = _issue_csv(key, per_team, labels, credentials.email)
+            text = _issue_csv(key, per_team, labels, credentials.email)
             job = _created(
                 api.post(
                     f"{base}/imports",
@@ -231,7 +231,6 @@ def seeded_workspace(
                 "import",
             )
             _await_import(api, workspace_id, _identifier(job, "import_id"))
-            first_titles[key] = first
 
         project_ids: list[str] = []
         for index in range(project_count):
@@ -262,7 +261,6 @@ def seeded_workspace(
             workspace_id=workspace_id,
             slug=str(workspace.get("slug") or slug),
             team_keys=team_keys,
-            first_titles=first_titles,
             detail_key=detail_key,
             detail_title=detail_title,
             project_id=project_ids[0],
@@ -336,12 +334,13 @@ class PageCase:
     Attributes:
         name: The page's name in the report.
         path: Builds the route from the seeded workspace.
-        marker: Builds the text whose appearance means the page is usable.
+        marker: Builds the exact text whose appearance means the page is usable, or a
+            callable that returns once the page shows its first real rows.
     """
 
     name: str
     path: Callable[[SeededWorkspace], str]
-    marker: Callable[[SeededWorkspace], str]
+    marker: Callable[[SeededWorkspace], str | Callable[[RowPage], None]]
 
 
 PAGES: Final = (
@@ -349,13 +348,13 @@ PAGES: Final = (
     PageCase(
         "issue_list",
         lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}",
-        lambda ws: ws.first_titles[ws.team_keys[0]],
+        lambda ws: wait_for_first_row(ws.slug, ws.team_keys[0]),
     ),
     PageCase("issue_detail", lambda ws: f"/w/{ws.slug}/issues/{ws.detail_key}", lambda ws: ws.detail_title),
     PageCase(
         "board",
         lambda ws: f"/w/{ws.slug}/team/{ws.team_keys[0]}/board",
-        lambda ws: ws.first_titles[ws.team_keys[0]],
+        lambda ws: wait_for_first_row(ws.slug, ws.team_keys[0]),
     ),
     PageCase("project", lambda ws: f"/w/{ws.slug}/projects/{ws.project_id}", lambda ws: ws.project_name),
     PageCase(
@@ -497,7 +496,7 @@ def test_page_load_at_production_scale(
     prod_scale_context: Any,
     prod_scale_workspace: SeededWorkspace,
     page_budget: PageBudgetHarness,
-    browser_artifacts_dir: Path,
+    published_artifacts_dir: Path,
     e2e_env: E2EEnvironment,
 ) -> None:
     """Each page is loaded cold several times in the production-scale workspace and recorded.
@@ -514,7 +513,7 @@ def test_page_load_at_production_scale(
         prod_scale_context: The browser context signed in as the durable e2e user.
         prod_scale_workspace: The production-scale workspace.
         page_budget: The shared page-load harness.
-        browser_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
+        published_artifacts_dir: The directory the shared workflow uploads browser artifacts from.
         e2e_env: The run's environment.
     """
     path = case.path(prod_scale_workspace)
@@ -531,7 +530,7 @@ def test_page_load_at_production_scale(
             prod_scale_context.browser,
             prod_scale_context,
             lambda: page_budget.measure(prod_scale_context, path, marker, name=f"trace_{case.name}"),
-            trace_paths(browser_artifacts_dir, case.name),
+            trace_paths(published_artifacts_dir, case.name),
             case.name,
             clock=time.time,
         )

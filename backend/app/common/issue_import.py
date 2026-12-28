@@ -54,6 +54,7 @@ from pydantic import BaseModel, Field
 from webbpulse.dynamodb import ConditionFailed, new_ulid
 
 from app.common.api.dependencies.authz import AuthzContext
+from app.common.cell_excerpt import cell_excerpt
 from app.common.core.config import settings
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
 from app.common.csv_import import (
@@ -488,7 +489,11 @@ def resolve_row(repositories: Any, lookup: TeamLookup, workspace_id: str, raw: R
             status = lookup.status_by_category[category]
         else:
             problems.append(
-                RowProblem(row=line, field="status", message=f"Unknown status {raw.status!r}, put in {status.name}")
+                RowProblem(
+                    row=line,
+                    field="status",
+                    message=f"Unknown status {cell_excerpt(raw.status)!r}, put in {status.name}",
+                )
             )
     if raw.completed and status.category not in ("completed", "cancelled"):
         status = lookup.status_by_category.get("completed", status)
@@ -499,11 +504,19 @@ def resolve_row(repositories: Any, lookup: TeamLookup, workspace_id: str, raw: R
         candidate = lookup.by_email.get(wanted) or lookup.by_name.get(wanted)
         if candidate is None:
             problems.append(
-                RowProblem(row=line, field="assignee", message=f"No member matches {raw.assignee!r}, left unassigned")
+                RowProblem(
+                    row=line,
+                    field="assignee",
+                    message=f"No member matches {cell_excerpt(raw.assignee)!r}, left unassigned",
+                )
             )
         elif not _assignable(repositories, lookup, workspace_id, candidate):
             problems.append(
-                RowProblem(row=line, field="assignee", message=f"{raw.assignee} cannot see this team, left unassigned")
+                RowProblem(
+                    row=line,
+                    field="assignee",
+                    message=f"{cell_excerpt(raw.assignee)} cannot see this team, left unassigned",
+                )
             )
         else:
             assignee_id = candidate
@@ -517,7 +530,7 @@ def resolve_row(repositories: Any, lookup: TeamLookup, workspace_id: str, raw: R
                 RowProblem(
                     row=line,
                     field="estimate",
-                    message=f"Estimate {raw.estimate!r} is not on this team's scale, left empty",
+                    message=f"Estimate {cell_excerpt(raw.estimate)!r} is not on this team's scale, left empty",
                 )
             )
 

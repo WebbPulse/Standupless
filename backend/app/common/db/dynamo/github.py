@@ -383,6 +383,10 @@ class Repository_(BaseModel):
     release_source: RepositoryReleaseSource = Field(default_factory=RepositoryReleaseSource)
 
 
+LINK_FLAGS: tuple[Literal["release_noted", "close_deferred"], ...] = ("release_noted", "close_deferred")
+"""The link flags only a conditional update sets, which a whole-row put must never clear."""
+
+
 class IssueLink(BaseModel):
     """One pull request linked to one issue.
 
@@ -405,8 +409,19 @@ class IssueLink(BaseModel):
     `holds_on_merge` is true when the pull request named the key only after a
     `Refs` style word, so its merge did not finish the issue; a promotion reads it
     to leave such an issue open. A row written before it existed reads as `None`.
-    `magic_word`, `moves_status` and `holds_on_merge` are settled by the merge: a
-    release reads them later, so a pull request edited after its merge keeps them.
+    `names_bare` is true when the pull request named the key bare in its branch
+    or title, which finishes the issue as a closing word does; a key named only in
+    a commit's subject never does. A row written before it existed reads as `None`
+    and finishes nothing without a closing word.
+    `magic_word`, `moves_status`, `holds_on_merge` and `names_bare` are settled by
+    the merge: a release reads them later, so a pull request edited after its
+    merge keeps them.
+    `release_noted` is true once this merge has recorded on the issue that it
+    shipped every linked pull request while `Refs` held the issue, so a redelivery
+    records it once. `close_deferred` is true while this merge's closing word or
+    title or branch key is waiting on other linked work to ship, and the merge
+    that ships it finishes the issue in its place. Both are set by conditional
+    updates, and `put_link` never turns either back to false.
 
     The branch, review and check fields are copied from the pull request's
     `PullRequestState` row whenever it changes, so a read of an issue's links
@@ -435,6 +450,9 @@ class IssueLink(BaseModel):
     magic_word: str | None = None
     moves_status: bool = True
     holds_on_merge: bool | None = None
+    names_bare: bool | None = None
+    release_noted: bool = False
+    close_deferred: bool = False
     applied_status_id: str | None = None
     comment_id: str | None = None
     check_run_id: str | None = None
@@ -1010,8 +1028,11 @@ class GithubRepository:
         stay or move forward by `PR_STATE_RANK`, and a merged row is terminal
         against every delivery that is not itself a merge, because GitHub cannot
         unmerge a pull request. A row written before the stamp existed orders
-        behind any delivery, but still keeps a merge. Returns whether the row was
-        written; `False` means the delivery was stale.
+        behind any delivery, but still keeps a merge. A flag in `LINK_FLAGS` the
+        stored row has set is kept even when the delivery read the row before it
+        was set, so two copies of one delivery racing each other record its note
+        once. Returns whether the row was written; `False` means the delivery was
+        stale.
         """
         stamp = link.pr_updated_ms
         rank = PR_STATE_RANK.get(link.pr_state, 0)
@@ -1024,10 +1045,44 @@ class GithubRepository:
         if link.pr_state != "merged":
             ordered = ordered & Attr("pr_state").ne("merged")
         try:
-            self._repository.put(as_item(link), condition=Attr("github_key").not_exists() | ordered)
+            self._repository.put(
+                as_item(link), condition=self._kept_flags(link, Attr("github_key").not_exists() | ordered)
+            )
+        except ConditionFailed:
+            pass
+        else:
+            return True
+        current = self._repository.get({"workspace_id": link.workspace_id, "github_key": link.github_key})
+        if current is None:
+            return False
+        kept = {flag: True for flag in LINK_FLAGS if current.get(flag) is True and not getattr(link, flag)}
+        if not kept:
+            return False
+        flagged = link.model_copy(update=kept)
+        try:
+            self._repository.put(as_item(flagged), condition=self._kept_flags(flagged, ordered))
         except ConditionFailed:
             return False
         return True
+
+    @staticmethod
+    def _kept_flags(link: IssueLink, condition: Any) -> Any:
+        """Add to `condition` that no flag this link leaves false is already true on the stored row.
+
+        Each flag is set only by its own conditional update, so a delivery that
+        read the row before the update must not put it back to false.
+
+        Args:
+            link: The link about to be put.
+            condition: The ordering condition the put already carries.
+
+        Returns:
+            The condition with each of the link's false flags guarded.
+        """
+        for flag in LINK_FLAGS:
+            if not getattr(link, flag):
+                condition = condition & (Attr(flag).not_exists() | Attr(flag).eq(False))
+        return condition
 
     def update_link(self, workspace_id: str, pr_node_id: str, **attributes: Any) -> IssueLink | None:
         """Apply `attributes` to one link, or `None` when it does not exist."""
@@ -1039,6 +1094,32 @@ class GithubRepository:
         except ConditionFailed:
             return None
         return IssueLink.model_validate(dict(item)) if item is not None else None
+
+    def claim_release_note(self, workspace_id: str, link_id: str) -> bool:
+        """Mark one link as having recorded its release hold, unless it already has.
+
+        Conditioned on the mark being absent, so of every delivery of the same
+        merge only the first gets to write the activity entry.
+
+        Args:
+            workspace_id: The workspace the link belongs to.
+            link_id: The link, as `<pr node id>#<issue id>`.
+
+        Returns:
+            True when this call set the mark, False when the link already had it
+            or does not exist.
+        """
+        key = {"workspace_id": workspace_id, "github_key": link_key(link_id)}
+        unclaimed = Attr("release_noted").not_exists() | Attr("release_noted").eq(False)
+        try:
+            self._repository.set_attributes(
+                key,
+                {"release_noted": True, "updated_at": utc_now().isoformat()},
+                condition=Attr("link_id").exists() & unclaimed,
+            )
+        except ConditionFailed:
+            return False
+        return True
 
     def list_links_for_issue(
         self,

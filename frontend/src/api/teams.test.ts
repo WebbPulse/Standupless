@@ -20,6 +20,7 @@ import {
   labelsPath,
   leaveTeam,
   listLabels,
+  listTeamConfigs,
   listTeamMembers,
   listTeams,
   listStatuses,
@@ -27,6 +28,7 @@ import {
   overrideStatus,
   resetLabelOverride,
   resetStatusOverride,
+  teamConfigPath,
   teamMembersPath,
   teamPath,
   teamsPath,
@@ -399,6 +401,43 @@ describe('the label routes', () => {
       undefined
     );
     expect(del).toHaveBeenCalledWith(`${labelsPath(WS, TEAM)}/lb-1`, undefined);
+  });
+});
+
+describe('the team config route', () => {
+  it('asks for the workspace statuses and labels once and rebuilds each team', async () => {
+    get.mockResolvedValue({
+      data: {
+        workspace_statuses: [status],
+        workspace_labels: [label],
+        teams: [
+          {
+            team_id: TEAM,
+            statuses: [],
+            labels: [],
+            hidden_status_ids: [],
+            hidden_label_ids: [],
+            members: [],
+            cycles: [],
+          },
+        ],
+      },
+    });
+
+    const configs = await listTeamConfigs(WS);
+
+    expect(get).toHaveBeenCalledWith(teamConfigPath(WS), {
+      query: { share_workspace_rows: true },
+    });
+    expect(configs).toEqual([
+      {
+        team_id: TEAM,
+        statuses: [status],
+        labels: [label],
+        members: [],
+        cycles: [],
+      },
+    ]);
   });
 });
 

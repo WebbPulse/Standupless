@@ -186,6 +186,26 @@ def test_a_pushed_tag_records_a_release_of_the_issues_since_the_previous_tag(
     assert _status_of(repositories, SECOND_ISSUE) == _statuses(repositories)["Done"].status_id
 
 
+@pytest.mark.parametrize("digits", ["9" * 20, "9" * 4301])
+def test_a_tag_with_an_oversized_version_does_not_stop_the_other_tags(
+    repositories: Any, installed: str, github: FakeGitHub, digits: str
+) -> None:
+    """A crafted tag sorts below every version, so the next real tag still releases since the one before it."""
+    _source(repositories, tag_pattern="v*")
+    seed_issue(repositories, WORKSPACE, TEAM, FIRST_ISSUE, "ABC", 1)
+    second = seed_issue(repositories, WORKSPACE, TEAM, SECOND_ISSUE, "ABC", 2)
+    _two_tags(github)
+    crafted = f"v1.{digits}.0"
+    github.tags.append(TagRef(name=crafted, sha=THIRD))
+
+    handle_create(repositories, WORKSPACE, _create("v1.1.0"))
+
+    [release] = _releases(repositories)
+    assert release.previous_sha == FIRST
+    assert release.issue_ids == [second.issue_id]
+    assert version_key(crafted) < version_key("v0.0.1")
+
+
 def test_a_configured_status_or_no_moves_is_honoured(repositories: Any, installed: str, github: FakeGitHub) -> None:
     """A release status set by name is where issues go, and move_issues false leaves them where they are."""
     seed_issue(repositories, WORKSPACE, TEAM, FIRST_ISSUE, "ABC", 1)

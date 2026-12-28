@@ -34,6 +34,7 @@ import IssueListView from './IssueListView';
 import {
   FIRST_PAINT_CARDS,
   FIRST_PAINT_ROWS,
+  progressiveLimits,
   useProgressiveLimit,
 } from './progressiveRender';
 import { READY_READ } from '../../../test/readState';
@@ -243,6 +244,48 @@ describe('useProgressiveLimit', () => {
     rerender({ all: false });
 
     expect(result.current).toEqual({ limit: 500, complete: true });
+  });
+});
+
+describe('progressiveLimits', () => {
+  it('fills the groups from the top down', () => {
+    const limits = progressiveLimits(
+      [
+        { key: 'a', ids: ['a1', 'a2'] },
+        { key: 'b', ids: ['b1', 'b2', 'b3'] },
+        { key: 'c', ids: ['c1'] },
+      ],
+      4,
+      new Set()
+    );
+
+    expect(Object.fromEntries(limits)).toEqual({ a: 2, b: 2, c: 0 });
+  });
+
+  it('keeps the rows a lower group has drawn when an upper group grows', () => {
+    const limits = progressiveLimits(
+      [
+        { key: 'a', ids: ['a1', 'a2', 'a3', 'a4'] },
+        { key: 'b', ids: ['b1', 'b2'] },
+      ],
+      5,
+      new Set(['a1', 'a2', 'b1', 'b2'])
+    );
+
+    expect(Object.fromEntries(limits)).toEqual({ a: 3, b: 2 });
+  });
+
+  it('keeps every drawn row past the limit, wherever it now sits', () => {
+    const limits = progressiveLimits(
+      [
+        { key: 'a', ids: ['new', 'a1'] },
+        { key: 'b', ids: ['b1', 'b2'] },
+      ],
+      2,
+      new Set(['a1', 'b1'])
+    );
+
+    expect(Object.fromEntries(limits)).toEqual({ a: 2, b: 1 });
   });
 });
 

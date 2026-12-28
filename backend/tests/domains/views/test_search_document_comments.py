@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.comments import build_comment
@@ -16,6 +17,7 @@ from app.common.db.dynamo.search_index import DOCUMENT_COMMENTS, comment_doc, co
 from app.domains.views.consumers.search import handle_record
 from tests.domains.helpers import GUEST, MEMBER, OWNER, sign_in
 from tests.domains.views.conftest import TEAM
+from tests.domains.views.planning_index import SEARCH_MODES, use_search_mode
 from tests.domains.views.test_notify_document_comments import DOCUMENT, OTHER_PROJECT, seed_document
 
 
@@ -24,6 +26,14 @@ def _search(client: TestClient, workspace: str, **params: Any) -> "dict[str, Any
     response = client.get(f"/api/workspaces/{workspace}/search", params=params)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.fixture(params=SEARCH_MODES)
+def search_mode(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, repositories: Any, workspace: str
+) -> str:
+    """Each test below runs against the full read and against the planning postings."""
+    return use_search_mode(request, monkeypatch, repositories, workspace)
 
 
 def _comment(repositories: Any, workspace: str, body: str) -> str:
@@ -57,7 +67,9 @@ def test_the_consumer_posts_a_document_comment_under_the_document_slot(workspace
     assert repositories.search_index.postings(workspace, TEAM, comment_term("widget")) == []
 
 
-def test_a_document_comment_match_links_to_its_document(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_document_comment_match_links_to_its_document(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """The hit carries the document's id and title and an excerpt around the match."""
     seed_document(repositories, workspace)
     comment_id = _comment(repositories, workspace, "The zephyr rollout slips a week")
@@ -74,7 +86,7 @@ def test_a_document_comment_match_links_to_its_document(client: TestClient, work
 
 
 def test_a_guest_does_not_find_comments_on_documents_out_of_sight(
-    client: TestClient, workspace: str, repositories: Any
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
 ) -> None:
     """The document's parent is checked against the parents the caller reads."""
     seed_document(repositories, workspace, parent_id=OTHER_PROJECT)
@@ -86,7 +98,9 @@ def test_a_guest_does_not_find_comments_on_documents_out_of_sight(
     assert len(_search(client, workspace, q="zephyr")["comments"]) == 1
 
 
-def test_a_team_search_skips_document_comments(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_team_search_skips_document_comments(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """Documents are answered workspace wide only, as document hits are."""
     seed_document(repositories, workspace)
     _comment(repositories, workspace, "zephyr")
@@ -96,7 +110,9 @@ def test_a_team_search_skips_document_comments(client: TestClient, workspace: st
     assert _search(client, workspace, q="zephyr", team_id=TEAM)["comments"] == []
 
 
-def test_a_comment_whose_document_is_gone_is_skipped(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_comment_whose_document_is_gone_is_skipped(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """A posting that outlived its document is not answered."""
     repositories.search_index.apply(
         workspace,

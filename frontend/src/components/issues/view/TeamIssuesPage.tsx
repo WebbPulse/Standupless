@@ -44,7 +44,11 @@ import { canWriteIssues, isTeamAdmin } from '../../../lib/capabilities';
 import { errorMessage } from '../../../lib/errors';
 import { isRetired } from '../../../lib/teamRetirement';
 import type { ViewLayout } from '../../../api/views';
-import { defaultViewState, type ViewState } from '../../../lib/issueView';
+import {
+  defaultViewState,
+  parseViewState,
+  type ViewState,
+} from '../../../lib/issueView';
 import { LOOKUP_POLL_MS } from '../../../lib/polling';
 import { stateToTeamDisplay, teamDefaultState } from '../../../lib/teamDisplay';
 import {
@@ -60,7 +64,6 @@ import EmptyState from '../../ui/empty-state';
 import FavoriteButton from '../../ui/FavoriteButton';
 import ReadGate from '../../ui/read-gate';
 import { SkeletonRows, SkeletonToolbar } from '../../ui/skeleton';
-import Spinner from '../../ui/spinner';
 import SubTeamToggle from '../../workspace/SubTeamToggle';
 import TeamIssueScopeTabs from '../../workspace/TeamIssueScopeTabs';
 import TeamTabs from '../../workspace/TeamTabs';
@@ -179,6 +182,16 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     }),
     [insightsStored, admin, writeInsightsDefault]
   );
+  const urlState = useMemo(
+    () => parseViewState(params, teamDefaultState(layout, null)),
+    [layout, params]
+  );
+  const loadingToolbar = (
+    <SkeletonToolbar
+      label="Loading toolbar"
+      filterRow={urlState.filters.length + urlState.groups.length > 0}
+    />
+  );
   const defaultsReady = !(defaults.isLoading && defaults.data === null);
   const displayKey =
     team === null || archive
@@ -217,14 +230,16 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
 
   if (team === null) {
     return (
-      <WorkspaceShell toolbar={<SkeletonToolbar label="Loading toolbar" />}>
-        <ReadGate
-          read={teamRead}
-          placeholder={<SkeletonRows count={8} label="Loading team" />}
-          errorMessage={errorMessage(error, 'Could not load this team.')}
-        >
-          {null}
-        </ReadGate>
+      <WorkspaceShell toolbar={loadingToolbar} flush>
+        <div className="px-4 py-3 lg:px-6">
+          <ReadGate
+            read={teamRead}
+            placeholder={<SkeletonRows count={8} label="Loading team" />}
+            errorMessage={errorMessage(error, 'Could not load this team.')}
+          >
+            {null}
+          </ReadGate>
+        </div>
       </WorkspaceShell>
     );
   }
@@ -260,9 +275,12 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     return (
       <WorkspaceShell
         title={<TeamTitle name={team.name} keyPrefix={team.key_prefix} />}
-        toolbar={<SkeletonToolbar label="Loading toolbar" />}
+        toolbar={loadingToolbar}
+        flush
       >
-        <Spinner label="Loading team" />
+        <div className="px-4 py-3 lg:px-6">
+          <SkeletonRows count={8} label="Loading team" />
+        </div>
       </WorkspaceShell>
     );
   }

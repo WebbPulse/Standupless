@@ -2,7 +2,11 @@
 
 One request answers every team the caller finds with the statuses, labels,
 members and cycles its own routes would answer, so a page over several teams
-sends one request rather than four a team. It answers only the teams the caller
+sends one request rather than four a team. Asked with `share_workspace_rows`,
+the workspace statuses and labels are answered once and each team only with how
+it differs from them, so the body does not grow with the teams times the
+workspace's statuses or labels; asked without it, every team carries its full
+lists, as older clients read them. It answers only the teams the caller
 may find, and the DynamoDB calls behind it stay the same however many teams the
 workspace holds.
 """
@@ -15,7 +19,9 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
+import fastapi.encoders as fastapi_encoders
 import pytest
+import webbpulse.http as webbpulse_http
 from botocore.client import BaseClient
 from fastapi.testclient import TestClient
 
@@ -120,11 +126,46 @@ def workspace(repositories: Any, client: TestClient) -> str:
     return WORKSPACE
 
 
+SHARED = {"share_workspace_rows": "true"}
+"""The query that asks for the workspace statuses and labels once."""
+
+
+def _body(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, Any]:
+    """The route's shared answer as it was sent."""
+    response = client.get(f"/api/workspaces/{workspace_id}/teams/config", params=SHARED)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def _listing(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, dict[str, Any]]:
-    """The route's answer keyed by team id."""
+    """The route's answer keyed by team id, each team's statuses and labels rebuilt in full from the workspace's."""
+    body = _body(client, workspace_id)
+    return {team["team_id"]: _expanded(team, body) for team in body["teams"]}
+
+
+def _full_listing(client: TestClient, workspace_id: str = WORKSPACE) -> dict[str, Any]:
+    """The route's answer to a caller that does not ask for the shared shape."""
     response = client.get(f"/api/workspaces/{workspace_id}/teams/config")
     assert response.status_code == 200, response.text
-    return {team["team_id"]: team for team in response.json()["teams"]}
+    return response.json()
+
+
+def _merged(shared: list[dict[str, Any]], hidden: list[str], own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The workspace rows without the hidden ids, with the team's rows added or put in place by id."""
+    rows = {row["id"]: row for row in shared if row["id"] not in set(hidden)}
+    rows.update({row["id"]: row for row in own})
+    return list(rows.values())
+
+
+def _expanded(team: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """One team entry with its full statuses and labels, as a client rebuilds them from the body."""
+    statuses = _merged(body["workspace_statuses"], team["hidden_status_ids"], team["statuses"])
+    labels = _merged(body["workspace_labels"], team["hidden_label_ids"], team["labels"])
+    return {
+        **team,
+        "statuses": sorted(statuses, key=lambda row: (row["position"], row["name"], row["id"])),
+        "labels": sorted(labels, key=lambda row: (row["name"].lower(), row["id"])),
+    }
 
 
 def test_each_team_matches_what_its_own_routes_answer(
@@ -145,10 +186,51 @@ def test_each_team_matches_what_its_own_routes_answer(
         assert entry["cycles"] == planning_client.get(f"{base}/cycles", params={"team_id": team_id}).json()["cycles"]
 
     child = listing[CHILD]
+    sent = {team["team_id"]: team for team in _body(client)["teams"]}
+    assert "Also shared" not in [row["name"] for row in sent[CHILD]["labels"]]
+    assert [row["name"] for row in sent[CHILD]["statuses"] if row["scope"] == "workspace"] == ["Code review"]
+    assert [row["name"] for row in sent[PARENT]["statuses"] if row["scope"] == "workspace"] == []
+    assert len(sent[PARENT]["hidden_label_ids"]) == 1
     assert "Code review" in [row["name"] for row in child["statuses"]]
     assert {row["name"] for row in child["labels"]} >= {"Parent only", "child only", "Also shared"}
     assert "Shared" not in [row["name"] for row in child["labels"]]
     assert [row["start_date"] for row in child["cycles"]] == ["2026-01-05", "2026-02-02"]
+
+
+def test_a_caller_that_does_not_ask_gets_every_team_s_full_lists(
+    client: TestClient, planning_client: TestClient, workspace: str
+) -> None:
+    """Without `share_workspace_rows` the body keeps its old shape, each list as the team's own route answers it."""
+    sign_in(client, OWNER)
+    sign_in(planning_client, OWNER)
+    body = _full_listing(client)
+
+    assert set(body) == {"teams"}
+    listing = {team["team_id"]: team for team in body["teams"]}
+    assert set(listing) == {PARENT, CHILD, VAULT}
+    base = f"/api/workspaces/{workspace}"
+    for team_id in (PARENT, CHILD):
+        entry = listing[team_id]
+        assert set(entry) == {"team_id", "statuses", "labels", "members", "cycles"}
+        assert entry["statuses"] == client.get(f"{base}/teams/{team_id}/statuses").json()["statuses"]
+        assert entry["labels"] == client.get(f"{base}/teams/{team_id}/labels").json()["labels"]
+        assert entry["members"] == client.get(f"{base}/teams/{team_id}/members").json()["members"]
+        assert entry["cycles"] == planning_client.get(f"{base}/cycles", params={"team_id": team_id}).json()["cycles"]
+    rebuilt = {
+        team_id: {key: value for key, value in entry.items() if not key.startswith("hidden_")}
+        for team_id, entry in _listing(client).items()
+    }
+    assert rebuilt == listing
+
+
+def test_the_two_shapes_carry_their_own_etags(client: TestClient, workspace: str) -> None:
+    """A tag held for one shape never answers a 304 for the other."""
+    sign_in(client, OWNER)
+    path = f"/api/workspaces/{workspace}/teams/config"
+    full = client.get(path)
+    shared = client.get(path, params=SHARED)
+    assert full.headers["etag"] != shared.headers["etag"]
+    assert client.get(path, params=SHARED, headers={"If-None-Match": full.headers["etag"]}).status_code == 200
 
 
 def test_a_member_outside_a_private_team_does_not_get_it(client: TestClient, workspace: str) -> None:
@@ -208,11 +290,22 @@ def _counting_dynamo_calls() -> Iterator[Counter[str]]:
         BaseClient._make_api_call = original  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
 
 
-def _seed_teams(repositories: Any, client: TestClient, workspace_id: str, count: int) -> None:
-    """A workspace of `count` teams, each with its own label, two members and two cycles."""
-    make_workspace(repositories, workspace_id, f"ws{count}", OWNER)
+def _seed_teams(
+    repositories: Any, client: TestClient, workspace_id: str, count: int, shared: int = 0, slug: str = ""
+) -> None:
+    """A workspace of `count` teams, each with its own label, two members and two cycles.
+
+    The workspace also carries `shared` statuses and `shared` labels of its own,
+    which every team inherits.
+    """
+    make_workspace(repositories, workspace_id, slug or f"ws{count}", OWNER)
+    repositories.workspaces.set_billing(workspace_id, plan="business")
     add_member(repositories, workspace_id, MEMBER, "member")
     sign_in(client, OWNER)
+    for number in range(shared):
+        base = f"/api/workspaces/{workspace_id}"
+        assert client.post(f"{base}/statuses", json={"name": f"S{number:03d}", "category": "started"}).is_success
+        assert client.post(f"{base}/labels", json={"name": f"W{number:03d}", "color": "#654321"}).is_success
     for index in range(count):
         team_id = f"{workspace_id[:-4]}T{index:03d}"
         make_team(repositories, workspace_id, team_id, f"T{index:02d}X")
@@ -253,3 +346,52 @@ def test_the_reads_do_not_grow_with_the_team_count(repositories: Any, client: Te
 
     assert dict(large_calls) == dict(small_calls), (dict(small_calls), dict(large_calls))
     assert sum(large_calls.values()) <= 16, dict(large_calls)
+
+
+def test_the_body_does_not_grow_with_teams_times_workspace_statuses_and_labels(
+    repositories: Any, client: TestClient
+) -> None:
+    """Each added team costs the same bytes whether the workspace has two statuses and labels or twelve.
+
+    The workspace statuses and labels are sent once, so a team that overrides
+    none of them adds only its own label, members and cycles. When every team
+    carried its own copy, each one cost a row per workspace status and label.
+    """
+    sizes: dict[tuple[int, int], int] = {}
+    for teams in (2, 4):
+        for shared in (2, 12):
+            workspace_id = f"01JB0000000000000000GRW{teams}{shared:02d}"
+            _seed_teams(repositories, client, workspace_id, teams, shared, slug=f"grow{teams}x{shared}")
+            sign_in(client, OWNER)
+            body = client.get(f"/api/workspaces/{workspace_id}/teams/config", params=SHARED)
+            assert body.status_code == 200, body.text
+            assert len(body.json()["teams"]) == teams
+            assert len(body.json()["workspace_labels"]) == shared
+            sizes[(teams, shared)] = len(body.content)
+
+    per_team_few = (sizes[(4, 2)] - sizes[(2, 2)]) / 2
+    per_team_many = (sizes[(4, 12)] - sizes[(2, 12)]) / 2
+    assert per_team_many == per_team_few, sizes
+    assert sizes[(2, 12)] > sizes[(2, 2)], sizes
+
+
+def test_the_body_is_encoded_without_walking_fastapis_encoder(
+    repositories: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing never runs `jsonable_encoder`, whose walk over a large workspace's labels cost seconds.
+
+    The walk ran once for the ETag and once for the body, in Python, over every
+    value; at 150 teams it held the route past four seconds after its reads were done.
+    """
+    workspace_id = "01JB0000000000000000ENCODW"
+    _seed_teams(repositories, client, workspace_id, 3)
+    sign_in(client, OWNER)
+    expected = _listing(client, workspace_id)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        """Fail the test if the encoder walk runs."""
+        raise AssertionError("jsonable_encoder walked the team config body")
+
+    monkeypatch.setattr(webbpulse_http, "jsonable_encoder", refuse)
+    monkeypatch.setattr(fastapi_encoders, "jsonable_encoder", refuse)
+    assert _listing(client, workspace_id) == expected

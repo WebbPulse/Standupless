@@ -1,17 +1,24 @@
 /**
  * Route-level code splitting. A page built with `lazyPage` lives in a chunk of
  * its own, so the entry chunk every visit parses holds only the shell and the
- * pages a first load lands on. The page shows the page-level spinner while its
- * chunk loads, and `preload` fetches the chunk ahead of a visit.
+ * pages a first load lands on. A page has no loading boundary of its own: it
+ * suspends to the nearest stable one above it, the workspace layout's content
+ * area or the app's root, so the frame around it stays mounted and a
+ * navigation, which the router runs as a transition, keeps the current page
+ * on screen until the next one can draw. `preload` fetches the chunk ahead of
+ * a visit.
+ *
+ * `preloadMatchedPages` starts the chunks of the page a path opens, for a route
+ * whose guard holds back its render.
  *
  * `prefetchWhenIdle` warms the chunks a person is likely to open next, one at
  * a time, only after the page has loaded and a quiet delay has passed, so the
  * prefetch never competes with the first view's own reads on a slow link.
  */
 
-import { lazy, Suspense, type ComponentType } from 'react';
+import { isValidElement, lazy, type ComponentType } from 'react';
 import type React from 'react';
-import Spinner from '../components/ui/spinner';
+import { matchRoutes, type RouteObject } from 'react-router-dom';
 
 /** A module whose default export is a page that takes no props. */
 export interface PageModule {
@@ -25,8 +32,10 @@ export type LazyPage = React.FC & {
 };
 
 /**
- * Builds a page that loads on demand. A load that fails is forgotten, so the
- * next render or preload tries again instead of repeating the failure.
+ * Builds a page that loads on demand. Until its chunk is in, rendering it
+ * suspends to the nearest Suspense boundary above. A load that fails is
+ * forgotten, so the next render or preload tries again instead of repeating
+ * the failure.
  *
  * @param load - Imports the page's module, as `() => import('./Page')`.
  * @returns The page, with a `preload` that shares the same load.
@@ -41,12 +50,37 @@ export const lazyPage = (load: () => Promise<PageModule>): LazyPage => {
     return pending;
   };
   const Loaded = lazy(preload);
-  const Page: React.FC = () => (
-    <Suspense fallback={<Spinner />}>
-      <Loaded />
-    </Suspense>
-  );
+  const Page: React.FC = () => <Loaded />;
   return Object.assign(Page, { preload });
+};
+
+/**
+ * Whether a route element's type is a page built with {@link lazyPage}.
+ *
+ * @param type - The element's component or tag name.
+ * @returns True when the page has a chunk to preload.
+ */
+const isLazyPage = (type: unknown): type is LazyPage =>
+  typeof type === 'function' && 'preload' in type;
+
+/**
+ * Starts loading every lazy page and layout a path renders, without waiting
+ * for a guard above them to let them render. A chunk that fails to load is
+ * asked for again by the render that needs it, which reports the failure.
+ *
+ * @param routes - The route table.
+ * @param pathname - The path to match against it.
+ */
+export const preloadMatchedPages = (
+  routes: RouteObject[],
+  pathname: string
+): void => {
+  for (const { route } of matchRoutes(routes, pathname) ?? []) {
+    const { element } = route;
+    if (isValidElement(element) && isLazyPage(element.type)) {
+      element.type.preload().catch(() => undefined);
+    }
+  }
 };
 
 /** How long after the page's load event the prefetch waits before starting. */

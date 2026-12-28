@@ -33,11 +33,11 @@ VARIABLE = "GITHUB_PRIVATE_KEY"
 
 
 def generate_key() -> str:
-    """A fresh 2048 bit RSA private key in PKCS#8 PEM form, which is what PyJWT reads."""
+    """A fresh 3072 bit RSA private key in PKCS#8 PEM form, which is what PyJWT reads."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
     return key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,

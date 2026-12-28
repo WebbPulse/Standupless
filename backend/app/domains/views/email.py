@@ -43,6 +43,13 @@ Long enough that most comments arrive whole and short enough that a pasted stack
 trace does not become the message.
 """
 
+EXCERPT_SOURCE_LIMIT = 8192
+"""How many leading characters of a body an excerpt is made from.
+
+Far more than an excerpt shows, and small enough that the longest comment costs
+the consumer every workspace shares no more than a short one.
+"""
+
 _HEADLINES: Mapping[str, str] = {
     "assigned": "$actor assigned this issue to you.",
     "mentioned": "$actor mentioned you in a comment.",
@@ -145,8 +152,17 @@ def issue_url(workspace_slug: str, issue_key: str) -> str:
     return f"{base}/w/{quote(workspace_slug, safe='')}/issues/{quote(issue_key, safe='')}"
 
 
-MARKDOWN_IMAGE = re.compile(r"!\[(?P<alt>[^\]]*)\]\((?P<src>[^)\s]+)(?:\s+\"[^\"]*\")?\)")
-"""An inline image or video embed in a Markdown body."""
+MARKDOWN_IMAGE = re.compile(
+    r"!\[(?P<alt>(?:[^\[\]]|(?<!!)\[)*+)\]"
+    r"\((?P<src>(?:[^()\s]++|\([^()\s]*+\))++)"
+    r"(?:\s++\"[^\"]*+\")?\)"
+)
+"""An inline image or video embed in a Markdown body.
+
+The label stops at the next `![` and the address at an unbalanced parenthesis, and
+neither gives back what it matched, so a run of unfinished embeds is read once
+rather than once per embed.
+"""
 
 
 def _media_label(match: "re.Match[str]") -> str:
@@ -183,17 +199,37 @@ def _callout_text(match: "re.Match[str]") -> str:
     return f"{label}: {text}" if text else label
 
 
+def _excerpt_source(body: str) -> str:
+    """The leading part of a body an excerpt is made from.
+
+    An embed whose address the cut falls inside is closed again, so it still reads
+    as its label instead of a piece of its address.
+
+    Args:
+        body: The whole Markdown body.
+
+    Returns:
+        The body itself when it is short enough, otherwise its opening.
+    """
+    if len(body) <= EXCERPT_SOURCE_LIMIT:
+        return body
+    head = body[:EXCERPT_SOURCE_LIMIT]
+    _, opened, address = head[max(head.rfind("!["), 0) :].partition("](")
+    return f"{head})" if opened and ")" not in address else head
+
+
 def excerpt(body: str) -> str:
     """One comment cut to `EXCERPT_LIMIT`, with an ellipsis when it was cut.
 
     Embedded images and videos read as a short label rather than a URL, because
     the content URL needs a token the email cannot carry; the issue link beside
     the excerpt is where the reader sees them. A callout reads as its kind and
-    its text rather than the alert marker GitHub stores it with.
+    its text rather than the alert marker GitHub stores it with. Only the first
+    `EXCERPT_SOURCE_LIMIT` characters are read.
     """
-    readable = CALLOUT_BLOCK.sub(_callout_text, MARKDOWN_IMAGE.sub(_media_label, body))
+    readable = CALLOUT_BLOCK.sub(_callout_text, MARKDOWN_IMAGE.sub(_media_label, _excerpt_source(body)))
     collapsed = " ".join(readable.split())
-    if len(collapsed) <= EXCERPT_LIMIT:
+    if len(collapsed) <= EXCERPT_LIMIT and len(body) <= EXCERPT_SOURCE_LIMIT:
         return collapsed
     return collapsed[:EXCERPT_LIMIT].rstrip() + "..."
 

@@ -1,13 +1,14 @@
 /**
- * Redeems an invite token from the query string. The route is not behind
+ * Redeems the token an invite link carries. The route is not behind
  * `ProtectedRoute`: a signed-out person following an invite link is sent to
- * login with a `returnTo` back to this page, so the token survives the round
- * trip and is redeemed once they land back here signed in.
+ * login with a `returnTo` back to this page. The token waits in this tab's
+ * session storage meanwhile, never in `returnTo`, and is redeemed once they
+ * land back here signed in.
  */
 
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import { WorkspaceReadArraySchema } from '../../api/derivedSchemas';
@@ -20,7 +21,9 @@ import PendingVerification from '../../components/auth/PendingVerification';
 import ProfileUnavailable from '../../components/auth/ProfileUnavailable';
 import { useAuth } from '../../hooks/useAuth';
 import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
+import { useInviteToken } from '../../hooks/useInviteToken';
 import { errorMessage, isEmailNotVerified } from '../../lib/errors';
+import { dropInviteToken } from '../../lib/inviteToken';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { WORKSPACES_KEY } from '../../lib/queryKeys';
 
@@ -31,12 +34,10 @@ type AcceptState = 'accepting' | 'accepted' | 'failed';
  * Accepts the invite once the session has settled, then points at the
  * workspace it joined.
  */
-const AcceptInvite: React.FC = () => {
-  const [params] = useSearchParams();
+const AcceptPanel: React.FC<{ token: string }> = ({ token }) => {
   const location = useLocation();
   const { isAuthenticated, isLoading } = useAuth();
   const gate = useEmailVerificationGate();
-  const token = params.get('token');
   const attempted = useRef(false);
   const known = useRef<ReadonlySet<string>>(new Set());
   const [state, setState] = useState<AcceptState>('accepting');
@@ -49,8 +50,7 @@ const AcceptInvite: React.FC = () => {
   } = usePolledQuery(({ signal }) => listWorkspaces(signal), {
     parse: WorkspaceReadArraySchema,
     intervalMs: LOOKUP_POLL_MS,
-    enabled:
-      !isLoading && isAuthenticated && gate === 'clear' && token !== null,
+    enabled: !isLoading && isAuthenticated && gate === 'clear',
     queryKey: WORKSPACES_KEY,
     auth,
   });
@@ -61,7 +61,7 @@ const AcceptInvite: React.FC = () => {
       : null;
 
   useEffect(() => {
-    if (isLoading || !isAuthenticated || token === null) return;
+    if (isLoading || !isAuthenticated) return;
     if (gate !== 'clear') {
       attempted.current = false;
       return;
@@ -72,6 +72,7 @@ const AcceptInvite: React.FC = () => {
 
     acceptInvite(token)
       .then(async () => {
+        dropInviteToken('invite');
         await refetch();
         setState('accepted');
       })
@@ -86,20 +87,6 @@ const AcceptInvite: React.FC = () => {
         setState('failed');
       });
   }, [isLoading, isAuthenticated, gate, token, listed, workspaces, refetch]);
-
-  if (token === null) {
-    return (
-      <main className="flex min-h-screen flex-col items-center px-4 pt-[20vh] pb-12 text-center">
-        <div className="max-w-sm space-y-2">
-          <h1 className="text-xl font-semibold">Invite link</h1>
-          <p className="text-sm text-text-muted">
-            This link is missing its invite token. Ask whoever invited you to
-            send it again.
-          </p>
-        </div>
-      </main>
-    );
-  }
 
   if (isLoading) {
     return <Spinner label="Checking your session" />;
@@ -159,6 +146,27 @@ const AcceptInvite: React.FC = () => {
       </div>
     </AccountShell>
   );
+};
+
+/** Finds the link's token, then redeems it. */
+const AcceptInvite: React.FC = () => {
+  const { token, moving } = useInviteToken('invite');
+
+  if (moving) return <Spinner label="Opening your invite" />;
+  if (token === null) {
+    return (
+      <main className="flex min-h-screen flex-col items-center px-4 pt-[20vh] pb-12 text-center">
+        <div className="max-w-sm space-y-2">
+          <h1 className="text-xl font-semibold">Invite link</h1>
+          <p className="text-sm text-text-muted">
+            This page is missing its invite token. Open the invite link again,
+            or ask whoever invited you to send you a new one.
+          </p>
+        </div>
+      </main>
+    );
+  }
+  return <AcceptPanel key={token} token={token} />;
 };
 
 export default AcceptInvite;

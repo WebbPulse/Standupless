@@ -129,7 +129,7 @@ def test_production_fixture_is_read_by_its_own_shape() -> None:
     assert found.workspace_id == "ws-1"
     assert found.slug == "e2e-prod-scale"
     assert found.team_keys == ["SA", "ZZ"]
-    assert found.first_titles == {"SA": "First issue"}
+    assert found.detail_title == "First issue"
     assert found.detail_key == "SA-1"
     assert found.project_id == "p-1"
     assert found.project_name == "Scale project 00"
