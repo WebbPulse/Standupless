@@ -28,6 +28,7 @@ from webbpulse.http import DEFAULT_CORS_ALLOW_HEADERS
 from app.common.composition.logs import configure_logging
 from app.common.core.config import settings
 from app.common.core.health import HEALTH_VERSION, health_body
+from app.common.core.secret_key_check import log_secret_key_check
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ __all__ = [
     "configure_logging",
     "configure_tracing",
     "domain_entrypoint",
+    "report_secret_key",
     "scope_for",
     "warm_aws_clients",
 ]
@@ -111,6 +113,19 @@ def check_signing_key(domains: "Sequence[composition.Domain]") -> None:
     because the lifespan calls it too.
     """
     check_secrets(domains, settings)
+
+
+def report_secret_key(domains: "Sequence[composition.Domain]") -> None:
+    """Log whether `SECRET_KEY` is a published literal, where a served domain requires it.
+
+    A function serving no such domain may hold no grant on the app secret, so the key
+    is not read there.
+
+    Args:
+        domains: The domains the application serves.
+    """
+    if any("SECRET_KEY" in domain.requires_secrets for domain in domains):
+        log_secret_key_check(settings.SECRET_KEY)
 
 
 def warm_aws_clients() -> None:
@@ -324,8 +339,9 @@ def build_domain_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        """Verify that every secret the served domains name is resolvable, then warm the AWS clients."""
+        """Verify the served domains' secrets resolve, report a published key, then warm the AWS clients."""
         check_signing_key(resolved)
+        report_secret_key(resolved)
         warm_aws_clients()
         yield
 
