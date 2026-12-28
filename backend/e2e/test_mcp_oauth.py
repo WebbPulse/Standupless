@@ -36,13 +36,19 @@ import html
 import json
 import re
 import secrets
-from typing import Any
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from webbpulse.e2e import worker_id
+from seeded_workspace import WORKSPACE_SLUG
+from test_triage import _grant_standard
+from webbpulse.e2e import E2EEnvironment
+from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.identity import login, refresh
+from webbpulse.e2e.xdist import worker_id
 
 WRITES = pytest.mark.e2e_writes
 
@@ -1311,3 +1317,194 @@ class TestMcpUploadAttachment:
         finally:
             for attachment_id in uploaded:
                 api.delete(f"{base}/{attachment_id}", params={"issue_id": issue_id})
+
+
+REQUIRED_FIELDS_TEAM_KEY: Final = "L135"
+"""The seeded workspace's last long-tail team, which no other case opens or writes to."""
+
+REQUIRED_FIELDS: Final = ("project", "labels", "estimate", "priority")
+"""The fields the refusal case holds its team to, in the order a refusal names them."""
+
+
+@dataclass(frozen=True)
+class RequiredFieldsTeam:
+    """A team with triage on and required fields set, and the client that may write in it.
+
+    Attributes:
+        client: The client signed in as the workspace's owner.
+        workspace_id: The workspace the team is in.
+        team_id: The team's id.
+        backlog_id: A status outside triage.
+        cancelled_id: The status an issue the case filed is cancelled into.
+    """
+
+    client: E2EClient
+    workspace_id: str
+    team_id: str
+    backlog_id: str
+    cancelled_id: str
+
+
+def _listed(client: E2EClient, path: str, key: str) -> list[dict[str, Any]]:
+    """The rows one listing route answers, whether bare or under `key`.
+
+    Args:
+        client: The signed-in client.
+        path: The route to read.
+        key: The member the rows sit under when the body is an object.
+
+    Returns:
+        The rows.
+    """
+    response = client.get(path)
+    assert response.status_code == 200, f"GET {path} answered {response.status_code}: {response.text[:400]}"
+    body = response.json()
+    return list(body if isinstance(body, list) else body[key])
+
+
+def _configured_team(client: E2EClient, workspace_id: str, team_id: str) -> RequiredFieldsTeam:
+    """Turn a team's triage, estimates and required fields on through the API.
+
+    Args:
+        client: The client signed in as the workspace's owner.
+        workspace_id: The team's workspace, on a plan that includes triage.
+        team_id: The team.
+
+    Returns:
+        The configured team.
+    """
+    path = f"/api/workspaces/{workspace_id}/teams/{team_id}"
+    team = client.patch(path, json={"estimate_scale": "fibonacci", "required_fields": list(REQUIRED_FIELDS)})
+    assert team.status_code == 200, f"setting required_fields answered {team.status_code}: {team.text[:400]}"
+    assert team.json()["required_fields"] == list(REQUIRED_FIELDS)
+    triage = client.patch(f"{path}/triage-settings", json={"enabled": True})
+    assert triage.status_code == 200, f"turning triage on answered {triage.status_code}: {triage.text[:400]}"
+    by_category = {str(row["category"]): str(row["id"]) for row in _listed(client, f"{path}/statuses", "statuses")}
+    return RequiredFieldsTeam(
+        client=client,
+        workspace_id=workspace_id,
+        team_id=team_id,
+        backlog_id=by_category["backlog"],
+        cancelled_id=by_category["cancelled"],
+    )
+
+
+@pytest.fixture
+def required_fields_team(
+    anon: E2EClient, api: E2EClient, e2e_env: E2EEnvironment, schedule_workspace_deletion: Any
+) -> Iterator[RequiredFieldsTeam]:
+    """A team that requires every field agents leave out, in a workspace whose plan includes triage.
+
+    A deployed run cannot put its own workspace on a paid plan, so it uses the seeded
+    workspace, which `seed.job` holds on Business and the durable e2e user owns. The
+    settings stay on that team afterwards: every run writes the same ones, and turning
+    them off would race another run's case. A local run grants a workspace of its own.
+
+    Args:
+        anon: The anonymous client, which the durable user's login signs in.
+        api: The run's signed-in client.
+        e2e_env: The run's environment.
+        schedule_workspace_deletion: Schedules the local workspace's deletion at teardown.
+
+    Yields:
+        The configured team.
+    """
+    if e2e_env.is_local:
+        suffix = secrets.token_hex(4)
+        slug = f"{e2e_env.resource_prefix}required-{suffix}".replace("_", "-")[-40:].strip("-")
+        created = api.post("/api/workspaces", json={"name": f"{e2e_env.resource_prefix}required", "slug": slug})
+        assert created.status_code in (200, 201), f"creating the workspace answered {created.status_code}"
+        workspace_id = str(created.json()["id"])
+        try:
+            _grant_standard(slug)
+            team = api.post(
+                f"/api/workspaces/{workspace_id}/teams", json={"name": "Required fields e2e", "key_prefix": "REQ"}
+            )
+            assert team.status_code in (200, 201), team.text[:400]
+            yield _configured_team(api, workspace_id, str(team.json()["id"]))
+        finally:
+            schedule_workspace_deletion(workspace_id)
+        return
+
+    owner = login(anon, e2e_env.user_email, e2e_env.user_password).client
+    workspaces = {row["slug"]: str(row["id"]) for row in _listed(owner, "/api/workspaces", "workspaces")}
+    assert WORKSPACE_SLUG in workspaces, f"the durable e2e user has no workspace {WORKSPACE_SLUG!r}; run the seed first"
+    workspace_id = workspaces[WORKSPACE_SLUG]
+    teams = {
+        row["key_prefix"]: str(row["id"]) for row in _listed(owner, f"/api/workspaces/{workspace_id}/teams", "teams")
+    }
+    assert REQUIRED_FIELDS_TEAM_KEY in teams, f"{WORKSPACE_SLUG!r} has no team {REQUIRED_FIELDS_TEAM_KEY}"
+    yield _configured_team(owner, workspace_id, teams[REQUIRED_FIELDS_TEAM_KEY])
+
+
+class TestMcpRequiredFields:
+    """`create_issue` against a team's required fields, through an OAuth minted token."""
+
+    @WRITES
+    @pytest.mark.xdist_group("prod-scale")
+    def test_a_create_outside_triage_names_every_missing_argument(
+        self, anon: E2EClient, mcp_resource: str, required_fields_team: RequiredFieldsTeam
+    ) -> None:
+        """A create outside triage is refused naming what it lacks, and one into triage goes through.
+
+        The refusal names each missing argument, and only the missing ones, because an
+        agent fixes its call from that text alone. The case shares the page-load cases'
+        worker group, so its writes never land in the seeded workspace mid-measurement.
+        Whatever it files is cancelled afterwards, an issue a broken refusal let through
+        included.
+
+        Args:
+            anon: The anonymous client, for the token exchange.
+            mcp_resource: The resource identifier the token is minted for.
+            required_fields_team: The team that requires the fields.
+        """
+        team = required_fields_team
+        token = _mint_token(anon, team.client, mcp_resource, team.workspace_id)
+        filed: list[str] = []
+
+        def create(request_id: int, **fields: Any) -> dict[str, Any]:
+            """Call `create_issue` on the team, remembering any issue it files.
+
+            Args:
+                request_id: The JSON-RPC request id.
+                **fields: The arguments past the team and title.
+
+            Returns:
+                The tool result.
+            """
+            arguments = {"team_id": team.team_id, "title": "E2E required fields", **fields}
+            answered = _rpc(
+                team.client, token, "tools/call", request_id, {"name": "create_issue", "arguments": arguments}
+            )
+            assert "error" not in answered, f"create_issue returned a protocol error: {answered['error']}"
+            result = dict(answered["result"])
+            if result["isError"] is False:
+                filed.append(str(json.loads(result["content"][0]["text"])["issue_id"]))
+            return result
+
+        try:
+            bare = create(1, status_id=team.backlog_id)
+            partial = create(2, status_id=team.backlog_id, estimate="3", priority="low")
+            waiting = create(3, status_id="triage")
+
+            assert bare["isError"] is True, "an issue with no required field was filed outside triage."
+            message = str(bare["content"][0]["text"])
+            assert "needs project_id, label_ids, estimate, priority." in message, message
+            assert message.endswith("(REQUIRED_FIELDS_MISSING)"), message
+
+            assert partial["isError"] is True, "an issue with no project or label was filed outside triage."
+            message = str(partial["content"][0]["text"])
+            assert "needs project_id, label_ids." in message, message
+
+            assert waiting["isError"] is False, f"filing into triage was refused: {waiting['content']}"
+            issue = json.loads(waiting["content"][0]["text"])
+            assert issue["in_triage"] is True, f"the issue skipped triage: {issue}"
+        finally:
+            for request_id, issue_id in enumerate(filed, start=4):
+                _tool(
+                    team.client,
+                    token,
+                    request_id,
+                    "update_issue",
+                    {"issue_id": issue_id, "status_id": team.cancelled_id},
+                )
