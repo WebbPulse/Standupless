@@ -233,6 +233,9 @@ beforeEach(() => {
   vi.stubGlobal('innerHeight', 720);
   Element.prototype.scrollIntoView = intoView;
   document.documentElement.scrollBy = scrolled;
+  vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(
+    () => -listTop
+  );
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: HTMLElement) {
       return this.tagName === 'UL' ? listRect(this) : rect(0, 0);
@@ -404,6 +407,17 @@ describe('ListRows scroll anchoring below a longer group', () => {
 
     expect(topOf(146)).toBe(0);
     expect(scrolled).toHaveBeenCalledWith(0, ROW * 100);
+  });
+
+  it('opens at the top when a lower group lands before the one above it', () => {
+    const doing = { ...lower, issues: all.slice(140, 160) };
+    const view = render(treeOf([upper(0), doing], null));
+    expect(topOf(141)).toBe(0);
+
+    view.rerender(treeOf([upper(100), doing], null));
+
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(topOf(1)).toBe(0);
   });
 
   it("keeps the row in view still when the upper group's foot comes back", async () => {

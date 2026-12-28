@@ -334,6 +334,10 @@ const anchorIn = (node: HTMLElement, scroller: Element): Anchor | null => {
  * The row is remembered again on every scroll and whenever rows are drawn or
  * dropped, since a long jump lands where no row is drawn yet.
  *
+ * A list at its very top stays there, as with the browser's own anchoring.
+ * Groups are read separately, so on opening a lower group can land first and
+ * must not carry the reader down with it when the ones above it arrive.
+ *
  * @param node - The list, which should set `overflow-anchor: none` so the
  *   browser's own anchoring does not move it twice.
  * @param layout - A value that changes whenever the height of the list may,
@@ -380,7 +384,7 @@ export const useScrollAnchor = (
     if (node === null) return;
     const scroller = scrollerOf(node);
     const last = anchor.current;
-    if (kept && last !== null) {
+    if (kept && last !== null && scroller.scrollTop > 0) {
       const row = node.querySelector<HTMLElement>(
         `[data-row-id="${CSS.escape(last.id)}"]`
       );
