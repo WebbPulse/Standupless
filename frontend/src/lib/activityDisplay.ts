@@ -502,6 +502,14 @@ const describeField = (
           : `applied the triage rule "${name}"`,
       ]);
     }
+    case 'release_held': {
+      const pullRequest = text(to);
+      return describe('other', [
+        pullRequest === null
+          ? 'released every linked pull request, held open by Refs'
+          : `released every linked pull request in ${pullRequest}, held open by Refs`,
+      ]);
+    }
     case 'triage_reason': {
       const why = text(to);
       return describe('other', [

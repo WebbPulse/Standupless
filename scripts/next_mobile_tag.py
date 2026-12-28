@@ -6,6 +6,8 @@ Run from the repository root with the full history and tags fetched:
 
 It prints `tag=<tag>` and `reason=<text>` lines for `$GITHUB_OUTPUT`. `tag` is empty when the
 commit must not be tagged: it is not a release merge, or it already carries a `mobile-v*` tag.
+
+`plan_client_tags.py` applies the same decision to the desktop app by passing its tag prefix.
 """
 
 from __future__ import annotations
@@ -54,46 +56,49 @@ def parse_version(text: str) -> Version | None:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
 
 
-def tag_version(tag: str) -> Version | None:
-    """Read the version out of a `mobile-vX.Y.Z` tag.
+def tag_version(tag: str, prefix: str = TAG_PREFIX) -> Version | None:
+    """Read the version out of a client tag such as `mobile-vX.Y.Z`.
 
     Args:
         tag: A tag name.
+        prefix: The client's tag prefix, such as `mobile-v`.
 
     Returns:
-        The version, or None when the tag is not a well formed mobile tag.
+        The version, or None when the tag is not a well formed tag of that client.
     """
-    if not tag.startswith(TAG_PREFIX):
+    if not tag.startswith(prefix):
         return None
-    return parse_version(tag[len(TAG_PREFIX) :])
+    return parse_version(tag[len(prefix) :])
 
 
-def format_tag(version: Version) -> str:
-    """Render a version as its mobile tag.
+def format_tag(version: Version, prefix: str = TAG_PREFIX) -> str:
+    """Render a version as a client's tag.
 
     Args:
         version: The version to render.
+        prefix: The client's tag prefix, such as `mobile-v`.
 
     Returns:
         The tag name, such as `mobile-v0.1.2`.
     """
-    return f"{TAG_PREFIX}{version[0]}.{version[1]}.{version[2]}"
+    return f"{prefix}{version[0]}.{version[1]}.{version[2]}"
 
 
-def next_version(tags: Iterable[str], floor: Version) -> Version:
-    """Compute the version the next mobile tag carries.
+def next_version(tags: Iterable[str], floor: Version, prefix: str = TAG_PREFIX) -> Version:
+    """Compute the version a client's next tag carries.
 
-    It is a patch bump of the newest well formed mobile tag. When `mobile/package.json` was bumped
-    past every tag, its version wins, so a hand bump of the minor or major version is honoured.
+    It is a patch bump of the client's newest well formed tag. When its `package.json` was bumped
+    past every tag, that version wins, so a hand bump of the minor or major version is honoured.
 
     Args:
-        tags: Every existing tag name; ones that are not mobile tags are ignored.
-        floor: The version in `mobile/package.json`.
+        tags: Every existing tag name; ones that are not the client's are ignored.
+        floor: The version in the client's `package.json`.
+        prefix: The client's tag prefix, such as `mobile-v`.
 
     Returns:
-        The next version, always newer than every existing mobile tag.
+        The next version, always newer than every existing tag of the client.
     """
-    versions = [version for tag in tags if (version := tag_version(tag)) is not None]
+    versions = [version for tag in tags if (version := tag_version(tag, prefix)) is not None]
     if not versions:
         return floor
     latest = max(versions)
@@ -110,8 +115,9 @@ def decide(
     all_tags: Iterable[str],
     floor: Version,
     require_release_merge: bool,
+    prefix: str = TAG_PREFIX,
 ) -> Decision:
-    """Decide whether a commit gets a mobile tag, and which.
+    """Decide whether a commit gets a client's tag, and which.
 
     A release merge is a merge commit whose second parent is on staging: the staging to main
     release pull request, merged as a merge commit by a person or by the nightly auto-release.
@@ -122,13 +128,14 @@ def decide(
         on_staging: Reports whether a commit is reachable from staging.
         tags_at_commit: Tags that already point at the commit.
         all_tags: Every tag in the repository.
-        floor: The version in `mobile/package.json`.
+        floor: The version in the client's `package.json`.
         require_release_merge: Tag only a release merge, as on a push to main.
+        prefix: The client's tag prefix, such as `mobile-v`.
 
     Returns:
         The decision.
     """
-    existing = sorted(tag for tag in tags_at_commit if tag_version(tag) is not None)
+    existing = sorted(tag for tag in tags_at_commit if tag_version(tag, prefix) is not None)
     if existing:
         return Decision(None, f"already tagged {', '.join(existing)}")
     if require_release_merge:
@@ -136,7 +143,7 @@ def decide(
             return Decision(None, f"not a merge commit ({len(parents)} parents)")
         if not on_staging(parents[1]):
             return Decision(None, f"second parent {parents[1]} is not on staging")
-    return Decision(format_tag(next_version(all_tags, floor)), "release to main")
+    return Decision(format_tag(next_version(all_tags, floor, prefix), prefix), "release to main")
 
 
 def git(*args: str) -> str:
@@ -175,7 +182,7 @@ def is_ancestor(commit: str, ref: str) -> bool:
 
 
 def read_floor(package_json: Path) -> Version:
-    """Read the app version from `mobile/package.json`.
+    """Read the app version from a client's `package.json`.
 
     Args:
         package_json: The path to the manifest.

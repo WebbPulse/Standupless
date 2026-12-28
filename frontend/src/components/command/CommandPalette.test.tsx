@@ -60,6 +60,7 @@ vi.mock('../../api/documents', () => ({
 }));
 
 vi.mock('../../api/views', () => ({
+  searchAll: () => Promise.resolve({ results: [], documents: [] }),
   search: (_w: string, q: string) => search(q),
   listViews: () => listViews(),
 }));

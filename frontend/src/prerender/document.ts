@@ -19,7 +19,7 @@ export const PRODUCTION_ORIGIN = 'https://standupless.dev';
 /** Paths a crawler is kept out of on production: the app behind sign in. */
 export const DISALLOWED_PATHS = [
   '/w/',
-  '/shared/',
+  '/shared',
   '/invites/',
   '/admin/',
   '/workspaces',

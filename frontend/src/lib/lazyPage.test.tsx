@@ -1,14 +1,23 @@
 /**
- * Route-level code splitting: a lazy page shows the page spinner until its
- * chunk loads, shares one load between render and preload, retries after a
- * failed load, and the idle prefetch warms pages in order only after the
- * document has loaded and the delay has passed.
+ * Route-level code splitting: a lazy page suspends to the boundary above it
+ * until its chunk loads, so a layout around it stays mounted and a navigation
+ * keeps the page already shown; it shares one load between render and
+ * preload, retries after a failed load, and the idle prefetch warms pages in
+ * order only after the document has loaded and the delay has passed.
  */
 
 import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Suspense } from 'react';
 import type React from 'react';
+import { Link, MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { lazyPage, prefetchWhenIdle, type PageModule } from './lazyPage';
+import {
+  lazyPage,
+  preloadMatchedPages,
+  prefetchWhenIdle,
+  type PageModule,
+} from './lazyPage';
 
 /** A page module whose load the test settles by hand. */
 const deferredModule = (
@@ -42,13 +51,17 @@ const deferredModule = (
 };
 
 describe('lazyPage', () => {
-  it('shows the page spinner until the chunk loads, then the page', async () => {
+  it('shows the boundary above it until the chunk loads, then the page', async () => {
     const module = deferredModule('Projects page');
     const Projects = lazyPage(module.load);
 
-    render(<Projects />);
+    render(
+      <Suspense fallback={<p role="status">Loading page</p>}>
+        <Projects />
+      </Suspense>
+    );
 
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading page');
     expect(screen.queryByText('Projects page')).not.toBeInTheDocument();
     await act(async () => {
       module.settle();
@@ -70,6 +83,50 @@ describe('lazyPage', () => {
     expect(await screen.findByText('Inbox page')).toBeInTheDocument();
     expect(second).toBe(first);
     expect(module.calls()).toBe(1);
+  });
+
+  it('keeps the layout and the current page on screen while the next page loads', async () => {
+    const module = deferredModule('Roadmap page');
+    const Roadmap = lazyPage(module.load);
+    const Layout: React.FC = () => (
+      <>
+        <nav aria-label="Sidebar">
+          <Link to="/roadmap">Roadmap</Link>
+        </nav>
+        <Suspense fallback={<p role="status">Loading page</p>}>
+          <Outlet />
+        </Suspense>
+      </>
+    );
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route index element={<p>Home page</p>} />
+            <Route path="roadmap" element={<Roadmap />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await user.click(screen.getByRole('link', { name: 'Roadmap' }));
+
+    expect(module.calls()).toBe(1);
+    expect(
+      screen.getByRole('navigation', { name: 'Sidebar' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('Home page')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+    await act(async () => {
+      module.settle();
+      await Promise.resolve();
+    });
+    expect(await screen.findByText('Roadmap page')).toBeInTheDocument();
+    expect(screen.queryByText('Home page')).toBeNull();
+    expect(
+      screen.getByRole('navigation', { name: 'Sidebar' })
+    ).toBeInTheDocument();
   });
 
   it('forgets a failed load so the next preload tries again', async () => {
@@ -153,5 +210,70 @@ describe('prefetchWhenIdle', () => {
     vi.unstubAllGlobals();
 
     expect(order).toEqual([]);
+  });
+});
+
+describe('preloadMatchedPages', () => {
+  it('loads the matched page and its layout and no other page', () => {
+    const layout = deferredModule('Settings frame');
+    const billing = deferredModule('Billing page');
+    const projects = deferredModule('Projects page');
+    const Layout = lazyPage(layout.load);
+    const Billing = lazyPage(billing.load);
+    const Projects = lazyPage(projects.load);
+
+    preloadMatchedPages(
+      [
+        {
+          element: <Layout />,
+          children: [{ path: '/settings/billing', element: <Billing /> }],
+        },
+        { path: '/projects', element: <Projects /> },
+        { path: '/plain', element: <p>Plain</p> },
+      ],
+      '/settings/billing'
+    );
+
+    expect(layout.calls()).toBe(1);
+    expect(billing.calls()).toBe(1);
+    expect(projects.calls()).toBe(0);
+  });
+
+  it('asks again on render for a chunk whose preload failed', async () => {
+    const module = deferredModule('Projects page');
+    const Projects = lazyPage(module.load);
+    preloadMatchedPages(
+      [{ path: '/projects', element: <Projects /> }],
+      '/projects'
+    );
+    await act(async () => {
+      module.fail(new Error('offline'));
+      await Promise.resolve();
+    });
+
+    render(
+      <Suspense fallback={<p role="status">Loading page</p>}>
+        <Projects />
+      </Suspense>
+    );
+    expect(module.calls()).toBe(2);
+    await act(async () => {
+      module.settle();
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('Projects page')).toBeInTheDocument();
+  });
+
+  it('loads nothing for a path no route serves', () => {
+    const module = deferredModule('Projects page');
+    const Projects = lazyPage(module.load);
+
+    preloadMatchedPages(
+      [{ path: '/projects', element: <Projects /> }],
+      '/elsewhere'
+    );
+
+    expect(module.calls()).toBe(0);
   });
 });

@@ -6,11 +6,13 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IssueListFilters, OrderedIssueRead } from '../api/issues';
-import type { IssueListRead } from '../types/Api';
+import type { IssueListRead, StatusRead } from '../types/Api';
+import { countedKeysOf, listGroupCount } from './groupTotals';
 import {
   foldGroupDelta,
   readGroupRun,
   readGroups,
+  readPageRun,
   withGroupRun,
   type GroupedRows,
   type GroupsRead,
@@ -22,6 +24,7 @@ const listIssues =
   >();
 
 vi.mock('../api/issues', () => ({
+  NONE: 'none',
   listIssues: (workspaceId: string, query: IssueListFilters) =>
     listIssues(workspaceId, query),
 }));
@@ -253,5 +256,170 @@ describe('foldGroupDelta', () => {
   it('asks for a read when the delta names a row not held', () => {
     expect(foldGroupDelta(held, [issue('new', 'doing')], [])).toBeNull();
     expect(foldGroupDelta(held, [], ['gone'])).toBeNull();
+  });
+});
+
+describe('readPageRun', () => {
+  it('keeps the assignee counts page one gave, less the rows read', async () => {
+    listIssues
+      .mockResolvedValueOnce({
+        issues: [
+          { ...issue('a', 'todo'), assignee_id: 'user-1' },
+          issue('b', 'todo'),
+        ],
+        next_cursor: 'c1',
+        total: 30,
+        total_is_lower_bound: false,
+        status_totals: { todo: 30 },
+        group_totals: { 'user-1': 20, none: 10 },
+      })
+      .mockResolvedValueOnce({
+        issues: [{ ...issue('c', 'todo'), assignee_id: 'user-1' }],
+        next_cursor: 'c2',
+      });
+
+    const run = await readPageRun(
+      'ws-1',
+      { ...QUERY, totals_by: 'assignee' },
+      null,
+      2,
+      2,
+      signal
+    );
+
+    expect(run.paging.unread).toEqual({ 'user-1': 18, none: 9 });
+  });
+
+  it('keeps the Focus section counts, less the rows read in each section the server named', async () => {
+    listIssues
+      .mockResolvedValueOnce({
+        issues: [issue('a', 'todo'), issue('b', 'doing')],
+        next_cursor: 'c1',
+        total: 12,
+        total_is_lower_bound: false,
+        group_totals: { urgent: 2, sla: 1, active: 9 },
+        focus_sections: { a: 'urgent', b: 'urgent' },
+      })
+      .mockResolvedValueOnce({
+        issues: [issue('c', 'todo'), issue('d', 'todo')],
+        next_cursor: 'c2',
+        focus_sections: { c: 'sla', d: 'active' },
+      });
+
+    const run = await readPageRun(
+      'ws-1',
+      { assignee_id: 'me', totals_by: 'focus' },
+      null,
+      2,
+      2,
+      signal
+    );
+
+    expect(listIssues).toHaveBeenLastCalledWith('ws-1', {
+      assignee_id: 'me',
+      totals_by: 'focus',
+      limit: 2,
+      cursor: 'c1',
+    });
+    expect(run.paging.unread).toEqual({ urgent: 0, sla: 0, active: 8 });
+  });
+
+  it('keys status counts by status id, triage rows under triage', async () => {
+    listIssues.mockResolvedValueOnce({
+      issues: [issue('a', 'todo'), { ...issue('b', 'todo'), in_triage: true }],
+      next_cursor: 'c1',
+      total: 9,
+      total_is_lower_bound: false,
+      status_totals: { todo: 6, triage: 3 },
+    });
+
+    const run = await readPageRun('ws-1', QUERY, null, 1, 2, signal);
+
+    expect(run.paging.unread).toEqual({ todo: 5, triage: 2 });
+  });
+
+  it('resumes from the counts the paging holds', async () => {
+    listIssues.mockResolvedValueOnce({
+      issues: [{ ...issue('c', 'todo'), project_id: 'proj-1' }],
+      next_cursor: null,
+    });
+
+    const run = await readPageRun(
+      'ws-1',
+      { ...QUERY, totals_by: 'project' },
+      {
+        cursor: 'c1',
+        pages: 1,
+        total: 3,
+        totalIsLowerBound: false,
+        unread: { 'proj-1': 1 },
+      },
+      1,
+      2,
+      signal
+    );
+
+    expect(run.paging.unread).toEqual({ 'proj-1': 0 });
+  });
+
+  it('keeps a shared status at its true total as pages from several teams land', async () => {
+    const statuses = ['team-1', 'team-2', 'team-3'].map(
+      (teamId): StatusRead & { team_id: string } => ({
+        id: 'todo',
+        name: 'Todo',
+        category: 'unstarted',
+        position: 0,
+        team_id: teamId,
+      })
+    );
+    listIssues
+      .mockResolvedValueOnce({
+        issues: [
+          issue('a', 'todo'),
+          { ...issue('b', 'todo'), team_id: 'team-2' },
+        ],
+        next_cursor: 'c1',
+        total: 6,
+        total_is_lower_bound: false,
+        status_totals: { todo: 6 },
+      })
+      .mockResolvedValueOnce({
+        issues: [
+          { ...issue('c', 'todo'), team_id: 'team-3' },
+          { ...issue('d', 'todo'), team_id: 'team-2' },
+        ],
+        next_cursor: 'c2',
+      });
+    const keys = countedKeysOf('status', 'unstarted:todo', statuses);
+
+    const first = await readPageRun('ws-1', QUERY, null, 1, 2, signal);
+    const second = await readPageRun('ws-1', QUERY, first.paging, 1, 2, signal);
+
+    expect(
+      listGroupCount({ ...first.paging, hasMore: true }, keys, 2).total
+    ).toBe(6);
+    expect(
+      listGroupCount({ ...second.paging, hasMore: true }, keys, 4).total
+    ).toBe(6);
+  });
+
+  it('holds no counts when page one counted no groups', async () => {
+    listIssues.mockResolvedValueOnce({
+      issues: [issue('a', 'todo')],
+      next_cursor: 'c1',
+      total: 140,
+      total_is_lower_bound: true,
+    });
+
+    const run = await readPageRun(
+      'ws-1',
+      { ...QUERY, totals_by: 'assignee' },
+      null,
+      1,
+      2,
+      signal
+    );
+
+    expect(run.paging).not.toHaveProperty('unread');
   });
 });

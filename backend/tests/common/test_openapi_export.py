@@ -33,7 +33,7 @@ def test_the_document_carries_every_public_route() -> None:
     from scripts.export_openapi import document
 
     paths = document()["paths"]
-    for path in ("/api/shared/{token}", "/api/shared/{token}/issue", "/api/shared/{token}/view", "/api/mcp"):
+    for path in ("/api/shared/target", "/api/shared/issue", "/api/shared/view", "/api/shared/{token}", "/api/mcp"):
         assert path in paths, f"{path} is missing from the exported document"
 
 
@@ -42,6 +42,9 @@ PUBLIC_OPERATIONS = {
     ("GET", "/api/workspaces/{workspace_id}/teams/{team_id}/cycles.ics"),
     ("GET", "/api/icons/team/{workspace_id}/{team_id}/{icon_id}"),
     ("GET", "/api/icons/{kind}/{owner_id}/{icon_id}"),
+    ("POST", "/api/shared/issue"),
+    ("POST", "/api/shared/target"),
+    ("POST", "/api/shared/view"),
     ("GET", "/api/shared/{token}"),
     ("GET", "/api/shared/{token}/issue"),
     ("GET", "/api/shared/{token}/view"),

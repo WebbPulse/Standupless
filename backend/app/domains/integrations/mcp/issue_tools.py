@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Sequence, cast, get_args
+from dataclasses import dataclass
+from typing import Any, Optional, Sequence, cast, get_args
 
 from app.common import agents
 from app.common.api.dependencies.authz import missing_scopes
@@ -557,6 +558,58 @@ def _query_terms(query: str) -> SearchQuery:
     return parse_query(query) if len(query.split()) > 1 else SearchQuery(words=frozenset())
 
 
+SHORT_WORD_LENGTH = 3
+"""The longest single word `search_issues` always matches from the start of a word, whatever its case."""
+
+
+@dataclass(frozen=True)
+class _WordStart:
+    """A short word or an acronym, matched only where a word starts, so `SES` is not found inside `processes`.
+
+    A word also starts at a capital after a lowercase letter, so `API` is found in `OpenAPI`.
+    """
+
+    start: re.Pattern[str]
+    whole: re.Pattern[str]
+
+    def found_in(self, issue: Issue) -> bool:
+        """Whether a word of the issue's title or body starts with the query."""
+        return any(self.start.search(text) for text in (issue.title, issue.body or ""))
+
+    def whole_in(self, issue: Issue) -> bool:
+        """Whether the issue's title or body holds the query as a whole word."""
+        return any(self.whole.search(text) for text in (issue.title, issue.body or ""))
+
+    def closeness(self, issue: Issue) -> int:
+        """How closely one match answers the query: whole in the title, whole in the body, starting a title word."""
+        if self.whole.search(issue.title):
+            return 3
+        if self.whole_in(issue):
+            return 2
+        return 1 if self.start.search(issue.title) else 0
+
+
+def _word_start(query: str) -> Optional[_WordStart]:
+    """The word-start match a query is read by, or `None` when it stays a plain substring.
+
+    Only a single ASCII word of at most `SHORT_WORD_LENGTH` characters, or one typed
+    all in capitals, is read this way. Longer words rarely sit inside unrelated ones,
+    and a script written without spaces has no word starts to match at.
+
+    Args:
+        query: The query as typed, before it is lowercased.
+
+    Returns:
+        The patterns for the word, or `None`.
+    """
+    if re.fullmatch(r"[A-Za-z0-9]+", query) is None:
+        return None
+    if len(query) > SHORT_WORD_LENGTH and not query.isupper():
+        return None
+    start = rf"(?:(?<![^\W_])|(?<=[a-z])(?=[A-Z]))(?i:{query})"
+    return _WordStart(start=re.compile(start), whole=re.compile(rf"{start}(?![^\W_])"))
+
+
 def _text_closeness(issue: Issue, query: str, terms: SearchQuery) -> int:
     """How closely one match's text answers the query: the phrase in the title, its terms there, then the body."""
     if query in issue.title.lower():
@@ -573,6 +626,8 @@ def _search_issues(call: ToolCall) -> Any:
     rest is a substring over title and body, and a multi-word query also matches
     when its terms all appear, in any order and with stopwords ignored, because an
     agent checking for a duplicate describes the work rather than quoting a title.
+    A single short word or acronym matches only from the start of a word, whole words
+    first, and the walk then reads on until whole-word matches fill the page.
     Unlike `list_issues`, whose `query` is the HTTP list's key or title prefix.
     An explicit `sort` or `reverse` replaces the closest first order, and closeness
     ranks within one stretch of the walk, not across a cursor's later stretches.
@@ -588,8 +643,10 @@ def _search_issues(call: ToolCall) -> Any:
     summary, and an unknown name is refused before the walk.
     """
     fields = summary_fields(call)
-    query = str(call.optional("query", "") or "").strip().lower()
+    typed = str(call.optional("query", "") or "").strip()
+    query = typed.lower()
     terms = _query_terms(query)
+    word = _word_start(typed)
     team_id = call.optional("team_id")
     sort = _sort(call)
     reverse = _reverse(call)
@@ -618,26 +675,35 @@ def _search_issues(call: ToolCall) -> Any:
         """Whether the query is the key one issue holds or held."""
         return query in (issue.key.lower(), current(call.repositories.teams, issue).key.lower())
 
+    def holds_text(issue: Issue) -> bool:
+        """Whether the issue's title or body holds the query, or all its terms."""
+        if word is not None:
+            return word.found_in(issue)
+        return (
+            query in issue.title.lower()
+            or query in (issue.body or "").lower()
+            or terms.matches_text(issue.title, issue.body)
+        )
+
     def keep(issue: Issue) -> bool:
         """Whether one issue carries the key or holds the text or its terms, and passes the filters."""
-        if (
-            query
-            and not names_key(issue)
-            and query not in issue.title.lower()
-            and query not in (issue.body or "").lower()
-            and not terms.matches_text(issue.title, issue.body)
-        ):
+        if query and not names_key(issue) and not holds_text(issue):
             return False
         return readable(issue) and wanted.matches(issue, categories)
 
     def closeness(issue: Issue) -> int:
         """How closely one matching issue answers the query, a key above any text."""
-        return 4 if names_key(issue) else _text_closeness(issue, query, terms)
+        if names_key(issue):
+            return 4
+        return word.closeness(issue) if word is not None else _text_closeness(issue, query, terms)
 
     workspace_id = call.context.workspace_id
     direction = "reverse" if reverse else "forward"
     order = "closest" if closest_first else sort
-    scope = digest_scope(f"search:{workspace_id}:{','.join(teams)}:{query}:{order}:{direction}:{wanted.fingerprint()}")
+    matched_by = f"word:{query}" if word is not None else query
+    scope = digest_scope(
+        f"search:{workspace_id}:{','.join(teams)}:{matched_by}:{order}:{direction}:{wanted.fingerprint()}"
+    )
     ranks = status_ranks(call.repositories, workspace_id, teams) if sort == "status_asc" else None
     sorted_by = sort_key(sort, ranks, wanted.customer_index)
     page_limit = limit(call.optional("limit"))
@@ -653,6 +719,7 @@ def _search_issues(call: ToolCall) -> Any:
         descending=descending(sort) != reverse,
         last=unset_value(sort, wanted.customer_index) if reverse else None,
         fill=SEARCH_FILL_BUDGET,
+        fills=word.whole_in if word is not None and closest_first else None,
     )
     return {
         "issues": summaries_json(call, found, fields),
@@ -1567,6 +1634,7 @@ ISSUE_TOOLS: tuple[Tool, ...] = (
         description=(
             "Search issues whose key is a text, such as ABC-123, or whose title or body contains it, "
             "or, for several words, contains all of them in any order, common words ignored, "
+            "or, for one word of up to three characters or in all capitals such as SES, has a word starting with it, "
             "with the issue list filters. "
             "Answers summaries with the closest matches first and then the most recently updated, "
             "or in the order of an explicit sort or reverse, "

@@ -4,15 +4,14 @@ function handler(event) {
   var qs = request.querystring || {};
   for (var k in qs) {
     var entry = qs[k];
-    var ek = encodeURIComponent(k);
     if (entry.multiValue) {
       for (var i = 0; i < entry.multiValue.length; i++) {
-        parts.push(ek + '=' + encodeURIComponent(entry.multiValue[i].value));
+        parts.push(k + '=' + entry.multiValue[i].value);
       }
     } else if (entry.value === '') {
-      parts.push(ek);
+      parts.push(k);
     } else {
-      parts.push(ek + '=' + encodeURIComponent(entry.value));
+      parts.push(k + '=' + entry.value);
     }
   }
   var query = parts.length ? '?' + parts.join('&') : '';

@@ -59,6 +59,7 @@ import {
 } from 'react-icons/lu';
 import { IMPORTANT_CUSTOMER, NONE } from '../../../api/issues';
 import { useMilestoneContext } from '../../../hooks/useMilestoneContext';
+import { useProjectChoices } from '../../../hooks/useProjectLookup';
 import { useTriageTeamIds } from '../../../hooks/useTriageTeams';
 import { PRIORITIES, PRIORITY_LABELS } from '../../../lib/issueDisplay';
 import { personAvatar, personLabel } from '../../../lib/issuePeople';
@@ -109,6 +110,7 @@ import { Combobox, type ComboboxOption } from '../../ui/combobox';
 import { PriorityGlyph } from '../../ui/glyphs';
 import { StatusIcon } from '../../ui/StatusIcon';
 import { Popover } from '../../ui/popover';
+import { FILTER_ROW_HEIGHT } from '../../ui/skeleton';
 import {
   BlockedGlyph,
   BlockedIcon,
@@ -177,12 +179,29 @@ const RELATION_CHOICES: { value: LinkType; label: string }[] = [
 /**
  * The context a field's choices are drawn from. Outside a project's own list
  * the context carries no milestones, so a milestone filter reads them from
- * each project the list knows, and the other fields use the context as it is.
+ * each project the list knows. The context holds only the first page of
+ * projects, so a project filter adds the projects its values name, read by
+ * id, and the ones its typed search finds through the server. The other
+ * fields use the context as it is.
+ *
+ * @param context - The view's context.
+ * @param field - The field whose choices are drawn.
+ * @param query - The text typed into the field's list, blank for none.
+ * @param named - The values the field's filter already holds.
+ * @returns The context to draw the field's choices from.
  */
 const useChoiceContext = (
   context: IssueContext,
-  field: FilterField
-): IssueContext => useMilestoneContext(context, field === 'milestone');
+  field: FilterField,
+  query = '',
+  named: readonly string[] = []
+): IssueContext =>
+  useProjectChoices(
+    useMilestoneContext(context, field === 'milestone'),
+    field === 'project',
+    query,
+    named
+  );
 
 /**
  * The relative bounds a date filter offers, past ones for most fields, both
@@ -950,8 +969,13 @@ const ValueList: React.FC<{
   context: IssueContext;
   onChange: (filters: FilterClause[]) => void;
 }> = ({ field, filters, context, onChange }) => {
+  const [query, setQuery] = useState('');
   const triage = useTriageInList(context);
-  const choiceContext = useChoiceContext(context, field);
+  const clause = filters.find(
+    (item) =>
+      item.field === field && item.op !== 'before' && item.op !== 'after'
+  );
+  const choiceContext = useChoiceContext(context, field, query, clause?.values);
   if (isTextField(field)) {
     return <TextValue field={field} filters={filters} onChange={onChange} />;
   }
@@ -976,10 +1000,6 @@ const ValueList: React.FC<{
     );
   }
   const choices = filterChoices(field, choiceContext, triage);
-  const clause = filters.find(
-    (item) =>
-      item.field === field && item.op !== 'before' && item.op !== 'after'
-  );
   return (
     <Combobox
       label={FILTER_LABELS[field]}
@@ -988,6 +1008,7 @@ const ValueList: React.FC<{
       selected={chosen(clause, choices).map((choice) => choice.option.value)}
       multiple
       emptyMessage="Nothing to filter on yet."
+      onQueryChange={setQuery}
       onSelect={(value) => {
         const choice = choices.find((item) => item.option.value === value);
         if (choice !== undefined)
@@ -1066,7 +1087,12 @@ const FilterChip: React.FC<{
   onChange: (filters: FilterClause[]) => void;
 }> = ({ clause, filters, context, onChange }) => {
   const triage = useTriageInList(context);
-  const choiceContext = useChoiceContext(context, clause.field);
+  const choiceContext = useChoiceContext(
+    context,
+    clause.field,
+    '',
+    clause.values
+  );
   const dated = clause.op === 'before' || clause.op === 'after';
   const bounded = clause.op === 'at_least' || clause.op === 'at_most';
   const text = isTextField(clause.field);
@@ -1305,9 +1331,10 @@ const FieldPicker: React.FC<{
   const [query, setQuery] = useState('');
   const searching = field === null && query.trim() !== '';
   const triage = useTriageInList(context);
-  const choiceContext = useMilestoneContext(
-    context,
-    searching && offered.includes('milestone')
+  const choiceContext = useProjectChoices(
+    useMilestoneContext(context, searching && offered.includes('milestone')),
+    searching && offered.includes('project'),
+    query
   );
   if (field !== null) {
     return (
@@ -1585,7 +1612,10 @@ export const FilterChips: React.FC<FilterBarProps> = ({
     });
   };
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div
+      data-filter-row=""
+      className={cn('flex flex-wrap items-center gap-1.5', FILTER_ROW_HEIGHT)}
+    >
       {onLogicChange !== undefined && filters.length + groups.length > 1 ? (
         <MatchSwitch
           match={match}

@@ -2996,6 +2996,16 @@ class ShareLinkRead(TypedDict):
     url: str
 
 
+class ShareTokenBody(TypedDict):
+    token: str
+
+
+class ShareViewBody(TypedDict):
+    cursor: NotRequired[str | None]
+    limit: NotRequired[int]
+    token: str
+
+
 class SharedComment(TypedDict):
     author_name: str
     body: str
@@ -5281,6 +5291,8 @@ class IssueReminderListRead(TypedDict):
 
 
 class IssueSyncListRead(TypedDict):
+    focus_sections: NotRequired[dict[str, str] | None]
+    group_totals: NotRequired[dict[str, int] | None]
     issues: list[AppCommonApiSchemasIssuesIssueRead]
     next_cursor: NotRequired[str | None]
     removed_ids: NotRequired[list[str]]
@@ -6234,6 +6246,16 @@ class ScheduleListRead(TypedDict):
     schedules: list[ScheduleRead]
 
 
+class SharedTeamConfigRead(TypedDict):
+    cycles: list[CycleRead]
+    hidden_label_ids: list[str]
+    hidden_status_ids: list[str]
+    labels: list[LabelRead]
+    members: list[TeamMemberRead]
+    statuses: list[StatusRead]
+    team_id: str
+
+
 class ShortcutImportPreviewRead(TypedDict):
     teams: list[ShortcutPreviewTeamRead]
 
@@ -6286,6 +6308,12 @@ class MemberBulkRead(TypedDict):
 
 class PolicyListRead(TypedDict):
     escalation_policies: list[PolicyRead]
+
+
+class SharedTeamConfigListRead(TypedDict):
+    teams: list[SharedTeamConfigRead]
+    workspace_labels: list[LabelRead]
+    workspace_statuses: list[StatusRead]
 
 
 class TeamConfigListRead(TypedDict):

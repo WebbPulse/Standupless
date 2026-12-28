@@ -2,10 +2,11 @@
 
 The link carries the token the create response also returns, so the copy-link flow
 and the mailed link are the same invite and redeeming either one consumes it. The
-token is in the URL because that is what the SPA's accept page reads, and the
-invite row stores only its hash, so this render is the one place it is readable
-alongside the address it was minted for. Shared by the invite route and the MCP
-invite tool, so both send the same message.
+token is in the URL's fragment, which the SPA's accept page reads and a browser
+never sends, so following the link logs it nowhere. The invite row stores only its
+hash, so this render is the one place it is readable alongside the address it was
+minted for. Shared by the invite route and the MCP invite tool, so both send the
+same message.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from app.common.email.brand import render
 
 def accept_url(token: str) -> str:
     """The SPA link that redeems one invite token."""
-    return f"{settings.frontend_base_url}/invites/accept?token={quote(token, safe='')}"
+    return f"{settings.frontend_base_url}/invites/accept#token={quote(token, safe='')}"
 
 
 def render_invite(

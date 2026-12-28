@@ -5,9 +5,14 @@ Every address here is under example.com, and the sender is only ever shown maske
 
 from __future__ import annotations
 
+import time
 from email.message import EmailMessage
+from typing import Callable
+
+import pytest
 
 from app.domains.integrations.intake_mail import (
+    LIST_INDENT_MAX,
     UNTITLED,
     html_to_markdown,
     intake_tokens,
@@ -135,3 +140,30 @@ def test_titles_are_one_line_and_never_empty() -> None:
 def test_message_keys_never_hold_the_id() -> None:
     """The claim key is a digest."""
     assert "example.com" not in message_key("m1@mail.example.com")
+
+
+def test_nested_lists_indent_up_to_a_limit() -> None:
+    """Ordinary nesting keeps its shape, and nesting no one writes stops adding indentation."""
+    assert html_to_markdown("<ul><li>a<ul><li>b</li></ul></li></ul>") == "- a\n\n  - b"
+    deepest = html_to_markdown("<ul><li>" * (LIST_INDENT_MAX * 3) + "x").splitlines()[-1]
+    assert deepest == "  " * LIST_INDENT_MAX + "- x"
+
+
+def _best_seconds(convert: Callable[[str], str], source: str) -> float:
+    """The best of three timings of one conversion."""
+    timings: list[float] = []
+    for _ in range(3):
+        started = time.perf_counter()
+        convert(source)
+        timings.append(time.perf_counter() - started)
+    return min(timings)
+
+
+@pytest.mark.parametrize(
+    ("convert", "unit", "count"),
+    [(html_to_markdown, "<ul><li>", 2_000), (trim_quoted, "\nFrom: a\n", 8_000)],
+)
+def test_converting_a_mail_body_grows_linearly(convert: Callable[[str], str], unit: str, count: int) -> None:
+    """One crafted mail cannot hold up the intake every workspace shares."""
+    short = _best_seconds(convert, unit * count)
+    assert _best_seconds(convert, unit * count * 4) / max(short, 0.0005) < 8

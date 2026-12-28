@@ -2,6 +2,8 @@
  * The customer request dialog, opened from an issue or a project to add one or
  * from a request's menu to edit it: pick the customer who asked, or type a new
  * name to add one on the spot, paste what they said, and mark it important.
+ * The picker opens on the first page of customers and asks the server for the
+ * rest by name or domain as the name is typed.
  * Cmd or Ctrl and Enter saves it from anywhere in the dialog.
  */
 
@@ -14,7 +16,10 @@ import {
   createCustomerRequest,
   updateCustomerRequest,
 } from '../../api/customers';
-import { useCustomers } from '../../hooks/useCustomers';
+import {
+  useCustomerPages,
+  useCustomerSearch,
+} from '../../hooks/useCustomerPages';
 import { errorMessage } from '../../lib/errors';
 import type {
   CustomerRead,
@@ -53,7 +58,12 @@ export const AddCustomerRequestDialog: React.FC<
   onClose,
   onAdded,
 }) => {
-  const { customers, queryKey } = useCustomers(workspaceId);
+  const [typed, setTyped] = useState('');
+  const { customers: firstPage, queryKey } = useCustomerPages(
+    workspaceId,
+    true
+  );
+  const { customers: found } = useCustomerSearch(workspaceId, typed);
   const [added, setAdded] = useState<CustomerRead[]>([]);
   const [customerId, setCustomerId] = useState<string | null>(
     request?.customer_id ?? null
@@ -65,9 +75,18 @@ export const AddCustomerRequestDialog: React.FC<
   const [error, setError] = useState<unknown>(null);
 
   const known = useMemo(() => {
-    const ids = new Set(customers.map((row) => row.customer_id));
-    return [...customers, ...added.filter((row) => !ids.has(row.customer_id))];
-  }, [customers, added]);
+    const rows = new Map<string, CustomerRead>();
+    for (const row of [...firstPage, ...found, ...added]) {
+      if (!rows.has(row.customer_id)) rows.set(row.customer_id, row);
+    }
+    return [...rows.values()];
+  }, [firstPage, found, added]);
+
+  const pick = (id: string): void => {
+    const row = known.find((customer) => customer.customer_id === id);
+    if (row !== undefined) setAdded((current) => [...current, row]);
+    setCustomerId(id);
+  };
 
   const options = useMemo(
     () =>
@@ -137,7 +156,11 @@ export const AddCustomerRequestDialog: React.FC<
     );
   };
 
-  const chosen = known.find((row) => row.customer_id === customerId) ?? null;
+  const chosen =
+    known.find((row) => row.customer_id === customerId)?.name ??
+    (request !== null && request.customer_id === customerId
+      ? request.customer_name
+      : null);
 
   return (
     <Dialog
@@ -175,7 +198,8 @@ export const AddCustomerRequestDialog: React.FC<
             label="Customer"
             options={options}
             selected={[]}
-            onSelect={setCustomerId}
+            onSelect={pick}
+            onQueryChange={setTyped}
             onCreate={addCustomer}
             createLabel={(text) => `Add customer "${text}"`}
             placeholder="Find or add a customer..."
@@ -188,7 +212,7 @@ export const AddCustomerRequestDialog: React.FC<
               className="h-3.5 w-3.5 shrink-0 text-text-muted"
             />
             <span className="min-w-0 flex-1 truncate font-medium text-text">
-              {chosen.name}
+              {chosen}
             </span>
             <Button
               variant="ghost"

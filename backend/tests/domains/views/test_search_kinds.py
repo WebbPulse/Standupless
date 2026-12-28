@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.comments import build_comment
@@ -17,6 +18,7 @@ from app.common.db.dynamo.search_index import comment_doc, comment_terms, parse_
 from app.domains.views.endpoints.search import snippet
 from tests.domains.helpers import GUEST, MEMBER, OWNER, sign_in
 from tests.domains.views.conftest import OTHER_TEAM, TEAM, seed_issue
+from tests.domains.views.planning_index import SEARCH_MODES, use_search_mode
 from tests.domains.views.test_search import index_issue
 
 PROJECT = "01JB000000000000000000PJT1"
@@ -24,6 +26,14 @@ PROJECT = "01JB000000000000000000PJT1"
 OTHER_PROJECT = "01JB000000000000000000PJT2"
 
 INITIATIVE = "01JB000000000000000000INI1"
+
+
+@pytest.fixture(params=SEARCH_MODES)
+def search_mode(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, repositories: Any, workspace: str
+) -> str:
+    """Each test below runs against the full read and against the planning postings."""
+    return use_search_mode(request, monkeypatch, repositories, workspace)
 
 
 def _search(client: TestClient, workspace: str, **params: Any) -> "dict[str, Any]":
@@ -122,7 +132,9 @@ def test_a_status_filter_applies_to_a_key_lookup(
     assert len(_search(client, workspace, q=issue["key"], status_category=["started"])["results"]) == 1
 
 
-def test_projects_match_on_name_and_description(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_projects_match_on_name_and_description(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """A name match ranks ahead of a description match, and a project matching neither is left out."""
     _project(repositories, workspace, PROJECT, TEAM, name="Quiet rollout", description="Ship the zephyr flag")
     _project(repositories, workspace, OTHER_PROJECT, TEAM, name="Zephyr launch")
@@ -135,7 +147,9 @@ def test_projects_match_on_name_and_description(client: TestClient, workspace: s
     assert projects[0]["team_ids"] == [TEAM]
 
 
-def test_a_term_matches_inside_a_longer_project_name(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_term_matches_inside_a_longer_project_name(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """Projects are matched in memory, so a term finds the word it starts."""
     _project(repositories, workspace, PROJECT, TEAM, name="Onboarding revamp")
 
@@ -144,7 +158,9 @@ def test_a_term_matches_inside_a_longer_project_name(client: TestClient, workspa
     assert [row["project_id"] for row in _search(client, workspace, q="onboard")["projects"]] == [PROJECT]
 
 
-def test_a_guest_sees_only_projects_on_their_teams(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_guest_sees_only_projects_on_their_teams(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """A project shows through one of its teams, so a project on a team the guest is outside stays hidden."""
     _project(repositories, workspace, PROJECT, TEAM, name="Zephyr inside")
     _project(repositories, workspace, OTHER_PROJECT, OTHER_TEAM, name="Zephyr outside")
@@ -154,7 +170,9 @@ def test_a_guest_sees_only_projects_on_their_teams(client: TestClient, workspace
     assert [row["project_id"] for row in _search(client, workspace, q="zephyr")["projects"]] == [PROJECT]
 
 
-def test_a_team_search_answers_that_teams_projects(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_team_search_answers_that_teams_projects(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """Narrowing to a team keeps the projects that team is on and drops the rest."""
     _project(repositories, workspace, PROJECT, TEAM, name="Zephyr one")
     _project(repositories, workspace, OTHER_PROJECT, OTHER_TEAM, name="Zephyr two")
@@ -166,7 +184,7 @@ def test_a_team_search_answers_that_teams_projects(client: TestClient, workspace
 
 
 def test_initiatives_are_found_by_members_and_hidden_from_guests(
-    client: TestClient, workspace: str, repositories: Any
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
 ) -> None:
     """Initiatives are not shown to guests anywhere, so search does not show them either."""
     _initiative(repositories, workspace, name="Expand", description="Open the zephyr market")
@@ -180,7 +198,9 @@ def test_initiatives_are_found_by_members_and_hidden_from_guests(
     assert hidden == []
 
 
-def test_a_team_search_skips_initiatives(client: TestClient, workspace: str, repositories: Any) -> None:
+def test_a_team_search_skips_initiatives(
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
+) -> None:
     """An initiative belongs to no team, as a document does."""
     _initiative(repositories, workspace, name="Zephyr goals")
 
@@ -256,7 +276,7 @@ def test_comment_terms_never_answer_an_issue_search(
 
 
 def test_the_type_filter_answers_only_the_kinds_asked_for(
-    client: TestClient, issues_client: TestClient, workspace: str, repositories: Any, statuses: Any
+    search_mode: str, client: TestClient, issues_client: TestClient, workspace: str, repositories: Any, statuses: Any
 ) -> None:
     """Asking for projects alone reads and answers nothing else."""
     sign_in(issues_client, OWNER)
@@ -312,7 +332,7 @@ def test_text_matching_needs_every_term() -> None:
 
 
 def test_projects_and_initiatives_match_short_words_and_prefixes(
-    client: TestClient, workspace: str, repositories: Any
+    search_mode: str, client: TestClient, workspace: str, repositories: Any
 ) -> None:
     """A two-letter word or a partly typed last word finds a project or an initiative by name."""
     _project(repositories, workspace, PROJECT, TEAM, name="UI refresh")

@@ -351,44 +351,79 @@ def _page_size(limit: int | None) -> int:
     return max(1, min(limit or DEFAULT_LIMIT, MAX_LIMIT))
 
 
-def _all_customers(repositories: Repositories, context: AuthzContext) -> list[CustomerRead]:
-    """Every customer of the workspace, by name, each with its visible request count."""
-    counts, important = _visible_counts(repositories, context)
-    customers = repositories.customers.list_customers(context.workspace_id)
-    fields = load_customer_fields(repositories, context.workspace_id, customers)
-    customers.sort(key=lambda row: (row.name.casefold(), row.customer_id))
+def _matching_customers(
+    repositories: Repositories, context: AuthzContext, needle: str, limit: int
+) -> list[CustomerRead]:
+    """The first `limit` customers by name whose name or a domain contains `needle`, with their request counts.
+
+    Args:
+        repositories: The repository bundle.
+        context: The caller.
+        needle: The casefolded text a name or a domain must contain.
+        limit: The most customers answered.
+
+    Returns:
+        The matching customers by name, each with its visible request counts.
+    """
+    matches = sorted(
+        (
+            row
+            for row in repositories.customers.list_customers(context.workspace_id)
+            if needle in row.name.casefold() or any(needle in domain for domain in row.domains)
+        ),
+        key=lambda row: (row.name.casefold(), row.customer_id),
+    )[:limit]
+    requests = [
+        request
+        for row in matches
+        for request in repositories.customers.list_for_customer(context.workspace_id, row.customer_id)
+    ]
+    counts, important = _visible_counts(repositories, context, requests)
+    fields = load_customer_fields(repositories, context.workspace_id, matches)
     return [
         _customer_read(context, row, counts.get(row.customer_id, 0), important.get(row.customer_id, 0), fields=fields)
-        for row in customers
+        for row in matches
     ]
 
 
 def list_customers(
-    repositories: Repositories, context: AuthzContext, *, cursor: str | None = None, limit: int | None = None
+    repositories: Repositories,
+    context: AuthzContext,
+    *,
+    cursor: str | None = None,
+    limit: int | None = None,
+    query: str | None = None,
 ) -> tuple[list[CustomerRead], str | None]:
-    """The workspace's customers, each with its visible request count, and the cursor for the next page.
+    """One page of the workspace's customers, each with its visible request count, and the cursor for the next.
 
-    With neither `cursor` nor `limit`, every customer by name and no cursor, for a
-    caller that needs the whole set. Otherwise one page in the order customers
-    were added, oldest first: the page's request counts come from one key range
-    over just those customers' requests, and their targets from batch reads of
-    the issues and projects they name.
+    A page lists customers in the order they were added, oldest first: its
+    request counts come from one key range over just those customers' requests,
+    and their targets from batch reads of the issues and projects they name.
+    `limit` defaults to the list default, so no call reads every customer.
+
+    `query` instead answers the first `limit` customers by name whose name or a
+    domain contains it, case ignored, with no next cursor, so a picker finds a
+    customer beyond the first page without holding them all.
 
     Args:
         repositories: The repository bundle.
         context: The caller.
         cursor: The `next_cursor` a previous page answered, or `None` for the first page.
-        limit: The page size, or `None` for the default when paging.
+        limit: The page size, or `None` for the default.
+        query: Text a matching customer's name or domain contains, or `None` to page.
 
     Returns:
         The customers, and the cursor for the next page or `None` at the end.
 
     Raises:
-        HTTPException: 403 for a guest.
+        HTTPException: 403 for a guest, 422 for a search given a cursor.
     """
     require_customer_reader(context)
-    if cursor is None and limit is None:
-        return _all_customers(repositories, context), None
+    needle = query.strip().casefold() if query is not None else ""
+    if needle:
+        if cursor is not None:
+            raise unprocessable("A customer search takes no cursor")
+        return _matching_customers(repositories, context, needle, _page_size(limit)), None
     scope = _customer_cursor_scope(context.workspace_id)
     customers, last_key = repositories.customers.customer_page(
         context.workspace_id,
@@ -574,9 +609,19 @@ def _require_target_writer(repositories: Repositories, context: AuthzContext, ta
         raise forbidden()
 
 
-def _names(repositories: Repositories, context: AuthzContext) -> dict[str, str]:
-    """Every customer's name by id, from one query."""
-    return {row.customer_id: row.name for row in repositories.customers.list_customers(context.workspace_id)}
+def _names(repositories: Repositories, context: AuthzContext, requests: Iterable[CustomerRequest]) -> dict[str, str]:
+    """The names of just the customers `requests` name, by id, from a batch read by key.
+
+    Args:
+        repositories: The repository bundle.
+        context: The caller.
+        requests: The requests whose customers to name.
+
+    Returns:
+        Each named customer still stored, its name by id.
+    """
+    customers = repositories.customers.get_many(context.workspace_id, (row.customer_id for row in requests))
+    return {customer_id: customer.name for customer_id, customer in customers.items()}
 
 
 def _newest_first(rows: list[CustomerRequestRead]) -> list[CustomerRequestRead]:
@@ -593,7 +638,7 @@ def list_target_requests(
     requests = repositories.customers.list_for_target(context.workspace_id, target.kind, target.target_id)
     if not requests:
         return []
-    names = _names(repositories, context)
+    names = _names(repositories, context, requests)
     can_edit = _writer_check(repositories, context)(target)
     return _newest_first(
         [
@@ -639,19 +684,18 @@ def list_workspace_requests(
 ) -> tuple[list[CustomerRequestRead], str | None]:
     """The workspace's requests whose issue or project the caller can see, and the cursor for the next page.
 
-    With neither `cursor` nor `limit`, every request newest first and no cursor,
-    for a caller that places each issue under every customer that asked for it.
-    Otherwise one page grouped by customer, in the order customers were added,
+    A page groups requests by customer, in the order customers were added,
     each customer's requests oldest first: names come from a batch read of just
     the page's customers, and targets from batch reads of what the page names.
-    A page may hold fewer rows than `limit`, or none, where requests are hidden
-    or their customer is gone; the cursor still walks on.
+    `limit` defaults to the list default, so no call reads every request. A page
+    may hold fewer rows than `limit`, or none, where requests are hidden or
+    their customer is gone; the cursor still walks on.
 
     Args:
         repositories: The repository bundle.
         context: The caller.
         cursor: The `next_cursor` a previous page answered, or `None` for the first page.
-        limit: The page size, or `None` for the default when paging.
+        limit: The page size, or `None` for the default.
 
     Returns:
         The requests, and the cursor for the next page or `None` at the end.
@@ -660,9 +704,6 @@ def list_workspace_requests(
         HTTPException: 403 for a guest.
     """
     require_customer_reader(context)
-    if cursor is None and limit is None:
-        requests = repositories.customers.list_requests(context.workspace_id)
-        return _newest_first(_readable_requests(repositories, context, requests, _names(repositories, context))), None
     scope = _request_cursor_scope(context.workspace_id)
     requests, last_key = repositories.customers.request_page(
         context.workspace_id,

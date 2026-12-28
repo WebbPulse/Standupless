@@ -685,7 +685,8 @@ export const deleteView = async (
 };
 
 /**
- * Searches the visible teams. The result set is capped rather than paged,
+ * Searches the issues of the visible teams, asking for no other kind since
+ * only issues are answered. The result set is capped rather than paged,
  * because a cursor over an intersection of posting lists is not something the
  * projection can page correctly.
  */
@@ -697,7 +698,10 @@ export const search = async (
 ): Promise<SearchResultRead[]> => {
   const response = await apiClient.get<SearchListRead>(
     searchPath(workspaceId),
-    { ...listOptions({ q, ...query }, signal), parse: SearchReadSchema }
+    {
+      ...listOptions({ q, ...query, type: 'issues' }, signal),
+      parse: SearchReadSchema,
+    }
   );
   const body = response.data;
   return Array.isArray(body?.results) ? body.results : [];

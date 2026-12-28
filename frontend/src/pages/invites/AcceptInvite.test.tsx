@@ -113,6 +113,7 @@ beforeEach(() => {
   listWorkspaces.mockReset();
   acceptInvite.mockReset();
   useAuthMock.mockReset();
+  globalThis.sessionStorage.clear();
 });
 
 describe('AcceptInvite', () => {
@@ -128,24 +129,48 @@ describe('AcceptInvite', () => {
 
   it('waits rather than redirecting while the session is still settling', () => {
     useAuthMock.mockReturnValue(session({ isLoading: true }));
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     expect(screen.getByRole('status')).toBeInTheDocument();
     expect(screen.queryByText(/^login /)).not.toBeInTheDocument();
     expect(acceptInvite).not.toHaveBeenCalled();
   });
 
-  it('sends a signed out visitor to login with a returnTo carrying the token', () => {
+  it('sends a signed out visitor to login with a returnTo that leaves the token out', () => {
     useAuthMock.mockReturnValue(session());
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     expect(
       screen.getByText(
-        `login ?returnTo=${encodeURIComponent('/invites/accept?token=tok-abc')}`
+        `login ?returnTo=${encodeURIComponent('/invites/accept')}`
       )
     ).toBeInTheDocument();
     expect(acceptInvite).not.toHaveBeenCalled();
   });
+
+  it.each(['/invites/accept#token=tok-abc', '/invites/accept?token=tok-abc'])(
+    'redeems the token from %s once the visitor is back from signing in',
+    async (address) => {
+      useAuthMock.mockReturnValue(session());
+      const signedOut = renderPage(address);
+      expect(screen.getByText(/^login /)).not.toHaveTextContent('tok-abc');
+      signedOut.unmount();
+
+      useAuthMock.mockReturnValue(
+        session({ isAuthenticated: true, user: VERIFIED })
+      );
+      acceptInvite.mockResolvedValue(member);
+      listWorkspaces.mockResolvedValue([]);
+      const returned = renderPage('/invites/accept');
+
+      await screen.findByText(/You have joined/);
+      expect(acceptInvite).toHaveBeenCalledWith('tok-abc');
+      returned.unmount();
+
+      renderPage('/invites/accept');
+      expect(screen.getByText(/missing its invite token/)).toBeInTheDocument();
+    }
+  );
 
   it('redeems the token and points at the workspace that appeared', async () => {
     useAuthMock.mockReturnValue(
@@ -158,7 +183,7 @@ describe('AcceptInvite', () => {
         workspace('ws-old', 'existing'),
         workspace('ws-new', 'joined'),
       ]);
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     expect(
       await screen.findByText(/You have joined Joined/)
@@ -175,11 +200,11 @@ describe('AcceptInvite', () => {
     );
     acceptInvite.mockResolvedValue(member);
     listWorkspaces.mockResolvedValue([]);
-    const { rerender } = renderPage('/invites/accept?token=tok-abc');
+    const { rerender } = renderPage('/invites/accept#token=tok-abc');
 
     await screen.findByText(/You have joined/);
     rerender(
-      <MemoryRouter initialEntries={['/invites/accept?token=tok-abc']}>
+      <MemoryRouter initialEntries={['/invites/accept#token=tok-abc']}>
         <Routes>
           <Route path="/invites/accept" element={<AcceptInvite />} />
         </Routes>
@@ -197,7 +222,7 @@ describe('AcceptInvite', () => {
     );
     acceptInvite.mockResolvedValue(member);
     listWorkspaces.mockResolvedValue([workspace('ws-old', 'existing')]);
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     expect(
       await screen.findByText(/You have joined the workspace/)
@@ -213,7 +238,7 @@ describe('AcceptInvite', () => {
     );
     listWorkspaces.mockResolvedValue([]);
     acceptInvite.mockRejectedValue(new Error('gone'));
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     expect(
       await screen.findByText(/That invite could not be accepted/)
@@ -222,7 +247,7 @@ describe('AcceptInvite', () => {
 
   it('holds a session whose profile failed to load without redeeming', () => {
     useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     expect(screen.getByText('profile unavailable')).toBeInTheDocument();
     expect(acceptInvite).not.toHaveBeenCalled();
@@ -235,7 +260,7 @@ describe('AcceptInvite', () => {
     );
     listWorkspaces.mockResolvedValue([]);
     acceptInvite.mockRejectedValue(UNVERIFIED_REFUSAL);
-    renderPage('/invites/accept?token=tok-abc');
+    renderPage('/invites/accept#token=tok-abc');
 
     await waitFor(() => {
       expect(acceptInvite).toHaveBeenCalledTimes(1);

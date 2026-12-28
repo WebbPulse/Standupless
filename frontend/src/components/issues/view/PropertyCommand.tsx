@@ -7,8 +7,9 @@
  */
 
 import type React from 'react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { OrderedIssueRead } from '../../../api/issues';
+import { useProjectChoices } from '../../../hooks/useProjectLookup';
 import { useProjectStatuses } from '../../../hooks/useProjectStatuses';
 import { useTriageTeamIds } from '../../../hooks/useTriageTeams';
 import { Combobox } from '../../ui/combobox';
@@ -42,10 +43,24 @@ export const PropertyCommand: React.FC<PropertyCommandProps> = ({
   issues,
   onClose,
 }) => {
-  const env = useIssueViewEnv();
+  const viewEnv = useIssueViewEnv();
   const [today] = useState(() => new Date());
+  const [typed, setTyped] = useState<{
+    property: CommandProperty | null;
+    query: string;
+  }>({ property: null, query: '' });
+  const query = typed.property === property ? typed.query : '';
   const triageTeams = useTriageTeamIds();
   const { statuses: projectStatuses } = useProjectStatuses();
+  const context = useProjectChoices(
+    viewEnv.context,
+    property === 'project',
+    query
+  );
+  const env = useMemo(
+    () => (context === viewEnv.context ? viewEnv : { ...viewEnv, context }),
+    [viewEnv, context]
+  );
 
   if (property === null || issues.length === 0) return null;
 
@@ -87,6 +102,9 @@ export const PropertyCommand: React.FC<PropertyCommandProps> = ({
           multiple={multiple}
           emptyMessage={empty}
           onSelect={pick}
+          onQueryChange={(next) => {
+            setTyped({ property, query: next });
+          }}
           {...(footer === undefined ? {} : { footer })}
           {...(leadOption === undefined ? {} : { leadOption })}
         />

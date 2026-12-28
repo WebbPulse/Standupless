@@ -2,13 +2,15 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [staging]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -37,6 +39,7 @@ jobs:
               - 'frontend/**'
               - 'cli/tests/fixtures/branch_names.json'
               - 'terraform/cloudfront.tf'
+              - 'terraform/cloudfront_functions/**'
               - 'backend/openapi.json'
               - '.github/workflows/ci.yml'
             cli:
@@ -86,7 +89,7 @@ jobs:
         uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package webbpulse -o /tmp/requirements-audit.txt && pip-audit --no-deps --ignore-vuln CVE-2026-116694 --ignore-vuln CVE-2026-137940 -r /tmp/requirements-audit.txt
       pytest-args: "--dist=loadfile"
       pytest-workers: auto
-      pytest-shards: '{"integrations": 3, "shared": 2}'
+      pytest-shard-target-seconds: "180"
       coverage-source: app
       affected-domains: true
       summary-job: false
@@ -155,6 +158,8 @@ jobs:
       typecheck-command: npm run type-check
       test-command: npm run test:run -- --coverage
       vitest-shards: 3
+      vitest-shard-target-seconds: "120"
+      affected-tests: report
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
@@ -496,7 +501,7 @@ jobs:
   page-budget-ratchet:
     name: Page budget ceilings only ratchet down
     needs: changes
-    if: needs.changes.outputs.page_budget == 'true'
+    if: github.event_name == 'pull_request' && needs.changes.outputs.page_budget == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -647,6 +652,26 @@ jobs:
         "FLOCI_SERVICES_KINESIS_ENABLED": "false", "FLOCI_SERVICES_STEPFUNCTIONS_ENABLED": "false"}
       check-name: "e2e (local)"
       fail-on-suite-failure: true
+      affected-tests: report
+      e2e-test-map: >-
+        {"**/*.md": [], "mobile/**": [], "desktop/**": [], "terraform/**": [],
+        "backend/tests/**": [], "frontend/src/**/*.test.ts": [], "frontend/src/**/*.test.tsx": [],
+        "backend/app/domains/identity/**": ["e2e/test_sso.py", "e2e/test_scim.py",
+        "e2e/test_email_verification.py", "e2e/test_account_settings.py", "e2e/test_session_restore.py",
+        "e2e/test_connected_accounts.py", "e2e/test_mcp_oauth.py", "e2e/test_cli.py"],
+        "frontend/src/pages/authentication/**": ["e2e/test_sso.py", "e2e/test_email_verification.py",
+        "e2e/test_session_restore.py", "e2e/test_mcp_oauth.py"],
+        "backend/app/domains/integrations/**": ["e2e/test_alert_intake.py", "e2e/test_connected_accounts.py"],
+        "backend/app/domains/views/**": ["e2e/test_view_share.py", "e2e/test_shared.py"],
+        "frontend/src/pages/views/**": ["e2e/test_view_share.py"],
+        "frontend/src/pages/shared/**": ["e2e/test_shared.py", "e2e/test_view_share.py"],
+        "backend/app/domains/issues/**": ["e2e/test_issue_properties.py", "e2e/test_triage.py"],
+        "frontend/src/pages/issues/**": ["e2e/test_issue_properties.py", "e2e/test_triage.py",
+        "e2e/test_mobile_layout.py"],
+        "cli/**": ["e2e/test_cli.py"]}
+      e2e-smoke-tests: |
+        e2e/test_product_flows.py
+        e2e/test_access_log_health.py
     secrets:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}

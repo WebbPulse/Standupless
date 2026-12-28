@@ -9,6 +9,7 @@ errors, so the mapping is what lets a tool reuse them without catching each one.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable, Mapping, Optional
 
@@ -23,6 +24,7 @@ from app.common.api.schemas.projects_display import PROJECTS_COLUMNS, PROJECTS_D
 from app.common.body_versions import BODY_CHANGED, body_version
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.teams import Team, TeamRepository
+from app.common.issue_key_search import KEY_NUMBER
 from app.common.issue_keys import current
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_parents import parents_of
@@ -402,7 +404,7 @@ def issue_by_key(call: ToolCall, key: str, *, include_deleted: bool = False) -> 
     issue resolves only with `include_deleted`.
     """
     prefix, _, number = key.rpartition("-")
-    if not prefix or not number.isdigit():
+    if not prefix or re.fullmatch(KEY_NUMBER, number) is None:
         raise ToolError("An issue key looks like ABC-123")
 
     team = call.repositories.teams.get_by_key_prefix(call.context.workspace_id, prefix.upper())

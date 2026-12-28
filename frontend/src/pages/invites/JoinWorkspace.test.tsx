@@ -98,6 +98,7 @@ beforeEach(() => {
   previewInviteLink.mockReset();
   joinInviteLink.mockReset();
   useAuthMock.mockReset();
+  globalThis.sessionStorage.clear();
 });
 
 describe('JoinWorkspace', () => {
@@ -110,10 +111,33 @@ describe('JoinWorkspace', () => {
     expect(previewInviteLink).not.toHaveBeenCalled();
   });
 
+  it.each(['/join#token=tok-abc', '/join?token=tok-abc'])(
+    'keeps the token from %s in this tab and out of the way back',
+    async (address) => {
+      useAuthMock.mockReturnValue(session());
+      const signedOut = renderPage(address);
+
+      const signIn = screen.getByRole('link', { name: 'Sign in' });
+      expect(signIn.getAttribute('href')).not.toContain('tok-abc');
+      signedOut.unmount();
+
+      useAuthMock.mockReturnValue(
+        session({ isAuthenticated: true, user: VERIFIED })
+      );
+      previewInviteLink.mockResolvedValue(PREVIEW);
+      renderPage('/join');
+
+      expect(
+        await screen.findByRole('button', { name: /^Join / })
+      ).toBeInTheDocument();
+      expect(previewInviteLink).toHaveBeenCalledWith('tok-abc');
+    }
+  );
+
   it('offers sign in and sign up to a signed out visitor', () => {
     useAuthMock.mockReturnValue(session());
-    renderPage('/join?token=tok-abc');
-    const returnTo = encodeURIComponent('/join?token=tok-abc');
+    renderPage('/join#token=tok-abc');
+    const returnTo = encodeURIComponent('/join');
     expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
       'href',
       `/login?returnTo=${returnTo}`
@@ -131,7 +155,7 @@ describe('JoinWorkspace', () => {
     previewInviteLink.mockResolvedValue(PREVIEW);
     joinInviteLink.mockResolvedValue(MEMBER);
     const user = userEvent.setup();
-    renderPage('/join?token=tok-abc');
+    renderPage('/join#token=tok-abc');
     await user.click(await screen.findByRole('button', { name: 'Join Acme' }));
     expect(joinInviteLink).toHaveBeenCalledWith('tok-abc');
     expect(
@@ -147,7 +171,7 @@ describe('JoinWorkspace', () => {
       session({ isAuthenticated: true, user: VERIFIED })
     );
     previewInviteLink.mockResolvedValue({ ...PREVIEW, already_member: true });
-    renderPage('/join?token=tok-abc');
+    renderPage('/join#token=tok-abc');
     expect(
       await screen.findByText('You are already a member of Acme.')
     ).toBeInTheDocument();
@@ -159,7 +183,7 @@ describe('JoinWorkspace', () => {
       session({ isAuthenticated: true, user: VERIFIED })
     );
     previewInviteLink.mockRejectedValue(new Error('gone'));
-    renderPage('/join?token=tok-abc');
+    renderPage('/join#token=tok-abc');
     expect(
       await screen.findByText(/This invite link is not valid/)
     ).toBeInTheDocument();
@@ -167,7 +191,7 @@ describe('JoinWorkspace', () => {
 
   it('holds a session whose profile failed to load without calling the API', () => {
     useAuthMock.mockReturnValue(session({ isAuthenticated: true }));
-    renderPage('/join?token=tok-abc');
+    renderPage('/join#token=tok-abc');
 
     expect(screen.getByText('profile unavailable')).toBeInTheDocument();
     expect(previewInviteLink).not.toHaveBeenCalled();
@@ -180,7 +204,7 @@ describe('JoinWorkspace', () => {
     previewInviteLink.mockResolvedValue(PREVIEW);
     joinInviteLink.mockRejectedValue(UNVERIFIED_REFUSAL);
     const user = userEvent.setup();
-    renderPage('/join?token=tok-abc');
+    renderPage('/join#token=tok-abc');
     await user.click(await screen.findByRole('button', { name: 'Join Acme' }));
 
     expect(joinInviteLink).toHaveBeenCalledWith('tok-abc');

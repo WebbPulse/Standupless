@@ -342,7 +342,7 @@ def test_invite_member_stores_and_mails_the_invite(
     assert created["email"] == "new.person@example.com"
     assert created["role"] == "member"
     assert created["invited_by"] == ADMIN
-    assert created["accept_url"].startswith(f"{settings.frontend_base_url}/invites/accept?token=")
+    assert created["accept_url"].startswith(f"{settings.frontend_base_url}/invites/accept#token=")
     assert "token" not in created
     stored = repositories.invites.get(WORKSPACE, created["invite_id"])
     assert stored is not None

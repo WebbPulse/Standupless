@@ -151,3 +151,64 @@ describe('IssueListRow prefix on phones', () => {
     expect(slotOf(row, 'select')).toHaveClass('max-sm:hidden');
   });
 });
+
+describe('IssueListRow on a phone with more than its title', () => {
+  const child = issue({ parent_id: 'iss-parent' });
+
+  /**
+   * Renders one row that names its parent.
+   *
+   * @param row - The sub-issue to render.
+   * @param tree - Where the row sits in a nested list, or undefined for a flat list.
+   * @param selected - The selected issue ids.
+   * @returns The row's parent key link.
+   */
+  const parentLink = (
+    row: OrderedIssueRead,
+    tree?: IssueTreePlace,
+    selected: string[] = []
+  ): HTMLElement => {
+    const { container } = render(
+      <MemoryRouter>
+        <IssueViewEnvContext.Provider
+          value={{
+            ...env,
+            selected: new Set(selected),
+            parentOf: () => ({
+              id: 'iss-parent',
+              key: 'ENG-573',
+              title: 'The parent',
+            }),
+          }}
+        >
+          <ul>
+            <IssueListRow issue={row} tree={tree} />
+          </ul>
+        </IssueViewEnvContext.Provider>
+      </MemoryRouter>
+    );
+    return within(container).getByRole('link', { name: /^Parent issue/ });
+  };
+
+  it('keeps the parent key while nothing else crowds the title', () => {
+    expect(parentLink(child)).not.toHaveClass('max-sm:hidden');
+  });
+
+  it.each([
+    ['blocked', { blocked_by_open_count: 1 }],
+    ['blocking', { blocking_count: 2 }],
+    ['archived', { archived_at: '2026-09-20T00:00:00Z' }],
+  ])('drops the parent key on a row marked %s', (_, overrides) => {
+    expect(parentLink({ ...child, ...overrides })).toHaveClass('max-sm:hidden');
+  });
+
+  it('drops the parent key in a nested list', () => {
+    expect(parentLink(child, place(0, 0))).toHaveClass('max-sm:hidden');
+  });
+
+  it('drops the parent key while selecting', () => {
+    expect(parentLink(child, undefined, ['iss-1'])).toHaveClass(
+      'max-sm:hidden'
+    );
+  });
+});

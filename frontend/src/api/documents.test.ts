@@ -69,12 +69,21 @@ describe('document routes', () => {
   it('answers an empty list for a body without documents', async () => {
     get.mockResolvedValue({ data: {} });
 
-    expect(await listWorkspaceDocuments(WS)).toEqual([]);
+    expect(await listWorkspaceDocuments(WS, { limit: 20 })).toEqual([]);
     expect(await listIssueDocuments(WS, 'issue-1')).toEqual([]);
     expect(get.mock.calls.map(([path]) => path)).toEqual([
       '/workspaces/ws-1/documents',
       '/workspaces/ws-1/issues/issue-1/documents',
     ]);
+  });
+
+  it('asks for the page of workspace documents the caller names', async () => {
+    get.mockResolvedValue({ data: { documents: [{ document_id: 'd1' }] } });
+
+    expect(await listWorkspaceDocuments(WS, { limit: 20 })).toHaveLength(1);
+    expect(get).toHaveBeenCalledWith('/workspaces/ws-1/documents', {
+      query: { limit: 20 },
+    });
   });
 
   it('creates under the parent and edits by the document id', async () => {

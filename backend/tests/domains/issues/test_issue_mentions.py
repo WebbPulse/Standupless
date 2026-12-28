@@ -30,10 +30,15 @@ def mentions_of(client: TestClient, workspace: str, issue_id: str) -> list[Any]:
 
 def test_keys_are_read_in_order_once_each_and_not_from_code() -> None:
     """A key in a URL path, a code span or a fence is not a reference."""
-    body = "Fixes ABC-12, see abc-1 and ABC-12 again.\n`ABC-3` and\n```\nABC-4\n```\nhttps://x.dev/i/ABC-5 XYZ-007"
+    body = "Fixes ABC-12, see abc-1 and ABC-12 again.\n`ABC-3` and\n```\nABC-4\n```\nhttps://x.dev/i/ABC-5 XYZ-7"
 
     assert issue_keys(body) == ["ABC-12", "XYZ-7"]
     assert added_keys("ABC-12", "ABC-12 ABC-13") == ["ABC-13"]
+
+
+def test_a_number_no_issue_can_have_is_not_a_key() -> None:
+    """A zero-padded or oversized number names no issue, the same as in a commit message."""
+    assert issue_keys(f"ABC-012 ABC-0 ABC-{'1' * 10} ABC-{'1' * 4301} ABC-12") == ["ABC-12"]
 
 
 def test_a_description_naming_an_issue_leaves_a_backlink(client: TestClient, workspace: str, statuses: Any) -> None:

@@ -188,7 +188,7 @@ locals {
   } : {}
 
   # An anonymous reader following a share link has no workspace to name and no
-  # membership that would let them name one: the token in the path is the whole
+  # membership that would let them name one: the share token is the whole
   # credential, and it resolves the one row it grants before anything else is
   # read. Named on its own key rather than swept into the views prefix, so the
   # public surface is a list a person can count.
@@ -303,7 +303,7 @@ locals {
 
   backend_integration_names = local.backend_enabled ? ["backend"] : []
 
-  backend_routed_domains = local.backend_enabled ? ["planning"] : []
+  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views"] : []
 
   api_route_keys = {
     for key, route in local.lambda_domain_route_keys : key => merge(route, {

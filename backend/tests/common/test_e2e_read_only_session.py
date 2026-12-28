@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
+import pytest
 from webbpulse.e2e import E2EEnvironment
-from webbpulse.e2e.browser import ReadOnlyRouteGuard, is_read_only_guarded
+from webbpulse.e2e.browser import GUARD_ATTRIBUTE, ReadOnlyRouteGuard, is_read_only_guarded
 
 API = "https://api.example.test"
 
@@ -34,23 +37,74 @@ ros = _load_read_only_session()
 
 
 @dataclass
-class _FakeContext:
-    """A browser context that records the routes installed on it."""
+class _FakeSession:
+    """A DevTools session that records its commands and the paused-request handler."""
 
-    routes: list[tuple[object, object]] = field(default_factory=list)
+    commands: list[tuple[str, dict[str, Any] | None]] = field(default_factory=list)
+    handlers: dict[str, Callable[[dict[str, Any]], None]] = field(default_factory=dict)
+    error: Exception | None = None
 
-    def route(self, url: object, handler: object) -> object:
-        """Record one route.
+    def on(self, event: str, f: Callable[[dict[str, Any]], None]) -> None:
+        """Record one event handler.
 
         Args:
-            url: The URL matcher.
-            handler: The route handler.
+            event: The event name.
+            f: The handler.
+        """
+        self.handlers[event] = f
+
+    def send(self, method: str, params: dict[str, Any] | None = None) -> object:
+        """Record one command, or raise the session's error.
+
+        Args:
+            method: The command name.
+            params: The command parameters.
 
         Returns:
-            None, as Playwright does.
+            None.
+
+        Raises:
+            Exception: The session was given an error to raise.
         """
-        self.routes.append((url, handler))
+        if self.error is not None:
+            raise self.error
+        self.commands.append((method, params))
         return None
+
+    def pause(self, method: str, url: str) -> tuple[str, dict[str, Any] | None]:
+        """Pause one request and read the command that answered it.
+
+        Args:
+            method: The request's HTTP method.
+            url: The request URL.
+
+        Returns:
+            The answering command and its parameters.
+        """
+        self.handlers["Fetch.requestPaused"]({"requestId": "r1", "request": {"method": method, "url": url}})
+        return self.commands[-1]
+
+
+@dataclass
+class _FakeBrowser:
+    """A browser that hands out one DevTools session."""
+
+    session: _FakeSession = field(default_factory=_FakeSession)
+
+    def new_browser_cdp_session(self) -> _FakeSession:
+        """Open the session.
+
+        Returns:
+            The recording session.
+        """
+        return self.session
+
+
+@dataclass
+class _FakeContext:
+    """A browser context that belongs to one browser, or to none."""
+
+    browser: _FakeBrowser | None = field(default_factory=_FakeBrowser)
 
 
 @dataclass
@@ -85,22 +139,66 @@ def _env(*, read_only: bool, signed_in: bool) -> E2EEnvironment:
     )
 
 
+def _guarded_session() -> _FakeSession:
+    """Install the guard on a fake context.
+
+    Returns:
+        The session the guard listens on.
+    """
+    session = _FakeSession()
+    assert ros.guard_if_read_only(_FakeContext(_FakeBrowser(session)), _env(read_only=True, signed_in=True)) is True
+    return session
+
+
 def test_a_signed_in_read_only_run_guards_the_context() -> None:
-    """The context gets a guard over the API that `sign_in` recognises."""
-    context = _FakeContext()
+    """Only API requests are paused, and `sign_in` recognises the guard."""
+    browser = _FakeBrowser()
+    context = _FakeContext(browser)
     assert ros.guard_if_read_only(context, _env(read_only=True, signed_in=True)) is True
-    assert len(context.routes) == 1
-    matcher, handler = context.routes[0]
-    assert isinstance(handler, ReadOnlyRouteGuard)
-    assert matcher == handler.matches
+    assert browser.session.commands == [("Fetch.enable", {"patterns": [{"urlPattern": f"{API}*"}]})]
     assert is_read_only_guarded(_FakePage(context))
+
+
+def test_paused_reads_continue_and_paused_writes_fail() -> None:
+    """Each paused request is answered by the guard's verdict."""
+    session = _guarded_session()
+    blocked = ("Fetch.failRequest", {"requestId": "r1", "errorReason": "BlockedByClient"})
+    continued = ("Fetch.continueRequest", {"requestId": "r1"})
+    assert session.pause("GET", f"{API}/api/workspaces") == continued
+    assert session.pause("POST", f"{API}/api/auth/login") == continued
+    assert session.pause("POST", f"{API}.elsewhere.test/api") == continued
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        assert session.pause(method, f"{API}/api/workspaces/w1/issues") == blocked
+
+
+def test_a_request_that_expired_with_its_page_is_ignored_and_other_errors_surface() -> None:
+    """Only the browser's answer for a request that no longer exists is swallowed."""
+    session = _guarded_session()
+    session.error = RuntimeError("Protocol error (Fetch.continueRequest): Invalid InterceptionId.")
+    session.pause("GET", f"{API}/api/workspaces")
+    session.error = RuntimeError("Protocol error (Fetch.continueRequest): Fetch domain is not enabled")
+    with pytest.raises(RuntimeError, match="not enabled"):
+        session.pause("GET", f"{API}/api/workspaces")
+
+
+def test_the_url_pattern_escapes_wildcards() -> None:
+    """A wildcard character in the base URL is matched literally."""
+    assert ros.api_url_pattern("https://api.example.test/a*b?c") == r"https://api.example.test/a\*b\?c*"
+
+
+def test_a_context_without_a_browser_is_refused() -> None:
+    """The guard fails closed when it has nothing to install itself on."""
+    context = _FakeContext(browser=None)
+    with pytest.raises(RuntimeError, match="launched browser"):
+        ros.guard_if_read_only(context, _env(read_only=True, signed_in=True))
+    assert not is_read_only_guarded(_FakePage(context))
 
 
 def test_the_guard_lets_reads_and_sign_in_through_and_refuses_writes() -> None:
     """Only safe methods and the login and refresh POSTs reach the API."""
     context = _FakeContext()
     ros.guard_if_read_only(context, _env(read_only=True, signed_in=True))
-    _, handler = context.routes[0]
+    handler = getattr(context, GUARD_ATTRIBUTE)
     assert isinstance(handler, ReadOnlyRouteGuard)
     assert handler.allows("GET", f"{API}/api/workspaces")
     assert handler.allows("POST", f"{API}/api/auth/login")
@@ -113,7 +211,8 @@ def test_the_guard_lets_reads_and_sign_in_through_and_refuses_writes() -> None:
 def test_staging_and_anonymous_runs_install_no_guard() -> None:
     """A full run and an anonymous read-only run leave the context untouched."""
     for env in (_env(read_only=False, signed_in=False), _env(read_only=True, signed_in=False)):
-        context = _FakeContext()
+        browser = _FakeBrowser()
+        context = _FakeContext(browser)
         assert ros.guard_if_read_only(context, env) is False
-        assert context.routes == []
+        assert browser.session.commands == []
         assert not is_read_only_guarded(_FakePage(context))

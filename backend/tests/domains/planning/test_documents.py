@@ -23,6 +23,7 @@ from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, add_member, make_user, sign_in
 from tests.domains.planning.conftest import OTHER_TEAM, WORKSPACE, seed_issue, seed_project
+from tests.domains.views.planning_index import SEARCH_MODES, use_search_mode
 
 PEER = "01JB000000000000000000PEER"
 
@@ -49,6 +50,14 @@ def views_client(repositories: Any) -> Iterator[TestClient]:
 def _base(workspace: str) -> str:
     """The workspace's API root."""
     return f"/api/workspaces/{workspace}"
+
+
+@pytest.fixture(params=SEARCH_MODES)
+def search_mode(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, repositories: Any, workspace: str
+) -> str:
+    """Each document search test runs against the full read and against the planning postings."""
+    return use_search_mode(request, monkeypatch, repositories, workspace)
 
 
 def _create(client: TestClient, workspace: str, kind: str, parent_id: str, **payload: Any) -> "dict[str, Any]":
@@ -276,12 +285,13 @@ def test_issue_keys_backlink_from_the_issue(client: TestClient, issues_client: T
     assert [row["document_id"] for row in client.get(backlinks).json()["documents"]] == [created["document_id"]]
 
     path = f"{_base(workspace)}/documents/{created['document_id']}"
-    assert client.patch(path, json={"body": "Unblocked"}).json()["mentions"] == []
+    padded = issue["key"].replace("-", "-0")
+    assert client.patch(path, json={"body": f"Not {padded} or ABC-{'1' * 4301}"}).json()["mentions"] == []
     assert client.get(backlinks).json()["documents"] == []
 
 
 def test_the_workspace_list_and_search_find_documents(
-    client: TestClient, views_client: TestClient, workspace: str
+    search_mode: str, client: TestClient, views_client: TestClient, workspace: str
 ) -> None:
     """The palette listing carries every readable document, and search matches the body."""
     sign_in(client, MEMBER)
@@ -302,7 +312,7 @@ def test_the_workspace_list_and_search_find_documents(
 
 
 def test_document_search_matches_short_words_and_a_last_word_prefix(
-    client: TestClient, views_client: TestClient, workspace: str
+    search_mode: str, client: TestClient, views_client: TestClient, workspace: str
 ) -> None:
     """Two and three letter words are document terms, and the last typed word matches as a prefix."""
     sign_in(client, MEMBER)
@@ -330,7 +340,9 @@ def _search(views_client: TestClient, workspace: str, q: str) -> list[str]:
     return [row["document_id"] for row in response.json()["documents"]]
 
 
-def test_document_search_matches_the_parent_name(client: TestClient, views_client: TestClient, workspace: str) -> None:
+def test_document_search_matches_the_parent_name(
+    search_mode: str, client: TestClient, views_client: TestClient, workspace: str
+) -> None:
     """A query matches through the parent's name alone or split with the title, own matches first."""
     sign_in(client, MEMBER)
     sign_in(views_client, MEMBER)
@@ -352,7 +364,7 @@ def test_document_search_matches_the_parent_name(client: TestClient, views_clien
 
 
 def test_document_search_skips_a_parent_the_caller_cannot_read(
-    client: TestClient, views_client: TestClient, workspace: str
+    search_mode: str, client: TestClient, views_client: TestClient, workspace: str
 ) -> None:
     """A parent outside the caller's teams never lends its name to a match."""
     sign_in(client, OWNER)

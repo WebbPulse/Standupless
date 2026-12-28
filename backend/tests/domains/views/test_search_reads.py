@@ -1,9 +1,12 @@
 """Search read budget: the workspace-wide lists one search drains are read no more than needed.
 
-Projects, initiatives and documents are matched in memory, so each list costs a
-read of every row. The project, initiative, document and document comment hits
-share one read of each list, so a search lists projects and initiatives once
-however many kinds it answers.
+Until the planning postings are whole, projects, initiatives and documents are
+matched in memory, so each list costs a read of every row. The project,
+initiative, document and document comment hits share one read of each list, so a
+search lists projects and initiatives once however many kinds it answers. Once
+they are whole, a search reads the postings, its hits and one bounded query each
+of the newest projects, initiatives and documents, so its reads do not grow with
+the workspace.
 """
 
 from __future__ import annotations
@@ -13,7 +16,10 @@ from typing import Any
 from fastapi.testclient import TestClient
 from webbpulse.testing import DynamoDBReads, count_dynamodb_reads
 
-from tests.domains.helpers import MEMBER, sign_in
+from app.common.db.dynamo.documents import DOCUMENT_RECENCY_INDEX, Document, DocumentBody
+from app.common.db.dynamo.planning import Initiative, initiative_key
+from scripts.backfill_planning_search import index_workspace
+from tests.domains.helpers import MEMBER, OWNER, sign_in
 from tests.domains.views.conftest import TEAM
 from tests.domains.views.test_notify_document_comments import seed_document
 from tests.domains.views.test_search_document_comments import _comment
@@ -21,6 +27,8 @@ from tests.domains.views.test_search_kinds import PROJECT, _initiative, _project
 
 PROJECT_INDEX = "workspace_id-project_order-index"
 """The index every project list is read from once the project order backfill has run."""
+
+ZEPHYR_DOCUMENT = "01JB000000000000000000DOCZ"
 
 
 def measure(client: TestClient, workspace: str, query: str) -> tuple[DynamoDBReads, "dict[str, Any]"]:
@@ -72,3 +80,71 @@ def test_a_matching_document_comment_checks_its_parents_without_listing_them_aga
     queries = planning_queries(calls)
     assert queries.count(PROJECT_INDEX) == 1, queries
     assert len(queries) == 3, queries
+
+
+def _grow(repositories: Any, workspace: str, first: int, count: int) -> None:
+    """Add projects, initiatives and documents that do not match the query, each under its own id."""
+    for index in range(first, first + count):
+        project_id = f"01JB00000000000000000PJX{index:02d}"
+        _project(repositories, workspace, project_id, TEAM, name=f"Quiet project {index}")
+        repositories.planning.create_initiative(
+            Initiative(
+                workspace_id=workspace,
+                planning_key=initiative_key(f"01JB00000000000000000INX{index:02d}"),
+                initiative_id=f"01JB00000000000000000INX{index:02d}",
+                name=f"Quiet initiative {index}",
+                created_by=OWNER,
+            )
+        )
+        document_id = f"01JB00000000000000000DCX{index:02d}"
+        repositories.documents.create(
+            Document(
+                workspace_id=workspace,
+                document_id=document_id,
+                parent_kind="project",
+                parent_id=project_id,
+                title=f"Quiet notes {index}",
+                author_id=OWNER,
+                updated_by=OWNER,
+            ),
+            DocumentBody(workspace_id=workspace, document_id=document_id, parent_kind="project", parent_id=project_id),
+        )
+
+
+def test_posted_search_reads_the_same_however_many_rows_a_workspace_has(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Once the planning postings are whole, more rows cost a search no more reads.
+
+    The three planning queries are the newest projects, initiatives and documents, once each.
+    """
+    _project(repositories, workspace, PROJECT, TEAM, name="Zephyr rollout")
+    _initiative(repositories, workspace, name="Zephyr launch")
+    repositories.documents.create(
+        Document(
+            workspace_id=workspace,
+            document_id=ZEPHYR_DOCUMENT,
+            parent_kind="project",
+            parent_id=PROJECT,
+            title="Zephyr notes",
+            author_id=OWNER,
+            updated_by=OWNER,
+        ),
+        DocumentBody(workspace_id=workspace, document_id=ZEPHYR_DOCUMENT, parent_kind="project", parent_id=PROJECT),
+    )
+    _grow(repositories, workspace, 0, 2)
+    index_workspace(repositories, workspace)
+    repositories.search_index.mark_planning_ready()
+    repositories.documents.mark_recency_ready()
+
+    small, small_payload = measure(client, workspace, "zephyr")
+    _grow(repositories, workspace, 2, 10)
+    index_workspace(repositories, workspace)
+    large, large_payload = measure(client, workspace, "zephyr")
+
+    for payload in (small_payload, large_payload):
+        assert [row["name"] for row in payload["projects"]] == ["Zephyr rollout"]
+        assert [row["name"] for row in payload["initiatives"]] == ["Zephyr launch"]
+        assert [row["document_id"] for row in payload["documents"]] == [ZEPHYR_DOCUMENT]
+    assert (large.count, large.keys) == (small.count, small.keys), (small.snapshot(), large.snapshot())
+    assert sorted(planning_queries(large), key=str) == [None, None, DOCUMENT_RECENCY_INDEX]

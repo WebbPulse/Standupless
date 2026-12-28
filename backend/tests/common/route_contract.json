@@ -2708,6 +2708,24 @@
   {
     "auth": "public",
     "domain": "views",
+    "method": "POST",
+    "path": "/api/shared/issue"
+  },
+  {
+    "auth": "public",
+    "domain": "views",
+    "method": "POST",
+    "path": "/api/shared/target"
+  },
+  {
+    "auth": "public",
+    "domain": "views",
+    "method": "POST",
+    "path": "/api/shared/view"
+  },
+  {
+    "auth": "public",
+    "domain": "views",
     "method": "GET",
     "path": "/api/shared/{token}"
   },

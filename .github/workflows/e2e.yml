@@ -90,13 +90,14 @@ jobs:
       deploy-workflows: "Deploy Backend, Frontend Deploy"
       newest-commit-only: true
       working-directory: backend
-      install-command: uv sync --locked --group e2e
+      install-command: uv sync --locked --group e2e && uv run --no-sync python -I scripts/write_page_budget_gate.py page-budget.json page-budget.gate.json
       browser-channel: chromium
       pytest-args: "--no-cov -n auto --dist loadgroup"
       codeartifact-domain: webbpulse
       terraform-workspaces: Standupless-staging
       live-alias-targets: ${{ vars.LAMBDA_DEPLOY_TARGETS_WORKER }}
       enforce-page-budget: true
+      page-budget-config: page-budget.gate.json
       seed-profile: seed.job:JOB
     secrets:
       E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}

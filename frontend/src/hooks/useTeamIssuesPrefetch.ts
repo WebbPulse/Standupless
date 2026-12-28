@@ -16,6 +16,7 @@ import {
   viewStateQuery,
   type ViewState,
 } from '../lib/issueView';
+import { withGroupTotals } from '../lib/groupTotals';
 import { claimSecondaryReads } from '../lib/secondaryReads';
 import {
   pagesByStatusGroup,
@@ -25,7 +26,7 @@ import {
 import { teamDefaultState } from '../lib/teamDisplay';
 import { readScopeDisplay, withScopeDisplay } from '../lib/teamIssueScope';
 import { prefetchIssueCollection } from './useIssueCollection';
-import { prefetchTeamConfig } from './useTeamConfig';
+import { prefetchGroupStatuses } from './useGroupStatuses';
 
 /** What the first read of a team's issues is made for. */
 export interface TeamIssuesFirstRead {
@@ -66,12 +67,16 @@ const teamIssuesFirstState = (
  */
 export const teamIssuesFirstQuery = (
   read: Omit<TeamIssuesFirstRead, 'workspaceId' | 'scopeKey'>
-): IssueListFilters => viewStateQuery(teamIssuesFirstState(read), read.scope);
+): IssueListFilters => {
+  const state = teamIssuesFirstState(read);
+  return withGroupTotals(viewStateQuery(state, read.scope), state);
+};
 
 /**
  * Prefetches a team page's first read one status group at a time, as the
- * page will read it: the team's statuses are read first, from the cache when
- * it holds them, to plan the groups.
+ * page will read it: the team's statuses are read first, from the cached team
+ * config when it holds them and otherwise from the team's own statuses route,
+ * so the issues read does not wait on the slower workspace config.
  *
  * @param workspaceId - The workspace the team belongs to.
  * @param scopeKey - The collection scope the page mounts its rows under.
@@ -85,9 +90,7 @@ const prefetchStatusGroups = async (
   teamId: string,
   query: IssueListFilters
 ): Promise<void> => {
-  const configs = await prefetchTeamConfig(workspaceId);
-  const statuses =
-    configs?.find((config) => config.team_id === teamId)?.statuses ?? [];
+  const statuses = await prefetchGroupStatuses(workspaceId, teamId);
   await prefetchIssueCollection(
     workspaceId,
     scopeKey,
@@ -129,7 +132,7 @@ export const useTeamIssuesPrefetch = (
       params: new URLSearchParams(search),
       displayKey,
     });
-    const query = viewStateQuery(state, scope);
+    const query = withGroupTotals(viewStateQuery(state, scope), state);
     claimSecondaryReads();
     const teamId = query.team_id;
     if (

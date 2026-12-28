@@ -387,6 +387,92 @@ def test_a_key_shaped_query_is_not_split_into_terms(client: TestClient, workspac
     assert _found_ids(client, secret, query=key) == [named]
 
 
+@pytest.mark.parametrize("query", ["SES", "ses"])
+def test_a_short_word_is_not_found_inside_other_words(
+    client: TestClient, workspace: str, repositories: Any, query: str
+) -> None:
+    """The query STUP-1268 reports leaves out words that merely contain its letters, in either case."""
+    secret = mint(repositories, MEMBER, ("issues:write", "issues:read"))
+    in_title = _create(client, secret, title="Leave the SES sandbox")
+    in_body = _create(client, secret, title="Verify recipients", body="Set `SES_REGION` first.")
+    _create(client, secret, title="Releases list addresses", body="It processes them.")
+
+    assert _found_ids(client, secret, query=query) == [in_title, in_body]
+
+
+def test_a_short_word_ranks_whole_words_above_words_it_starts(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A whole word leads even from a body, and created closest first so recency alone would answer the reverse."""
+    secret = mint(repositories, MEMBER, ("issues:write", "issues:read"))
+    whole_in_title = _create(client, secret, title="Leave the SES sandbox")
+    whole_in_body = _create(client, secret, title="Verify recipients", body="Needed by SES.")
+    starts_title_word = _create(client, secret, title="Session expiry")
+    starts_body_word = _create(client, secret, title="Sign in", body="Ends the session.")
+
+    assert _found_ids(client, secret, query="SES") == [
+        whole_in_title,
+        whole_in_body,
+        starts_title_word,
+        starts_body_word,
+    ]
+
+
+def test_a_longer_acronym_matches_from_a_word_start_only_in_capitals(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Capitals mark an acronym, while the same letters in lowercase stay a substring."""
+    secret = mint(repositories, MEMBER, ("issues:write", "issues:read"))
+    acronym = _create(client, secret, title="Version the REST routes")
+    inside = _create(client, secret, title="Track interest")
+
+    assert _found_ids(client, secret, query="REST") == [acronym]
+    assert set(_found_ids(client, secret, query="rest")) == {acronym, inside}
+
+
+def test_a_short_word_is_found_after_a_camel_case_boundary(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A capital after a lowercase letter starts a word, so an acronym inside an identifier is still found."""
+    secret = mint(repositories, MEMBER, ("issues:write", "issues:read"))
+    wanted = _create(client, secret, title="Regenerate the OpenAPI schema")
+    _create(client, secret, title="Rapid prototyping")
+
+    assert _found_ids(client, secret, query="api") == [wanted]
+
+
+def test_a_short_query_in_a_script_without_spaces_stays_a_substring(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Text written without spaces has no word starts, so a short query there is found anywhere."""
+    secret = mint(repositories, MEMBER, ("issues:write", "issues:read"))
+    wanted = _create(client, secret, title="修复登录错误")
+
+    assert _found_ids(client, secret, query="登录") == [wanted]
+
+
+def test_whole_word_matches_past_the_first_stretch_lead_the_first_page(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Words the query only starts do not fill the page before an older whole-word match is read."""
+    from app.common import issue_writes
+
+    monkeypatch.setattr(issue_writes, "TEAM_SCAN_BUDGET", 4)
+    ids = _seed_titles(repositories, workspace, ["Leave the SES sandbox"] + [f"Session bug {n}" for n in range(9)])
+    secret = mint(repositories, MEMBER, ("issues:read",))
+
+    first = json.loads(_search(client, secret, query="SES", limit=2)["content"][0]["text"])
+    seen = [row["issue_id"] for row in first["issues"]]
+    cursor = first["next_cursor"]
+    while cursor:
+        page = json.loads(_search(client, secret, query="SES", limit=2, cursor=cursor)["content"][0]["text"])
+        seen.extend(row["issue_id"] for row in page["issues"])
+        cursor = page["next_cursor"]
+
+    assert seen[0] == ids[0]
+    assert sorted(seen) == sorted(ids)
+
+
 def test_a_multi_word_query_still_passes_the_filters(client: TestClient, workspace: str, repositories: Any) -> None:
     """Matching by terms narrows the same list the filters do."""
     secret = mint(repositories, MEMBER, ("issues:write", "issues:read"))

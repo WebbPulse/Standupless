@@ -47,6 +47,8 @@ import {
   type InsightsPlacement,
 } from '../../../hooks/useInsightsPlacement';
 import { useIssueContext } from '../../../hooks/useIssueContext';
+import { useStatusesFirst } from '../../../hooks/useStatusesFirst';
+import { useGroupStatuses } from '../../../hooks/useGroupStatuses';
 import {
   legacyFoldsKey,
   takeLegacyFolds,
@@ -90,6 +92,7 @@ import {
   type FilterField,
   type ViewState,
 } from '../../../lib/issueView';
+import { withGroupTotals } from '../../../lib/groupTotals';
 import {
   pagesByStatusGroup,
   statusGroupPlan,
@@ -104,7 +107,7 @@ import { viewKey, viewsKey } from '../../../lib/queryKeys';
 import { useFirstPageGate } from '../../../lib/secondaryReads';
 import { showErrorToast, showToast } from '../../../lib/toast';
 import { estimateOptionsOf } from '../../../lib/validation';
-import type { StatusCategory, TeamRead } from '../../../types/Api';
+import type { StatusCategory, StatusRead, TeamRead } from '../../../types/Api';
 import Button, { IconButton } from '../../ui/button';
 import FavoriteButton from '../../ui/FavoriteButton';
 import ViewSubscribeButton from './ViewSubscribeButton';
@@ -142,6 +145,9 @@ export const refreshViewLists = (
 
 /** The workspace, as the location a view can be filed under instead of a team. */
 const WORKSPACE = '';
+
+/** The statuses of a list that names no single team. */
+const NO_STATUSES: readonly StatusRead[] = [];
 
 /** What the save dialog hands back: the view's name, look and where it is filed. */
 export interface ViewDetails {
@@ -648,28 +654,38 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
         };
 
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
-  const lists = useIssueContext(workspaceId, teamIds, user?.id);
-  const query = viewStateQuery(state, scope);
+  const configLists = useIssueContext(workspaceId, teamIds, user?.id);
+  const query = withGroupTotals(viewStateQuery(state, scope), state);
   const queryJson = JSON.stringify(query);
   const onlyTeam = teamIds.length === 1 ? teamIds[0] : undefined;
   const teamStatuses =
-    onlyTeam === undefined ? undefined : lists.forTeam(onlyTeam).statuses;
+    onlyTeam === undefined ? undefined : configLists.forTeam(onlyTeam).statuses;
   const wantsGroups =
     viewGroupsByStatus(state) &&
     teamStatuses !== undefined &&
     pagesByStatusGroup(query);
+  const planStatuses = useGroupStatuses(
+    workspaceId,
+    wantsGroups ? onlyTeam : undefined,
+    teamStatuses ?? NO_STATUSES
+  );
+  const lists = useStatusesFirst(
+    configLists,
+    wantsGroups && state.subGroupBy === 'none' ? onlyTeam : undefined,
+    planStatuses
+  );
   const statusGroups = useMemo(
     () =>
-      wantsGroups && teamStatuses.length > 0
+      wantsGroups && planStatuses.length > 0
         ? statusGroupPlan(
             JSON.parse(queryJson) as IssueListFilters,
-            teamStatuses
+            planStatuses
           )
         : null,
-    [wantsGroups, teamStatuses, queryJson]
+    [wantsGroups, planStatuses, queryJson]
   );
   const waitsForStatuses =
-    wantsGroups && teamStatuses.length === 0 && lists.isLoading;
+    wantsGroups && planStatuses.length === 0 && configLists.isLoading;
   const collection = useIssueCollection(
     workspaceId,
     scopeKey,
@@ -1015,6 +1031,7 @@ export const IssueViewPage: React.FC<IssueViewPageProps> = ({
         data-toolbar-row=""
         className={cn(
           'phone-scroll-row flex w-full flex-wrap items-center gap-2',
+          tabs !== undefined && homeTeam !== undefined && 'sm:flex-nowrap',
           TOOLBAR_ROW_HEIGHT
         )}
       >

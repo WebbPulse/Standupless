@@ -1,5 +1,5 @@
 /**
- * Projects, cycles, saved views, initiatives and customers in the command
+ * Projects, documents, cycles, saved views, initiatives and customers in the command
  * palette: a typed term lists them by name under their own headings, up to
  * eight a group, Open initiative and Open customer open pickers of every one
  * the viewer's reads return, choosing a row opens its page, and a guest is
@@ -7,16 +7,18 @@
  * and that an area an admin turned off leaves the palette entirely.
  */
 
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SavedViewDisplayRead } from '../../api/views';
-import { cyclePath } from '../../lib/paths';
+import { cyclePath, documentPath } from '../../lib/paths';
 import type {
   CustomerRead,
   CycleRead,
+  DocumentSummaryRead,
   InitiativeRead,
+  ProjectListQuery,
   ProjectRead,
   TeamRead,
   WorkspaceRead,
@@ -30,8 +32,17 @@ const navigate = vi.fn();
 const listInitiatives =
   vi.fn<() => Promise<{ initiatives: InitiativeRead[] }>>();
 const listCustomers = vi.fn<() => Promise<CustomerRead[]>>();
-const listProjects = vi.fn<() => Promise<{ projects: ProjectRead[] }>>();
+const customerQueries = vi.fn<(query: { q?: string; limit: number }) => void>();
+const listProjects =
+  vi.fn<() => Promise<{ projects: ProjectRead[]; next_cursor?: string }>>();
+const projectQueries = vi.fn<(query: ProjectListQuery) => void>();
 const listCycles = vi.fn<() => Promise<{ cycles: CycleRead[] }>>();
+const listDocuments =
+  vi.fn<(query: { limit: number }) => Promise<DocumentSummaryRead[]>>();
+const searchDocuments =
+  vi.fn<
+    (q: string, query: { type?: string }) => Promise<DocumentSummaryRead[]>
+  >();
 const listViews = vi.fn<() => Promise<SavedViewDisplayRead[]>>();
 
 vi.mock('../../hooks/useWorkspaceMembers', () => ({
@@ -46,23 +57,56 @@ vi.mock('../../api/initiatives', () => ({
 }));
 
 vi.mock('../../api/customers', () => ({
-  listCustomers: () => listCustomers(),
+  CUSTOMER_PAGE_LIMIT: 100,
+  listCustomerPage: async (
+    _w: string,
+    query: { q?: string; limit: number }
+  ) => {
+    customerQueries(query);
+    const rows = await listCustomers();
+    const needle = query.q?.toLowerCase();
+    return {
+      customers:
+        needle === undefined
+          ? rows
+          : rows.filter(
+              (row) =>
+                row.name.toLowerCase().includes(needle) ||
+                row.domains.some((domain) => domain.includes(needle))
+            ),
+      next_cursor: null,
+    };
+  },
 }));
 
 vi.mock('../../api/documents', () => ({
-  listWorkspaceDocuments: () => Promise.resolve([]),
+  listWorkspaceDocuments: (_w: string, query: { limit: number }) =>
+    listDocuments(query),
 }));
 
 vi.mock('../../api/views', () => ({
+  searchAll: async (_w: string, q: string, query: { type?: string }) => ({
+    results: [],
+    documents: await searchDocuments(q, query),
+  }),
   search: () => Promise.resolve([]),
   listViews: () => listViews(),
 }));
 
 vi.mock('../../api/planning', () => ({
-  listProjects: async () => ({
-    ...(await listProjects()),
-    next_cursor: null,
-  }),
+  listProjects: async (_w: string, query: ProjectListQuery) => {
+    projectQueries(query);
+    const { projects, next_cursor = null } = await listProjects();
+    const needle = query.q?.toLowerCase();
+    return needle === undefined
+      ? { projects: projects.slice(0, query.limit), next_cursor }
+      : {
+          projects: projects
+            .filter((row) => row.name.toLowerCase().includes(needle))
+            .slice(0, query.limit),
+          next_cursor: null,
+        };
+  },
   listCycles: async () => ({ ...(await listCycles()), next_cursor: null }),
 }));
 
@@ -190,6 +234,22 @@ const renderPalette = (
   return user;
 };
 
+/** One document summary with the given id and title. */
+const documentRow = (id: string, title: string): DocumentSummaryRead => ({
+  document_id: id,
+  workspace_id: 'ws-1',
+  parent_kind: 'project',
+  parent_id: 'proj-1',
+  parent_name: 'Billing revamp',
+  title,
+  author_id: 'user-1',
+  updated_by: 'user-1',
+  created_at: '2026-10-01T00:00:00Z',
+  updated_at: '2026-10-01T00:00:00Z',
+  can_edit: true,
+  can_delete: true,
+});
+
 beforeEach(() => {
   navigate.mockReset();
   listInitiatives.mockReset();
@@ -204,6 +264,7 @@ beforeEach(() => {
     customer('cus-1', 'Acme Corp', ['acme.test']),
     customer('cus-2', 'Globex'),
   ]);
+  projectQueries.mockClear();
   listProjects.mockReset();
   listProjects.mockResolvedValue({
     projects: [
@@ -215,6 +276,10 @@ beforeEach(() => {
   listCycles.mockResolvedValue({
     cycles: [cycle('cyc-1', 'Autumn hardening'), cycle('cyc-2', 'Cycle 9')],
   });
+  listDocuments.mockReset();
+  listDocuments.mockResolvedValue([]);
+  searchDocuments.mockReset();
+  searchDocuments.mockResolvedValue([]);
   listViews.mockReset();
   listViews.mockResolvedValue([
     view('view-1', 'Hot bugs'),
@@ -247,6 +312,22 @@ describe('a typed term', () => {
     expect(navigate).toHaveBeenCalledWith('/w/mine/customers/cus-1');
   });
 
+  it('finds a customer through the server rather than a full list', async () => {
+    customerQueries.mockClear();
+    listCustomers.mockResolvedValue([customer('cus-301', 'Zeta Labs')]);
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'zeta');
+
+    const group = await screen.findByRole('group', { name: 'Customers' });
+    expect(
+      within(group).getByRole('option', { name: /Zeta Labs/ })
+    ).toBeInTheDocument();
+    expect(customerQueries).toHaveBeenCalledWith({ q: 'zeta', limit: 20 });
+    expect(
+      customerQueries.mock.calls.every(([query]) => query.q !== undefined)
+    ).toBe(true);
+  });
+
   it('lists a matching project and opens it', async () => {
     const user = renderPalette();
     await user.type(screen.getByRole('combobox'), 'billing');
@@ -257,6 +338,44 @@ describe('a typed term', () => {
     await user.click(row);
 
     expect(navigate).toHaveBeenCalledWith('/w/mine/projects/proj-1');
+  });
+
+  it('finds a project through the server rather than a full list', async () => {
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'billing');
+
+    const group = await screen.findByRole('group', { name: 'Projects' });
+    expect(
+      within(group).getByRole('option', { name: /Billing revamp/ })
+    ).toBeInTheDocument();
+    expect(projectQueries).toHaveBeenCalledWith({ q: 'billing', limit: 20 });
+    expect(
+      projectQueries.mock.calls.every(([query]) => query.q !== undefined)
+    ).toBe(true);
+  });
+
+  it('finds a document beyond the recent page and opens it', async () => {
+    listDocuments.mockResolvedValue([documentRow('d-1', 'Release plan')]);
+    searchDocuments.mockResolvedValue([
+      documentRow('d-1500', 'Ancient charter'),
+    ]);
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'charter');
+
+    const group = await screen.findByRole('group', { name: 'Documents' });
+    expect(within(group).queryByText('Release plan')).toBeNull();
+    await user.click(
+      within(group).getByRole('option', { name: /Ancient charter/ })
+    );
+
+    expect(navigate).toHaveBeenCalledWith(documentPath('mine', 'd-1500'));
+    expect(searchDocuments).toHaveBeenCalledWith('charter', {
+      type: 'documents',
+      limit: 50,
+    });
+    expect(
+      listDocuments.mock.calls.every(([query]) => query.limit === 20)
+    ).toBe(true);
   });
 
   it('lists a matching cycle of the team in view and opens it', async () => {
@@ -367,6 +486,33 @@ describe('the pickers', () => {
     await user.click(rows[0]!);
 
     expect(navigate).toHaveBeenCalledWith('/w/mine/customers/cus-2');
+  });
+
+  it('opens on the first page of projects and finds the rest by name', async () => {
+    const many = Array.from({ length: 101 }, (_, index) =>
+      project(`proj-${index + 1}`, `Zephyr ${index + 1}`)
+    );
+    listProjects.mockResolvedValue({ projects: many, next_cursor: 'page-2' });
+    const user = renderPalette();
+    await user.type(screen.getByRole('combobox'), 'open project');
+    await user.click(
+      await screen.findByRole('option', { name: /Open project/ })
+    );
+
+    const input = await screen.findByRole('combobox', {
+      name: 'Open a project',
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole('option')).toHaveLength(100);
+    });
+    await user.type(input, 'zephyr 101');
+    expect(await screen.findByText('Searching')).toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: /Zephyr 101/ }));
+
+    expect(navigate).toHaveBeenCalledWith('/w/mine/projects/proj-101');
+    expect(
+      projectQueries.mock.calls.some(([query]) => query.cursor !== undefined)
+    ).toBe(false);
   });
 
   it('offers neither picker to a guest', async () => {

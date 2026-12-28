@@ -90,13 +90,18 @@ vi.mock('../../api/issues', async () => {
   };
 });
 
+/** What the workspace team config read waits on before it answers. */
+let configGate: Promise<void> = Promise.resolve();
+
 vi.mock('../../api/teams', () => ({
   listTeamConfigs: () =>
-    teamConfigsFrom(['team-1'], {
-      statuses: () => listStatuses(),
-      labels: () => listLabels(),
-      members: () => listTeamMembers(),
-    }),
+    configGate.then(() =>
+      teamConfigsFrom(['team-1'], {
+        statuses: () => listStatuses(),
+        labels: () => listLabels(),
+        members: () => listTeamMembers(),
+      })
+    ),
   listTeams: () => listTeams(),
   listStatuses: () => listStatuses(),
   listLabels: () => listLabels(),
@@ -306,6 +311,7 @@ beforeEach(() => {
     spy.mockReset();
   }
   clearToasts();
+  configGate = Promise.resolve();
   useWorkspaceMock.mockReset();
   useWorkspaceMock.mockReturnValue(resolved('owner'));
   listTeams.mockResolvedValue([team]);
@@ -856,5 +862,56 @@ describe('the board', () => {
     expect(
       await screen.findAllByRole('complementary', { name: 'Peek iss-3' })
     ).not.toHaveLength(0);
+  });
+});
+
+/**
+ * The names of the board's status columns, left to right.
+ *
+ * @returns The column names in the order they are drawn.
+ */
+const columnNames = (): string[] =>
+  screen
+    .queryAllByRole('list')
+    .map((list) => list.getAttribute('aria-label') ?? '')
+    .filter((name) => statuses.some((status) => status.name === name));
+
+describe('the board while the team config is still being read', () => {
+  it('draws its columns before the config answers and keeps their order and reads once it does', async () => {
+    let release: () => void = () => undefined;
+    configGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    renderPage();
+
+    await waitFor(() => {
+      expect(
+        new Set(listIssues.mock.calls.map(([query]) => query['status_id']))
+      ).toEqual(new Set(['st-doing', 'st-todo']));
+    });
+    expect(
+      await screen.findByRole('list', { name: 'Todo' })
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Loading issues')).not.toBeInTheDocument();
+    expect(columnNames()).toEqual(['Todo', 'Doing', 'Done']);
+
+    await act(async () => {
+      release();
+      await configGate;
+    });
+
+    expect(
+      await screen.findByRole('list', { name: 'Todo' })
+    ).toBeInTheDocument();
+    expect(columnNames()).toEqual(['Todo', 'Doing', 'Done']);
+    expect(
+      within(screen.getByRole('list', { name: 'Todo' })).getByText(
+        'Cache the token'
+      )
+    ).toBeInTheDocument();
+    const openReads = listIssues.mock.calls
+      .map(([query]) => query['status_id'])
+      .filter((statusId) => statusId !== 'st-done');
+    expect(openReads.sort()).toEqual(['st-doing', 'st-todo']);
   });
 });

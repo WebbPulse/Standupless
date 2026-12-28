@@ -314,6 +314,7 @@ locals {
         DEBUG                 = "false"
         APP_ENVIRONMENT       = var.environment
         DYNAMODB_TABLE_PREFIX = local.prefix
+        RESOURCE_PREFIX       = local.prefix
 
         RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
 
@@ -471,9 +472,12 @@ locals {
     maximum_batching_window_in_seconds = 5
     bisect_batch_on_function_error     = true
     maximum_retry_attempts             = 3
+    maximum_record_age_in_seconds      = 21600
   }
 
   integrations_stream_enabled = local.image_functions_enabled && var.integrations_stream_enabled
+
+  views_search_planning_kinds = ["project", "initiative", "document"]
 
   integrations_planning_kinds = [
     "cycle",
@@ -600,6 +604,13 @@ locals {
           stream_arn      = module.dynamodb.stream_arns["comments"]
           filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
         })
+        planning = merge(local.lambda_domain_stream_defaults, {
+          stream_arn = module.dynamodb.stream_arns["planning"]
+          filter_patterns = [
+            jsonencode({ eventName = ["INSERT", "MODIFY"], dynamodb = { NewImage = { kind = { S = local.views_search_planning_kinds } } } }),
+            jsonencode({ eventName = ["REMOVE"], dynamodb = { OldImage = { kind = { S = local.views_search_planning_kinds } } } }),
+          ]
+        })
         } : name == "planning-rollup-consumer" && local.planning_rollup_stream_enabled ? {
         issues = merge(local.lambda_domain_stream_defaults, {
           stream_arn      = module.dynamodb.stream_arns["issues"]
@@ -637,7 +648,7 @@ variable "views_notify_stream_enabled" {
 }
 
 variable "views_search_stream_enabled" {
-  description = "Whether the issues and comments table streams are wired to the views search consumer, which maintains the search_index term projection. Held apart from views_notify_stream_enabled so the search projection can be backfilled and switched on independently of notifications, since turning it on mid-life leaves issues written before it indexed only once they are next edited."
+  description = "Whether the issues, comments and planning table streams are wired to the views search consumer, which maintains the search_index term projection. The planning stream is filtered to project, initiative and document rows. Held apart from views_notify_stream_enabled so the search projection can be backfilled and switched on independently of notifications, since turning it on mid-life leaves issues written before it indexed only once they are next edited."
   type        = bool
   default     = false
 }
@@ -700,7 +711,11 @@ module "lambda_domain" {
 
   environment_variables = local.lambda_domain_environment[each.key]
 
-  dynamodb_stream_event_sources = local.lambda_domain_stream_sources[each.key]
+  dynamodb_stream_event_sources = {
+    for key, source in local.lambda_domain_stream_sources[each.key] : key => merge(source, {
+      on_failure_destination_arn = aws_sqs_queue.stream_failures[each.key].arn
+    })
+  }
 
   sqs_event_sources = local.lambda_domain_sqs_sources[each.key]
 

@@ -8,10 +8,13 @@
  */
 
 import {
+  NONE,
   listIssues,
   type IssueListFilters,
   type OrderedIssueRead,
 } from '../api/issues';
+import type { IssueListRead } from '../types/Api';
+import { TRIAGE_STATUS_ID } from './statusAppearance';
 import { statusGroupQuery } from './statusGroupLoading';
 
 /** Where one status group's paging stands. */
@@ -24,6 +27,13 @@ export interface GroupCursor {
   total: number | null;
   /** True when `total` is a floor rather than the exact count. */
   totalIsLowerBound: boolean;
+  /**
+   * How many of the list's issues are not read yet, by the status id, or the
+   * assignee or project id the read was grouped by, from page one's exact
+   * per-group counts less the rows read since; null or absent when page one
+   * counted no groups.
+   */
+  unread?: Readonly<Record<string, number>> | null;
 }
 
 /** Every requested group's paging, by status id. */
@@ -71,6 +81,72 @@ export interface PageRun {
 }
 
 /**
+ * The value a list's per-group counts are keyed by for one issue: its
+ * assignee or project id when the read was grouped by one, `none` when the
+ * issue has neither, the Focus section the server placed it in when the read
+ * was grouped by Focus, and otherwise `triage` for an issue waiting in triage
+ * and its status id for any other.
+ *
+ * @param issue - The issue.
+ * @param query - The list's filters, naming the grouping counted.
+ * @param sections - The Focus section of each issue on the page read, by id.
+ * @returns The key its group is counted under.
+ */
+export const unreadKeyOf = (
+  issue: OrderedIssueRead,
+  query: IssueListFilters,
+  sections?: Readonly<Record<string, string>> | null
+): string => {
+  switch (query.totals_by) {
+    case 'focus':
+      return sections?.[issue.id] ?? NONE;
+    case 'assignee':
+      return issue.assignee_id ?? NONE;
+    case 'project':
+      return issue.project_id ?? NONE;
+    default:
+      return issue.in_triage === true ? TRIAGE_STATUS_ID : issue.status_id;
+  }
+};
+
+/**
+ * Page one's exact per-group counts for a read: its group totals when it was
+ * grouped by assignee or project, its status totals otherwise.
+ *
+ * @param page - The list's page one.
+ * @param query - The list's filters, naming the grouping counted.
+ * @returns The counts by key, or null when page one counted no groups.
+ */
+const pageGroupTotals = (
+  page: IssueListRead,
+  query: IssueListFilters
+): Record<string, number> | null =>
+  (query.totals_by === undefined ? page.status_totals : page.group_totals) ??
+  null;
+
+/**
+ * Takes a page's rows off the counts still unread, never below zero.
+ *
+ * @param unread - The counts still unread, by key.
+ * @param page - The page read, its rows and the Focus section of each.
+ * @param query - The list's filters, naming the grouping counted.
+ * @returns The counts left unread.
+ */
+const readOff = (
+  unread: Readonly<Record<string, number>>,
+  page: Pick<IssueListRead, 'issues' | 'focus_sections'>,
+  query: IssueListFilters
+): Record<string, number> => {
+  const left: Record<string, number> = { ...unread };
+  for (const issue of page.issues) {
+    const key = unreadKeyOf(issue, query, page.focus_sections);
+    const held = left[key];
+    if (held !== undefined) left[key] = Math.max(0, held - 1);
+  }
+  return left;
+};
+
+/**
  * Reads a run of a list's pages, from page one or from the cursor held,
  * stopping at the run's page count or the list's end. Page one's count is
  * kept for the pages after it, which the server does not count.
@@ -98,10 +174,17 @@ export const readPageRun = async (
   let read = from === null ? 0 : from.pages;
   let total = from?.total ?? null;
   let totalIsLowerBound = from?.totalIsLowerBound ?? false;
+  let unread = from?.unread ?? null;
   let syncedAt: string | null = null;
   const run = (): PageRun => ({
     issues: [...issues],
-    paging: { cursor, pages: read, total, totalIsLowerBound },
+    paging: {
+      cursor,
+      pages: read,
+      total,
+      totalIsLowerBound,
+      ...(unread === null ? {} : { unread }),
+    },
     syncedAt,
   });
   // eslint-disable-next-line webbpulse-perf/no-full-drain -- bounded: reads one page when paging on, and on a resync only as many pages as the list already showed, so the rows scrolled to stay (STUP-1143, STUP-1134)
@@ -125,7 +208,9 @@ export const readPageRun = async (
       total = page.total ?? null;
       totalIsLowerBound = page.total_is_lower_bound === true;
       syncedAt = page.synced_at ?? null;
+      unread = pageGroupTotals(page, query);
     }
+    if (unread !== null) unread = readOff(unread, page, query);
   }
   return run();
 };

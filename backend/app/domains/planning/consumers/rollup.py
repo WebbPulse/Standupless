@@ -45,7 +45,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from webbpulse.events import (
     batch_item_failures,
     deserialize_image,
@@ -74,6 +74,13 @@ from app.common.db.dynamo.planning import (
     project_key,
 )
 from app.common.estimates import estimate_points, is_unestimated, issue_weight
+from app.common.stream_deadline import (
+    FALLBACK_BUDGET_SECONDS,
+    Deadline,
+    Expiring,
+    capture_deadline,
+    current_deadline,
+)
 from app.common.trash_stream import live_view
 from app.domains.planning.cycle_schedule import is_cycle_schedule, sweep
 
@@ -790,7 +797,9 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     move_cycles(repositories, workspace_id, seen)
 
 
-def handle_batch(repositories: Repositories, event: Mapping[str, Any]) -> dict[str, list[dict[str, str]]]:
+def handle_batch(
+    repositories: Repositories, event: Mapping[str, Any], deadline: Expiring | None = None
+) -> dict[str, list[dict[str, str]]]:
     """Handle one stream batch: recount each touched project once, then move each record's cycles.
 
     A bulk move lands many records in one batch, and recounting per record raced
@@ -800,16 +809,24 @@ def handle_batch(repositories: Repositories, event: Mapping[str, Any]) -> dict[s
     touched that project, and a failed cycle move fails its own record, so the
     event source mapping retries only those; both paths are safe to repeat.
 
+    The deadline is checked before each workspace's recounts and before each cycle
+    move. Once it has expired nothing new is started, and every record not yet
+    finished is returned for retry, so the batch answers before the function
+    timeout instead of being killed and redone whole.
+
     Args:
         repositories: The consumer's repository bundle, narrowed to its grant here.
         event: The Lambda event carrying the batch's `Records`.
+        deadline: When the batch stops starting work; a fresh fallback budget when None.
 
     Returns:
         The `ReportBatchItemFailures` envelope naming the records to retry.
     """
     repositories = _GRANT.narrow(repositories)
+    budget = deadline if deadline is not None else Deadline(FALLBACK_BUDGET_SECONDS)
     records = event_records(event)
     failed: list[str] = []
+    deferred: list[str] = []
     grouped: dict[str, list[tuple[Mapping[str, Any], Mapping[str, Any]]]] = {}
     for record in records:
         if is_cycle_schedule(record):
@@ -830,6 +847,9 @@ def handle_batch(repositories: Repositories, event: Mapping[str, Any]) -> dict[s
             grouped.setdefault(workspace_id, []).append((record, seen))
 
     for workspace_id, pairs in grouped.items():
+        if budget.expired():
+            deferred.extend(record_id(record) for record, _ in pairs)
+            continue
         live = [seen for _, seen in pairs]
         images = latest_images(live)
         recounted = 0
@@ -844,6 +864,9 @@ def handle_batch(repositories: Repositories, event: Mapping[str, Any]) -> dict[s
                 failed.extend(record_id(record) for record, seen in pairs if project_id in projects_to_recount(seen))
         _log_recounted(workspace_id, recounted)
         for record, seen in pairs:
+            if budget.expired():
+                deferred.append(record_id(record))
+                continue
             try:
                 move_cycles(repositories, workspace_id, seen)
             except Exception:
@@ -853,10 +876,15 @@ def handle_batch(repositories: Repositories, event: Mapping[str, Any]) -> dict[s
                 )
                 failed.append(record_id(record))
 
-    unique = list(dict.fromkeys(failed))
+    unique = list(dict.fromkeys([*failed, *deferred]))
     _log.info(
         "Handled a stream batch.",
-        extra={"event": "planning.rollup.batch", "records": len(records), "failed": len(unique)},
+        extra={
+            "event": "planning.rollup.batch",
+            "records": len(records),
+            "failed": len(set(failed)),
+            "deferred": len(set(deferred) - set(failed)),
+        },
     )
     return batch_item_failures(unique)
 
@@ -868,14 +896,15 @@ def build_router(repositories: Repositories | None = None) -> APIRouter:
     pass-through path, which is not under `/api`. The bundle is closed over rather
     than taken as a FastAPI dependency, because the route is registered by the
     shared package and its signature is not this domain's to extend; passing one in
-    is what lets a test drive the consumer against moto's tables.
+    is what lets a test drive the consumer against moto's tables. The router's
+    dependency captures the invocation's deadline for the same reason.
     """
     bundle = repositories if repositories is not None else _GRANT.bundle()
-    router = APIRouter()
+    router = APIRouter(dependencies=[Depends(capture_deadline)])
 
     def consume(event: Mapping[str, Any]) -> Mapping[str, list[dict[str, str]]]:
-        """Handle one batch against this domain's bundle."""
-        return handle_batch(bundle, event)
+        """Handle one batch against this domain's bundle, until the deadline."""
+        return handle_batch(bundle, event, current_deadline())
 
     register_stream_consumer(router, consume, per_record=False, log_event="planning.rollup.batch")
     return router

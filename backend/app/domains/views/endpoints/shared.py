@@ -1,8 +1,13 @@
-"""The three anonymous routes a share token opens, and nothing else.
+"""The anonymous reads a share token opens, and nothing else.
 
-These carry no authorization dependency at all. The token in the path is the whole
-credential, and every one of them is in `PUBLIC_ROUTES` in the route contract
-fixture, so a fourth appearing there is a diff a reviewer has to accept.
+These carry no authorization dependency at all. The token is the whole credential,
+and every route is in `PUBLIC_ROUTES` in the route contract fixture, so another
+appearing there is a diff a reviewer has to accept.
+
+The three `POST` reads take the token in the JSON body, because a path is written
+to access logs, spans and referrers and a body is not. The three `GET` reads that
+take it in the path are deprecated: no first-party page calls them, and they answer
+only so a page loaded before the change keeps reading.
 
 The bound is structural rather than checked. None of these routes takes an issue
 id, a view id, a team id or a workspace id, so a reader holding a token for one
@@ -27,9 +32,13 @@ from app.common.db.dynamo.share_links import ShareLinkView
 from app.common.issue_filters import UnknownStatusCategory
 from app.common.issue_keys import current
 from app.domains.views.schemas.share import (
+    DEFAULT_SHARED_PAGE,
+    MAX_SHARED_PAGE,
     SharedIssue,
     SharedTarget,
     SharedViewPage,
+    ShareTokenBody,
+    ShareViewBody,
 )
 from app.domains.views.share_service import (
     DEFAULT_SORT,
@@ -46,16 +55,64 @@ from app.domains.views.share_service import (
 
 router = APIRouter(prefix="/api/shared", tags=["shared"])
 
-DEFAULT_LIMIT = 50
 
-MAX_LIMIT = 100
-
-
-@router.get("/{token}", response_model=SharedTarget)
+@router.post("/target", response_model=SharedTarget)
 def read_shared_target(
+    body: ShareTokenBody,
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+) -> SharedTarget:
+    """What the token in the body resolves to: its kind, title, team and workspace name."""
+    return _target_of(repositories, body.token)
+
+
+@router.post("/issue", response_model=SharedIssue)
+def read_shared_issue(
+    body: ShareTokenBody,
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+) -> SharedIssue:
+    """The one issue the token in the body names, with its comments."""
+    return _issue_of(repositories, body.token)
+
+
+@router.post("/view", response_model=SharedViewPage)
+def read_shared_view(
+    body: ShareViewBody,
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+) -> SharedViewPage:
+    """One page of the issues the token in the body lists."""
+    return _view_page_of(repositories, body.token, cursor=body.cursor, limit=body.limit)
+
+
+@router.get("/{token}", response_model=SharedTarget, deprecated=True)
+def read_shared_target_by_path(
     repositories: Annotated[Repositories, Depends(get_repositories)],
     token: str = Path(..., min_length=1),
 ) -> SharedTarget:
+    """The same answer as `POST /api/shared/target`, for a page loaded before it existed."""
+    return _target_of(repositories, token)
+
+
+@router.get("/{token}/issue", response_model=SharedIssue, deprecated=True)
+def read_shared_issue_by_path(
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+    token: str = Path(..., min_length=1),
+) -> SharedIssue:
+    """The same answer as `POST /api/shared/issue`, for a page loaded before it existed."""
+    return _issue_of(repositories, token)
+
+
+@router.get("/{token}/view", response_model=SharedViewPage, deprecated=True)
+def read_shared_view_by_path(
+    repositories: Annotated[Repositories, Depends(get_repositories)],
+    token: str = Path(..., min_length=1),
+    cursor: Optional[str] = Query(default=None),
+    limit: int = Query(default=DEFAULT_SHARED_PAGE, ge=1, le=MAX_SHARED_PAGE),
+) -> SharedViewPage:
+    """The same answer as `POST /api/shared/view`, for a page loaded before it existed."""
+    return _view_page_of(repositories, token, cursor=cursor, limit=limit)
+
+
+def _target_of(repositories: Repositories, token: str) -> SharedTarget:
     """What one token resolves to, and the minimum needed to render a heading.
 
     Loaded first by the public page so the client knows which of the two follow-up
@@ -75,11 +132,7 @@ def read_shared_target(
     )
 
 
-@router.get("/{token}/issue", response_model=SharedIssue)
-def read_shared_issue(
-    repositories: Annotated[Repositories, Depends(get_repositories)],
-    token: str = Path(..., min_length=1),
-) -> SharedIssue:
+def _issue_of(repositories: Repositories, token: str) -> SharedIssue:
     """The one issue a token names, with its comments.
 
     A token for a view answers the shared 404 rather than a 400, so the two kinds of
@@ -108,13 +161,7 @@ def read_shared_issue(
     return shared
 
 
-@router.get("/{token}/view", response_model=SharedViewPage)
-def read_shared_view(
-    repositories: Annotated[Repositories, Depends(get_repositories)],
-    token: str = Path(..., min_length=1),
-    cursor: Optional[str] = Query(default=None),
-    limit: int = Query(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
-) -> SharedViewPage:
+def _view_page_of(repositories: Repositories, token: str, *, cursor: Optional[str], limit: int) -> SharedViewPage:
     """One page of the issues a shared view or filter selects, inside its one team.
 
     The team comes off the link rather than off the view, so a view edited to

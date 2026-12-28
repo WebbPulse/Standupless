@@ -13,10 +13,13 @@
  * resolve, has expired or was revoked answers the same 404 in all three cases,
  * so the page says only that the link does not work and offers no way to find
  * out more.
+ *
+ * The token arrives in the fragment, or in the path of an older link, and the
+ * page takes it out of the address before it reads anything.
  */
 
 import type React from 'react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import {
   getSharedIssue,
@@ -35,7 +38,7 @@ import Markdown from '../../components/ui/markdown';
 import Spinner from '../../components/ui/spinner';
 import { StatusIcon } from '../../components/ui/StatusIcon';
 import { isStatusCategory } from '../../lib/statusAppearance';
-import { useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { dateLabel } from '../../lib/accessDisplay';
 import { MediaContext } from '../../lib/mediaContext';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
@@ -44,6 +47,12 @@ import {
   sharedTargetKey,
   sharedViewKey,
 } from '../../lib/queryKeys';
+import {
+  addressShareToken,
+  heldShareToken,
+  SHARED_PATH,
+  type ShareTokenState,
+} from '../../lib/shareToken';
 import type {
   SharedIssueRead,
   SharedIssueSummaryRead,
@@ -106,6 +115,7 @@ const loadState = (target: Settled, body: Settled): LoadState => {
 /** The chrome around every shared page: a wordmark bar and a centred column. */
 const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="min-h-screen bg-bg text-text">
+    <meta name="referrer" content="no-referrer" />
     <header className="flex h-topbar items-center border-b border-line px-4 lg:px-6">
       <Wordmark size={18} />
     </header>
@@ -113,6 +123,13 @@ const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
       {children}
     </main>
   </div>
+);
+
+/** What the page shows until the link has opened. */
+const Opening: React.FC = () => (
+  <Frame>
+    <Spinner label="Opening this share link" />
+  </Frame>
 );
 
 /** Renders one status as the chip both the issue and the listing use. */
@@ -253,16 +270,13 @@ const SharedViewPanel: React.FC<{
   </section>
 );
 
-/** Reads a share token and renders the one issue or view it resolves to. */
-const SharedView: React.FC = () => {
-  const { token = '' } = useParams<{ token: string }>();
-  const hasToken = token !== '';
+/** Renders the one issue or view a share token resolves to. */
+const SharedTargetView: React.FC<{ token: string }> = ({ token }) => {
   const targetRead = usePolledQuery(
     ({ signal }) => getSharedTarget(token, signal),
     {
       parse: SharedTargetSchema,
       intervalMs: LOOKUP_POLL_MS,
-      enabled: hasToken,
       queryKey: sharedTargetKey(token),
     }
   );
@@ -314,15 +328,9 @@ const SharedView: React.FC = () => {
       });
   }, [token, cursor, isPaging]);
 
-  if (hasToken && state === 'loading') {
-    return (
-      <Frame>
-        <Spinner label="Opening this share link" />
-      </Frame>
-    );
-  }
+  if (state === 'loading') return <Opening />;
 
-  if (!hasToken || state === 'missing' || target === null) {
+  if (state === 'missing' || target === null) {
     return (
       <Frame>
         <NotShared />
@@ -360,6 +368,35 @@ const SharedView: React.FC = () => {
       )}
     </Frame>
   );
+};
+
+/**
+ * Moves the token out of the address and onto the history entry, then renders
+ * what it opens. The view is keyed by the token, so opening another link in the
+ * same tab starts afresh.
+ */
+const SharedView: React.FC = () => {
+  const { token: pathToken } = useParams<{ token: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const arriving = addressShareToken(location.hash, pathToken);
+  const token = heldShareToken(location.state);
+
+  useEffect(() => {
+    if (arriving === null) return;
+    const held: ShareTokenState = { shareToken: arriving };
+    void navigate(SHARED_PATH, { replace: true, state: held });
+  }, [arriving, navigate]);
+
+  if (arriving !== null) return <Opening />;
+  if (token === null) {
+    return (
+      <Frame>
+        <NotShared />
+      </Frame>
+    );
+  }
+  return <SharedTargetView key={token} token={token} />;
 };
 
 export default SharedView;
