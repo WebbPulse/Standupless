@@ -4,8 +4,9 @@ Until the planning postings are whole, projects, initiatives and documents are
 matched in memory, so each list costs a read of every row. The project,
 initiative, document and document comment hits share one read of each list, so a
 search lists projects and initiatives once however many kinds it answers. Once
-they are whole, a search reads the postings and its hits only, so its reads do
-not grow with the workspace.
+they are whole, a search reads the postings, its hits and one bounded query each
+of the newest projects, initiatives and documents, so its reads do not grow with
+the workspace.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from webbpulse.testing import DynamoDBReads, count_dynamodb_reads
 
-from app.common.db.dynamo.documents import Document, DocumentBody
+from app.common.db.dynamo.documents import DOCUMENT_RECENCY_INDEX, Document, DocumentBody
 from app.common.db.dynamo.planning import Initiative, initiative_key
 from scripts.backfill_planning_search import index_workspace
 from tests.domains.helpers import MEMBER, OWNER, sign_in
@@ -113,7 +114,10 @@ def _grow(repositories: Any, workspace: str, first: int, count: int) -> None:
 def test_posted_search_reads_the_same_however_many_rows_a_workspace_has(
     client: TestClient, workspace: str, repositories: Any
 ) -> None:
-    """Once the planning postings are whole, a search reads only its hits, so more rows cost no more reads."""
+    """Once the planning postings are whole, more rows cost a search no more reads.
+
+    The three planning queries are the newest projects, initiatives and documents, once each.
+    """
     _project(repositories, workspace, PROJECT, TEAM, name="Zephyr rollout")
     _initiative(repositories, workspace, name="Zephyr launch")
     repositories.documents.create(
@@ -131,6 +135,7 @@ def test_posted_search_reads_the_same_however_many_rows_a_workspace_has(
     _grow(repositories, workspace, 0, 2)
     index_workspace(repositories, workspace)
     repositories.search_index.mark_planning_ready()
+    repositories.documents.mark_recency_ready()
 
     small, small_payload = measure(client, workspace, "zephyr")
     _grow(repositories, workspace, 2, 10)
@@ -142,4 +147,4 @@ def test_posted_search_reads_the_same_however_many_rows_a_workspace_has(
         assert [row["name"] for row in payload["initiatives"]] == ["Zephyr launch"]
         assert [row["document_id"] for row in payload["documents"]] == [ZEPHYR_DOCUMENT]
     assert (large.count, large.keys) == (small.count, small.keys), (small.snapshot(), large.snapshot())
-    assert planning_queries(large) == []
+    assert sorted(planning_queries(large), key=str) == [None, None, DOCUMENT_RECENCY_INDEX]

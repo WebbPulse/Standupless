@@ -163,7 +163,12 @@ def document_recency(document: Document) -> str:
         `<updated_at>#<document_id>`, such as `2026-12-16T09:30:00.000000Z#01J...`.
     """
     edited = document.updated_at if document.updated_at.tzinfo else document.updated_at.replace(tzinfo=UTC)
-    return f"{edited.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%S.%fZ')}#{document.document_id}"
+    return f"{recency_bound(edited)}#{document.document_id}"
+
+
+def recency_bound(moment: datetime) -> str:
+    """The least range value a document edited at or after one aware moment sorts at."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def as_document_item(document: Document) -> dict[str, Any]:
@@ -311,6 +316,34 @@ class DocumentRepository:
             max_items=max_items,
         )
         return [Document.model_validate(dict(item)) for item in items if item.get("kind") == DOCUMENT]
+
+    def edited_since(self, workspace_id: str, since: datetime, *, limit: int) -> list[Document]:
+        """The workspace's documents created or edited since a moment, most recently edited first.
+
+        One query of `workspace_id-document_recency-index` once `recency_ready`
+        answers true. Before it, a read of every document, as the listing makes.
+
+        Args:
+            workspace_id: The workspace whose documents are read.
+            since: The earliest edit to answer.
+            limit: The most documents to answer.
+
+        Returns:
+            The documents found, at most `limit`.
+        """
+        if not workspace_id or limit <= 0:
+            return []
+        if not self.recency_ready():
+            rows = self.list_for_workspace(workspace_id)
+            recent = [row for row in rows if document_recency(row) >= recency_bound(since)]
+            return sorted(recent, key=document_recency, reverse=True)[:limit]
+        page = self._repository.query(
+            Key("workspace_id").eq(workspace_id) & Key(DOCUMENT_RECENCY_ATTRIBUTE).gte(recency_bound(since)),
+            index_name=DOCUMENT_RECENCY_INDEX,
+            limit=limit,
+            ascending=False,
+        )
+        return [Document.model_validate(dict(item)) for item in page.items if item.get("kind") == DOCUMENT]
 
     def page_for_workspace(
         self,

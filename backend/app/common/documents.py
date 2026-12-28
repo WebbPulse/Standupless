@@ -60,6 +60,8 @@ from app.common.db.dynamo.planning import Initiative, Project
 from app.common.db.dynamo.search_index import (
     DOCUMENT_OWN,
     DOCUMENT_PARENT,
+    RECENT_ROWS_MAX,
+    RECENT_WINDOW,
     PostingMatch,
     SearchQuery,
     document_doc,
@@ -606,8 +608,12 @@ def search_posted_documents(
     Ranked as `search_documents` ranks: documents matching on their own terms
     first, then those that need their parent's name, each group most recently
     edited first. Each hit is checked against the current row and its parent's
-    current name, so a stale posting never answers. Reads grow with the hits and
-    the parents they name, never with the workspace's documents.
+    current name, so a stale posting never answers. Documents edited in the last
+    `RECENT_WINDOW` are matched from their rows as well, so one is found before the
+    search consumer has posted it. Such a row must hold one of the query's words
+    itself, so its parent is read only when it could be a hit; a document matching
+    through its parent's name alone waits for its posting. Reads grow with the hits
+    and the parents they name, never with the workspace's documents.
 
     Args:
         repositories: The repositories to read from.
@@ -653,6 +659,16 @@ def search_posted_documents(
         through_parent,
         frozenset(doc for doc, _ in owned),
     )
+    seen = {doc for doc, _ in (*owned, *lent)}
+    recent = repositories.documents.edited_since(workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX)
+    for row in recent:
+        doc = document_doc(row.document_id, row.parent_kind, row.parent_id)
+        if doc in seen or not query.matches_some(row.terms):
+            continue
+        if own(row):
+            owned.append((doc, row))
+        elif through_parent(row):
+            lent.append((doc, row))
     rights = Rights(repositories, context)
     hits: list[DocumentSummaryRead] = []
     for group in (owned, lent):
