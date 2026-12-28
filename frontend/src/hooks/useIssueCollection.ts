@@ -601,6 +601,16 @@ interface GroupActivity {
 }
 
 /**
+ * Groups whose next page was asked for while the list's first read was still
+ * landing, to read once it has.
+ */
+interface AwaitedGroups {
+  /** The serialized key of the list they were asked for on. */
+  key: string;
+  statusIds: ReadonlySet<string>;
+}
+
+/**
  * Counts the rows of each status.
  *
  * @param issues - The rows.
@@ -825,6 +835,26 @@ export const useIssueCollection = (
     [workspaceId, queryJson, queryKey, markActivity]
   );
 
+  const awaitedRef = useRef<AwaitedGroups | null>(null);
+  const awaitGroup = useCallback(
+    (statusId: string): void => {
+      const held = awaitedRef.current;
+      const statusIds = held?.key === serializedKey ? held.statusIds : [];
+      awaitedRef.current = {
+        key: serializedKey,
+        statusIds: new Set([...statusIds, statusId]),
+      };
+    },
+    [serializedKey]
+  );
+  useEffect(() => {
+    if (!landed) return;
+    const awaited = awaitedRef.current;
+    awaitedRef.current = null;
+    if (awaited?.key !== serializedKey) return;
+    for (const statusId of awaited.statusIds) void fetchGroup(statusId);
+  }, [landed, serializedKey, fetchGroup]);
+
   const fetchMore = useCallback(async (): Promise<void> => {
     const key = JSON.stringify(queryKey);
     const held =
@@ -912,12 +942,22 @@ export const useIssueCollection = (
         isFetching: activity.fetching.has(statusId),
         error: activity.errors.get(statusId) ?? null,
         fetchNext: () => {
-          void fetchGroup(statusId);
+          if (loadingMore && group !== undefined) awaitGroup(statusId);
+          else void fetchGroup(statusId);
         },
       });
     }
     return loads;
-  }, [plan, local, issues, heldGroups, activity, fetchGroup]);
+  }, [
+    plan,
+    local,
+    issues,
+    heldGroups,
+    activity,
+    loadingMore,
+    awaitGroup,
+    fetchGroup,
+  ]);
 
   const remove = useCallback(
     async (ids: readonly string[]): Promise<void> => {
