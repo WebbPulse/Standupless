@@ -715,9 +715,11 @@ def _with_breached_sla(value: Any, issue_ids: frozenset[str]) -> Any:
 def breached_page(phone_page: Page, crowded_rows: CrowdedRows) -> Iterator[Page]:
     """The phone page, with its issue reads answered as if every crowded row had breached its SLA.
 
-    Teardown runs before `phone_page` closes the page. It removes the route and waits for the
-    handlers still running, because a `route.fetch()` that outlives its page is disposed under the
-    handler and fails whichever Playwright call the worker makes next, in another test.
+    Teardown runs before `phone_page` closes the page. It removes the route and ignores errors from
+    the handlers still running, because a `route.fetch()` that outlives its page is disposed under
+    the handler and would fail whichever Playwright call the worker makes next, in another test.
+    Waiting for them instead fails when several reads are in flight: removing the last route
+    releases the held requests, so a later handler finds its own already handled.
 
     Args:
         phone_page: The phone page, before navigation.
@@ -749,7 +751,7 @@ def breached_page(phone_page: Page, crowded_rows: CrowdedRows) -> Iterator[Page]
     try:
         yield phone_page
     finally:
-        phone_page.unroute_all(behavior="wait")
+        phone_page.unroute_all(behavior="ignoreErrors")
 
 
 @pytest.mark.parametrize("width", ROW_WIDTHS)
