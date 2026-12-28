@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from time import perf_counter
+from time import thread_time
 from typing import Callable
 
 import pytest
@@ -476,20 +476,20 @@ def test_only_a_closing_zone_name_is_dropped_from_a_timestamp(value: str, expect
 
 
 def _best_time(call: Callable[[str], object], text: str) -> float:
-    """The fastest of five runs, or the first run alone when it is already far too slow.
+    """The least CPU time of ten runs, stopping early once a run is already far too slow.
 
     Args:
         call: The parser to time.
         text: The input to give it.
 
     Returns:
-        Seconds taken.
+        Seconds of this thread's CPU time, so time spent descheduled is left out.
     """
     best = float("inf")
-    for _ in range(5):
-        started = perf_counter()
+    for _ in range(10):
+        started = thread_time()
         call(text)
-        best = min(best, perf_counter() - started)
+        best = min(best, thread_time() - started)
         if best > 0.5:
             break
     return best
@@ -509,13 +509,13 @@ def _best_time(call: Callable[[str], object], text: str) -> float:
 def test_a_crafted_cell_parses_in_linear_time(
     call: Callable[[str], object], prefix: str, filler: str, suffix: str
 ) -> None:
-    """A near miss filling the largest cell stays fast, and four times the text costs about four times as much."""
+    """A near miss filling the largest cell stays fast, and 16 times the text costs far less than 256 times as much."""
     largest = 256 * 1024
-    short = _best_time(call, prefix + filler * (largest // 4 // len(filler)) + suffix)
+    short = _best_time(call, prefix + filler * (largest // 16 // len(filler)) + suffix)
     long = _best_time(call, prefix + filler * (largest // len(filler)) + suffix)
-    ratio = long / max(short, 0.001)
+    ratio = long / max(short, 0.0001)
 
-    assert long < 0.5 and ratio < 8, f"{long:.3f}s at 256 KB, {ratio:.1f}x the time at 64 KB"
+    assert long < 0.5 and ratio < 64, f"{long:.3f}s at 256 KB, {ratio:.1f}x the time at 16 KB"
 
 
 @pytest.mark.parametrize(
