@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
@@ -638,7 +639,7 @@ def crowded_rows(api: Any, phone_workspace: PhoneWorkspace) -> CrowdedRows:
 
     The parent sits in another status group than all but one of its sub-issues, so those rows
     list apart from it and name it themselves, while the last one nests under it.
-    SLAs need a paid plan, so `_breach_slas` adds them to the list the page reads instead.
+    SLAs need a paid plan, so `breached_page` adds them to the list the page reads instead.
 
     Args:
         api: The signed-in API client.
@@ -710,47 +711,65 @@ def _with_breached_sla(value: Any, issue_ids: frozenset[str]) -> Any:
     return filled
 
 
-def _breach_slas(page: Page, issue_ids: frozenset[str]) -> None:
-    """Answer the page's issue reads with a breached SLA on the named issues.
+@pytest.fixture
+def breached_page(phone_page: Page, crowded_rows: CrowdedRows) -> Iterator[Page]:
+    """The phone page, with its issue reads answered as if every crowded row had breached its SLA.
+
+    Teardown runs before `phone_page` closes the page. It removes the route and waits for the
+    handlers still running, because a `route.fetch()` that outlives its page is disposed under the
+    handler and fails whichever Playwright call the worker makes next, in another test.
 
     Args:
-        page: The phone page, before navigation.
-        issue_ids: The issues to put past their deadline.
+        phone_page: The phone page, before navigation.
+        crowded_rows: The crowded issues; all but the parent get the SLA.
+
+    Yields:
+        The page, routed.
     """
+    issue_ids = frozenset(crowded_rows.issue_ids.values()) - {crowded_rows.issue_ids["parent"]}
 
     def answer(route: Route) -> None:
-        """Pass a write through, and fill the SLA fields into a read's JSON."""
+        """Fill the SLA fields into a read's JSON, and pass on a write or a read that cannot be fetched."""
         if route.request.method != "GET":
             route.continue_()
             return
-        response = route.fetch()
-        if not response.ok or "json" not in response.headers.get("content-type", ""):
-            route.fulfill(response=response)
+        try:
+            response = route.fetch()
+            is_json = response.ok and "json" in response.headers.get("content-type", "")
+            body = _with_breached_sla(response.json(), issue_ids) if is_json else None
+        except PlaywrightError:
+            route.continue_()
             return
-        route.fulfill(response=response, json=_with_breached_sla(response.json(), issue_ids))
+        if is_json:
+            route.fulfill(response=response, json=body)
+        else:
+            route.fulfill(response=response)
 
-    page.route(re.compile(r"/api/workspaces/[^/]+/issues(\?|$)"), answer)
+    phone_page.route(re.compile(r"/api/workspaces/[^/]+/issues(\?|$)"), answer)
+    try:
+        yield phone_page
+    finally:
+        phone_page.unroute_all(behavior="wait")
 
 
 @pytest.mark.parametrize("width", ROW_WIDTHS)
 def test_crowded_issue_rows_keep_a_readable_title(
-    phone_page: Page, phone_workspace: PhoneWorkspace, crowded_rows: CrowdedRows, width: int
+    breached_page: Page, phone_workspace: PhoneWorkspace, crowded_rows: CrowdedRows, width: int
 ) -> None:
     """STUP-1308: a parent key, an SLA and every chip leave a row's title readable, uncovered and in the row.
 
     Args:
-        phone_page: The phone page.
+        breached_page: The phone page, reading breached SLAs.
         phone_workspace: The seeded workspace.
         crowded_rows: The crowded issues.
         width: The phone width to measure at.
     """
-    _breach_slas(phone_page, frozenset(crowded_rows.issue_ids.values()) - {crowded_rows.issue_ids["parent"]})
-    phone_page.set_viewport_size({"width": width, "height": PHONE_HEIGHT})
-    phone_page.goto(f"/w/{phone_workspace.slug}/team/{crowded_rows.team_key}?props={EVERY_PROPERTY}")
-    _assert_mobile_shell(phone_page)
+    breached_page.set_viewport_size({"width": width, "height": PHONE_HEIGHT})
+    breached_page.goto(f"/w/{phone_workspace.slug}/team/{crowded_rows.team_key}?props={EVERY_PROPERTY}")
+    _assert_mobile_shell(breached_page)
     problems: list[str] = []
     for name, issue_id in crowded_rows.issue_ids.items():
-        row = phone_page.locator(f"[data-row-id='{issue_id}']")
+        row = breached_page.locator(f"[data-row-id='{issue_id}']")
         row.wait_for(state="visible")
         if name != "parent":
             row.locator("[data-sla-status='breached']").wait_for(state="attached")
