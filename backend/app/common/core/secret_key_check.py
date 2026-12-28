@@ -14,7 +14,7 @@ from typing import Final, Literal
 
 logger = logging.getLogger(__name__)
 
-SECRET_KEY_CHECK_EVENT: Final = "startup.secret_key_checked"
+STARTUP_CHECK_EVENT: Final = "startup.secret_key_checked"
 """The fixed event name a log query finds the result by."""
 
 COULD_NOT_CHECK: Final = "could_not_check"
@@ -70,11 +70,20 @@ def log_secret_key_check(read_secret_key: Callable[[], str]) -> None:
     """Log one event saying whether the configured key is a published literal.
 
     Never raises for a key it cannot read or compare, so startup continues either way.
+    Each branch names its own constant, so no value computed from the key reaches the logger.
 
     Args:
         read_secret_key: Returns the configured secret, or `""` when none is set.
     """
+    result = _check(read_secret_key)
+    outcome: SecretKeyCheckResult
+    if result is True:
+        outcome = True
+    elif result is False:
+        outcome = False
+    else:
+        outcome = COULD_NOT_CHECK
     logger.info(
         "secret key checked against known literals",
-        extra={"event": SECRET_KEY_CHECK_EVENT, "secret_key_known_literal": _check(read_secret_key)},
+        extra={"event": STARTUP_CHECK_EVENT, "secret_key_known_literal": outcome},
     )

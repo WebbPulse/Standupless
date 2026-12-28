@@ -15,7 +15,7 @@ from webbpulse.logging import JsonFormatter
 from app import lambda_api
 from app.common.composition.wiring import build_domain_app
 from app.common.core.config import settings
-from app.common.core.secret_key_check import COULD_NOT_CHECK, KNOWN_SECRET_KEY_LITERALS, SECRET_KEY_CHECK_EVENT
+from app.common.core.secret_key_check import COULD_NOT_CHECK, KNOWN_SECRET_KEY_LITERALS, STARTUP_CHECK_EVENT
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -28,7 +28,7 @@ FRAGMENT_LENGTH = 6
 
 def _check_events(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     """The secret key check records captured so far."""
-    return [record for record in caplog.records if getattr(record, "event", None) == SECRET_KEY_CHECK_EVENT]
+    return [record for record in caplog.records if getattr(record, "event", None) == STARTUP_CHECK_EVENT]
 
 
 def _assert_nothing_derived(record: logging.LogRecord, key: str) -> None:
