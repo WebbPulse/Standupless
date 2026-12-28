@@ -395,3 +395,108 @@ def test_har_keeps_no_token_code_state_or_signature() -> None:
     for secret in SECRETS:
         assert secret not in har
     assert "X-Amz-Signature" in har
+
+
+MADE_UP = "madeup-CREDENTIAL-1234567890"
+"""The one made-up value every credential position below holds."""
+
+CREDENTIAL_POSITIONS: dict[str, object] = {
+    "header map": {"requestHeaders": {"Authorization": f"Bearer {MADE_UP}", "Cookie": f"sid={MADE_UP}"}},
+    "header list": {"headers": [{"name": "Set-Cookie", "value": f"sid={MADE_UP}; HttpOnly"}]},
+    "header pair": {"entry": {"name": "Authorization", "value": f"Bearer {MADE_UP}"}},
+    "header field": {"Authorization": f"Bearer {MADE_UP}"},
+    "header line": {"message": f"sent Cookie: sid={MADE_UP}; theme={MADE_UP}"},
+    "cookie list": {"cookies": [{"name": "sid", "value": MADE_UP}]},
+    "request body": {"request": {"text": json.dumps({"email": "a@example.test", "password": MADE_UP})}},
+    "response body": {"content": {"text": json.dumps({"data": {"access_token": MADE_UP, "ids": [1]}})}},
+    "truncated body": {"text": '{"ok": true, "refresh_token": "' + MADE_UP},
+    "doubly encoded body": {"text": json.dumps(json.dumps({"client_secret": MADE_UP}))},
+    "local storage": {"localStorage": [{"name": "prefs", "value": MADE_UP}]},
+    "session storage": {"sessionStorage": {"prefs": MADE_UP}},
+    "password input": {"type": "password", "value": MADE_UP},
+    "nested credential": {"credentials": {"id": MADE_UP, "parts": [MADE_UP]}},
+    "secret key": {"aws_secret_access_key": MADE_UP},
+}
+"""A made-up credential in each place a trace or HAR file could hold one."""
+
+NET_CONSTANTS: dict[str, object] = {
+    "metadata": {
+        "net-constant-logEventTypes": {"AUTH_GENERATE_TOKEN": 251, "REQUEST_ALIVE": 0},
+        "net-constant-netError": {
+            "ERR_PKCS12_IMPORT_BAD_PASSWORD": -701,
+            "ERR_SSL_CLIENT_AUTH_CERT_NO_PRIVATE_KEY": -135,
+            "ERR_FAILED": -2,
+        },
+        "net-constant-quicError": {"QUIC_INVALID_NEW_TOKEN": 114},
+    }
+}
+"""Chrome's own constant tables, whose member names the upload scan reads as credentials."""
+
+
+def _live_credential_fields(node: object) -> list[str]:
+    """The names of credential fields still holding a value, by the upload scan's field rule.
+
+    Args:
+        node: A decoded document.
+
+    Returns:
+        The field names.
+    """
+    if isinstance(node, list):
+        return [name for item in node for name in _live_credential_fields(item)]
+    if not isinstance(node, dict):
+        return []
+    found = [name for item in node.values() for name in _live_credential_fields(item)]
+    for name, value in node.items():
+        normalized = name.lower().replace("_", "").replace("-", "")
+        if normalized.endswith(("token", "secret", "password", "privatekey", "secretaccesskey", "authorization")) and (
+            isinstance(value, int | float | str) and value not in {"", "[redacted]"}
+        ):
+            found.append(name)
+    return found
+
+
+@pytest.mark.parametrize("sanitize", ["sanitize_trace", "sanitize_har"])
+@pytest.mark.parametrize("position", CREDENTIAL_POSITIONS)
+def test_a_credential_is_redacted_wherever_it_sits(position: str, sanitize: str) -> None:
+    """A made-up credential in a header, body or storage field survives neither sanitizer."""
+    document = {"traceEvents": [{"name": "Event", "args": {"data": CREDENTIAL_POSITIONS[position]}}]}
+
+    sanitized = getattr(perf_trace, sanitize)(document)
+
+    assert MADE_UP not in json.dumps(sanitized)
+    assert _live_credential_fields(sanitized) == []
+
+
+def test_chrome_constants_named_like_credentials_are_redacted() -> None:
+    """The four constants that made the scan withhold every page trace no longer hold a value."""
+    assert len(_live_credential_fields(NET_CONSTANTS)) == 4
+
+    sanitized = perf_trace.sanitize_trace(NET_CONSTANTS)
+
+    assert _live_credential_fields(sanitized) == []
+    assert sanitized["metadata"]["net-constant-logEventTypes"]["REQUEST_ALIVE"] == 0
+    assert sanitized["metadata"]["net-constant-netError"]["ERR_FAILED"] == -2
+
+
+def test_the_har_keeps_its_required_fields_through_the_scrub() -> None:
+    """Scrubbing the HAR changes nothing the recorder already left empty."""
+    recorder = perf_trace.HarRecorder("home")
+    recorder.on_finished(FakeRequest())
+    document = recorder.document(started_ms=0.0, ready_ms=1.0)
+
+    assert perf_trace.sanitize_har(document) == document
+
+
+def test_the_written_har_is_scrubbed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A credential that did reach the recorder's document is not written out."""
+    monkeypatch.setattr(
+        perf_trace.HarRecorder, "document", lambda _self, **_times: {"log": {"entries": [CREDENTIAL_POSITIONS]}}
+    )
+    paths = perf_trace.trace_paths(tmp_path, "home")
+
+    perf_trace.capture_page_trace(
+        FakeBrowser(), FakeContext(), lambda: FakeReport(ready_ms=1.0), paths, "home", clock=lambda: 0.0
+    )
+
+    assert MADE_UP not in paths.har.read_text(encoding="utf-8")
