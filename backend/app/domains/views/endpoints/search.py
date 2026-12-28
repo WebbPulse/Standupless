@@ -55,6 +55,7 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.api.dependencies.scopes import PROJECTS_READ
 from app.common.api.schemas.documents import DocumentSummaryRead
 from app.common.date_resolution import read_resolution
+from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import Initiative, Project
 from app.common.db.dynamo.search_index import (
@@ -64,6 +65,8 @@ from app.common.db.dynamo.search_index import (
     PLANNING,
     PROJECT_NAME,
     PROJECT_TEXT,
+    RECENT_ROWS_MAX,
+    RECENT_WINDOW,
     PostingMatch,
     SearchQuery,
     comment_term,
@@ -131,6 +134,11 @@ class _Updated(Protocol):
 
 class _Named(Protocol):
     """A planning row search matches on its name and description."""
+
+    @property
+    def planning_key(self) -> str:
+        """The row's sort key, which tells it from every other row."""
+        ...
 
     @property
     def name(self) -> str:
@@ -477,12 +485,15 @@ def _named_posted(
     namespaces: tuple[str, str],
     fetch: Callable[[list[str]], dict[str, Named]],
     keep: Callable[[Named], bool],
+    recent: list[Named],
 ) -> list[Named]:
     """Rows matching the query from their postings: name matches walked first, the description to fill the page.
 
     Each fetched row is checked against its current text as well as `keep`, so a
     stale posting never answers, and reads grow with the hits rather than the
-    workspace's rows.
+    workspace's rows. `recent` holds the rows created too lately to count on the
+    search consumer having posted them, and those that match are added, so a row
+    is found from the moment it is created.
     """
     name_namespace, text_namespace = namespaces
     named = take_posted(
@@ -498,7 +509,14 @@ def _named_posted(
         lambda row: query.matches_text(row.name, row.description) and keep(row),
         frozenset(doc for doc, _ in named),
     )
-    return [row for _, row in (*named, *described)]
+    found = [row for _, row in (*named, *described)]
+    seen = {row.planning_key for row in found}
+    fresh = [
+        row
+        for row in recent
+        if row.planning_key not in seen and query.matches_text(row.name, row.description) and keep(row)
+    ]
+    return [*found, *fresh]
 
 
 def _project_hits(
@@ -531,6 +549,9 @@ def _project_hits(
             (PROJECT_NAME, PROJECT_TEXT),
             fetch,
             lambda row: bool(visible_project_teams(row, visible)),
+            repositories.planning.recent_projects(
+                context.workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX
+            ),
         )
         candidates = found
     else:
@@ -568,7 +589,15 @@ def _initiative_hits(
             return {row.initiative_id: row for row in repositories.planning.get_initiatives(context.workspace_id, ids)}
 
         candidates = _named_posted(
-            match, query, limit, (INITIATIVE_NAME, INITIATIVE_TEXT), fetch, lambda row: can_see_initiative(context, row)
+            match,
+            query,
+            limit,
+            (INITIATIVE_NAME, INITIATIVE_TEXT),
+            fetch,
+            lambda row: can_see_initiative(context, row),
+            repositories.planning.recent_initiatives(
+                context.workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX
+            ),
         )
     else:
         candidates = [

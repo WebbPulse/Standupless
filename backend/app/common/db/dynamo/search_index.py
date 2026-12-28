@@ -22,13 +22,16 @@ share the workspace's `PLANNING` slot, each kind under its own namespace: a
 project or initiative posts its name alone and its name with its description
 apart, so name matches can be read first, and a document posts its own words
 apart from the words of its parent's name. Search reads these postings only once
-the backfill has written the `planning_ready` marker.
+the backfill has written the `planning_ready` marker, and reads rows from the
+last `RECENT_WINDOW` directly beside them, since the consumer posts a new row
+seconds after it is written.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
 
 from boto3.dynamodb.conditions import Key
@@ -268,6 +271,12 @@ class SearchQuery:
         prefix = self.prefix
         return prefix is None or any(token.startswith(prefix) for token in held)
 
+    def matches_some(self, tokens: Iterable[str]) -> bool:
+        """Whether some terms hold at least one of the query's words, or a word the prefix starts."""
+        held = set(tokens)
+        prefix = self.prefix
+        return bool(self.words & held) or (prefix is not None and any(token.startswith(prefix) for token in held))
+
     def matches_text(self, *parts: str | None) -> bool:
         """Whether some text, tokenized as the index tokenizes it, matches the query."""
         return self.matches(_tokens(*parts))
@@ -413,6 +422,12 @@ DOCUMENT_TERM_CAP = 1000
 
 MOVES = "~moves"
 """The team slot holding how far each unfinished team move got, which no team id names and no search reads."""
+
+RECENT_WINDOW = timedelta(minutes=5)
+"""How far back a posted search also reads planning rows directly, well past the consumer's usual few seconds."""
+
+RECENT_ROWS_MAX = 100
+"""The most recent rows of one kind a posted search reads directly, newest first."""
 
 PLANNING_READY_PARTITION = "_migrations"
 """The partition the planning backfill's marker lives in, which no workspace id names."""
