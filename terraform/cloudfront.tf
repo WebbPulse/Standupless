@@ -70,6 +70,7 @@ locals {
     "'sha256-sPzfPNHQfqNsP+Y1/h5pToifvmVhLmykN+PjzZoRGls='",
     "'sha256-WzFm13Km/xTT5Nnqv/eZvRg5zFDyHXiRlwyFEtb6joo='",
     "'sha256-hJDdZrhYO/Sz0zRsk7PDpi1eKISqDF3mDuMaO05uz8Q='",
+    "'sha256-7y11iL3EEXHE6qKG6oIk8Cs56YDSzVCdjtiF9H6SwkQ='",
   ]
 }
 

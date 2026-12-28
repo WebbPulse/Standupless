@@ -19,6 +19,7 @@ import react from '@vitejs/plugin-react-swc';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { apiProxy, devWatch } from './devProxy.ts';
 import { prerender } from './prerender.ts';
+import { withBootRefresh } from './src/lib/bootRefreshScript.ts';
 
 /** The merged OpenAPI document the backend commits and its tests keep current. */
 const OPENAPI_SOURCE = fileURLToPath(
@@ -279,6 +280,18 @@ const isMermaidModule = (id: string): boolean => {
   return name !== null && MERMAID_ONLY.has(name);
 };
 
+/**
+ * Writes the early session refresh into the app shell, so a workspace page
+ * restores its session while its bundle downloads.
+ */
+const bootRefresh = (apiUrl: string | undefined): Plugin => ({
+  name: 'standupless-boot-refresh',
+  transformIndexHtml: {
+    order: 'pre',
+    handler: (html) => withBootRefresh(html, apiUrl),
+  },
+});
+
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env };
   const watch = devWatch(env);
@@ -293,6 +306,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       openapiDocument(),
       mobileAssociations(),
+      bootRefresh(env.VITE_API_URL),
       prerender(),
     ],
     server: {
