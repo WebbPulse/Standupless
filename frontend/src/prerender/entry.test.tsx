@@ -50,7 +50,7 @@ describe('buildSite', () => {
     expect(file('refunds/index.html')).toContain(
       'Cancellation and Refund Policy'
     );
-    expect(file('contact/index.html')).toContain('support@webbpulse.com');
+    expect(file('contact/index.html')).toContain('support@standupless.dev');
     expect(file('download/index.html')).toContain(
       'releases/download/desktop-latest/Standupless-mac.dmg'
     );
