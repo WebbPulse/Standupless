@@ -618,8 +618,9 @@ locals {
         })
         } : name == "integrations-stream-consumer" && local.integrations_stream_enabled ? {
         issues = merge(local.lambda_domain_stream_defaults, {
-          stream_arn      = module.dynamodb.stream_arns["issues"]
-          filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          stream_arn                         = module.dynamodb.stream_arns["issues"]
+          filter_patterns                    = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          maximum_batching_window_in_seconds = 0
         })
         comments = merge(local.lambda_domain_stream_defaults, {
           stream_arn      = module.dynamodb.stream_arns["comments"]
