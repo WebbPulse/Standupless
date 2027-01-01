@@ -1,0 +1,84 @@
+name: Desktop packaged check
+
+on:
+  push:
+    branches: [tw/desktop-packaged-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-packaged-check
+  cancel-in-progress: true
+
+jobs:
+  open:
+    name: Build and open the packaged macOS app
+    runs-on: macos-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the probe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: probe
+
+      - name: Read the commit to build
+        id: target
+        run: echo "sha=$(tr -d '[:space:]' < probe/desktop-check/target)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the commit to build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ steps.target.outputs.sha }}
+          path: app
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
+          aws-region: us-west-2
+
+      - name: Log in to CodeArtifact
+        env:
+          DOMAIN_OWNER: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+        run: |
+          aws codeartifact login --tool npm --domain webbpulse \
+            --domain-owner "$DOMAIN_OWNER" --repository npm \
+            --namespace @webbpulse --region us-west-2
+
+      - name: Build the packaged app without publishing
+        working-directory: app/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --config electron-builder.config.cjs --mac zip --universal --publish never
+
+      - name: Open the packaged app and read its sign-in page
+        run: |
+          set -euo pipefail
+          git -C app rev-parse HEAD
+          mkdir out unzipped
+          ditto -x -k app/desktop/release/production/*-mac.zip unzipped
+          echo "Electron $(defaults read "$PWD/unzipped/Standupless.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/Info.plist" CFBundleVersion)"
+          node probe/desktop-check/probe.mjs "unzipped/Standupless.app/Contents/MacOS/Standupless" out
+
+      - name: Keep the screenshot and the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-packaged-check
+          path: out
+          retention-days: 7
