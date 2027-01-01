@@ -24,7 +24,12 @@ const { initialize, parse, render } = vi.hoisted(() => ({
 }));
 
 vi.mock('mermaid', () => ({
-  default: { initialize, parse, render },
+  default: {
+    initialize,
+    parse,
+    render,
+    registerPlugins: () => Promise.resolve(),
+  },
 }));
 
 beforeEach(() => {
