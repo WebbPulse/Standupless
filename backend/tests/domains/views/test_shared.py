@@ -12,6 +12,7 @@ because each distinction would be a signal about what exists.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -464,6 +465,24 @@ def test_a_shared_issue_carries_tokens_for_its_embeds(
     assert list(media) == ["01JBATTACHMENT0000000000A1"]
     grant = read_media_token(media["01JBATTACHMENT0000000000A1"], workspace, "01JBATTACHMENT0000000000A1")
     assert grant.issue_id == issue["id"]
+
+
+def test_a_shared_issue_says_when_its_files_open_again(
+    client: TestClient, issues_client: TestClient, workspace: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A workspace out of downloads tells an anonymous reader until when, and only when there are embeds."""
+    until = datetime(2027, 2, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.domains.views.endpoints.shared.downloads_blocked_until", lambda *_: until)
+    sign_in(issues_client, MEMBER)
+    embed = f"![shot](/api/workspaces/{workspace}/attachments/01JBATTACHMENT0000000000A1/content?issue_id=x)"
+    answers = []
+    for body in (embed, "Just text"):
+        issue = seed_issue(issues_client, workspace, title="Shared", body=body)
+        link = mint(client, workspace, target_type="issue", target_id=issue["id"])
+        answers.append(client.post("/api/shared/issue", json={"token": link["token"]}).json())
+
+    assert datetime.fromisoformat(answers[0]["downloads_blocked_until"]) == until
+    assert answers[1]["downloads_blocked_until"] is None
 
 
 def test_a_shared_issue_without_embeds_carries_no_tokens(

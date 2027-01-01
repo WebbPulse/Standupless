@@ -169,6 +169,7 @@ const inboxKinds = every<InboxKind>()([
   'import_failed',
   'app_approval_requested',
   'app_approval_decided',
+  'download_limit_near',
 ]);
 
 const releaseSources = every<ReleaseSource>()([

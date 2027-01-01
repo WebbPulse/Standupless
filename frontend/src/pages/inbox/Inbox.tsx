@@ -153,6 +153,7 @@ import { pushUndo, UNDO_TOAST_MS } from '../../lib/undo';
 import {
   connectedAppsPath,
   documentPath,
+  billingSettingsPath,
   exportSettingsPath,
   importSettingsPath,
   initiativePath,
@@ -288,9 +289,16 @@ const isImportRow = (row: NotificationRead): boolean =>
 const isAppApprovalRow = (row: NotificationRead): boolean =>
   row.kind === 'app_approval_requested' || row.kind === 'app_approval_decided';
 
-/** Whether a row is a workspace notice with its own settings page: an export, an import or an app approval. */
+/** Whether a row warns an admin that the month's downloads are running out. */
+const isDownloadLimitRow = (row: NotificationRead): boolean =>
+  row.kind === 'download_limit_near';
+
+/** Whether a row is a workspace notice with its own settings page: an export, an import, an app approval or a download warning. */
 const isJobRow = (row: NotificationRead): boolean =>
-  isExportRow(row) || isImportRow(row) || isAppApprovalRow(row);
+  isExportRow(row) ||
+  isImportRow(row) ||
+  isAppApprovalRow(row) ||
+  isDownloadLimitRow(row);
 
 /**
  * Whether a row is a team's scheduled standup digest. Its `issue_key` carries
@@ -404,13 +412,15 @@ const rowPath = (slug: string, row: NotificationRead): string =>
                       ? importSettingsPath(slug)
                       : isAppApprovalRow(row)
                         ? connectedAppsPath(slug)
-                        : isStandupRow(row)
-                          ? `${teamStandupPath(slug, row.issue_key)}${
-                              row.standup_date
-                                ? `?date=${encodeURIComponent(row.standup_date)}`
-                                : ''
-                            }`
-                          : issuePath(slug, row.issue_key);
+                        : isDownloadLimitRow(row)
+                          ? billingSettingsPath(slug)
+                          : isStandupRow(row)
+                            ? `${teamStandupPath(slug, row.issue_key)}${
+                                row.standup_date
+                                  ? `?date=${encodeURIComponent(row.standup_date)}`
+                                  : ''
+                              }`
+                            : issuePath(slug, row.issue_key);
 
 /** Props for ReminderPane: the selected row and how to leave it. */
 interface ReminderPaneProps {
@@ -706,6 +716,11 @@ const JOB_NOTICE_COPY: Partial<Record<InboxKind, JobNoticeCopy>> = {
     label: 'App approval notice',
     hint: 'Connected apps shows the decision and its reason.',
     action: 'Open connected apps',
+  },
+  download_limit_near: {
+    label: 'Download limit notice',
+    hint: 'At the limit, issues still open and read as usual, and images and files return when the month resets.',
+    action: 'View usage',
   },
 };
 

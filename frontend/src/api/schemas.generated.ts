@@ -1740,6 +1740,7 @@ export const NotificationReadSchema = z.looseObject({
     'import_failed',
     'app_approval_requested',
     'app_approval_decided',
+    'download_limit_near',
   ]),
   new_value: z.string().nullable().default(null),
   notification_id: z.string(),
@@ -2776,6 +2777,7 @@ export const ManifestStartSchema = z.looseObject({
 
 /** Media tokens for the file attachments on one issue, keyed by attachment id. */
 export const MediaTokensReadSchema = z.looseObject({
+  downloads_blocked_until: z.string().nullable().default(null),
   expires_at: z.string(),
   tokens: z.record(z.string(), z.string()),
 });
@@ -3848,6 +3850,7 @@ export const SharedIssueSchema = z.looseObject({
   body: z.string(),
   comments: z.array(SharedCommentSchema).default(() => []),
   created_at: z.string(),
+  downloads_blocked_until: z.string().nullable().default(null),
   due_date: z.string().nullable().default(null),
   estimate: z.number().nullable().default(null),
   issue_key: z.string(),
@@ -4183,8 +4186,16 @@ export const StatusListReadSchema = z.looseObject({
   statuses: z.array(StatusReadSchema),
 });
 
-/** The workspace's pooled attachment storage: what its uploads hold against its plan. */
+/** The attachment bytes a workspace downloaded in this UTC calendar month. */
+export const DownloadUsageReadSchema = z.looseObject({
+  limit_bytes: z.number(),
+  resets_at: z.string(),
+  used_bytes: z.number(),
+});
+
+/** The workspace's pooled attachment storage and downloads, against what its plan allows. */
 export const StorageUsageReadSchema = z.looseObject({
+  downloads: DownloadUsageReadSchema.nullable().default(null),
   limit_bytes: z.number(),
   plan: z.string(),
   used_bytes: z.number(),
@@ -4868,6 +4879,7 @@ export const UserReadSchema = z.looseObject({
         'import_failed',
         'app_approval_requested',
         'app_approval_decided',
+        'download_limit_near',
       ])
     )
     .default(() => []),

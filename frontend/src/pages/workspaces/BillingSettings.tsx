@@ -185,14 +185,63 @@ const CurrentPlan: React.FC<{
   );
 };
 
-/** The pooled storage bar and the plan's other limits. */
+/** Props for UsageMeter. */
+interface UsageMeterProps {
+  title: string;
+  /** What the bar is called to a screen reader. */
+  label: string;
+  /** The bytes in use, or null while they are not known. */
+  used: number | null;
+  limit: number;
+  note: string;
+}
+
+/** One pooled limit in bytes, as a bar and how much of it is used. */
+const UsageMeter: React.FC<UsageMeterProps> = ({
+  title,
+  label,
+  used,
+  limit,
+  note,
+}) => {
+  const percent = usagePercent(used ?? 0, limit);
+  return (
+    <div className="space-y-2 rounded-md border border-line px-4 py-3">
+      <div className="flex items-baseline justify-between text-sm">
+        <span className="font-medium">{title}</span>
+        <span className="text-text-muted">
+          {used === null
+            ? `${formatBytes(limit)} included`
+            : `${formatBytes(used)} of ${formatBytes(limit)}`}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        className="h-1.5 w-full overflow-hidden rounded-full bg-raised"
+      >
+        <div
+          className={cn(
+            'h-full rounded-full',
+            percent >= 90 ? 'bg-danger' : 'bg-accent'
+          )}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p className="text-xs text-text-faint">{note}</p>
+    </div>
+  );
+};
+
+/** The pooled storage and download bars and the plan's other limits. */
 const Usage: React.FC<{
   billing: BillingRead;
   storage: StorageUsageRead | null;
 }> = ({ billing, storage }) => {
-  const limit = storage?.limit_bytes ?? billing.storage_bytes;
-  const used = storage?.used_bytes ?? 0;
-  const percent = usagePercent(used, limit);
+  const downloads = storage?.downloads ?? null;
   const guests = billing.guests_per_seat * Math.max(1, billing.seats_in_use);
   const features = billing.features.map(
     (feature) => FEATURE_LABELS[feature] ?? feature
@@ -205,35 +254,22 @@ const Usage: React.FC<{
         title="Usage"
         description="What the plan allows and how much of it is in use."
       />
-      <div className="space-y-2 rounded-md border border-line px-4 py-3">
-        <div className="flex items-baseline justify-between text-sm">
-          <span className="font-medium">Storage</span>
-          <span className="text-text-muted">
-            {storage === null
-              ? `${formatBytes(limit)} included`
-              : `${formatBytes(used)} of ${formatBytes(limit)}`}
-          </span>
-        </div>
-        <div
-          role="progressbar"
-          aria-label="Storage used"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="h-1.5 w-full overflow-hidden rounded-full bg-raised"
-        >
-          <div
-            className={cn(
-              'h-full rounded-full',
-              percent >= 90 ? 'bg-danger' : 'bg-accent'
-            )}
-            style={{ width: `${percent}%` }}
-          />
-        </div>
-        <p className="text-xs text-text-faint">
-          Attachments across every team count toward one pool.
-        </p>
-      </div>
+      <UsageMeter
+        title="Storage"
+        label="Storage used"
+        used={storage?.used_bytes ?? null}
+        limit={storage?.limit_bytes ?? billing.storage_bytes}
+        note="Attachments across every team count toward one pool."
+      />
+      {downloads !== null && (
+        <UsageMeter
+          title="Downloads this month"
+          label="Downloads used this month"
+          used={downloads.used_bytes}
+          limit={downloads.limit_bytes}
+          note={`Images and files opened by anyone count. Resets on ${formatDate(downloads.resets_at) ?? 'the first of the month'}.`}
+        />
+      )}
       <dl className="grid grid-cols-[1fr_max-content] gap-x-6 gap-y-2 rounded-md border border-line px-4 py-3 text-sm">
         {Object.entries(billing.limits).map(([resource, value]) => (
           <React.Fragment key={resource}>

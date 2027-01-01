@@ -42,14 +42,16 @@ export const IssueMediaProvider: React.FC<IssueMediaProviderProps> = ({
     }
   );
   const tokens = data?.tokens;
+  const blockedUntil = data?.downloads_blocked_until ?? null;
   const value = useMemo<MediaContextValue>(
     () => ({
       tokens: tokens ?? {},
       refresh: () => {
         invalidateQueries(mediaTokensKey(issueId));
       },
+      blockedUntil,
     }),
-    [tokens, issueId]
+    [tokens, issueId, blockedUntil]
   );
   return (
     <MediaContext.Provider value={value}>{children}</MediaContext.Provider>

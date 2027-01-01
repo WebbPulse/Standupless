@@ -483,7 +483,19 @@ def _integrations_unprefixed_routers(settings: "Any") -> "Sequence[APIRouter]":
     ]
 
 
-_DISCUSSION_REPOSITORIES = ("comments", "reactions", "attachments", "agent_sessions", "subscriptions", "activity")
+_DISCUSSION_REPOSITORIES = (
+    "comments",
+    "reactions",
+    "attachments",
+    "agent_sessions",
+    "subscriptions",
+    "activity",
+    "inbox",
+)
+"""What the discussion image writes.
+
+`inbox` is for the notice that tells a workspace's admins its downloads are running out.
+"""
 
 _DISCUSSION_READ_REPOSITORIES = (
     "memberships",

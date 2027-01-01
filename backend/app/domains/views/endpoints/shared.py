@@ -29,6 +29,7 @@ from app.common.api.dependencies.repositories import Repositories, get_repositor
 from app.common.api.pagination import decode_offset_cursor, encode_offset_cursor
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.share_links import ShareLinkView
+from app.common.download_allowance import downloads_blocked_until
 from app.common.issue_filters import UnknownStatusCategory
 from app.common.issue_keys import current
 from app.domains.views.schemas.share import (
@@ -158,6 +159,8 @@ def _issue_of(repositories: Repositories, token: str) -> SharedIssue:
         comments=comment_reads(comments, authors),
     )
     shared.media = shared_media(link.workspace_id, issue.issue_id, [issue.body or "", *(row.body for row in comments)])
+    if shared.media:
+        shared.downloads_blocked_until = downloads_blocked_until(repositories, link.workspace_id)
     return shared
 
 

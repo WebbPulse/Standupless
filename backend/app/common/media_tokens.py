@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Iterable
+from datetime import datetime, timedelta, timezone
+from typing import Iterable, Optional
 
 from webbpulse.security import ExpiredToken, InvalidToken, create_token, decode_token
 
@@ -35,6 +35,14 @@ MEDIA_TOKEN_TTL_SECONDS = 3600
 
 An hour covers a page left open through a meeting, and the frontend refreshes well
 before it runs out. A copied URL is a credential only for that long.
+"""
+
+MEDIA_TOKEN_WINDOW_SECONDS = 900
+"""How long every mint for one attachment answers the same token.
+
+The token is part of the content URL, so a browser reuses the redirect and the file it
+already holds only while the token stays the same. Each token counts from the start of
+its window, so it always has at least three quarters of an hour left when it is minted.
 """
 
 MAX_MEDIA_TOKENS = 200
@@ -63,13 +71,25 @@ class MediaGrant:
     attachment_id: str
 
 
-def mint_media_token(workspace_id: str, issue_id: str, attachment_id: str) -> str:
-    """Sign one media token for one attachment on one issue."""
+def _window_start(now: Optional[datetime] = None) -> datetime:
+    """The start of the window holding `now`, which every token minted in it counts from."""
+    seconds = int((now or datetime.now(timezone.utc)).timestamp())
+    return datetime.fromtimestamp(seconds - seconds % MEDIA_TOKEN_WINDOW_SECONDS, tz=timezone.utc)
+
+
+def media_tokens_expire_at(now: Optional[datetime] = None) -> datetime:
+    """When a token minted at `now` stops opening its attachment."""
+    return _window_start(now) + timedelta(seconds=MEDIA_TOKEN_TTL_SECONDS)
+
+
+def mint_media_token(workspace_id: str, issue_id: str, attachment_id: str, *, now: Optional[datetime] = None) -> str:
+    """Sign one media token for one attachment on one issue, the same one all through a window."""
     return create_token(
         {"workspace_id": workspace_id, "issue_id": issue_id, "attachment_id": attachment_id},
         settings.SECRET_KEY,
         expires_in=timedelta(seconds=MEDIA_TOKEN_TTL_SECONDS),
         audience=MEDIA_AUDIENCE,
+        now=_window_start(now),
     )
 
 

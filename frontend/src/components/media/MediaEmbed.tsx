@@ -5,13 +5,19 @@
  * short lived signed URL and never the bare stored path. An image shows at its
  * natural size capped to the width of the text, and a video with the browser's
  * own controls.
+ *
+ * Every fetch of a signed URL counts toward the workspace's monthly downloads,
+ * so an embed that has loaded keeps its URL when the page's tokens are read
+ * again, and a video fetches nothing until it is played. Once the downloads are
+ * used up an image the browser still holds shows as usual, and any other embed
+ * says when files open again.
  */
 
 import type React from 'react';
 import { useState } from 'react';
 import { LuFile, LuImageOff } from 'react-icons/lu';
 import { cn } from '@webbpulse/ui';
-import { useMediaUrl } from '../../lib/mediaContext';
+import { useMedia, useMediaUrl } from '../../lib/mediaContext';
 import type { MediaKind } from '../../lib/media';
 
 /** Props for MediaEmbed. */
@@ -30,12 +36,27 @@ const Placeholder: React.FC<{ label: string; failed: boolean }> = ({
   <span
     role="img"
     aria-label={label}
-    className="inline-flex h-24 w-full max-w-sm items-center justify-center gap-2 rounded-md border border-line bg-raised align-middle text-xs text-text-faint"
+    className="inline-flex h-24 w-full max-w-sm items-center justify-center gap-2 rounded-md border border-line bg-raised px-3 align-middle text-xs text-text-faint"
   >
-    {failed && <LuImageOff aria-hidden="true" className="h-4 w-4" />}
+    {failed && <LuImageOff aria-hidden="true" className="h-4 w-4 shrink-0" />}
     {label}
   </span>
 );
+
+/** What a blocked embed or file says, with the day files open again. */
+const blockedLabel = (blockedUntil: string): string => {
+  const day = new Date(blockedUntil).toLocaleDateString(undefined, {
+    month: 'long',
+    day: 'numeric',
+  });
+  return `Monthly download limit reached. Files open again on ${day}.`;
+};
+
+/** The URL an embed loaded, and the stored target it was loaded for. */
+interface LoadedMedia {
+  src: string;
+  url: string;
+}
 
 /** An embedded image or video. */
 export const MediaEmbed: React.FC<MediaEmbedProps> = ({
@@ -44,7 +65,10 @@ export const MediaEmbed: React.FC<MediaEmbedProps> = ({
   alt,
   className,
 }) => {
-  const url = useMediaUrl(src);
+  const freshUrl = useMediaUrl(src);
+  const { blockedUntil, refresh } = useMedia();
+  const [loaded, setLoaded] = useState<LoadedMedia | null>(null);
+  const url = loaded?.src === src ? loaded.url : freshUrl;
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const noun = kind === 'video' ? 'Video' : 'Image';
   const name = alt === '' ? noun : alt;
@@ -53,22 +77,37 @@ export const MediaEmbed: React.FC<MediaEmbedProps> = ({
     return <Placeholder label={`Loading ${name}`} failed={false} />;
   }
   if (failedUrl === url) {
-    return <Placeholder label={`${noun} unavailable`} failed />;
+    return (
+      <Placeholder
+        label={
+          blockedUntil === null
+            ? `${noun} unavailable`
+            : blockedLabel(blockedUntil)
+        }
+        failed
+      />
+    );
   }
   const fail = (): void => {
     setFailedUrl(url);
+    setLoaded(null);
+    if (blockedUntil === null) refresh();
+  };
+  const keep = (): void => {
+    setLoaded({ src, url });
   };
   if (kind === 'video') {
     return (
       <video
         src={url}
         controls
-        preload="metadata"
+        preload="none"
         aria-label={name}
         className={cn(
           'inline-block max-h-[32rem] max-w-full rounded-md border border-line bg-black align-middle',
           className
         )}
+        onLoadedMetadata={keep}
         onError={fail}
       />
     );
@@ -82,6 +121,7 @@ export const MediaEmbed: React.FC<MediaEmbedProps> = ({
         'inline-block h-auto max-w-full rounded-md border border-line align-middle',
         className
       )}
+      onLoad={keep}
       onError={fail}
     />
   );
@@ -99,16 +139,19 @@ export const AttachmentLink: React.FC<AttachmentLinkProps> = ({
   children,
 }) => {
   const url = useMediaUrl(href);
+  const { blockedUntil } = useMedia();
   const chip =
     'inline-flex max-w-full items-center gap-1 rounded-sm border border-line bg-raised px-1.5 align-middle text-xs leading-5 text-text';
   const icon = (
     <LuFile aria-hidden="true" className="h-3 w-3 shrink-0 text-text-faint" />
   );
-  if (url === null) {
+  if (url === null || blockedUntil !== null) {
+    const reason = blockedUntil === null ? null : blockedLabel(blockedUntil);
     return (
-      <span className={cn(chip, 'text-text-muted')}>
+      <span className={cn(chip, 'text-text-muted')} title={reason ?? undefined}>
         {icon}
         <span className="truncate">{children}</span>
+        {reason !== null && <span className="sr-only">{reason}</span>}
       </span>
     );
   }

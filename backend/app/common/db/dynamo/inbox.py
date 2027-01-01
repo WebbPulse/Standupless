@@ -292,6 +292,9 @@ class Notification(BaseModel):
     A third-party app approval row, `app_approval_requested` for an admin or
     `app_approval_decided` for the requester, carries an empty `team_id`, the app's
     name in `issue_title`, and the request reason or the decision in `new_value`.
+
+    A `download_limit_near` row for an admin carries an empty `team_id` and its whole
+    sentence in `issue_title`.
     """
 
     ws_user: str

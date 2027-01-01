@@ -1091,6 +1091,12 @@ class DownloadRead(TypedDict):
     url: str
 
 
+class DownloadUsageRead(TypedDict):
+    limit_bytes: int
+    resets_at: str
+    used_bytes: int
+
+
 class DraftRead(TypedDict):
     body: str
     created_at: str
@@ -1916,6 +1922,7 @@ class ManifestStart(TypedDict):
 
 
 class MediaTokensRead(TypedDict):
+    downloads_blocked_until: NotRequired[str | None]
     expires_at: str
     tokens: dict[str, str]
 
@@ -3469,6 +3476,7 @@ class StatusUpdate(TypedDict):
 
 
 class StorageUsageRead(TypedDict):
+    downloads: NotRequired[DownloadUsageRead | None]
     limit_bytes: int
     plan: str
     used_bytes: int
@@ -5731,6 +5739,7 @@ class SharedIssue(TypedDict):
     body: str
     comments: NotRequired[list[SharedComment]]
     created_at: str
+    downloads_blocked_until: NotRequired[str | None]
     due_date: NotRequired[str | None]
     estimate: NotRequired[float | None]
     issue_key: str

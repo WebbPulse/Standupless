@@ -167,7 +167,11 @@ const NotShared: React.FC = () => (
  */
 const SharedIssuePanel: React.FC<{ issue: SharedIssueRead }> = ({ issue }) => (
   <MediaContext.Provider
-    value={{ tokens: issue.media ?? {}, refresh: () => undefined }}
+    value={{
+      tokens: issue.media ?? {},
+      refresh: () => undefined,
+      blockedUntil: issue.downloads_blocked_until ?? null,
+    }}
   >
     <article className="space-y-6">
       <header className="space-y-2">

@@ -138,6 +138,32 @@ beforeEach(() => {
 });
 
 describe('the plan and usage', () => {
+  it('leaves downloads out when the plan does not cap them', async () => {
+    renderPage();
+    await screen.findByRole('progressbar', { name: 'Storage used' });
+    expect(screen.queryByText('Downloads this month')).not.toBeInTheDocument();
+  });
+
+  it("shows the month's downloads when the plan caps them", async () => {
+    getStorageUsage.mockResolvedValue({
+      plan: 'free',
+      used_bytes: 0,
+      limit_bytes: 500 * 1024 ** 2,
+      downloads: {
+        used_bytes: 256 * 1024 ** 2,
+        limit_bytes: 1024 ** 3,
+        resets_at: '2027-02-01T00:00:00Z',
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('256 MB of 1 GB')).toBeInTheDocument();
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloads used this month' })
+    ).toHaveAttribute('aria-valuenow', '25');
+  });
+
   it('shows the plan, the seats and the storage in use to any member', async () => {
     useWorkspaceMock.mockReturnValue(resolved('member'));
     renderPage();

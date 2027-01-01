@@ -20,10 +20,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.common import discussion_rules, plan_limits
+from app.common.core.config import settings
 from app.common.db.dynamo.activity import as_activity
 from app.common.db.dynamo.attachments import Attachment, build_attachment, object_key
+from app.common.db.dynamo.client import get_client, table_name
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.issues import Issue
+from app.common.db.dynamo.tables import RATE_LIMITS
+from app.common.download_allowance import reset_download_allowance
 from app.common.upload_rules import MAX_UPLOAD_BYTES
 from app.common.upload_ticket import read_ticket
 from app.domains.integrations.mcp.attachment_tools import (
@@ -729,3 +733,31 @@ def test_delete_attachment_is_flagged_destructive() -> None:
     from app.domains.integrations.mcp.tools import TOOLS_BY_NAME
 
     assert TOOLS_BY_NAME["delete_attachment"].destructive is True
+
+
+@pytest.mark.parametrize("as_url", [False, True])
+def test_a_spent_month_of_downloads_is_a_clear_tool_error(
+    client: TestClient,
+    repositories: Any,
+    issue: Issue,
+    attachments_bucket: str,
+    monkeypatch: pytest.MonkeyPatch,
+    as_url: bool,
+) -> None:
+    """Inline images and URLs both count, and the refusal says which limit was reached."""
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    monkeypatch.setattr(plan_limits, "PRO_ERA_FREE_MONTHLY_DOWNLOAD_BYTES", len(PNG))
+    name = table_name(RATE_LIMITS)
+    if name not in get_client().list_tables()["TableNames"]:
+        get_client().create_table(**RATE_LIMITS.create_table_request(name))
+    reset_download_allowance()
+    image = stored_file(repositories, WORKSPACE, issue, "screenshot.png", PNG, "image/png")
+    secret = mint_for(repositories, MEMBER, READ)
+    arguments = {"issue_id": "ABC-1", "attachment_id": image.attachment_id, "as_url": as_url}
+
+    assert tool(client, secret, "get_attachment", arguments).json()["result"]["isError"] is False
+    text = refusal(tool(client, secret, "get_attachment", arguments))
+
+    reset_download_allowance()
+    assert "download" in text

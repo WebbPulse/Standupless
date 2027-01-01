@@ -14,12 +14,15 @@ export interface MediaContextValue {
   tokens: Readonly<Record<string, string>>;
   /** Asks for a fresh token read, after an upload names a new attachment. */
   refresh: () => void;
+  /** When files open again, or null while the workspace has downloads left. */
+  blockedUntil: string | null;
 }
 
 /** No tokens and nothing to refresh, for a surface outside any issue. */
 const EMPTY: MediaContextValue = {
   tokens: {},
   refresh: () => undefined,
+  blockedUntil: null,
 };
 
 /** The media context. Provided per issue page and per share view. */

@@ -32,6 +32,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   import_failed: 'Import failed',
   app_approval_requested: 'App approval requested',
   app_approval_decided: 'App approval decided',
+  download_limit_near: 'Downloads running out',
   review_requested: 'Review requested',
   triage_new: 'New in triage',
   view_issue_added: 'New issue in view',
@@ -75,6 +76,7 @@ const STANDALONE_KINDS: ReadonlySet<InboxKind> = new Set<InboxKind>([
   'import_failed',
   'app_approval_requested',
   'app_approval_decided',
+  'download_limit_near',
 ]);
 
 /** Kinds about a project rather than an issue. */
@@ -228,6 +230,7 @@ export const INBOX_CATEGORIES: InboxCategory[] = [
       'import_failed',
       'app_approval_requested',
       'app_approval_decided',
+      'download_limit_near',
     ],
   },
 ];
