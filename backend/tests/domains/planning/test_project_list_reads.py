@@ -27,6 +27,7 @@ from webbpulse.dynamodb import Page, Repository, new_ulid
 from app.common.db.dynamo.planning import (
     BLOCKED_BY_READY_KEY,
     MIGRATION_PARTITION,
+    PREFIX_RANGE_ROWS,
     PROJECT_BLOCKED_BY,
     PROJECT_ORDER_ATTRIBUTE,
     PROJECT_ORDER_READY_KEY,
@@ -235,18 +236,19 @@ def _reads_for_one_page(
     return _measure(client, workspace, reads)
 
 
-def test_a_page_reads_the_same_whatever_the_workspace_holds(
+def test_a_page_s_reads_are_bounded_by_the_page_whatever_the_workspace_holds(
     client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
 ) -> None:
-    """A page of five makes the same reads at 5 projects as at 50, milestones and dependencies included.
+    """A page of five reads no more at 90 projects than at 50, milestones and dependencies included.
 
-    The workspace grows behind the first page: the 45 projects added sort after
-    it and carry their own milestones and a chain of dependencies, so every read
-    that grew with the workspace rather than the page would show as a difference.
-    The one row allowed between them is the peek past the page, which only the
-    larger workspace has to read. The blocked-by marker is read first, as a warm
-    function holds it, so the one marker read a cold function makes is not
-    counted against the smaller size.
+    The workspace grows behind the first page: the projects added sort after it
+    and carry their own milestones and a chain of dependencies, so every read that
+    grew with the workspace rather than the page would show as a difference. A
+    small workspace answers each kind of row in one query. A larger one may add
+    the page's share of a range read for each kind and the one query a project it
+    falls back on, both set by the page. The blocked-by marker is read first, as a
+    warm function holds it, so the one marker read a cold function makes is not
+    counted.
     """
     sign_in(client, MEMBER)
     template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
@@ -259,12 +261,19 @@ def test_a_page_reads_the_same_whatever_the_workspace_holds(
     _seed_plans(repositories, large)
     at_large = _measure(client, workspace, planning_reads)
 
-    for size, measured in ((len(small), at_small), (len(small) + len(large), at_large)):
+    larger = _seed(repositories, template, 40, target_date="2029-01-01")
+    _seed_plans(repositories, larger)
+    at_larger = _measure(client, workspace, planning_reads)
+
+    for size, measured in ((5, at_small), (50, at_large), (90, at_larger)):
         print(f"projects={size} calls={measured.calls} items={measured.items} units={measured.units}")
-    assert at_large.calls == at_small.calls
-    assert 0 <= at_large.items - at_small.items <= 1
-    assert 0 <= at_large.units - at_small.units <= 0.5
-    assert at_large.items <= PAGE + 1 + 2 + PAGE * MILESTONES_PER_PROJECT + 2 * PAGE
+    kinds = 3
+    answered = PAGE + 1 + 2 + PAGE * MILESTONES_PER_PROJECT + 2 * PAGE
+    assert at_small.calls == 1 + kinds
+    assert at_small.items <= answered
+    for measured in (at_large, at_larger):
+        assert measured.calls <= 1 + kinds * (1 + PAGE)
+        assert measured.items <= answered + kinds * PREFIX_RANGE_ROWS * PAGE
 
 
 def test_the_prefix_read_before_the_backfill_grows_with_the_workspace(
@@ -324,6 +333,49 @@ def test_pages_walk_the_filtered_order_with_no_gaps(client: TestClient, workspac
     assert walked == expected
     assert narrowed == sorted(elsewhere)
     assert with_archived == sorted(archived) + expected
+
+
+def test_a_page_behind_many_filtered_rows_takes_few_reads(
+    client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
+) -> None:
+    """Sixty archived projects ahead of the page are passed in five index reads, not one for every three rows."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2026-05-01")["project_id"]
+    _seed(repositories, template, 60, target_date="2026-01-01", archived_at=EPOCH)
+    assert repositories.planning.project_order_ready()
+    planning_reads.calls = 0
+
+    rows, last_key = repositories.planning.page_projects(
+        WORKSPACE, limit=2, start_key=None, keep=lambda row: row.archived_at is None
+    )
+
+    assert [row.project_id for row in rows] == [template]
+    assert last_key is None
+    assert planning_reads.calls == 5
+
+
+def test_range_and_single_reads_answer_the_same_milestones_and_dependencies(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However far the range read gets before its bound, each project answers its own rows and no other's."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template")["project_id"]
+    ids = _seed(repositories, template, 12)
+    _seed_plans(repositories, ids)
+    planning = repositories.planning
+    asked = ids[::2]
+    single = {
+        project_id: planning.list_milestones_of_projects(WORKSPACE, [project_id])[project_id] for project_id in asked
+    }
+    pairs = {(ids[index], ids[index + 1]) for index in range(11)}
+
+    for rows in (1, 2, 3, 100):
+        monkeypatch.setattr("app.common.db.dynamo.planning.PREFIX_RANGE_ROWS", rows)
+        relations = planning.list_relations_of_projects(WORKSPACE, asked)
+        assert planning.list_milestones_of_projects(WORKSPACE, asked) == single
+        assert {(row.project_id, row.target_project_id) for row in relations} == pairs
+        assert len(relations) == len(pairs)
+    assert all(len(rows) == MILESTONES_PER_PROJECT for rows in single.values())
 
 
 def test_a_page_carries_dependencies_on_projects_outside_it(
