@@ -308,28 +308,30 @@ locals {
     ])
   }
 
+  lambda_domain_hosts_derived = local.custom_domain && var.domain_name == "standupless.dev"
+
   lambda_domain_environment = {
     for name, domain in local.lambda_domain_catalog : name => merge(
       {
-        DEBUG                 = "false"
         APP_ENVIRONMENT       = var.environment
         DYNAMODB_TABLE_PREFIX = local.prefix
         RESOURCE_PREFIX       = local.prefix
 
         RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
 
-        FRONTEND_URL    = local.frontend_url
-        API_URL         = local.api_url
-        ALLOWED_ORIGINS = local.allowed_origins
+        FRONTEND_URL = local.frontend_url
 
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "https://xray.${var.aws_region}.amazonaws.com/v1/traces"
 
         IDENTITY_ISSUER   = local.identity_issuer
         IDENTITY_AUDIENCE = local.identity_audience
-        IDENTITY_JWKS_URL = "${local.identity_issuer}/.well-known/jwks.json"
 
         BILLING_ENABLED          = tostring(var.billing_enabled)
         PLAN_LIMIT_E2E_EXEMPTION = tostring(var.plan_limit_e2e_exemption_enabled)
+      },
+      local.lambda_domain_hosts_derived ? {} : {
+        API_URL         = local.api_url
+        ALLOWED_ORIGINS = local.allowed_origins
       },
       domain.secrets ? { APP_SECRETS_ARN = module.app_secrets.arns["app"] } : {},
       name == "workspaces" ? {
@@ -415,22 +417,7 @@ locals {
       } : {},
 
       name == "identity" ? merge({
-        IDENTITY_ENVIRONMENT       = var.environment
-        IDENTITY_PRODUCT_NAME      = "Standupless"
-        IDENTITY_RP_NAME           = "Standupless"
-        IDENTITY_SUPPORT_EMAIL     = "support@${local.active_domain}"
-        IDENTITY_FRONTEND_BASE_URL = local.frontend_url
-        IDENTITY_MCP_LOGIN_URL     = "${local.frontend_url}/login"
-
-        IDENTITY_MCP_INCLUDE_GRANTED_SCOPES = "true"
-
-        IDENTITY_EMAIL_FROM            = local.email_from
-        IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
-
-        IDENTITY_REGISTRATION_ENABLED    = "true"
-        IDENTITY_REGISTRATION_ATTRIBUTES = jsonencode(["display_name"])
-
-        IDENTITY_TOTP_CIPHER = "secret"
+        IDENTITY_ENVIRONMENT = var.environment
 
         IDENTITY_EPHEMERAL_USERS_ENABLED = tostring(var.ephemeral_users_enabled)
 
@@ -438,19 +425,18 @@ locals {
         IDENTITY_PASSKEYS_PASSWORDLESS  = tostring(var.passkeys_passwordless)
         IDENTITY_PASSKEYS_SECOND_FACTOR = tostring(var.passkeys_second_factor)
 
-        IDENTITY_WEBAUTHN_ORIGINS = local.identity_webauthn_origins
-
-        IDENTITY_OAUTH_REDIRECT_URIS = local.identity_oauth_redirect_uris
-        IDENTITY_GOOGLE_CLIENT_ID    = var.oauth_google_client_id
-        IDENTITY_GITHUB_CLIENT_ID    = var.oauth_github_client_id
-        IDENTITY_APPLE_CLIENT_ID     = var.oauth_apple_client_id
-        IDENTITY_APPLE_TEAM_ID       = var.oauth_apple_team_id
-        IDENTITY_APPLE_KEY_ID        = var.oauth_apple_key_id
+        IDENTITY_GOOGLE_CLIENT_ID = var.oauth_google_client_id
+        IDENTITY_GITHUB_CLIENT_ID = var.oauth_github_client_id
+        IDENTITY_APPLE_CLIENT_ID  = var.oauth_apple_client_id
+        IDENTITY_APPLE_TEAM_ID    = var.oauth_apple_team_id
+        IDENTITY_APPLE_KEY_ID     = var.oauth_apple_key_id
 
         IDENTITY_DESKTOP_HANDOFF_SCHEMES = jsonencode(var.desktop_handoff_schemes)
 
         IDENTITY_E2E_USER_IDS = jsonencode(var.identity_e2e_user_ids)
         },
+
+        local.lambda_domain_hosts_derived ? {} : { IDENTITY_SUPPORT_EMAIL = "support@${local.active_domain}" },
 
       module.identity.identity_environment) : {},
 
