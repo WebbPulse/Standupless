@@ -262,6 +262,14 @@ locals {
         ] : item if length(setintersection(names, ["integrations-stream-consumer", "integrations-realtime-consumer"])) > 0 && local.realtime_enabled],
         [for item in [
           {
+            Sid      = "ReadTheStagingGatePublicKey"
+            Effect   = "Allow"
+            Action   = ["cloudfront:GetPublicKey"]
+            Resource = ["*"]
+          },
+        ] : item if contains(names, "integrations-realtime-consumer") && local.staging_gate_enabled],
+        [for item in [
+          {
             Sid      = "SendToTheApplicationQueues"
             Effect   = "Allow"
             Action   = ["sqs:SendMessage", "sqs:GetQueueUrl", "sqs:GetQueueAttributes"]

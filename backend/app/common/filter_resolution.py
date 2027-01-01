@@ -46,8 +46,12 @@ NO_TEAM_MATCH = "\x00no-team"
 TEAM_CYCLE_LIMIT = 500
 """The most cycles one team's read takes, far past any schedule a team keeps."""
 
-SUBSCRIPTION_READ_CAP = 5000
-"""The most subscribed issue ids one person's read takes for a subscriber filter."""
+SUBSCRIPTION_READ_CAP = 50_000
+"""The most subscribed issue ids one person's read takes for a subscriber filter.
+
+The index is keys only, so a query answers several thousand ids and only a person
+following that many issues pays for more than one.
+"""
 
 
 TEAM_FILTER_KEYS = ("team_id_in", "team_id_not")

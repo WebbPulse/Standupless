@@ -8,7 +8,7 @@ import { ApiError } from '@webbpulse/api-client';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShareLinkCreatedRead, ShareLinkRead } from '../../types/Api';
 import ShareButton, { type ShareButtonProps } from './ShareButton';
 import { liveRegionContent } from '../../test/liveRegions';
@@ -98,6 +98,91 @@ beforeEach(() => {
   revokeShareLink.mockReset();
   revokeShareLink.mockResolvedValue(undefined);
   writeText.mockClear();
+});
+
+afterEach(() => {
+  globalThis.history.replaceState(null, '', '/');
+});
+
+describe('the workspace link', () => {
+  it.each<{
+    targetType: ShareButtonProps['targetType'];
+    path: string;
+  }>([
+    { targetType: 'issue', path: '/w/engineering/issues/ABC-1' },
+    { targetType: 'view', path: '/w/engineering/views/view-1' },
+    {
+      targetType: 'filter',
+      path: '/w/engineering/teams/ABC?f=priority.is.high&order=updated',
+    },
+  ])(
+    'copies the page address of a $targetType without publishing it',
+    async ({ targetType, path }) => {
+      globalThis.history.replaceState(null, '', path);
+      const user = setup();
+      renderButton({ targetType, targetId: 'target-1' });
+
+      await user.click(screen.getByRole('button', { name: 'Share' }));
+      await waitFor(() => {
+        expect(listShareLinks).toHaveBeenCalledTimes(1);
+      });
+      await user.click(screen.getByRole('button', { name: 'Copy link' }));
+
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        `${globalThis.location.origin}${path}`
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Link copied' })
+      ).toBeInTheDocument();
+      expect(createShareLink).not.toHaveBeenCalled();
+      expect(listShareLinks).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('copies the address it is given over the page address', async () => {
+    const user = setup();
+    renderButton({ internalUrl: 'https://standupless.dev/w/a/issues/ABC-2' });
+
+    await user.click(screen.getByRole('button', { name: 'Share' }));
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      'https://standupless.dev/w/a/issues/ABC-2'
+    );
+  });
+
+  it('comes before publishing and says who can open it', async () => {
+    const user = setup();
+    renderButton();
+
+    await user.click(screen.getByRole('button', { name: 'Share' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Share' });
+    expect(
+      within(dialog)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['Copy link', 'Create public link']);
+    expect(
+      within(dialog).getByText(/Only people with access to the workspace/)
+    ).toBeInTheDocument();
+  });
+
+  it('does not claim a copy the clipboard refused', async () => {
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    const user = setup();
+    renderButton();
+
+    await user.click(screen.getByRole('button', { name: 'Share' }));
+    await user.click(screen.getByRole('button', { name: 'Copy link' }));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      screen.getByRole('button', { name: 'Copy link' })
+    ).toBeInTheDocument();
+  });
 });
 
 describe('the share popover', () => {

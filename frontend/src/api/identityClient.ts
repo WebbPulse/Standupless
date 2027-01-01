@@ -8,6 +8,7 @@
 import type { AuthClient } from '@webbpulse/auth';
 import { createIdentityClientSingleton } from '@webbpulse/auth/browser';
 import { appConfig, desktopHandoffSchemes } from '../config/app';
+import { bootRefreshFetch } from '../lib/bootRefresh';
 import type { UserRead } from '../types/Api';
 import {
   CURRENT_USER_PATH,
@@ -42,6 +43,7 @@ const identity = createIdentityClientSingleton<UserRead>({
   parseUser: UserReadSchema,
   loadUser: loadBootSession,
   authClientOptions: {
+    clientOptions: { fetch: bootRefreshFetch },
     desktopHandoffSchemes,
     bootData: sessionBootReceiver(),
     onSessionEnded: clearSessionBoot,

@@ -8,10 +8,12 @@ another member's subscriptions skips the keyed read and matches after the fan-ou
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.common import issue_focus, issue_keyed_reads, issue_writes
 from app.common.db.dynamo.issues import IssueRepository
 from tests.domains.helpers import GUEST, MEMBER, OWNER, make_team, make_workspace, sign_in
 from tests.domains.issues.conftest import OTHER_TEAM, create_issue
@@ -184,3 +186,115 @@ def test_named_issue_ids_are_read_by_id(
     assert _ids(_list(client, workspace, **named)) == {first["id"], hidden["id"]}
     sign_in(client, GUEST)
     assert _ids(_list(client, workspace, **named)) == {first["id"]}
+
+
+@pytest.fixture
+def keyed_cap(monkeypatch: pytest.MonkeyPatch) -> int:
+    """A keyed read cap of three, standing in for the thousand entries one read takes from a person's index."""
+    monkeypatch.setattr(issue_keyed_reads, "KEYED_READ_CAP", 3)
+    return 3
+
+
+def _every_page(client: TestClient, workspace: str, **params: Any) -> "list[str]":
+    """The ids of every page of a list, in order, following the cursor to its end."""
+    listed: list[str] = []
+    cursor: Optional[str] = None
+    while True:
+        page = _list(client, workspace, limit=2, **params, **({"cursor": cursor} if cursor else {}))
+        listed += [row["id"] for row in page["issues"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return listed
+
+
+@pytest.mark.parametrize("person", ["creator_id", "assignee_id", "subscriber_id"])
+@pytest.mark.parametrize("sort", ["updated_desc", "priority_desc"])
+def test_a_person_past_the_keyed_cap_still_gets_every_issue(
+    client: TestClient, workspace: str, statuses: Any, keyed_cap: int, person: str, sort: str
+) -> None:
+    """A person holding more issues than one keyed read takes reaches all of them, once each, across the pages."""
+    sign_in(client, OWNER)
+    mine = [
+        create_issue(client, workspace, title=f"Mine {index}", assignee_id=OWNER)["id"]
+        for index in range(keyed_cap * 2 + 1)
+    ]
+    sign_in(client, MEMBER)
+    create_issue(client, workspace, title="Theirs")
+    sign_in(client, OWNER)
+
+    assert sorted(_every_page(client, workspace, sort=sort, **{person: "me"})) == sorted(mine)
+
+
+@pytest.mark.parametrize("person", ["creator_id", "assignee_id", "subscriber_id"])
+def test_a_narrower_filter_past_the_keyed_cap_drops_no_match(
+    client: TestClient, workspace: str, statuses: Any, keyed_cap: int, person: str
+) -> None:
+    """The other filters run over everything the person holds, not over the first entries of the index."""
+    sign_in(client, OWNER)
+    urgent = {
+        create_issue(client, workspace, title=f"Urgent {index}", assignee_id=OWNER, priority="urgent")["id"]
+        for index in range(keyed_cap * 2)
+    }
+    for index in range(keyed_cap * 2):
+        create_issue(client, workspace, title=f"Low {index}", assignee_id=OWNER, priority="low")
+
+    assert set(_every_page(client, workspace, priority="urgent", **{person: "me"})) == urgent
+
+
+@pytest.mark.parametrize("person", ["creator_id", "assignee_id", "subscriber_id"])
+def test_a_list_past_the_keyed_cap_hides_other_teams_and_workspaces(
+    client: TestClient, workspace: str, repositories: Any, statuses: Any, keyed_cap: int, person: str
+) -> None:
+    """Listing from the teams instead of the person index keeps hidden teams and other tenants out."""
+    make_workspace(repositories, SECOND_WORKSPACE, "other", OWNER)
+    make_team(repositories, SECOND_WORKSPACE, SECOND_TEAM, "OTH")
+    sign_in(client, GUEST)
+    visible = {
+        create_issue(client, workspace, title=f"Visible {index}", assignee_id=GUEST)["id"]
+        for index in range(keyed_cap + 1)
+    }
+    sign_in(client, OWNER)
+    places = ((workspace, OTHER_TEAM), (SECOND_WORKSPACE, SECOND_TEAM))
+    for place, team in places:
+        hidden = create_issue(client, place, team_id=team, title="Hidden")
+        row = repositories.issues.get(place, hidden["id"])
+        repositories.issues.replace(row.model_copy(update={"created_by": GUEST, "assignee_id": GUEST}))
+        repositories.subscriptions.subscribe(place, hidden["id"], team, GUEST, "manual")
+    sign_in(client, GUEST)
+
+    assert set(_every_page(client, workspace, **{person: "me"})) == visible
+
+
+def test_focus_past_the_keyed_cap_flags_its_total(
+    client: TestClient, workspace: str, statuses: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Focus order gathers one bounded set, so past the bound its total is a floor and no count claims to be exact."""
+    monkeypatch.setattr(issue_keyed_reads, "KEYED_READ_CAP", 3)
+    monkeypatch.setattr(issue_focus, "KEYED_READ_CAP", 3)
+    sign_in(client, OWNER)
+    for index in range(5):
+        create_issue(client, workspace, title=f"Mine {index}")
+
+    listed = _list(client, workspace, creator_id="me", totals_by="focus")
+
+    assert listed["total"] == 3
+    assert listed["total_is_lower_bound"] is True
+    assert listed["group_totals"] is None
+
+
+def test_focus_flags_its_total_when_the_read_stops_before_the_cap(
+    client: TestClient, workspace: str, statuses: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read its row budget stopped short is a floor too, though it gathered fewer issues than the cap."""
+    monkeypatch.setattr(issue_keyed_reads, "KEYED_READ_CAP", 3)
+    monkeypatch.setattr(issue_focus, "KEYED_READ_CAP", 3)
+    monkeypatch.setattr(issue_writes, "LIST_FILL_BUDGET", issue_writes.FillBudget(rows=2, seconds=8.0))
+    sign_in(client, OWNER)
+    for index in range(5):
+        create_issue(client, workspace, title=f"Mine {index}")
+
+    listed = _list(client, workspace, creator_id="me", totals_by="focus")
+
+    assert listed["total"] == 2
+    assert listed["total_is_lower_bound"] is True
+    assert listed["group_totals"] is None

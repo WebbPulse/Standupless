@@ -263,6 +263,7 @@ FILTER_FIELDS: frozenset[str] = frozenset(
         "label_id_all",
         "parent_id_not",
         "has_sub_issues",
+        "release_held",
         "issue_id",
         "content",
         "content_not",
@@ -361,6 +362,7 @@ SCALAR_FILTER_FIELDS: frozenset[str] = frozenset(
         "is_blocked",
         "is_blocking",
         "has_sub_issues",
+        "release_held",
         "content",
         "content_not",
         "completed_after",
@@ -374,7 +376,9 @@ SCALAR_FILTER_FIELDS: frozenset[str] = frozenset(
 )
 """The filter keys the issue list takes once, so a stored list for one would not run."""
 
-BOOLEAN_FILTER_FIELDS: frozenset[str] = frozenset({"is_blocked", "is_blocking", "has_sub_issues", "customer_important"})
+BOOLEAN_FILTER_FIELDS: frozenset[str] = frozenset(
+    {"is_blocked", "is_blocking", "has_sub_issues", "customer_important", "release_held"}
+)
 """The scalar filter keys that hold `true` or `false`, stored as text like every other value."""
 
 MATCH_VALUES: tuple[str, ...] = ("all", "any")

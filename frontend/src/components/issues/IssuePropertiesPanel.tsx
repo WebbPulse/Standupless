@@ -43,6 +43,7 @@ import { timestampLabel } from '../../lib/issueDisplay';
 import type { Assignable } from '../../lib/issuePeople';
 import { projectPatch } from '../../lib/milestones';
 import { memberPath, projectMilestonePath, projectPath } from '../../lib/paths';
+import { isReleaseHeld } from '../../lib/releaseHold';
 import { liveSlaStatus } from '../../lib/sla';
 import { shownStatusId } from '../../lib/triageStatus';
 import type { EstimateOptions } from '../../lib/validation';
@@ -84,6 +85,7 @@ import {
   ProjectPicker,
   StatusPicker,
 } from './PropertyPickers';
+import ReleaseHeldBadge from './ReleaseHeldBadge';
 import SlaBadge from './SlaBadge';
 
 /** A long-tail property the "+" menu can bring into view before it is set. */
@@ -533,6 +535,11 @@ export const IssuePropertiesPanel: React.FC<IssuePropertiesPanelProps> = ({
         {liveSlaStatus(issue) !== 'none' && (
           <div className="flex min-h-7 items-center px-2">
             <SlaBadge issue={issue} />
+          </div>
+        )}
+        {isReleaseHeld(issue) && (
+          <div className="flex min-h-7 items-center px-2">
+            <ReleaseHeldBadge issue={issue} />
           </div>
         )}
       </div>

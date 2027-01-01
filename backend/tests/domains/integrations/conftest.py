@@ -24,6 +24,7 @@ from webbpulse.integrations.github import AppInstallation
 
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
+from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import Installation, Repository_, install_key, repo_key
 from app.common.db.dynamo.issues import Issue
 from tests.domains.helpers import (
@@ -299,6 +300,22 @@ def workspace(repositories: Any) -> str:
     make_team(repositories, WORKSPACE, OTHER_TEAM, "XYZ")
     add_team_member(repositories, WORKSPACE, TEAM, GUEST, "member")
     return WORKSPACE
+
+
+def lose_admin(repositories: Any, change: str) -> None:
+    """Take workspace admin from `ADMIN` in one way, or leave everyone as they are for `member`.
+
+    Args:
+        repositories: The repository bundle.
+        change: `demoted`, `suspended`, `removed`, or `member` for no change.
+    """
+    if change == "demoted":
+        repositories.memberships.set_role(WORKSPACE, ADMIN, "member")
+    elif change == "suspended":
+        row = repositories.memberships.get(WORKSPACE, ADMIN)
+        repositories.memberships.put(row.model_copy(update={"suspended_at": utc_now(), "suspended_by": OWNER}))
+    elif change == "removed":
+        repositories.memberships.delete(WORKSPACE, ADMIN)
 
 
 @pytest.fixture

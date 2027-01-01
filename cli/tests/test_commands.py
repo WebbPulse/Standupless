@@ -90,6 +90,15 @@ def test_issue_list_filters_on_estimate(runner: CliRunner, api: respx.MockRouter
     assert query["estimate_not"] == ["XL"]
 
 
+def test_issue_list_release_held_narrows_only_when_asked(runner: CliRunner, api: respx.MockRouter) -> None:
+    """`--release-held` asks for the released, held open issues, and leaving it out sends no filter."""
+    route = api.get(f"/api/workspaces/{WS}/issues").respond(json={"issues": []})
+    assert invoke(runner, "issue", "list", "--release-held").exit_code == 0
+    assert _query(route)["release_held"] == ["true"]
+    assert invoke(runner, "issue", "list").exit_code == 0
+    assert "release_held" not in _query(route)
+
+
 def test_issue_list_cycle_current_and_project(runner: CliRunner, api: respx.MockRouter) -> None:
     """`--cycle current` finds the active cycle and `--project` resolves by name."""
     api.get(f"/api/workspaces/{WS}/cycles", params={"status": "active"}).respond(

@@ -203,18 +203,30 @@ def test_the_longest_comment_is_excerpted_quickly(unit: str) -> None:
 
 
 def _pattern_seconds(body: str) -> float:
-    """The best of three timings of every excerpt pattern over the whole of `body`."""
-    timings: list[float] = []
-    for _ in range(3):
-        started = time.perf_counter()
+    """The least CPU time of ten runs of every excerpt pattern over the whole of `body`.
+
+    Args:
+        body: The text to run the patterns over.
+
+    Returns:
+        Seconds of this thread's CPU time, so time spent descheduled is left out.
+    """
+    best = float("inf")
+    for _ in range(10):
+        started = time.thread_time()
         for pattern in (MARKDOWN_IMAGE, CALLOUT_BLOCK, QUOTE_PREFIX):
             pattern.sub("", body)
-        timings.append(time.perf_counter() - started)
-    return min(timings)
+        best = min(best, time.thread_time() - started)
+        if best > 0.5:
+            break
+    return best
 
 
 @pytest.mark.parametrize("unit", NEAR_MISSES)
 def test_the_excerpt_patterns_grow_linearly(unit: str) -> None:
-    """The patterns are linear by themselves, not only because the excerpt cuts its source."""
-    short = _pattern_seconds(_fill(unit, 8_192))
-    assert _pattern_seconds(_fill(unit, 32_768)) / max(short, 0.0005) < 8
+    """The patterns are linear by themselves: 16 times the text costs far less than 256 times as much."""
+    short = _pattern_seconds(_fill(unit, 4_096))
+    long = _pattern_seconds(_fill(unit, 65_536))
+    ratio = long / max(short, 0.0001)
+
+    assert long < 0.5 and ratio < 64, f"{long:.4f}s at 64 KB, {ratio:.1f}x the time at 4 KB"

@@ -578,6 +578,8 @@ def issue_json(
         "cancelled_at": issue.cancelled_at.isoformat() if issue.cancelled_at else None,
         "status_changed_at": issue.entered_status_at().isoformat(),
         "cycle_added_at": issue.cycle_added_at.isoformat() if issue.cycle_id and issue.cycle_added_at else None,
+        "release_held_at": issue.release_held_at.isoformat() if issue.release_held_at else None,
+        "release_held_by": issue.release_held_by,
         "external_ref": issue.external_ref,
     }
     if not include_body:

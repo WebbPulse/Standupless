@@ -283,6 +283,19 @@ def test_is_blocking_reads_the_open_blocking_count() -> None:
     assert not not_blocking.matches(_issue(blocking_count=3))
 
 
+def test_release_held_reads_the_hold_on_the_row() -> None:
+    """Held means a release stamped the row, so no extra read is needed."""
+    held = build_issue_filter(user_id=CALLER, release_held="true")
+    rest = build_issue_filter(user_id=CALLER, release_held=False)
+    flagged = _issue(release_held_at=datetime(2026, 12, 28, tzinfo=timezone.utc), release_held_by="acme/app#90")
+
+    assert not held.needs_relations and not held.needs_categories
+    assert held.matches(flagged)
+    assert not held.matches(_issue())
+    assert rest.matches(_issue())
+    assert not rest.matches(flagged)
+
+
 def test_has_relation_is_any_of_the_named_types() -> None:
     """Each named type is ORed, read from the resolved link index."""
     wanted = build_issue_filter(user_id=CALLER, has_relation=["relates_to", "duplicate_of"])
@@ -297,7 +310,12 @@ def test_has_relation_is_any_of_the_named_types() -> None:
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("is_blocked", "maybe"), ("is_blocking", ["true", "false"]), ("has_relation", "parent_of")],
+    [
+        ("is_blocked", "maybe"),
+        ("is_blocking", ["true", "false"]),
+        ("release_held", "maybe"),
+        ("has_relation", "parent_of"),
+    ],
 )
 def test_relation_filters_refuse_values_outside_their_set(field: str, value: Any) -> None:
     """A typo is refused rather than quietly matching nothing."""

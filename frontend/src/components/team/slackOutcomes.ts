@@ -45,6 +45,12 @@ export const SLACK_OUTCOMES: Record<string, ReturnOutcome | undefined> = {
     message:
       'That Slack workspace is connected to another Standupless workspace. Remove it there first.',
   },
+  not_admin: {
+    tone: 'danger',
+    title: 'Slack was not connected',
+    message:
+      'Only a workspace admin can connect Slack. Ask an admin to connect it.',
+  },
   not_configured: {
     tone: 'danger',
     title: 'Slack is not available',

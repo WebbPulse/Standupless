@@ -13,9 +13,14 @@ The HAR file is built from the browser's resource timing and carries no headers,
 bodies or query values. The Chrome trace records only `TRACE_CATEGORIES`, with no
 screenshots and no network log. It is recorded in a temporary directory, and only the copy
 `sanitize_trace` produces is written to the artifacts directory: every
-header, cookie and body field is dropped, and every URL loses its user info, query values
-and fragment. The artifacts are public, so no token, OAuth code or state, or presigned
-signature can reach them.
+header, cookie and body field is dropped, the value of every other credential-named field
+and every stored web-storage value is replaced, and every URL loses its user info, query
+values and fragment. The HAR document goes through the same scrub before it is written. The
+artifacts are public, so no token, OAuth code or state, or presigned signature can reach them.
+
+Which names carry a credential is `webbpulse.e2e.trace_scrub`'s rule, which the upload scan
+copies, plus the secret-key suffixes the scan adds. Chrome's own network constant tables have
+members with such names, `AUTH_GENERATE_TOKEN` for one, and those are replaced too.
 """
 
 from __future__ import annotations
@@ -29,6 +34,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Protocol, TypedDict
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
+
+from webbpulse.e2e.trace_scrub import CREDENTIAL_HEADERS, SCRUB_MARKER, is_credential_header, is_credential_key
 
 TRACED_PAGES: Final = frozenset({"home", "issue_list", "issue_detail", "board", "project"})
 """The production-scale pages that get a trace; the seeded and report-only cases do not."""
@@ -63,6 +70,20 @@ DROPPED_TRACE_KEYS: Final = frozenset(
 )
 """Trace fields removed wherever they appear, compared lower-cased without `-` or `_`."""
 
+SECRET_KEY_SUFFIXES: Final = ("secretaccesskey", "secretkey", "privatekey")
+"""Name endings the upload scan treats as credentials beside webbpulse's own, normalized."""
+
+STORAGE_KEYS: Final = frozenset({"localstorage", "sessionstorage"})
+"""Fields holding web storage, whose every value is replaced, normalized."""
+
+_FIELD_IN_TEXT = re.compile(
+    r"(?P<head>(?P<quote>\\*[\"'])(?P<name>[\w.-]{1,128})(?P=quote)\s*:\s*)"
+    r"(?:(?P<open>\\*[\"'])(?:(?!(?P=open))(?:\\.|[^\\]))+(?P<close>(?P=open)|\\?$)|-?\d[\w.+-]*)",
+    re.DOTALL,
+)
+_HEADER_IN_TEXT = re.compile(
+    r"(?i)\b(?P<head>(?:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key|x-origin-verify)\s*[:=]\s*)[^\r\n\"'\\]+"
+)
 _UNSAFE_NAME = re.compile(r"[^a-z0-9_-]+")
 _URL_USER_INFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#@\"'<>]*@")
 _URL_FRAGMENT = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^\s#\"'<>]*)#[^\s\"'<>]*")
@@ -133,21 +154,55 @@ def redact_url(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
 
 
+def is_credential_name(name: str) -> bool:
+    """Whether a field of this name carries a credential by the upload scan's rule.
+
+    Args:
+        name: The field name, in any case and with any separators.
+
+    Returns:
+        True for webbpulse's credential names and headers, and for secret and private keys.
+    """
+    return (
+        is_credential_key(name)
+        or name.strip().lower() in CREDENTIAL_HEADERS
+        or re.sub(r"[^a-z0-9]", "", name.lower()).endswith(SECRET_KEY_SUFFIXES)
+    )
+
+
+def _redact_field(match: re.Match[str]) -> str:
+    """One `"name": value` pair found in text, its value replaced when the name is a credential's.
+
+    Args:
+        match: A `_FIELD_IN_TEXT` match.
+
+    Returns:
+        The pair to put in its place.
+    """
+    if not is_credential_name(match["name"]):
+        return match[0]
+    quote = match["open"] or match["quote"]
+    return f"{match['head']}{quote}{SCRUB_MARKER}{quote}"
+
+
 def redact_text(text: str) -> str:
-    """Remove user info, query values and fragments from every URL inside a string.
+    """Remove URL credentials, credential fields and credential headers inside a string.
 
     Query values are emptied wherever a `?name=` or `&name=` pair appears, so relative URLs
-    and URLs inside stack frames or messages lose them too.
+    and URLs inside stack frames or messages lose them too. A quoted credential field or a
+    `Cookie:` style header line inside the text keeps its name and loses its value.
 
     Args:
         text: Any string from the trace.
 
     Returns:
-        The string with every credential-bearing URL part removed.
+        The string with every credential-bearing part removed.
     """
     text = _URL_USER_INFO.sub(r"\1", text)
     text = _URL_FRAGMENT.sub(r"\1", text)
-    return _QUERY_VALUE.sub(r"\1=", text)
+    text = _QUERY_VALUE.sub(r"\1=", text)
+    text = _FIELD_IN_TEXT.sub(_redact_field, text)
+    return _HEADER_IN_TEXT.sub(rf"\g<head>{SCRUB_MARKER}", text)
 
 
 def _normalized_key(key: str) -> str:
@@ -162,8 +217,117 @@ def _normalized_key(key: str) -> str:
     return key.lower().replace("-", "").replace("_", "")
 
 
+def _redact_leaves(node: object) -> object:
+    """A copy of a credential's value with every string and number in it replaced.
+
+    Args:
+        node: The value, or a container of values.
+
+    Returns:
+        The copy, with empty strings, flags and nulls kept.
+    """
+    if isinstance(node, Mapping):
+        return {redact_text(str(key)): _redact_leaves(value) for key, value in node.items()}
+    if isinstance(node, list | tuple):
+        return [_redact_leaves(item) for item in node]
+    return node if node is None or node == "" or isinstance(node, bool) else SCRUB_MARKER
+
+
+def _redact_entry_values(node: object) -> object:
+    """A copy of a cookie jar or web storage with every value replaced and entry names kept.
+
+    Args:
+        node: A list of `{name, value}` entries, or a mapping of names to values.
+
+    Returns:
+        The redacted copy.
+    """
+    if isinstance(node, list | tuple):
+        return [
+            {
+                str(key): _redact_leaves(value) if key == "value" else _scrub(value, frozenset())
+                for key, value in item.items()
+            }
+            if isinstance(item, Mapping) and "value" in item
+            else _redact_leaves(item)
+            for item in node
+        ]
+    return _redact_leaves(node)
+
+
+def _scrub_string(text: str, dropped: frozenset[str]) -> str:
+    """A string redacted as JSON when it holds a JSON document, and as text otherwise.
+
+    Args:
+        text: The string.
+        dropped: The normalized field names to remove.
+
+    Returns:
+        The redacted string.
+    """
+    if text.lstrip()[:1] in {"{", "["}:
+        try:
+            document: object = json.loads(text)
+        except json.JSONDecodeError:
+            return redact_text(text)
+        return json.dumps(_scrub(document, dropped), separators=(",", ":"))
+    return redact_text(text)
+
+
+def _scrub_member(key: str, value: object, dropped: frozenset[str]) -> object:
+    """One object member's value, redacted by what its key says it holds.
+
+    Args:
+        key: The member's key.
+        value: The member's value.
+        dropped: The normalized field names to remove further down.
+
+    Returns:
+        The redacted value.
+    """
+    normalized = _normalized_key(key)
+    if normalized in STORAGE_KEYS or normalized == "cookies":
+        return _redact_entry_values(value)
+    if is_credential_name(key):
+        return _redact_leaves(value)
+    if normalized.endswith("headers") and isinstance(value, Mapping):
+        return {
+            str(name): _redact_leaves(item) if is_credential_header(str(name)) else _scrub(item, dropped)
+            for name, item in value.items()
+        }
+    return _scrub(value, dropped)
+
+
+def _scrub(node: object, dropped: frozenset[str]) -> object:
+    """A copy of a decoded document with credentials replaced and some fields removed.
+
+    Args:
+        node: The document, or any value inside it.
+        dropped: The normalized field names to remove.
+
+    Returns:
+        The scrubbed copy.
+    """
+    if isinstance(node, str):
+        return _scrub_string(node, dropped)
+    if isinstance(node, Mapping):
+        name = node.get("name")
+        named = isinstance(name, str) and (is_credential_header(name) or is_credential_name(name))
+        hides_value = named or str(node.get("type", "")).lower() == "password"
+        return {
+            redact_text(str(key)): _redact_leaves(value)
+            if hides_value and key == "value"
+            else _scrub_member(str(key), value, dropped)
+            for key, value in node.items()
+            if _normalized_key(str(key)) not in dropped
+        }
+    if isinstance(node, Sequence) and not isinstance(node, bytes | bytearray):
+        return [_scrub(item, dropped) for item in node]
+    return node
+
+
 def sanitize_trace(node: object) -> object:
-    """A copy of a decoded trace with header, cookie and body fields dropped and URLs redacted.
+    """A copy of a decoded trace with header, cookie and body fields dropped and credentials replaced.
 
     Args:
         node: The decoded trace, or any value inside it.
@@ -171,17 +335,19 @@ def sanitize_trace(node: object) -> object:
     Returns:
         The sanitized copy.
     """
-    if isinstance(node, str):
-        return redact_text(node)
-    if isinstance(node, Mapping):
-        return {
-            redact_text(str(key)): sanitize_trace(value)
-            for key, value in node.items()
-            if _normalized_key(str(key)) not in DROPPED_TRACE_KEYS
-        }
-    if isinstance(node, Sequence) and not isinstance(node, bytes | bytearray):
-        return [sanitize_trace(item) for item in node]
-    return node
+    return _scrub(node, DROPPED_TRACE_KEYS)
+
+
+def sanitize_har(node: object) -> object:
+    """A copy of a HAR document with every credential replaced and its required fields kept.
+
+    Args:
+        node: The HAR document, or any value inside it.
+
+    Returns:
+        The sanitized copy.
+    """
+    return _scrub(node, frozenset())
 
 
 def sanitize_trace_file(source: Path, destination: Path) -> None:
@@ -498,5 +664,6 @@ def capture_page_trace(
             if raw_trace.exists():
                 sanitize_trace_file(raw_trace, paths.trace)
     paths.har.write_text(
-        json.dumps(recorder.document(started_ms=started_ms, ready_ms=report.ready_ms)), encoding="utf-8"
+        json.dumps(sanitize_har(recorder.document(started_ms=started_ms, ready_ms=report.ready_ms))),
+        encoding="utf-8",
     )

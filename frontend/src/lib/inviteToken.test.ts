@@ -28,10 +28,18 @@ describe('addressInviteToken', () => {
   });
 
   it.each([
-    ['', ''],
-    ['#mfa_ticket=abc', '?sso=1'],
-    ['#token=', '?token='],
-  ])('finds nothing in %j and %j', (hash, search) => {
+    { label: 'an address with no parameters', hash: '', search: '' },
+    {
+      label: 'an address with other parameters',
+      hash: '#mfa_ticket=abc',
+      search: '?sso=1',
+    },
+    {
+      label: 'an address where the token is empty',
+      hash: '#token=',
+      search: '?token=',
+    },
+  ])('finds nothing in $label', ({ hash, search }) => {
     expect(addressInviteToken(hash, search)).toBeNull();
   });
 });

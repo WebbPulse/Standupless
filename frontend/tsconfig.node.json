@@ -10,6 +10,7 @@
     "prerender.ts",
     "devProxy.ts",
     "cspHashes.ts",
-    "generateApiSchemas.ts"
+    "generateApiSchemas.ts",
+    "src/lib/bootRefreshScript.ts"
   ]
 }

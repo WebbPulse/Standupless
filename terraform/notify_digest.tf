@@ -1,5 +1,7 @@
 locals {
-  notify_digest_enabled = local.views_notify_stream_enabled
+  notify_digest_enabled = local.backend_enabled && var.views_notify_stream_enabled
+
+  notify_digest_target_arn = local.notify_digest_enabled ? module.backend[0].workers.events.extra_alias_arns["views-notify"] : null
 
   notify_digest_payload = jsonencode({
     Records = [
@@ -44,10 +46,10 @@ resource "aws_iam_role_policy" "notify_digest_scheduler" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "InvokeTheViewsNotifyConsumer"
+        Sid      = "InvokeTheViewsNotifyAlias"
         Effect   = "Allow"
         Action   = "lambda:InvokeFunction"
-        Resource = module.lambda_domain["views-notify-consumer"].function_arn
+        Resource = local.notify_digest_target_arn
       },
     ]
   })
@@ -67,7 +69,7 @@ resource "aws_scheduler_schedule" "notify_digest" {
   }
 
   target {
-    arn      = module.lambda_domain["views-notify-consumer"].function_arn
+    arn      = local.notify_digest_target_arn
     role_arn = aws_iam_role.notify_digest_scheduler[0].arn
     input    = local.notify_digest_payload
 

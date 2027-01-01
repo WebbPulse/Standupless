@@ -217,7 +217,7 @@ describe('the caller connected apps', () => {
     expect(scoped.getByText('issues:read, issues:write')).toBeInTheDocument();
   });
 
-  it('names new permissions and asks for a fresh authorization', async () => {
+  it('names new permissions and asks to authorize the app again', async () => {
     listMyConnectedApps.mockResolvedValue([
       app({ new_scopes: ['releases:read', 'releases:write'] }),
     ]);

@@ -20,6 +20,9 @@ pytestmark = pytest.mark.usefixtures("business_plan")
 
 PROJECT = "01JB0000000000000000PROJ01"
 
+PERSON_FILTERS = ("creator_id", "assignee_id", "subscriber_id")
+"""The filters a person index answers on its own."""
+
 
 def insights(client: TestClient, workspace: str, **params: Any) -> "dict[str, Any]":
     """Read one breakdown, failing loudly on a refusal."""
@@ -60,6 +63,24 @@ def make_project(repositories: Any, workspace: str) -> None:
     )
 
 
+def seed_personal_issues(issues_client: TestClient, repositories: Any, workspace: str, count: int) -> None:
+    """Hold `count` issues the owner created, is assigned and follows, copied from one made through the route.
+
+    Args:
+        issues_client: A client signed in as the owner.
+        repositories: The repository bundle the copies are written through.
+        workspace: The workspace seeded.
+        count: How many issues the owner ends up with.
+    """
+    created = seed_issue(issues_client, workspace, title="Mine", assignee_id=OWNER)
+    first = repositories.issues.get(workspace, created["id"])
+    repositories.subscriptions.subscribe(workspace, first.issue_id, TEAM, OWNER, "creator")
+    for index in range(1, count):
+        copy = first.model_copy(update={"issue_id": f"01JB00000000000000C{index:07d}", "number": first.number + index})
+        repositories.issues.create(copy)
+        repositories.subscriptions.subscribe(workspace, copy.issue_id, TEAM, OWNER, "creator")
+
+
 @pytest.fixture
 def capped(monkeypatch: pytest.MonkeyPatch) -> int:
     """A row cap of five, so a handful of seeded issues stands in for thousands."""
@@ -67,6 +88,24 @@ def capped(monkeypatch: pytest.MonkeyPatch) -> int:
 
     monkeypatch.setattr(module, "INSIGHTS_ROW_CAP", 5)
     return 5
+
+
+@pytest.fixture
+def list_cap(monkeypatch: pytest.MonkeyPatch) -> int:
+    """A list read cap of ten, standing in for the thousand entries a list takes from a person index."""
+    import app.common.issue_keyed_reads as module
+
+    monkeypatch.setattr(module, "KEYED_READ_CAP", 10)
+    return 10
+
+
+@pytest.fixture
+def person_cap(monkeypatch: pytest.MonkeyPatch) -> int:
+    """A person cap of thirty, standing in for the ten thousand entries a breakdown takes from the same index."""
+    import app.common.insights as module
+
+    monkeypatch.setattr(module, "KEYED_COUNT_CAP", 30)
+    return 30
 
 
 @pytest.fixture
@@ -316,3 +355,43 @@ def test_project_names_read_no_more_as_unrelated_projects_grow(
     assert [(group["key"], group["label"]) for group in after["groups"]] == [(PROJECT, "Scope")]
     assert before["groups"] == after["groups"]
     assert sum(rows_read) == read_before
+
+
+def test_a_person_past_the_list_read_cap_is_counted_in_full(
+    client: TestClient, issues_client: TestClient, workspace: str, repositories: Any, statuses: Any, list_cap: int
+) -> None:
+    """Creator, assignee and subscriber breakdowns count past the rows a list reads from the same index."""
+    held = list_cap + 3
+    sign_in(issues_client, OWNER)
+    seed_personal_issues(issues_client, repositories, workspace, held)
+
+    sign_in(client, OWNER)
+    answers = {name: insights(client, workspace, **{name: "me"}) for name in PERSON_FILTERS}
+
+    assert {name: (body["issue_count"], body["truncated"]) for name, body in answers.items()} == dict.fromkeys(
+        PERSON_FILTERS, (held, False)
+    )
+
+
+@pytest.mark.parametrize(("past_cap", "truncated"), [(0, False), (1, True)])
+def test_a_person_read_past_its_cap_answers_truncated(
+    client: TestClient,
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    list_cap: int,
+    person_cap: int,
+    past_cap: int,
+    truncated: bool,
+) -> None:
+    """A person index holding more than the cap says so and names that cap; one ending on it is complete."""
+    sign_in(issues_client, OWNER)
+    seed_personal_issues(issues_client, repositories, workspace, person_cap + past_cap)
+
+    sign_in(client, OWNER)
+    answers = {name: insights(client, workspace, **{name: "me"}) for name in PERSON_FILTERS}
+
+    assert {
+        name: (body["issue_count"], body["truncated"], body["row_cap"]) for name, body in answers.items()
+    } == dict.fromkeys(PERSON_FILTERS, (person_cap, truncated, person_cap))
