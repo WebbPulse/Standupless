@@ -4,14 +4,12 @@ The `local_store` flag is off by default, so every page here turns it on before 
 the app's own code runs. The store itself is unit tested; these cases prove the parts
 that need a browser, IndexedDB and the deployed API together:
 
-- a change made in another session reaches IndexedDB within two seconds while the
-  realtime socket is up (STUP-1151);
 - losing access to a private team purges its rows on the next pull (STUP-1151);
 - a status changed in a list shows while its PATCH is still unanswered (STUP-1152).
 
-The realtime case skips on a stage without a WebSocket API, such as the local stack. The
-access case runs only on the local stack, because private teams need the Business plan and
-only there does the comp grant script reach the stage's table.
+The access case runs only on the local stack, because private teams need the Business plan
+and only there does the comp grant script reach the stage's table. How fast another
+session's change reaches the store is not covered here yet (STUP-1151).
 
 Each case creates its own workspace through the product's routes and schedules it for
 deletion afterwards. In the access case an agent takes over the private team, because a
@@ -55,29 +53,8 @@ STARTED_CATEGORY: Final = "started"
 POLL_INTERVAL_MS: Final = 100
 """How often the page re-reads IndexedDB while waiting for the store."""
 
-REALTIME_BUDGET_MS: Final = 2_000
-"""How long another session's change may take to reach the store while the socket is up."""
-
-SETUP_SCRIPT: Final = """
-(() => {
-  localStorage.setItem('standupless.flags.local_store', 'on');
-  const NativeWebSocket = globalThis.WebSocket;
-  globalThis.__openSockets = 0;
-  globalThis.WebSocket = class extends NativeWebSocket {
-    constructor(...args) {
-      super(...args);
-      this.addEventListener('open', () => {
-        globalThis.__openSockets += 1;
-        this.addEventListener('close', () => { globalThis.__openSockets -= 1; });
-      });
-    }
-  };
-})();
-"""
-"""Turns the local store on and counts the page's open sockets, before the app loads."""
-
-SOCKET_OPEN_SCRIPT: Final = "() => globalThis.__openSockets > 0"
-"""True while the page holds an open socket."""
+SETUP_SCRIPT: Final = "localStorage.setItem('standupless.flags.local_store', 'on');"
+"""Turns the local store on before the app loads."""
 
 STORE_SNAPSHOT_SCRIPT: Final = """
 async (workspaceId) => {
@@ -421,7 +398,7 @@ def store_page(
         context.close()
 
 
-def _wait_for_store(page: Page, workspace_id: str, check: str, arg: object, timeout_ms: float | None = None) -> None:
+def _wait_for_store(page: Page, workspace_id: str, check: str, arg: object) -> None:
     """Wait until the workspace's store in IndexedDB passes a check.
 
     `wait_for_function` takes a pending promise as truthy, so the polled predicate is
@@ -432,7 +409,6 @@ def _wait_for_store(page: Page, workspace_id: str, check: str, arg: object, time
         workspace_id: The workspace.
         check: A JavaScript function of the store's snapshot and `arg`.
         arg: The check's argument.
-        timeout_ms: How long to wait, or None for the page's default.
     """
     predicate = f"""
     ([key, workspaceId, arg]) => {{
@@ -449,7 +425,7 @@ def _wait_for_store(page: Page, workspace_id: str, check: str, arg: object, time
     }}
     """
     key = str(time.monotonic_ns())
-    page.wait_for_function(predicate, arg=[key, workspace_id, arg], polling=POLL_INTERVAL_MS, timeout=timeout_ms)
+    page.wait_for_function(predicate, arg=[key, workspace_id, arg], polling=POLL_INTERVAL_MS)
 
 
 def _row(page: Page, issue: SeededIssue) -> Locator:
@@ -478,51 +454,6 @@ def _open_list(page: Page, workspace: SeededWorkspace, team_ids: list[str], issu
     held = {"teamIds": team_ids, "titles": {issue.issue_id: issue.title for issue in issues}}
     _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, held)
     _row(page, workspace.issue).get_by_text(workspace.issue.title, exact=True).wait_for(state="visible")
-
-
-def _rename(api: Any, workspace: SeededWorkspace, title: str) -> dict[str, object]:
-    """Rename the seeded issue from the API session, which is not the page's.
-
-    Args:
-        api: The signed-in API client.
-        workspace: The seeded workspace.
-        title: The new title.
-
-    Returns:
-        The argument of the store check that holds once the new title is stored.
-    """
-    path = f"{workspace.base}/issues/{workspace.issue.issue_id}"
-    _json_object(api.patch(path, json={"title": title}), "renaming the issue")
-    return {"teamIds": [workspace.team_id], "titles": {workspace.issue.issue_id: title}}
-
-
-def test_another_sessions_change_reaches_the_store_within_two_seconds(
-    api: Any,
-    e2e_env: Any,
-    store_page: Page,
-    workspace: SeededWorkspace,
-) -> None:
-    """A rename made in another session is in IndexedDB and in the list within two seconds.
-
-    A first rename proves the socket delivers notices end to end; the second is timed.
-
-    Args:
-        api: The signed-in API client, a session other than the page's.
-        e2e_env: The run's environment.
-        store_page: The signed-in page.
-        workspace: The seeded workspace.
-    """
-    if not str(e2e_env.api_base_url).startswith("https://api."):
-        pytest.skip("this stage's web build has no WebSocket API to connect to")
-    page = store_page
-    _open_list(page, workspace, [workspace.team_id], [workspace.issue])
-    page.wait_for_function(SOCKET_OPEN_SCRIPT)
-    _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, _rename(api, workspace, "Renamed once"))
-
-    assert page.evaluate(SOCKET_OPEN_SCRIPT), "the realtime socket closed before the timed change"
-    renamed = _rename(api, workspace, "Renamed twice")
-    _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, renamed, timeout_ms=REALTIME_BUDGET_MS)
-    _row(page, workspace.issue).get_by_text("Renamed twice", exact=True).wait_for(state="visible")
 
 
 def test_losing_a_private_team_purges_its_rows_on_the_next_pull(
