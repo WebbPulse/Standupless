@@ -75,7 +75,6 @@ import ProjectIssuesView, {
 } from '../../components/planning/ProjectIssuesView';
 import {
   CadencePicker,
-  DependencyPicker,
   HealthPicker,
   InitiativesPicker,
   LeadPicker,
@@ -85,6 +84,7 @@ import {
   ProjectStatusPicker,
   TeamsPicker,
 } from '../../components/planning/ProjectPickers';
+import { ProjectDependencyPicker } from '../../components/planning/ProjectDependencyPicker';
 import ProjectPropertyKeys from '../../components/planning/ProjectPropertyKeys';
 import ProjectActivityFeed from '../../components/planning/ProjectActivityFeed';
 import ProjectProgressPanel from '../../components/planning/ProjectProgressPanel';
@@ -117,7 +117,7 @@ import { useShortcut } from '../../hooks/useShortcuts';
 import { useTeam } from '../../hooks/useTeam';
 import { useOffline } from '../../hooks/useOffline';
 import { useWorkspace } from '../../hooks/useWorkspace';
-import { useWorkspaceProjects } from '../../hooks/useWorkspaceProjects';
+import { heldProject } from '../../hooks/useWorkspaceProjects';
 import { RENAME_ISSUE_KEYS } from '../../components/issues/view/propertyKeys';
 import { COPY_ISSUE_URL_KEYS, copyText } from '../../lib/copyIssue';
 import { canWriteIssues, isTeamAdmin } from '../../lib/capabilities';
@@ -265,9 +265,9 @@ export const ProjectDetail: React.FC = () => {
       getProject(workspaceId, projectId, undefined, signal),
     [workspaceId, projectId]
   );
-  const { projects: workspaceProjects } = useWorkspaceProjects(workspaceId, '');
-  const listed = workspaceProjects.find(
-    (candidate) => candidate.project_id === projectId
+  const listed = useMemo(
+    () => heldProject(workspaceId, projectId),
+    [workspaceId, projectId]
   );
   const {
     data: server,
@@ -325,13 +325,6 @@ export const ProjectDetail: React.FC = () => {
   const breakdownContext = useMemo(
     () => ({ labels, people, projects: [] }),
     [labels, people]
-  );
-  const dependencyCandidates = useMemo(
-    () =>
-      workspaceProjects.filter(
-        (candidate) => candidate.project_id !== projectId
-      ),
-    [workspaceProjects, projectId]
   );
   const updateTemplates = useDocumentTemplates(
     workspaceId,
@@ -770,21 +763,23 @@ export const ProjectDetail: React.FC = () => {
           }}
         />
       </span>
-      <DependencyPicker
+      <ProjectDependencyPicker
+        workspaceId={workspaceId}
+        projectId={projectId}
         type="blocked_by"
         value={dependencies.sides.blocked_by}
         opposite={dependencies.sides.blocks}
-        candidates={dependencyCandidates}
         disabled={!canEdit}
         onToggle={(targetId) => {
           dependencies.toggle('blocked_by', targetId);
         }}
       />
-      <DependencyPicker
+      <ProjectDependencyPicker
+        workspaceId={workspaceId}
+        projectId={projectId}
         type="blocks"
         value={dependencies.sides.blocks}
         opposite={dependencies.sides.blocked_by}
-        candidates={dependencyCandidates}
         disabled={!canEdit}
         onToggle={(targetId) => {
           dependencies.toggle('blocks', targetId);
