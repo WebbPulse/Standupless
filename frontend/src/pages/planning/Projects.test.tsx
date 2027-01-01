@@ -449,6 +449,35 @@ describe('Projects', () => {
     vi.unstubAllGlobals();
   });
 
+  it('holds back rows a later page could move until it lands', async () => {
+    installFakeIntersectionObserver();
+    const later = { ...launch, project_id: 'prj-3', name: 'Follow-up' };
+    listProjects.mockImplementation((query) =>
+      Promise.resolve(
+        query.cursor === 'next'
+          ? { projects: [later], next_cursor: null }
+          : { projects: [launch, rebrand], next_cursor: 'next' }
+      )
+    );
+    renderPage();
+
+    await screen.findByRole('link', { name: 'Launch' });
+    expect(screen.queryByRole('region', { name: 'Planned' })).toBeNull();
+    expect(
+      screen.getByRole('status', { name: 'Loading more projects' })
+    ).toBeInTheDocument();
+
+    await reachListEnd();
+
+    expect(
+      await screen.findByRole('region', { name: 'Planned' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('status', { name: 'Loading more projects' })
+    ).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it('offers a retry when the next page of projects fails', async () => {
     installFakeIntersectionObserver();
     const later = { ...launch, project_id: 'prj-3', name: 'Follow-up' };

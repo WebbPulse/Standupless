@@ -32,6 +32,9 @@
  * a scope, such as an initiative's projects, the page renders as a tab
  * inside another page: it keeps only the scope's projects, files new ones
  * into it, keeps its arrangement in the URL alone, and offers no saved view.
+ * While pages of projects are still to come, the list and the timeline draw
+ * only the rows whose place is final, with placeholders in the list below
+ * them, so no section moves once it is on screen.
  * An empty list or timeline offers Clear filters when filters hide every
  * project, and New project with its shortcut when there is none yet and the
  * viewer may create one.
@@ -149,6 +152,7 @@ import { useTeam } from '../../hooks/useTeam';
 import { useTimelineShortcuts } from '../../hooks/useTimelineShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
+import { useSteadyProjects } from '../../hooks/useSteadyProjects';
 import {
   usePagedWorkspaceProjects,
   type useWorkspaceProjects,
@@ -198,6 +202,7 @@ import {
   groupProjects,
   groupValue,
   manualPlacements,
+  settledGroups,
   sortProjects,
   withinClosedWindow,
   withinLeadTeams,
@@ -898,7 +903,7 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
   );
   const teamFilter = params.get('team') ?? baseOf('team');
   const statusText = params.get('status') ?? baseOf('status');
-  const { statuses } = useProjectStatuses();
+  const { statuses, isLoading: statusesLoading } = useProjectStatuses();
   const statusFilter = useMemo(
     () => orderedStatuses(statusText.split(',')),
     [statusText]
@@ -1016,7 +1021,7 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
     [customerFilter, customerOrdering, ordering, showArchived]
   );
   const {
-    projects,
+    projects: loaded,
     error,
     isLoading,
     queryKey,
@@ -1032,6 +1037,12 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
     rollUp,
     narrowing
   );
+  const { projects, isArriving } = useSteadyProjects({
+    projects: loaded,
+    queryKey,
+    hasMore,
+    pageError,
+  });
   const { customers } = useCustomers(workspaceId, customersShown);
   const { labels: projectLabels } = useProjectLabels(workspaceId);
   const teamIds = useMemo(() => teams.map((team) => team.id), [teams]);
@@ -1170,7 +1181,7 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
     }
     if (ordering !== 'manual') changeDisplay({ order: 'manual' });
   };
-  const groups = useMemo(
+  const loadedGroups = useMemo(
     () =>
       directedGroups(
         groupProjects(sorted, grouping, people, teams, {
@@ -1193,6 +1204,56 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
       direction,
     ]
   );
+  const canHoldRows = useCallback(
+    (group: ProjectGroup): boolean => {
+      if (group.kind !== 'status') return true;
+      if (statusFilter.length > 0) {
+        const status = groupValue(group);
+        return statusFilter.some(
+          (value) =>
+            value === status ||
+            (value === group.category &&
+              !statuses.some((row) => row.id === value))
+        );
+      }
+      return (
+        closed !== 'none' ||
+        group.category === undefined ||
+        !CLOSED_STATUSES.has(group.category)
+      );
+    },
+    [statusFilter, statuses, closed]
+  );
+  const groups = useMemo(() => {
+    if (!isArriving) return loadedGroups;
+    if (subGrouping !== 'none') return [];
+    return settledGroups({
+      groups: loadedGroups,
+      possible: directedGroups(
+        groupProjects([], grouping, people, teams, {
+          keepEmpty: true,
+          statuses,
+          teamIds: leadTeamIds,
+        }),
+        direction
+      ).filter(canHoldRows),
+      loaded,
+      ordering,
+    });
+  }, [
+    isArriving,
+    loadedGroups,
+    subGrouping,
+    grouping,
+    people,
+    teams,
+    statuses,
+    leadTeamIds,
+    direction,
+    canHoldRows,
+    loaded,
+    ordering,
+  ]);
   const columns = useMemo(
     () =>
       layout !== 'board'
@@ -1216,21 +1277,7 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
               column.rows.length === 0
             )
               return false;
-            if (column.kind !== 'status') return true;
-            if (statusFilter.length > 0) {
-              const status = groupValue(column);
-              return statusFilter.some(
-                (value) =>
-                  value === status ||
-                  (value === column.category &&
-                    !statuses.some((row) => row.id === value))
-              );
-            }
-            return (
-              closed !== 'none' ||
-              column.category === undefined ||
-              !CLOSED_STATUSES.has(column.category)
-            );
+            return canHoldRows(column);
           }),
     [
       layout,
@@ -1244,9 +1291,8 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
       direction,
       display.empty,
       scopedInitiatives,
-      statusFilter,
       statuses,
-      closed,
+      canHoldRows,
     ]
   );
   const lanes = useMemo(
@@ -1783,8 +1829,12 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
         ? []
         : [writableTeams[0].id];
 
-  const showSkeleton =
+  const isReading =
     teamsError === null && (isResolvingTeams || isLoading) && rows.length === 0;
+  const showSkeleton =
+    isReading ||
+    (statusesLoading && (grouping === 'status' || statusFilter.length > 0)) ||
+    (isArriving && layout !== 'board' && groups.length === 0);
 
   const saveBar = !changed ? null : (
     <div
@@ -2114,194 +2164,209 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
           ) : rows.length === 0 && error == null && teamsError === null ? (
             emptyProjects
           ) : (
-            sections.map(({ group, subs }) => {
-              const open = isOpen(group);
-              const statusPreset =
-                group.kind === 'status' ? groupPatch(group) : null;
-              const list = (
-                items: ProjectRead[],
-                start: number,
-                key: string
-              ): React.ReactElement => {
-                const dragging =
-                  listDrag?.list === key ? listDrag.projectId : null;
-                const others = items.filter(
-                  (project) => project.project_id !== dragging
-                );
-                const marker =
-                  dragging === null || listSlot === null
-                    ? undefined
-                    : (others[listSlot]?.project_id ?? null);
-                const placeholder = (
-                  <li
-                    key="drop-placeholder"
-                    aria-hidden="true"
-                    className="h-11 border-b border-dashed border-accent bg-accent-soft/40"
-                  />
-                );
-                return (
-                  <ul
-                    onDragOver={(event) => {
-                      if (dragging === null) return;
-                      event.preventDefault();
-                      event.dataTransfer.dropEffect = 'move';
-                      const next = slotIndex(
-                        event.currentTarget,
-                        dragging,
-                        event.clientY
-                      );
-                      if (next !== listSlot) setListSlot(next);
-                    }}
-                    onDragLeave={(event) => {
-                      if (
-                        dragging !== null &&
-                        !event.currentTarget.contains(
-                          event.relatedTarget as Node
-                        )
-                      )
-                        setListSlot(null);
-                    }}
-                    onDrop={(event) => {
-                      if (dragging === null) return;
-                      event.preventDefault();
-                      dropInList(
-                        items,
-                        listSlot ??
-                          slotIndex(
-                            event.currentTarget,
-                            dragging,
-                            event.clientY
+            <>
+              {sections.map(({ group, subs }) => {
+                const open = isOpen(group);
+                const statusPreset =
+                  group.kind === 'status' ? groupPatch(group) : null;
+                const list = (
+                  items: ProjectRead[],
+                  start: number,
+                  key: string
+                ): React.ReactElement => {
+                  const dragging =
+                    listDrag?.list === key ? listDrag.projectId : null;
+                  const others = items.filter(
+                    (project) => project.project_id !== dragging
+                  );
+                  const marker =
+                    dragging === null || listSlot === null
+                      ? undefined
+                      : (others[listSlot]?.project_id ?? null);
+                  const placeholder = (
+                    <li
+                      key="drop-placeholder"
+                      aria-hidden="true"
+                      className="h-11 border-b border-dashed border-accent bg-accent-soft/40"
+                    />
+                  );
+                  return (
+                    <ul
+                      onDragOver={(event) => {
+                        if (dragging === null) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                        const next = slotIndex(
+                          event.currentTarget,
+                          dragging,
+                          event.clientY
+                        );
+                        if (next !== listSlot) setListSlot(next);
+                      }}
+                      onDragLeave={(event) => {
+                        if (
+                          dragging !== null &&
+                          !event.currentTarget.contains(
+                            event.relatedTarget as Node
                           )
-                      );
-                    }}
-                  >
-                    {items.map((project, index) => {
-                      const position = start + index;
-                      return (
-                        <React.Fragment key={project.project_id}>
-                          {marker === project.project_id && placeholder}
-                          <ProjectRow
-                            project={project}
-                            slug={slug}
-                            workspaceId={workspaceId}
-                            teams={teams}
-                            people={people}
-                            projectLabels={projectLabels}
-                            initiatives={initiativesById}
-                            byId={projectsById}
-                            shown={shownColumns}
-                            workspaceRole={workspace?.role}
-                            isActive={position === activeIndex}
-                            rowRef={registerItem(position)}
-                            onPointerEnter={() => {
-                              setActiveIndex(position);
-                            }}
-                            refreshKey={queryKey}
-                            dragging={dragging === project.project_id}
-                            onDragStart={(event) => {
-                              event.dataTransfer.effectAllowed = 'move';
-                              event.dataTransfer.setData(
-                                'text/plain',
-                                project.name
-                              );
-                              setListDrag({
-                                projectId: project.project_id,
-                                list: key,
-                              });
-                            }}
-                            onDragEnd={endListDrag}
-                            selected={selectedIds.has(project.project_id)}
-                            selecting={selectedIds.size > 0}
-                            onSelect={(range) => {
-                              toggleSelected(project.project_id, range);
-                            }}
-                          />
-                        </React.Fragment>
-                      );
-                    })}
-                    {marker === null && placeholder}
-                  </ul>
-                );
-              };
-              return (
-                <section key={group.key} aria-label={group.label}>
-                  {group.kind !== 'none' && (
-                    <div className="group/header sticky top-8 z-10 flex h-9 items-center gap-2 border-b border-line bg-surface px-4 transition-colors duration-100 hover:bg-raised lg:px-6">
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        data-hover="parent"
-                        onClick={() => {
-                          toggleFolded(group.key);
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium text-text focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none"
-                      >
-                        <LuChevronRight
-                          aria-hidden="true"
-                          className={cn(
-                            'h-3.5 w-3.5 text-text-faint transition-transform duration-100',
-                            open && 'rotate-90'
-                          )}
-                        />
-                        <ProjectGroupGlyph group={group} teams={teams} />
-                        <span className="truncate">{group.label}</span>
-                        <span className="text-xs font-normal text-text-faint tabular-nums">
-                          {String(group.rows.length)}
-                        </span>
-                      </button>
-                      {canCreate && statusPreset !== null && (
-                        <IconButton
-                          label={`New ${group.label.toLowerCase()} project`}
-                          size="sm"
-                          className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                        )
+                          setListSlot(null);
+                      }}
+                      onDrop={(event) => {
+                        if (dragging === null) return;
+                        event.preventDefault();
+                        dropInList(
+                          items,
+                          listSlot ??
+                            slotIndex(
+                              event.currentTarget,
+                              dragging,
+                              event.clientY
+                            )
+                        );
+                      }}
+                    >
+                      {items.map((project, index) => {
+                        const position = start + index;
+                        return (
+                          <React.Fragment key={project.project_id}>
+                            {marker === project.project_id && placeholder}
+                            <ProjectRow
+                              project={project}
+                              slug={slug}
+                              workspaceId={workspaceId}
+                              teams={teams}
+                              people={people}
+                              projectLabels={projectLabels}
+                              initiatives={initiativesById}
+                              byId={projectsById}
+                              shown={shownColumns}
+                              workspaceRole={workspace?.role}
+                              isActive={position === activeIndex}
+                              rowRef={registerItem(position)}
+                              onPointerEnter={() => {
+                                setActiveIndex(position);
+                              }}
+                              refreshKey={queryKey}
+                              dragging={dragging === project.project_id}
+                              onDragStart={(event) => {
+                                event.dataTransfer.effectAllowed = 'move';
+                                event.dataTransfer.setData(
+                                  'text/plain',
+                                  project.name
+                                );
+                                setListDrag({
+                                  projectId: project.project_id,
+                                  list: key,
+                                });
+                              }}
+                              onDragEnd={endListDrag}
+                              selected={selectedIds.has(project.project_id)}
+                              selecting={selectedIds.size > 0}
+                              onSelect={(range) => {
+                                toggleSelected(project.project_id, range);
+                              }}
+                            />
+                          </React.Fragment>
+                        );
+                      })}
+                      {marker === null && placeholder}
+                    </ul>
+                  );
+                };
+                return (
+                  <section key={group.key} aria-label={group.label}>
+                    {group.kind !== 'none' && (
+                      <div className="group/header sticky top-8 z-10 flex h-9 items-center gap-2 border-b border-line bg-surface px-4 transition-colors duration-100 hover:bg-raised lg:px-6">
+                        <button
+                          type="button"
+                          aria-expanded={open}
+                          data-hover="parent"
                           onClick={() => {
-                            setCreating({ preset: statusPreset });
+                            toggleFolded(group.key);
                           }}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium text-text focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none"
                         >
-                          <LuPlus className="h-3.5 w-3.5" />
-                        </IconButton>
-                      )}
-                    </div>
-                  )}
-                  {open &&
-                    (subs === null
-                      ? list(group.rows, starts.get(group.key) ?? 0, group.key)
-                      : subs.map(({ sub, fold }) => {
-                          const subOpen = !folded.includes(fold);
-                          return (
-                            <section
-                              key={fold}
-                              aria-label={`${group.label}, ${sub.label}`}
-                            >
-                              <button
-                                type="button"
-                                aria-expanded={subOpen}
-                                onClick={() => {
-                                  toggleFolded(fold);
-                                }}
-                                className="flex h-8 w-full min-w-0 items-center gap-2 border-b border-line bg-bg pr-4 pl-8 text-left text-xs font-medium text-text-muted transition-colors duration-100 hover:bg-surface focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset lg:pr-6 lg:pl-10"
+                          <LuChevronRight
+                            aria-hidden="true"
+                            className={cn(
+                              'h-3.5 w-3.5 text-text-faint transition-transform duration-100',
+                              open && 'rotate-90'
+                            )}
+                          />
+                          <ProjectGroupGlyph group={group} teams={teams} />
+                          <span className="truncate">{group.label}</span>
+                          <span className="text-xs font-normal text-text-faint tabular-nums">
+                            {String(group.rows.length)}
+                          </span>
+                        </button>
+                        {canCreate && statusPreset !== null && (
+                          <IconButton
+                            label={`New ${group.label.toLowerCase()} project`}
+                            size="sm"
+                            className="opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                            onClick={() => {
+                              setCreating({ preset: statusPreset });
+                            }}
+                          >
+                            <LuPlus className="h-3.5 w-3.5" />
+                          </IconButton>
+                        )}
+                      </div>
+                    )}
+                    {open &&
+                      (subs === null
+                        ? list(
+                            group.rows,
+                            starts.get(group.key) ?? 0,
+                            group.key
+                          )
+                        : subs.map(({ sub, fold }) => {
+                            const subOpen = !folded.includes(fold);
+                            return (
+                              <section
+                                key={fold}
+                                aria-label={`${group.label}, ${sub.label}`}
                               >
-                                <LuChevronRight
-                                  aria-hidden="true"
-                                  className={cn(
-                                    'h-3 w-3 text-text-faint transition-transform duration-100',
-                                    subOpen && 'rotate-90'
-                                  )}
-                                />
-                                <ProjectGroupGlyph group={sub} teams={teams} />
-                                <span className="truncate">{sub.label}</span>
-                                <span className="font-normal text-text-faint tabular-nums">
-                                  {String(sub.rows.length)}
-                                </span>
-                              </button>
-                              {subOpen &&
-                                list(sub.rows, starts.get(fold) ?? 0, fold)}
-                            </section>
-                          );
-                        }))}
-                </section>
-              );
-            })
+                                <button
+                                  type="button"
+                                  aria-expanded={subOpen}
+                                  onClick={() => {
+                                    toggleFolded(fold);
+                                  }}
+                                  className="flex h-8 w-full min-w-0 items-center gap-2 border-b border-line bg-bg pr-4 pl-8 text-left text-xs font-medium text-text-muted transition-colors duration-100 hover:bg-surface focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none focus-visible:ring-inset lg:pr-6 lg:pl-10"
+                                >
+                                  <LuChevronRight
+                                    aria-hidden="true"
+                                    className={cn(
+                                      'h-3 w-3 text-text-faint transition-transform duration-100',
+                                      subOpen && 'rotate-90'
+                                    )}
+                                  />
+                                  <ProjectGroupGlyph
+                                    group={sub}
+                                    teams={teams}
+                                  />
+                                  <span className="truncate">{sub.label}</span>
+                                  <span className="font-normal text-text-faint tabular-nums">
+                                    {String(sub.rows.length)}
+                                  </span>
+                                </button>
+                                {subOpen &&
+                                  list(sub.rows, starts.get(fold) ?? 0, fold)}
+                              </section>
+                            );
+                          }))}
+                  </section>
+                );
+              })}
+              {isArriving && (
+                <SkeletonRows
+                  key={String(visible.length)}
+                  label="Loading more projects"
+                />
+              )}
+            </>
           )}
         </div>
       ) : showSkeleton ? (
@@ -2369,7 +2434,7 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
         />
       )}
 
-      {!showSkeleton && (
+      {!isReading && (
         <ListEndFoot
           hasMore={hasMore}
           isFetching={isPaging}
