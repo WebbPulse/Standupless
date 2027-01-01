@@ -18,7 +18,7 @@ import {
   type ApiResponse,
   type RequestOptions,
 } from '@webbpulse/api-client';
-import { dataApiBaseUrl } from '../config/app';
+import { appConfig, dataApiBaseUrl } from '../config/app';
 import { getIdentityClient } from './identityClient';
 import { withEmailNotVerifiedSignal } from '../lib/emailNotVerified';
 
@@ -35,22 +35,42 @@ const identityAuth = getIdentityClient();
 const sendFetch: typeof globalThis.fetch = (input, init) =>
   globalThis.fetch(input, init);
 
-/** The one client every API call in this application goes through. */
-export const apiClient: ApiClient = createApiClient({
-  baseUrl: dataApiBaseUrl,
-  credentials: 'include',
-  timeoutMs: 30000,
-  shareReads: { freshMs: 2000 },
-  rateLimit: {
-    maxWaitMs: 60000,
-    retries: 4,
-    pauseAll: true,
-    replayUnsafe: true,
-  },
-  treatGatewayDenialAsUnauthorized: true,
-  fetch: withEmailNotVerifiedSignal(sendFetch),
-  ...(identityAuth !== null ? { auth: identityAuth } : {}),
-});
+/**
+ * Builds an API client for one base, with the identity, retry and read sharing
+ * every call in this application uses.
+ *
+ * @param baseUrl - The base the client's paths are joined to.
+ * @returns The client.
+ */
+const buildClient = (baseUrl: string): ApiClient =>
+  createApiClient({
+    baseUrl,
+    credentials: 'include',
+    timeoutMs: 30000,
+    shareReads: { freshMs: 2000 },
+    rateLimit: {
+      maxWaitMs: 60000,
+      retries: 4,
+      pauseAll: true,
+      replayUnsafe: true,
+    },
+    treatGatewayDenialAsUnauthorized: true,
+    fetch: withEmailNotVerifiedSignal(sendFetch),
+    ...(identityAuth !== null ? { auth: identityAuth } : {}),
+  });
+
+/** The client ordinary API calls go through, on the data API base. */
+export const apiClient: ApiClient = buildClient(dataApiBaseUrl);
+
+/**
+ * The client for calls that set a cookie a provider callback reads back. The
+ * callback is served by the API host and its cookies are host-only, so these
+ * calls stay on that host when the data calls are same-origin.
+ */
+export const apiHostClient: ApiClient =
+  dataApiBaseUrl === appConfig.apiBaseUrl
+    ? apiClient
+    : buildClient(appConfig.apiBaseUrl);
 
 export type { ApiResponse, RequestOptions };
 
