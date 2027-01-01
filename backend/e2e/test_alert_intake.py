@@ -65,8 +65,9 @@ def intake_team(
     """A workspace and team this run owns, with an escalation policy and an alert integration key.
 
     Named with the worker id because a workspace slug is unique across every tenant and
-    module fixtures are per worker under xdist. The integration and policy are deleted
-    afterwards, and the workspace is scheduled for deletion.
+    module fixtures are per worker under xdist. Afterwards the team is deleted with its
+    policy and integration still on it, so the deployed team purge has a live key to
+    revoke (STUP-1452), and the workspace is scheduled for deletion.
 
     Args:
         api: The signed in client.
@@ -81,12 +82,11 @@ def intake_team(
     prefix = e2e_env.resource_prefix if worker == "master" else f"{e2e_env.resource_prefix}{worker}-"
     workspace_body = {"name": f"{prefix}alerts", "slug": f"{prefix}alerts".replace("_", "-")[-40:].strip("-")}
     workspace_id = _created_id(api.post("/api/workspaces", json=workspace_body), "workspace", "id")
-    created: list[str] = []
+    team_path = ""
     try:
         teams = f"/api/workspaces/{workspace_id}/teams"
         team_body = {"name": f"{prefix}alerts-team", "key_prefix": "ALR"}
         team_path = f"{teams}/{_created_id(api.post(teams, json=team_body), 'team', 'id')}"
-        created.append(team_path)
         user_id = str(api.get("/api/users/me").json()["id"])
         policy = {
             "name": f"{prefix}alerts-policy",
@@ -94,16 +94,14 @@ def intake_team(
         }
         policies = f"{team_path}/escalation-policies"
         policy_id = _created_id(api.post(policies, json=policy), "escalation policy", "id")
-        created.append(f"{policies}/{policy_id}")
         integrations = f"{team_path}/alert-integrations"
         integration = {"name": f"{prefix}alerts-intake", "default_policy_id": policy_id, "routes": []}
         minted = api.post(integrations, json=integration)
-        integration_id = _created_id(minted, "alert integration", "integration_id")
-        created.append(f"{integrations}/{integration_id}")
+        _created_id(minted, "alert integration", "integration_id")
         yield IntakeTeam(workspace_id=workspace_id, team_path=team_path, secret=str(minted.json()["secret"]))
     finally:
-        for path in reversed(created):
-            api.delete(path)
+        if team_path:
+            api.delete(team_path)
         schedule_workspace_deletion(workspace_id)
 
 
