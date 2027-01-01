@@ -181,22 +181,26 @@ locals {
     integrations-email-consumer    = ["python", "-m", "app.domains.integrations.consumers.email_entrypoint"]
   }
 
+  team_purge_stage_grants = {
+    discussion   = { tables = ["comments", "reactions", "attachments", "rate-limits"], read_tables = ["workspaces", "users", "teams", "issues"] }
+    integrations = { tables = ["github", "counters", "rate-limits"], read_tables = ["workspaces", "users", "teams", "issues"] }
+    views        = { tables = ["views", "inbox", "search_index", "rate-limits"], read_tables = ["workspaces", "users", "teams"] }
+    planning     = { tables = ["planning", "rate-limits"], read_tables = ["workspaces", "users", "teams"] }
+    issues       = { tables = ["issues", "relations", "activity", "subscriptions", "rate-limits"], read_tables = ["workspaces", "users", "teams", "team_config"] }
+    teams        = { tables = ["teams", "team_config", "alerts", "counters", "memberships", "rate-limits"], read_tables = ["workspaces", "users"] }
+  }
+
   team_purge_functions = var.team_purge_enabled ? merge(
     {
-      for stage in ["discussion", "views", "planning", "issues", "teams"] :
+      for stage, grants in local.team_purge_stage_grants :
       "${stage}-purge-consumer" => merge(local.lambda_domains_declared[stage], {
         secrets     = false
         ses         = false
-        read_tables = [for table in local.lambda_domains_declared[stage].read_tables : table if table != "api-keys"]
+        tables      = grants.tables
+        read_tables = grants.read_tables
       })
     },
     {
-      integrations-purge-consumer = merge(local.lambda_domains_declared["integrations"], {
-        secrets     = false
-        ses         = false
-        tables      = ["github", "counters", "rate-limits"]
-        read_tables = ["workspaces", "users", "teams", "issues"]
-      })
       workspaces-purge-consumer = merge(local.lambda_domains_declared["workspaces"], {
         secrets     = var.billing_enabled
         ses         = false

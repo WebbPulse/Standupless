@@ -40,6 +40,7 @@ from app.domains.planning.consumers import purge as planning_purge
 from app.domains.teams.consumers import purge as teams_purge
 from app.domains.views.consumers import purge as views_purge
 from app.domains.workspaces.consumers import purge as workspaces_purge
+from tests.common.purge_grants import assert_within_grants, recorded_purge_tables
 from tests.domains.helpers import ADMIN, MEMBER, OWNER, add_member, make_team, make_user, make_workspace, sign_in
 
 DOOMED = "01JB00000000000000000000WS"
@@ -67,6 +68,14 @@ STEPS: dict[str, team_purge.StageSteps] = {
         sweep=workspaces_purge.sweep,
     ),
 }
+
+
+@pytest.fixture(autouse=True)
+def stays_within_its_grants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail any test in which a purge stage uses a table its role has no grant on."""
+    with recorded_purge_tables(monkeypatch) as used:
+        yield
+    assert_within_grants(used)
 
 
 @pytest.fixture
