@@ -89,6 +89,7 @@ describe('Pricing before Pro is on sale', () => {
 
     expect(screen.queryByRole('listitem', { name: 'Pro' })).toBeNull();
     expect(container.textContent).not.toMatch(/\bPro\b/);
+    expect(container.textContent).not.toMatch(/file download|requests/i);
     expect(pricingDescription(false)).not.toMatch(/\bPro\b/);
   });
 });
@@ -107,7 +108,7 @@ describe('Pricing once Pro is on sale', () => {
     ).toHaveAttribute('href', '/register');
     expect(
       within(card('Pro')).getByText(
-        '100,000 requests a month for each seat, shared by the workspace'
+        '100,000 requests a month per seat, shared across the workspace'
       )
     ).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/Standard|Business/);
@@ -136,5 +137,21 @@ describe('Pricing once Pro is on sale', () => {
 
     expect(container.textContent).not.toContain(String.fromCharCode(0x2014));
     expect(container.textContent).not.toMatch(/developer/i);
+  });
+
+  it('states the download limit of each plan and what stops at it', () => {
+    renderPage(true);
+
+    expect(
+      within(card('Free')).getByText('1 GB of file downloads a month')
+    ).toBeInTheDocument();
+    expect(
+      within(card('Pro')).getByText(
+        '25 GB of file downloads a month per seat, shared across the workspace'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/files and images do not load until/)
+    ).toBeInTheDocument();
   });
 });
