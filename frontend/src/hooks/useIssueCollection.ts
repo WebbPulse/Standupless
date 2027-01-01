@@ -122,6 +122,8 @@ interface CollectionRead {
   groups?: GroupCursors | undefined;
   /** The counts of the closed groups not read yet, by status id. */
   closedTotals?: ClosedTotals | undefined;
+  /** The `fullAt` of the read `closedTotals` were counted for. */
+  closedTotalsFor?: number | undefined;
 }
 
 /** The shape of a {@link GroupCursor} as the polled cache hands it back. */
@@ -147,6 +149,7 @@ const CollectionReadShape = z.object({
       GroupCursorShape.pick({ total: true, totalIsLowerBound: true })
     )
     .optional(),
+  closedTotalsFor: z.number().optional(),
 });
 
 /**
@@ -362,14 +365,67 @@ const groupStarts = (
   }));
 };
 
+/** Counts of closed groups that have landed, and the read they belong to. */
+interface LandedTotals {
+  /** The `fullAt` of the read they were counted for. */
+  fullAt: number;
+  totals: ClosedTotals;
+}
+
+/** How many lists' landed counts are held for the hook that folds them in. */
+const LANDED_TOTALS_HELD = 8;
+
+/** The latest counts of closed groups landed for each list, by serialized key. */
+const landedTotals = new Map<string, LandedTotals>();
+
+/**
+ * Holds counts that landed after their list's rows, and tells every hook.
+ *
+ * @param key - The list's serialized query key.
+ * @param landed - The counts and the read they belong to.
+ */
+const holdLandedTotals = (key: string, landed: LandedTotals): void => {
+  landedTotals.delete(key);
+  landedTotals.set(key, landed);
+  while (landedTotals.size > LANDED_TOTALS_HELD) {
+    const oldest = landedTotals.keys().next().value;
+    if (oldest === undefined) break;
+    landedTotals.delete(oldest);
+  }
+  notifyReads();
+};
+
+/**
+ * Folds landed counts into the read they were counted for, keeping every row
+ * and page that read has gained since.
+ *
+ * @param read - The read held now.
+ * @param landed - The counts.
+ * @returns The read with its counts, or null when they belong to another read
+ *   or are already in it.
+ */
+const withLandedTotals = (
+  read: CollectionRead,
+  landed: LandedTotals
+): CollectionRead | null =>
+  read.fullAt !== landed.fullAt || read.closedTotalsFor === landed.fullAt
+    ? null
+    : {
+        ...read,
+        closedTotals: { ...read.closedTotals, ...landed.totals },
+        closedTotalsFor: landed.fullAt,
+      };
+
 /**
  * One poll of a list read by status group: a delta over the rows held when
- * they are fresh and can place it, otherwise every group read again, with the
- * closed groups left unread counted beside them. The rows are handed to
- * `onFirstPage` before the counts are waited on, so a slow count holds up no
- * row.
+ * they are fresh and can place it, otherwise every group read again. The
+ * closed groups left unread are counted beside that read and never waited on:
+ * their counts go to {@link holdLandedTotals} when they land, so a slow count
+ * holds up neither a row nor the next page. Until then the counts held before
+ * stand.
  */
 const readGroupedCollection = async (
+  key: string,
   workspaceId: string,
   query: IssueListFilters,
   plan: StatusGroupPlan,
@@ -404,12 +460,26 @@ const readGroupedCollection = async (
   const uncounted = plan.deferred.filter(
     (id) => !asked.has(id) && closedGroupTotalQuery(query, id) !== null
   );
-  const counting = readClosedTotals(workspaceId, query, uncounted, signal);
+  const fullAt = Date.now();
+  landedTotals.delete(key);
+  if (uncounted.length > 0) {
+    void readClosedTotals(workspaceId, query, uncounted, signal).then(
+      (totals) => {
+        if (!signal.aborted) holdLandedTotals(key, { fullAt, totals });
+      }
+    );
+  }
   const asRead = (rows: GroupsRead): CollectionRead => ({
     ...rows,
     more: null,
-    fullAt: Date.now(),
+    fullAt,
     etag: undefined,
+    ...(held?.closedTotals === undefined
+      ? {}
+      : {
+          closedTotals: held.closedTotals,
+          closedTotalsFor: held.closedTotalsFor,
+        }),
   });
   const read = await readGroups(
     workspaceId,
@@ -423,9 +493,7 @@ const readGroupedCollection = async (
           onFirstPage(asRead(partial));
         }
   );
-  if (uncounted.length === 0) return asRead(read);
-  onFirstPage?.(asRead(read));
-  return { ...asRead(read), closedTotals: await counting };
+  return asRead(read);
 };
 
 /**
@@ -493,24 +561,24 @@ const prefetchedFirstPages = new Map<string, CollectionRead>();
 /** Finished prefetched reads not yet taken over by a hook, by serialized key. */
 const prefetchedReads = new Map<string, CollectionRead>();
 
-/** Hooks waiting on a prefetched first page. */
-const firstPageListeners = new Set<() => void>();
+/** Hooks waiting on a prefetched first page or on counts still landing. */
+const readListeners = new Set<() => void>();
 
-/** Tells every waiting hook that a prefetched first page came or went. */
-const notifyFirstPages = (): void => {
-  for (const listener of firstPageListeners) listener();
+/** Tells every waiting hook that a first page came or went, or counts landed. */
+const notifyReads = (): void => {
+  for (const listener of readListeners) listener();
 };
 
 /**
- * Subscribes to prefetched first pages.
+ * Subscribes to prefetched first pages and landed counts.
  *
  * @param listener - Called when one arrives or is dropped.
  * @returns The unsubscribe call.
  */
-const subscribeFirstPages = (listener: () => void): (() => void) => {
-  firstPageListeners.add(listener);
+const subscribeReads = (listener: () => void): (() => void) => {
+  readListeners.add(listener);
   return () => {
-    firstPageListeners.delete(listener);
+    readListeners.delete(listener);
   };
 };
 
@@ -574,12 +642,13 @@ export const prefetchIssueCollection = (
       const onPartial = (partial: CollectionRead): void => {
         if (signal.aborted) return;
         prefetchedFirstPages.set(key, partial);
-        notifyFirstPages();
+        notifyReads();
       };
       const read =
         statusGroups === null
           ? await readAll(workspaceId, query, null, signal, onPartial)
           : await readGroupedCollection(
+              key,
               workspaceId,
               query,
               statusGroups,
@@ -593,7 +662,7 @@ export const prefetchIssueCollection = (
     },
     { staleTimeMs: POLL_MS }
   ).finally(() => {
-    if (prefetchedFirstPages.delete(key)) notifyFirstPages();
+    if (prefetchedFirstPages.delete(key)) notifyReads();
   });
 };
 
@@ -710,8 +779,11 @@ export const useIssueCollection = (
   planRef.current = plan;
   const openedRef = useRef<Set<string>>(new Set());
   const serializedKey = JSON.stringify(queryKey);
-  const prefetchedFirstPage = useSyncExternalStore(subscribeFirstPages, () =>
+  const prefetchedFirstPage = useSyncExternalStore(subscribeReads, () =>
     prefetchedFirstPages.get(serializedKey)
+  );
+  const counted = useSyncExternalStore(subscribeReads, () =>
+    landedTotals.get(serializedKey)
   );
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const heldRef = useRef<HeldRead | null>(null);
@@ -740,6 +812,7 @@ export const useIssueCollection = (
         groupPlan === null
           ? await readCollection(workspaceId, parsed, held, signal, onFirstPage)
           : await readGroupedCollection(
+              key,
               workspaceId,
               parsed,
               groupPlan,
@@ -853,6 +926,18 @@ export const useIssueCollection = (
     [workspaceId, queryJson, queryKey, markActivity]
   );
 
+  useEffect(() => {
+    if (!landed || counted === undefined) return;
+    const held = heldRef.current;
+    const next = withLandedTotals(
+      held?.key === serializedKey ? held.read : data,
+      counted
+    );
+    if (next === null) return;
+    heldRef.current = { key: serializedKey, read: next };
+    setPolledQueryData(queryKey, next);
+  }, [landed, data, counted, serializedKey, queryKey]);
+
   const awaitedRef = useRef<AwaitedGroups | null>(null);
   const awaitGroup = useCallback(
     (statusId: string): void => {
@@ -938,7 +1023,7 @@ export const useIssueCollection = (
     for (const statusId of openedRef.current) {
       if (!(statusId in heldGroups)) void fetchGroup(statusId);
     }
-  }, [heldGroups, fetchGroup]);
+  }, [landed, heldGroups, fetchGroup]);
 
   const groups = useMemo(():
     ReadonlyMap<string, StatusGroupLoad> | undefined => {
