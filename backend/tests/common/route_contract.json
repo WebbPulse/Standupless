@@ -228,6 +228,12 @@
     "path": "/api/workspaces/{workspace_id}/reactions"
   },
   {
+    "auth": "workspace:read",
+    "domain": "discussion",
+    "method": "POST",
+    "path": "/api/workspaces/{workspace_id}/reports"
+  },
+  {
     "auth": "public",
     "domain": "identity",
     "method": "GET",

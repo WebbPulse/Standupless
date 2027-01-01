@@ -396,6 +396,24 @@ class ReactionWrite(BaseModel):
         return check_emoji(value)
 
 
+REPORT_REASON_MAX = 2000
+"""The most characters a reporter may write, enough to explain and short enough to read in an email."""
+
+
+class ContentReportCreate(BaseModel):
+    """The body a content report takes.
+
+    Names its target the way a reaction does: a `comment` carries the `issue_id` or
+    the `document_id` it belongs to, and an `issue` needs neither.
+    """
+
+    target_id: str = Field(min_length=1)
+    target_kind: TargetKindField
+    issue_id: Optional[str] = None
+    document_id: Optional[str] = None
+    reason: str = Field(default="", max_length=REPORT_REASON_MAX)
+
+
 AttachmentListRead = cursor_page(AttachmentRead, "attachments", model_name="AttachmentListRead")
 """The body the attachments list route answers with, items under `attachments`."""
 

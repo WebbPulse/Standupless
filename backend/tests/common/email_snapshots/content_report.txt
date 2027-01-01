@@ -1,0 +1,16 @@
+Reported comment
+
+Mel Member (mel@example.com) reported a comment in Acme on Standupless.
+
+Their reason: This comment insults a colleague.
+
+Open the comment:
+https://standupless.example/w/acme/issues/ENG-12#comment-c1
+
+Workspace w1. Comment c1. Written by user u2. Reported by user u1.
+
+Reply to this email to answer the person who reported it.
+
+--
+Privacy: https://standupless.example/privacy
+Standupless

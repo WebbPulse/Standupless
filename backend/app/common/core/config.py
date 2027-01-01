@@ -183,6 +183,11 @@ class Settings(BaseServiceSettings):
         return f"https://api.{PRODUCTION_HOST}"
 
     @property
+    def support_email(self) -> str:
+        """The support address of this environment: `support@` on the SPA's hostname."""
+        return f"support@{urlparse(self.frontend_base_url).hostname or 'localhost'}"
+
+    @property
     def webauthn_rp_id(self) -> str:
         """The WebAuthn relying party id: the SPA's hostname."""
         hostname = urlparse(self.frontend_base_url).hostname

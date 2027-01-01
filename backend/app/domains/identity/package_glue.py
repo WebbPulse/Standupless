@@ -30,7 +30,6 @@ from __future__ import annotations
 import os
 from functools import partial
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import APIRouter
@@ -77,7 +76,6 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
     if not settings.RESOURCE_PREFIX.strip():
         return {}
     frontend = settings.frontend_base_url
-    host = urlparse(frontend).hostname or "localhost"
     derived: dict[str, Any] = {
         "environment": settings.APP_ENVIRONMENT,
         "product_name": settings.PROJECT_NAME,
@@ -85,7 +83,7 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
         "frontend_base_url": frontend,
         "mcp_login_url": f"{frontend}/login",
         "webauthn_origins": [frontend],
-        "support_email": f"support@{host}",
+        "support_email": settings.support_email,
         "totp_cipher": "secret",
         "mcp_include_granted_scopes": True,
         "apple_notification_audiences": [settings.apns_topic],
