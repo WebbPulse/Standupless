@@ -262,11 +262,8 @@ afterEach(() => {
 });
 
 describe('ListRows windowing', () => {
-  it('draws the rows near the viewport and holds the rest open', async () => {
+  it('draws only the rows near the viewport from its first render', () => {
     const view = render(tree(todo(issues(60)), null));
-    expect(windowOf(view.container).ids).toHaveLength(60);
-
-    await nextFrame();
 
     const { ids, gaps } = windowOf(view.container);
     expect(ids).toHaveLength(40);
