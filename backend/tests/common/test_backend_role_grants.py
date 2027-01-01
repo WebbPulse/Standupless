@@ -134,6 +134,18 @@ def test_the_purge_stages_on_the_worker_write_no_users_row() -> None:
     assert not [stage for stage in hosted if "users" in declared[stage]]
 
 
+def test_the_purge_stages_never_move_a_table_between_live_policies() -> None:
+    """Tables only a purge writes sit in their own policies, so adding one takes no grant from another."""
+    roles = _source("lambda_backend_roles.tf")
+    shared = _local_block(roles, "backend_role_shared_write_tables")
+    reads = _local_block(roles, "backend_role_read_tables")
+
+    assert "local.backend_role_purge_write_tables[role]" in shared
+    assert "local.backend_role_shared_write_tables[role]" in reads
+    assert "chunklist(local.backend_role_shared_write_tables[role]" in roles
+    assert "chunklist(local.backend_role_purge_write_tables[role]" in roles
+
+
 def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -> None:
     """A precondition fails the plan if a later move regrants the users write."""
     source = _source("lambda_backend_roles.tf")
