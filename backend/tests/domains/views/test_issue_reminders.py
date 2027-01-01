@@ -15,7 +15,10 @@ import pytest
 from fastapi.testclient import TestClient
 from webbpulse.identity.email import RecordingEmailSender
 
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE
 from app.common.email import reset_email_sender
+from app.common.stream_deadline import Deadline
+from app.domains.views.consumers import issue_reminders as issue_reminders_module
 from app.domains.views.consumers.digest import NOTIFY_DIGEST_SOURCE
 from app.domains.views.consumers.issue_reminders import run_issue_reminders
 from app.domains.views.consumers.notify import handle_record
@@ -192,6 +195,55 @@ def test_a_due_reminder_lands_in_the_inbox_once(
     assert client.get(f"/api/workspaces/{workspace}/inbox/reminders").json()["reminders"] == []
     assert len(recorder.sent) == 1
     assert "reminded" in recorder.sent[0].text
+
+
+class Killed(BaseException):
+    """Stands in for Lambda ending the process, which no `except Exception` cleanup sees."""
+
+
+def _kill(*args: Any, **kwargs: Any) -> Any:
+    """Stand in for a delivery the function timeout interrupts."""
+    raise Killed
+
+
+def test_a_reminder_whose_tick_was_killed_is_delivered_once_the_claim_runs_out(
+    client: TestClient,
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kill after the claim leaves the marker, held from other ticks only until the lease ends."""
+    issue = _issue(issues_client, workspace)
+    moment = _soon()
+    sign_in(client, MEMBER)
+    _set(client, workspace, issue["id"], moment)
+    with monkeypatch.context() as patch:
+        patch.setattr(issue_reminders_module, "_deliver", _kill)
+        with pytest.raises(Killed):
+            run_issue_reminders(repositories, moment)
+
+    assert run_issue_reminders(repositories, moment) == 0
+
+    store = repositories.inbox.reminders
+    claim = store.claim
+    late = datetime.now(timezone.utc) + CLAIM_LEASE + timedelta(seconds=5)
+    monkeypatch.setattr(store, "claim", lambda due: claim(due, late))
+    assert run_issue_reminders(repositories, moment) == 1
+    assert store.due(moment, limit=10) == []
+
+
+def test_a_tick_out_of_time_leaves_its_reminders_for_the_next(
+    client: TestClient, issues_client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """No reminder is started once the deadline has passed, and it stays unclaimed."""
+    issue = _issue(issues_client, workspace)
+    moment = _soon()
+    sign_in(client, MEMBER)
+    _set(client, workspace, issue["id"], moment)
+
+    assert run_issue_reminders(repositories, moment, deadline=Deadline(0)) == 0
+    assert run_issue_reminders(repositories, moment) == 1
 
 
 def test_the_reminder_reads_as_a_reminder(

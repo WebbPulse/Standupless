@@ -16,8 +16,10 @@ from fastapi.testclient import TestClient
 from webbpulse.identity.email import RecordingEmailSender
 
 from app.common.core.config import settings
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE
 from app.common.db.dynamo.notify_digests import DIGEST_WINDOW, DigestEntry, window_start
 from app.common.email import reset_email_sender
+from app.common.stream_deadline import Deadline
 from app.domains.views.consumers import digest as digest_module
 from app.domains.views.consumers import notify as notify_module
 from app.domains.views.consumers.digest import FLUSH_GRACE, NOTIFY_DIGEST_SOURCE, flush_due, flush_window
@@ -205,7 +207,7 @@ def test_losing_the_team_during_the_window_drops_its_lines(
 
 
 def test_a_claimed_window_is_mailed_once(repositories: Any, workspace: str, recorder: RecordingEmailSender) -> None:
-    """Two overlapping flushes race on the conditional delete, and only one sends."""
+    """Two overlapping flushes race on the claim, and only one sends."""
     store = repositories.inbox.digests
     store.add(_entry(1, workspace_id=workspace), now=datetime.now(timezone.utc) - timedelta(hours=1))
     [due] = store.due(datetime.now(timezone.utc), limit=10)
@@ -251,6 +253,95 @@ def test_a_failed_compose_puts_the_window_back(
 
     assert flush_digests(repositories).sent == 1
     assert [message.subject for message in recorder.sent] == ["[ENG-1] Issue 1"]
+
+
+class Killed(BaseException):
+    """Stands in for Lambda ending the process, which no `except Exception` cleanup sees."""
+
+
+def _kill(*args: Any, **kwargs: Any) -> Any:
+    """Stand in for a step the function timeout interrupts."""
+    raise Killed
+
+
+def _claims_run_at(monkeypatch: pytest.MonkeyPatch, store: Any, moment: datetime) -> None:
+    """Have every claim on one store made as if the clock read `moment`."""
+    claim = store.claim
+    monkeypatch.setattr(store, "claim", lambda due: claim(due, moment))
+
+
+def test_a_window_whose_flush_was_killed_is_mailed_once_the_claim_runs_out(
+    repositories: Any, workspace: str, recorder: RecordingEmailSender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kill between the claim and the send leaves the window, held only until the lease ends."""
+    store = repositories.inbox.digests
+    now = datetime.now(timezone.utc)
+    store.add(_entry(1, workspace_id=workspace), now=now - timedelta(hours=1))
+    with monkeypatch.context() as patch:
+        patch.setattr(digest_module, "_send", _kill)
+        with pytest.raises(Killed):
+            flush_due(repositories, now)
+
+    assert flush_due(repositories, now).skipped == 1
+    assert recorder.sent == []
+
+    _claims_run_at(monkeypatch, store, now + CLAIM_LEASE + timedelta(seconds=5))
+    assert flush_due(repositories, now).sent == 1
+    assert flush_due(repositories, now).windows == 0
+    assert [message.subject for message in recorder.sent] == ["[ENG-1] Issue 1"]
+
+
+def test_a_killed_flush_of_held_emails_keeps_them(
+    repositories: Any, workspace: str, recorder: RecordingEmailSender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The held window of a person who resumed survives a killed flush the same way."""
+    store = repositories.inbox.digests
+    now = datetime.now(timezone.utc)
+    store.hold(_entry(1, workspace_id=workspace), now=now)
+    with monkeypatch.context() as patch:
+        patch.setattr(digest_module, "_send", _kill)
+        with pytest.raises(Killed):
+            flush_due(repositories, now)
+
+    _claims_run_at(monkeypatch, store, now + CLAIM_LEASE + timedelta(seconds=5))
+    assert flush_due(repositories, now).sent == 1
+    assert store.held() == []
+
+
+def test_an_entry_arriving_during_a_flush_is_mailed_by_the_next(
+    repositories: Any, workspace: str, recorder: RecordingEmailSender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry written after the flush read the window keeps the marker, and goes out alone."""
+    store = repositories.inbox.digests
+    now = datetime.now(timezone.utc)
+    opened = now - timedelta(hours=1)
+    store.add(_entry(1, workspace_id=workspace), now=opened)
+    send = digest_module._send
+
+    def send_while_another_arrives(message: Any) -> bool:
+        """Write a second entry into the window just before its email goes."""
+        store.add(_entry(2, workspace_id=workspace), now=opened)
+        return send(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(digest_module, "_send", send_while_another_arrives)
+        flush_due(repositories, now)
+    flush_due(repositories, now)
+
+    assert [message.subject for message in recorder.sent] == ["[ENG-1] Issue 1", "[ENG-2] Issue 2"]
+    assert flush_due(repositories, now).windows == 0
+
+
+def test_a_flush_out_of_time_leaves_the_windows_for_the_next(
+    repositories: Any, workspace: str, recorder: RecordingEmailSender
+) -> None:
+    """A window is never started once the deadline has passed, and stays unclaimed."""
+    now = datetime.now(timezone.utc)
+    repositories.inbox.digests.add(_entry(1, workspace_id=workspace), now=now - timedelta(hours=1))
+
+    assert flush_due(repositories, now, deadline=Deadline(0)).deferred == 1
+    assert recorder.sent == []
+    assert flush_due(repositories, now).sent == 1
 
 
 def test_immediate_email_sends_each_notification_at_once(

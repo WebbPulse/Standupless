@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 from app.common.chat_digests import CHAT_DIGEST_JOB, CHAT_KINDS, ChatDigest, queue_chat_digest
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.chat_routes import ChatRoute
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE
 from app.common.db.dynamo.notify_digests import CHAT_DIGEST_WINDOW, DIGEST_WINDOW
+from app.common.stream_deadline import Deadline
 from app.domains.views.consumers import chat_digest as chat_module
 from app.domains.views.consumers.chat_digest import flush_due_chats
 from app.domains.views.consumers.notify import handle_record
@@ -86,6 +88,57 @@ def test_a_linked_member_gets_one_batch_with_the_issue_and_the_line(
     assert digest.inbox_url
 
     assert _flush(repositories) == 0
+
+
+def test_a_chat_window_whose_flush_was_killed_is_queued_once_the_claim_runs_out(
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    queued: list[ChatDigest],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kill between the claim and the queue leaves the window, held only until the lease ends."""
+
+    class Killed(BaseException):
+        """Stands in for Lambda ending the process, which no `except Exception` cleanup sees."""
+
+    def kill(*_: Any, **__: Any) -> bool:
+        """Stand in for a queue call the function timeout interrupts."""
+        raise Killed
+
+    _link(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Ship chat", assignee_id=MEMBER)
+    handle_record(repositories, assignment(workspace, issue["id"]))
+    with monkeypatch.context() as patch:
+        patch.setattr(chat_module, "queue_chat_digest", kill)
+        with pytest.raises(Killed):
+            _flush(repositories)
+    assert _flush(repositories) == 0
+
+    store = repositories.inbox.chat_digests
+    claim = store.claim
+    late = datetime.now(timezone.utc) + CLAIM_LEASE + timedelta(seconds=5)
+    monkeypatch.setattr(store, "claim", lambda due: claim(due, late))
+    assert _flush(repositories) == 1
+    assert _flush(repositories) == 0
+    assert len(queued) == 1
+
+
+def test_a_chat_flush_out_of_time_leaves_the_windows_for_the_next(
+    issues_client: TestClient, workspace: str, repositories: Any, statuses: Any, queued: list[ChatDigest]
+) -> None:
+    """A chat window is never started once the deadline has passed, and stays unclaimed."""
+    _link(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Ship chat", assignee_id=MEMBER)
+    handle_record(repositories, assignment(workspace, issue["id"]))
+    closed = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    assert flush_due_chats(repositories, closed, deadline=Deadline(0)) == 0
+    assert queued == []
+    assert _flush(repositories) == 1
 
 
 def test_nothing_is_held_without_a_working_link(

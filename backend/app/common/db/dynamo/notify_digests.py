@@ -4,8 +4,9 @@ Email is coalesced into one message per recipient per workspace per five minute
 window. Each notification that should be mailed becomes an entry row in a window
 partition, and the first entry of a window also writes a due marker into one
 shared partition, keyed by the moment the window closes. A scheduled flush reads
-the due markers, claims each with a conditional delete, and mails the window's
-entries as one message. An urgent entry also writes a marker due at once, so
+the due markers, leases each through `leased_markers`, mails the window's entries
+as one message and deletes the marker last, so a flush killed part way leaves the
+window for a later one. An urgent entry also writes a marker due at once, so
 its window goes out on the next flush and the window's own marker later finds
 nothing left to send.
 
@@ -27,12 +28,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from itertools import islice
 from typing import Any, Iterable
+from uuid import uuid4
 
-from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel, Field
-from webbpulse.dynamodb import ConditionFailed, Repository
+from webbpulse.dynamodb import Repository
 
-from app.common.db.dynamo.base import as_item
+from app.common.db.dynamo.base import as_item, utc_now
+from app.common.db.dynamo.leased_markers import LeasedMarkers
 
 DIGEST_WINDOW = timedelta(minutes=5)
 """How long notification emails to one recipient are gathered before one message goes out."""
@@ -132,6 +135,7 @@ class DueDigest(BaseModel):
 
     `partition` is where its marker lives: empty for the store's own due
     partition, or the held partition for a window waiting on a pause.
+    `claim_token` is new on every read, so each flush claims under its own.
     """
 
     workspace_id: str
@@ -139,6 +143,7 @@ class DueDigest(BaseModel):
     window: int
     marker: str
     partition: str = ""
+    claim_token: str = Field(default_factory=lambda: uuid4().hex)
 
 
 class DigestStore:
@@ -159,6 +164,7 @@ class DigestStore:
     ) -> None:
         """Share the `inbox` table's package repository under one set of partitions."""
         self._repository = repository
+        self._markers = LeasedMarkers(repository)
         self._prefix = prefix
         self._due_partition = due_partition
         self._window = window
@@ -167,8 +173,9 @@ class DigestStore:
         """Hold one entry in its recipient's open window, answering that window.
 
         The entry is keyed by its notification id, so a second add of the same
-        notification overwrites rather than duplicates. The due marker is written
-        only when it is not already there, so a busy window costs one marker.
+        notification overwrites rather than duplicates. The entry is written before
+        its marker, so a flush running meanwhile either reads the entry or leaves the
+        marker for the next one.
         `expedite` also marks the window due now, so the next flush mails it
         without waiting for the window to close.
         """
@@ -183,22 +190,17 @@ class DigestStore:
         return window
 
     def _mark_due(self, entry: DigestEntry, window: int, due_at: int, moment: datetime) -> None:
-        """Write one due marker for a window unless that exact marker is already there."""
+        """Write one due marker for a window, or reopen the one already there."""
         marker = f"{due_at:0{_EPOCH_WIDTH}d}#{entry.workspace_id}#{entry.recipient_id}#{window}"
-        try:
-            self._repository.put(
-                {
-                    "ws_user": self._due_partition,
-                    "notification_id": marker,
-                    "workspace_id": entry.workspace_id,
-                    "recipient_id": entry.recipient_id,
-                    "window": window,
-                    "expires_at": _expiry(moment),
-                },
-                condition=Attr("notification_id").not_exists(),
-            )
-        except ConditionFailed:
-            pass
+        self._markers.open(
+            {"ws_user": self._due_partition, "notification_id": marker},
+            {
+                "workspace_id": entry.workspace_id,
+                "recipient_id": entry.recipient_id,
+                "window": window,
+                "expires_at": _expiry(moment),
+            },
+        )
 
     def hold(self, entry: DigestEntry, now: datetime | None = None) -> None:
         """Keep one entry until its recipient may be reached again, in their held window.
@@ -211,15 +213,14 @@ class DigestStore:
         expiry = int((moment + HELD_RETENTION).timestamp())
         partition = window_partition(entry.workspace_id, entry.recipient_id, HELD_WINDOW, self._prefix)
         self._repository.put(as_item(entry, ws_user=partition, expires_at=expiry))
-        self._repository.put(
+        self._markers.open(
+            {"ws_user": HELD_PARTITION, "notification_id": f"{entry.workspace_id}#{entry.recipient_id}"},
             {
-                "ws_user": HELD_PARTITION,
-                "notification_id": f"{entry.workspace_id}#{entry.recipient_id}",
                 "workspace_id": entry.workspace_id,
                 "recipient_id": entry.recipient_id,
                 "window": HELD_WINDOW,
                 "expires_at": expiry,
-            }
+            },
         )
 
     def held(self, *, limit: int = HELD_SCAN) -> list[DueDigest]:
@@ -254,33 +255,26 @@ class DigestStore:
             for item in page.items
         ]
 
-    def claim(self, due: DueDigest) -> bool:
-        """Take one due window for this flush, answering whether it was still there.
+    def _marker_key(self, due: DueDigest) -> dict[str, str]:
+        """The primary key of one due window's marker."""
+        return {"ws_user": due.partition or self._due_partition, "notification_id": due.marker}
 
-        The conditional delete is what keeps two overlapping flushes from mailing
-        the same window twice.
+    def claim(self, due: DueDigest, now: datetime | None = None) -> bool:
+        """Lease one due window to this flush, answering whether it was free to take.
+
+        The lease is what keeps two overlapping flushes from mailing the same window
+        twice. The marker stays until `finish`, so a flush killed in between is
+        retried once the lease runs out.
         """
-        try:
-            self._repository.delete(
-                {"ws_user": due.partition or self._due_partition, "notification_id": due.marker},
-                condition=Attr("notification_id").exists(),
-            )
-        except ConditionFailed:
-            return False
-        return True
+        return self._markers.claim(self._marker_key(due), due.claim_token, now or utc_now())
+
+    def finish(self, due: DueDigest) -> None:
+        """Drop a flushed window's marker, or leave it open when an entry arrived during the flush."""
+        self._markers.finish(self._marker_key(due), due.claim_token)
 
     def release(self, due: DueDigest) -> None:
-        """Put a claimed window back, so a flush that failed before sending is retried."""
-        self._repository.put(
-            {
-                "ws_user": due.partition or self._due_partition,
-                "notification_id": due.marker,
-                "workspace_id": due.workspace_id,
-                "recipient_id": due.recipient_id,
-                "window": due.window,
-                "expires_at": _expiry(datetime.now(timezone.utc)),
-            }
-        )
+        """Give a claimed window back, so a flush that failed before sending is retried."""
+        self._markers.release(self._marker_key(due), due.claim_token)
 
     def entries(self, due: DueDigest) -> list[DigestEntry]:
         """Every entry held in one window, oldest first."""

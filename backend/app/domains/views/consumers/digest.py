@@ -5,13 +5,17 @@ entries. An EventBridge Scheduler schedule invokes the notify consumer every
 minute with one synthetic record, the consumer route hands it here, and every
 window that closed at least `FLUSH_GRACE` ago is claimed, rendered and mailed.
 
-Claiming is a conditional delete of the window's due marker, so two overlapping
-flushes never mail one window twice. A failure before the send puts the marker
-back for the next run; the send itself never raises. The recipient's email
-preference and team visibility are checked again here, so switching email off
-or losing access during the window is honoured, and so is each entry's inbox
-row: one read, archived or deleted before the flush is dropped from the email,
-and a window with nothing left sends nothing, as in Linear.
+Claiming leases the window's due marker, so two overlapping flushes never mail one
+window twice, and the marker is deleted only after the send, so a flush Lambda
+kills part way is retried once the lease runs out. A failure before the send gives
+the window back for the next run; the send itself never raises. A flush starts no
+window once its time is spent, so a kill between a send and its cleanup, the one
+way a window could be mailed again, takes a single window outlasting the
+reserve. The recipient's email preference and team visibility are checked again
+here, so switching email off or losing access during the window is honoured, and
+so is each entry's inbox row: one read, archived or deleted before the flush is
+dropped from the email, and a window with nothing left sends nothing, as in
+Linear.
 
 A person who chose immediate email skips the window: `send_immediately` mails
 each notification on its own as it is written.
@@ -38,6 +42,7 @@ from app.common.email import deliver, with_reply_to
 from app.common.email_replies import mint_reply_address
 from app.common.email_unsubscribe import unsubscribe_links
 from app.common.notification_pause import held_until
+from app.common.stream_deadline import Expiring, current_deadline
 from app.domains.views.email import render_digest
 
 _log = logging.getLogger(__name__)
@@ -72,6 +77,7 @@ class FlushSummary:
     sent: int = 0
     skipped: int = 0
     failed: int = 0
+    deferred: int = 0
 
 
 def still_unhandled(repositories: Repositories, entry: DigestEntry) -> bool:
@@ -209,8 +215,9 @@ def flush_window(repositories: Repositories, due: DueDigest) -> bool:
     """Claim, mail and clear one due window, answering whether an email was handed to SES.
 
     A window another flush already claimed is left alone. The entries are cleared
-    after the send, so an entry that arrives late in the same window re-opens the
-    marker and is mailed on its own rather than repeating what already went.
+    after the send and the marker after them, so an entry that arrives late in the
+    same window re-opens the marker and is mailed on its own rather than repeating
+    what already went.
     """
     store = repositories.inbox.digests
     if not store.claim(due):
@@ -223,6 +230,7 @@ def flush_window(repositories: Repositories, due: DueDigest) -> bool:
         raise
     sent = _send(message)
     store.clear(due, entries)
+    store.finish(due)
     return sent
 
 
@@ -240,16 +248,23 @@ def released(repositories: Repositories, now: datetime) -> list[DueDigest]:
     return ready[:FLUSH_BATCH]
 
 
-def flush_due(repositories: Repositories, now: datetime | None = None) -> FlushSummary:
+def flush_due(
+    repositories: Repositories, now: datetime | None = None, *, deadline: Expiring | None = None
+) -> FlushSummary:
     """Mail every window that closed at least `FLUSH_GRACE` before `now`, oldest first, then every released hold.
 
-    One window failing is logged and skipped, so it never holds up the rest.
+    One window failing is logged and skipped, so it never holds up the rest. Windows
+    left when `deadline` expires are counted as deferred and keep their markers.
     """
+    budget = deadline or current_deadline()
     moment = now or datetime.now(timezone.utc)
     summary = FlushSummary()
     windows = repositories.inbox.digests.due(moment - FLUSH_GRACE, limit=FLUSH_BATCH)
     for due in [*windows, *released(repositories, moment)]:
         summary.windows += 1
+        if budget.expired():
+            summary.deferred += 1
+            continue
         try:
             if flush_window(repositories, due):
                 summary.sent += 1
@@ -270,6 +285,7 @@ def flush_due(repositories: Repositories, now: datetime | None = None) -> FlushS
                 "sent": summary.sent,
                 "skipped": summary.skipped,
                 "failed": summary.failed,
+                "deferred": summary.deferred,
             },
         )
     return summary

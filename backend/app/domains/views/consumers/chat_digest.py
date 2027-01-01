@@ -28,6 +28,7 @@ from app.common.chat_digests import (
 from app.common.db.dynamo.inbox import Notification
 from app.common.db.dynamo.notify_digests import DigestEntry, DueDigest
 from app.common.db.dynamo.users import User
+from app.common.stream_deadline import Expiring, current_deadline
 
 _log = logging.getLogger(__name__)
 
@@ -108,7 +109,8 @@ def compose(repositories: Repositories, due: DueDigest, entries: list[DigestEntr
 def flush_window(repositories: Repositories, due: DueDigest) -> bool:
     """Claim, queue and clear one due window, answering whether a job was queued.
 
-    A failure before the job is queued puts the window back for the next run.
+    A failure before the job is queued gives the window back for the next run, and a
+    flush killed part way leaves the marker for a run after the lease.
     """
     store = repositories.inbox.chat_digests
     if not store.claim(due):
@@ -121,19 +123,28 @@ def flush_window(repositories: Repositories, due: DueDigest) -> bool:
         store.release(due)
         raise
     store.clear(due, entries)
+    store.finish(due)
     return queued
 
 
-def flush_due_chats(repositories: Repositories, now: datetime | None = None) -> int:
+def flush_due_chats(
+    repositories: Repositories, now: datetime | None = None, *, deadline: Expiring | None = None
+) -> int:
     """Queue every chat window that closed at least `FLUSH_GRACE` before `now`, answering how many went.
 
-    One window failing is logged and skipped, so it never holds up the rest.
+    One window failing is logged and skipped, so it never holds up the rest. Windows
+    left when `deadline` expires keep their markers for the next run.
     """
+    budget = deadline or current_deadline()
     moment = now or datetime.now(timezone.utc)
     queued = 0
     failed = 0
+    deferred = 0
     windows = repositories.inbox.chat_digests.due(moment - FLUSH_GRACE, limit=FLUSH_BATCH)
     for due in windows:
+        if budget.expired():
+            deferred += 1
+            continue
         try:
             if flush_window(repositories, due):
                 queued += 1
@@ -151,6 +162,7 @@ def flush_due_chats(repositories: Repositories, now: datetime | None = None) -> 
                 "windows": len(windows),
                 "queued": queued,
                 "failed": failed,
+                "deferred": deferred,
             },
         )
     return queued
