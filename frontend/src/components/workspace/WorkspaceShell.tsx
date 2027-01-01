@@ -21,7 +21,7 @@ import { useWorkspace } from '../../hooks/useWorkspace';
 import { useWorkspaceFrame } from '../../hooks/useWorkspaceFrame';
 import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
-import BootSplash from '../layout/BootSplash';
+import WorkspaceSkeleton from '../layout/WorkspaceSkeleton';
 import { ErrorAlert } from '../ui/alert';
 import { IconButton } from '../ui/button';
 import TextLink from '../ui/link';
@@ -108,7 +108,7 @@ const FrameButtons: React.FC = () => {
 };
 
 /**
- * Renders the page in the frame's panel, or the cold start screen, error and
+ * Renders the page in the frame's panel, or the placeholder chrome, error and
  * not-found states in its place while the slug is being resolved.
  */
 const ShellPage: React.FC<WorkspaceShellProps> = ({
@@ -128,7 +128,7 @@ const ShellPage: React.FC<WorkspaceShellProps> = ({
   );
 
   if (isLoading) {
-    return <BootSplash label="Loading workspace" />;
+    return <WorkspaceSkeleton label="Loading workspace" />;
   }
 
   if (error !== null && workspace === null) {
