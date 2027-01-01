@@ -3,7 +3,8 @@
 A personal API key travels only in the `Authorization` header of a request built
 here. It is never formatted into an exception, a log line or a return value, so
 whatever goes wrong, what reaches a log or a job object is a code such as
-`authentication_failed`, never the key.
+`authentication_failed`, never the key. A key Linear accepts but that may not read
+what a query asked for is told apart as `forbidden`.
 
 Linear meters requests per key and per hour, and answers an exhausted budget with
 HTTP 429 or a GraphQL error coded `RATELIMITED`, carrying the time the budget
@@ -48,6 +49,9 @@ PAGE_SIZE = 50
 RATE_LIMIT_CODE = "RATELIMITED"
 
 AUTH_CODES = frozenset({"AUTHENTICATION_ERROR", "FORBIDDEN"})
+
+FORBIDDEN_CODE = "forbidden"
+"""The code of a refusal that is about what a query read, not about the key itself."""
 
 
 class LinearError(Exception):
@@ -125,7 +129,9 @@ class LinearClient:
         """The `data` of a settled answer, or the refusal it carries as a `LinearError`."""
         codes = _error_codes(response)
         if response.status_code in (401, 403) or AUTH_CODES & set(codes):
-            raise LinearAuthFailed("authentication_failed", status_code=response.status_code)
+            revoked = response.status_code == 401 or "AUTHENTICATION_ERROR" in codes
+            code = "authentication_failed" if revoked else FORBIDDEN_CODE
+            raise LinearAuthFailed(code, status_code=response.status_code)
         try:
             payload = response.json()
         except ValueError:
@@ -376,6 +382,21 @@ query Customers($first: Int!, $after: String) {
       status { name color }
       tier { name color }
       owner { email }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+CUSTOMER_NEEDS_QUERY = """
+query CustomerNeeds($first: Int!, $after: String) {
+  customerNeeds(first: $first, after: $after) {
+    nodes {
+      id body content url priority createdAt
+      creator { name email }
+      customer { id createdAt }
+      issue { id createdAt }
+      project { id }
     }
     pageInfo { hasNextPage endCursor }
   }

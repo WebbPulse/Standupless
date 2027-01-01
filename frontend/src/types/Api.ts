@@ -5853,7 +5853,12 @@ export type LinearImportCount =
   | 'relations'
   | 'project_relations'
   | 'statuses'
-  | 'templates';
+  | 'templates'
+  | 'customers'
+  | 'customer_requests'
+  | 'customer_requests_on_projects'
+  | 'customer_requests_without_issue'
+  | 'customer_requests_without_customer';
 
 /** The tallies a GitHub import keeps, by name. */
 export type GitHubImportCount =

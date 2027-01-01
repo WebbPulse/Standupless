@@ -1092,6 +1092,52 @@ describe('the issue import page', () => {
     ).toBeInTheDocument();
   });
 
+  it('lists the customer requests a Linear import wrote and left out', async () => {
+    listIssueImports.mockResolvedValue([
+      job({
+        kind: 'linear',
+        file_name: '',
+        created_count: 4,
+        updated_count: 0,
+        counts: {
+          customers: 2,
+          customer_requests: 5,
+          customer_requests_on_projects: 1,
+          customer_requests_without_issue: 3,
+          customer_requests_without_customer: 1,
+        },
+      }),
+    ]);
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /4 issues created, 2 customers, 5 customer requests, 1 customer request on a project left out, 3 customer requests left out because their issues were not imported, 1 customer request left out because its customer was not imported/
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('shows a running Linear import reading customer requests', async () => {
+    listIssueImports.mockResolvedValue([
+      job({
+        kind: 'linear',
+        status: 'running',
+        file_name: '',
+        created_count: 4,
+        phase: 'customer_requests',
+        phase_index: 7,
+        phase_count: 8,
+      }),
+    ]);
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /Reading customer requests, step 8 of 8, 4 issues so far/
+      )
+    ).toBeInTheDocument();
+  });
+
   it('imports a GitHub repository into the team it is pinned to', async () => {
     const user = userEvent.setup();
     renderPage();
