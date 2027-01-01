@@ -134,20 +134,24 @@ const pageGroupTotals = (
     : page.group_totals) ?? null;
 
 /**
- * Takes a page's rows off the counts still unread, never below zero.
+ * Takes a page's rows off the counts still unread, never below zero. A row
+ * already held was taken off when it was first read, so it is passed over.
  *
  * @param unread - The counts still unread, by key.
  * @param page - The page read, its rows and the Focus section of each.
  * @param query - The list's filters, naming the grouping counted.
+ * @param heldIds - The issues already held.
  * @returns The counts left unread.
  */
 const readOff = (
   unread: Readonly<Record<string, number>>,
   page: Pick<IssueListRead, 'issues' | 'focus_sections'>,
-  query: IssueListFilters
+  query: IssueListFilters,
+  heldIds: ReadonlySet<string>
 ): Record<string, number> => {
   const left: Record<string, number> = { ...unread };
   for (const issue of page.issues) {
+    if (heldIds.has(issue.id)) continue;
     const key = unreadKeyOf(issue, query, page.focus_sections);
     const held = left[key];
     if (held !== undefined) left[key] = Math.max(0, held - 1);
@@ -167,6 +171,7 @@ const readOff = (
  * @param pageSize - The rows a page reads.
  * @param signal - Aborts the read.
  * @param onPage - Told the rows read so far after each page but the last.
+ * @param heldIds - The issues already held, when the run resumes a list.
  * @returns The rows read and the list's paging after them.
  */
 export const readPageRun = async (
@@ -176,7 +181,8 @@ export const readPageRun = async (
   pages: number,
   pageSize: number,
   signal: AbortSignal,
-  onPage?: (partial: PageRun) => void
+  onPage?: (partial: PageRun) => void,
+  heldIds: ReadonlySet<string> = new Set()
 ): Promise<PageRun> => {
   const issues: OrderedIssueRead[] = [];
   let cursor = from === null ? null : from.cursor;
@@ -219,7 +225,7 @@ export const readPageRun = async (
       syncedAt = page.synced_at ?? null;
       unread = pageGroupTotals(page, query);
     }
-    if (unread !== null) unread = readOff(unread, page, query);
+    if (unread !== null) unread = readOff(unread, page, query, heldIds);
   }
   return run();
 };
@@ -405,6 +411,35 @@ const shiftTotal = <T extends GroupTotal>(group: T, by: number): T =>
   group.total === null || group.totalIsLowerBound
     ? group
     : { ...group, total: Math.max(0, group.total + by) };
+
+/**
+ * Whether a delta over a list read with one query could leave its per-group
+ * counts wrong: pages are still unread, their issues are counted by group, and
+ * the delta names an issue not held. That issue may be new or may be one of
+ * those already counted, in a group that cannot be told.
+ *
+ * @param held - The rows held and the list's paging.
+ * @param changed - The changed rows the delta answered.
+ * @param removedIds - The ids that left the list.
+ * @returns True when the list must be read and counted again.
+ */
+export const deltaUnsettlesCounts = (
+  held: {
+    issues: readonly OrderedIssueRead[];
+    more: GroupCursor | null;
+  },
+  changed: readonly OrderedIssueRead[],
+  removedIds: readonly string[]
+): boolean => {
+  const more = held.more;
+  if (more === null || more.cursor === null || (more.unread ?? null) === null)
+    return false;
+  const ids = new Set(held.issues.map((issue) => issue.id));
+  return (
+    changed.some((issue) => !ids.has(issue.id)) ||
+    removedIds.some((id) => !ids.has(id))
+  );
+};
 
 /**
  * Folds a delta into grouped rows when the rows held can place every change:
