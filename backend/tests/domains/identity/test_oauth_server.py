@@ -67,7 +67,7 @@ def pkce_pair() -> tuple[str, str]:
 
 
 @pytest.fixture
-def oauth_tables(dynamo_tables: None) -> Iterator[None]:
+def oauth_tables(dynamo_tables: None, rate_limits_table: None) -> Iterator[None]:
     """The rest of the identity package's tables, beside the ones already in moto.
 
     The product's `TABLES` deliberately excludes every identity table, because the
