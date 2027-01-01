@@ -19,6 +19,7 @@ import {
   legalSectionStyle,
   useLegalDocumentTitle,
 } from './frame';
+import { PurchaseOnly } from '../../components/billing/PurchaseOnly';
 import { PRICING_PATH, PRIVACY_PATH, REFUNDS_PATH } from '../../lib/paths';
 import { LEGAL_GOVERNING_STATE, LEGAL_OPERATOR } from '../../lib/legal';
 
@@ -109,8 +110,10 @@ const Terms: React.FC = () => {
           <li>
             The Free plan costs nothing. Paid plans are billed per seat, monthly
             or annually, at the prices on the{' '}
-            <TextLink to={PRICING_PATH}>pricing</TextLink> page, and are paid in
-            advance by card through Stripe.
+            <PurchaseOnly fallback="pricing">
+              <TextLink to={PRICING_PATH}>pricing</TextLink>
+            </PurchaseOnly>{' '}
+            page, and are paid in advance by card through Stripe.
           </li>
           <li>
             A paid plan renews at the end of each period until it is cancelled.

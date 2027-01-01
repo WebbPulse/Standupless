@@ -9,7 +9,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   MemberRead,
   TeamMemberRead,
@@ -17,6 +17,11 @@ import type {
   TriageSettingsUpdate,
 } from '../../types/Api';
 import TriageSection from './TriageSection';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const getTriageSettings = vi.fn<() => Promise<TriageSettingsRead>>();
 const updateTriageSettings =
@@ -149,6 +154,10 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => {
+  leaveMobileApp();
+});
+
 describe('TriageSection', () => {
   it('on a plan with triage turns it on at once', async () => {
     const user = userEvent.setup();
@@ -179,6 +188,16 @@ describe('TriageSection', () => {
       'href',
       '/w/acme/settings/billing'
     );
+  });
+
+  it('sells nothing in the mobile app', async () => {
+    enterMobileApp();
+    renderSection(false);
+    await screen.findByRole('switch', { name: 'Use a triage inbox' });
+    expect(
+      screen.getByText(/Not included in this workspace's plan/)
+    ).toBeInTheDocument();
+    expect(sellingContent(document.body)).toEqual([]);
   });
 
   it('after a downgrade still lets an admin turn triage off', async () => {

@@ -40,7 +40,7 @@ interface CapacitorGlobal {
 }
 
 /** Whether the page runs inside the iOS or Android app, read without Capacitor. */
-const inMobileApp = (): boolean => {
+export const isMobileApp = (): boolean => {
   const capacitor = (globalThis as { Capacitor?: CapacitorGlobal }).Capacitor;
   try {
     if (capacitor?.isNativePlatform?.() === true) return true;
@@ -55,7 +55,7 @@ const inMobileApp = (): boolean => {
 
 /** Whether the page runs inside the desktop or the mobile app. */
 export const isAppShell = (): boolean =>
-  desktopBridge() !== null || inMobileApp();
+  desktopBridge() !== null || isMobileApp();
 
 /** The in-app browser the mobile apps ship as a native plugin. */
 interface BrowserPlugin {
@@ -83,7 +83,7 @@ export const openInSystemBrowser = (target: string): void => {
     bridge.openExternal?.(url);
     return;
   }
-  if (!inMobileApp()) return;
+  if (!isMobileApp()) return;
   void mobileBrowser()
     .then((browser) => browser.open({ url }))
     .catch(() => undefined);

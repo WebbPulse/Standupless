@@ -7,9 +7,14 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@webbpulse/api-client';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TeamRead, TeamUpdate } from '../../types/Api';
 import TeamPrivacySection from './TeamPrivacySection';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const updateTeam = vi.fn<(body: TeamUpdate) => Promise<TeamRead>>();
 
@@ -43,6 +48,10 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => {
+  leaveMobileApp();
+});
+
 describe('the team privacy section', () => {
   it('asks before making a team private and saves on confirm', async () => {
     const user = userEvent.setup();
@@ -67,6 +76,15 @@ describe('the team privacy section', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+  });
+
+  it('names no plan to buy in the mobile app', () => {
+    enterMobileApp();
+    render(
+      <TeamPrivacySection workspaceId="ws-1" team={team()} canEdit={true} />
+    );
+    expect(screen.getByText('Make the team private.')).toBeInTheDocument();
+    expect(sellingContent(document.body)).toEqual([]);
   });
 
   it('shows the plan refusal inside the confirmation', async () => {
