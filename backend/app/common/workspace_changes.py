@@ -115,7 +115,7 @@ def _team_changes(
             removed.add(issue.issue_id)
     removed.update(row.issue_id for row in dropped if row.issue_id not in latest)
 
-    parents = parents_of(repositories.issues, repositories.teams, workspace_id, kept)
+    parents = parents_of(repositories.issues, repositories.teams, workspace_id, kept, readable)
     return SyncTeamChangesRead(
         team_id=read.team_id,
         issues=[SyncIssueRead.from_issue(row, parents.get(row.parent_id) if row.parent_id else None) for row in kept],
