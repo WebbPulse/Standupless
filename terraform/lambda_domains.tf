@@ -329,6 +329,7 @@ locals {
         IDENTITY_JWKS_URL = "${local.identity_issuer}/.well-known/jwks.json"
 
         BILLING_ENABLED          = tostring(var.billing_enabled)
+        BILLING_PRO_ENABLED      = tostring(var.billing_pro_enabled)
         PLAN_LIMIT_E2E_EXEMPTION = tostring(var.plan_limit_e2e_exemption_enabled)
       },
       domain.secrets ? { APP_SECRETS_ARN = module.app_secrets.arns["app"] } : {},

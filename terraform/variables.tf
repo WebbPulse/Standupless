@@ -304,6 +304,17 @@ variable "identity_e2e_user_ids" {
   }
 }
 
+variable "billing_pro_enabled" {
+  description = "Whether Pro is the plan on sale. Sets BILLING_PRO_ENABLED on every function, because it also lowers the free plan's ceilings and takes Standard and Business off sale. Needs billing_enabled too. Off by default until the Pro prices exist in the environment's Stripe account. The frontend build reads the same line from the environment's tfvars for the public pricing page."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.billing_pro_enabled || var.billing_enabled
+    error_message = "billing_pro_enabled needs billing_enabled."
+  }
+}
+
 variable "billing_business_enabled" {
   description = "Whether the Business plan is on sale. Needs billing_enabled too."
   type        = bool

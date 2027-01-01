@@ -413,8 +413,11 @@ class BillingRead(TypedDict):
     features: NotRequired[list[str]]
     guests_per_seat: int
     has_billing_account: NotRequired[bool]
+    issue_limit: NotRequired[int | None]
     limits: NotRequired[dict[str, int]]
+    monthly_requests: NotRequired[int | None]
     plan: str
+    pro_available: NotRequired[bool]
     seats_in_use: int
     storage_bytes: int
     subscription_status: NotRequired[str | None]
@@ -528,7 +531,7 @@ class ChannelUpdate(TypedDict, closed=True):
 
 class CheckoutCreate(TypedDict):
     interval: NotRequired[Literal["month", "year"]]
-    plan: NotRequired[Literal["standard", "business"]]
+    plan: NotRequired[Literal["standard", "pro", "business"]]
 
 
 class CommentAnchor(TypedDict):
