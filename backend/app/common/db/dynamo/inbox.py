@@ -15,8 +15,10 @@ counts as unread by itself, with nothing having to wake it.
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Collection, Iterable, Literal, Mapping
+from uuid import uuid4
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
@@ -26,6 +28,7 @@ from app.common.db.dynamo.base import as_item, build_repository, delete_partitio
 from app.common.db.dynamo.chat_routes import ChatRouteStore
 from app.common.db.dynamo.email_replies import EmailReplyStore
 from app.common.db.dynamo.issue_reminders import IssueReminderStore
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE
 from app.common.db.dynamo.notify_digests import (
     CHAT_DIGEST_WINDOW,
     CHAT_DUE_PARTITION,
@@ -167,6 +170,16 @@ STANDUP_PREFIX = "standup#"
 
 SWEEP_PARTITION = "sweep#passes"
 """The partition the scheduled sweeps record their last pass in, which no inbox can name."""
+
+
+@dataclass(frozen=True)
+class SweepClaim:
+    """One tick's hold on a sweep's pass, and where the pass had got to."""
+
+    name: str
+    token: str
+    position: str
+
 
 RETENTION = timedelta(days=90)
 
@@ -708,28 +721,74 @@ class InboxRepository:
             return False
         return True
 
-    def claim_sweep(self, name: str, slot: int, now: datetime) -> bool:
-        """Claim one sweep's pass for the window starting at epoch second `slot`.
+    def claim_sweep(self, name: str, slot: int, now: datetime) -> SweepClaim | None:
+        """Claim one sweep's pass for the window starting at epoch second `slot`, or the rest of an unfinished one.
 
-        Answers true when the last recorded pass is from an earlier window, or there
-        is none, and false when this window's pass is already claimed. The put is
-        conditional, so two ticks racing on one window cannot both run the sweep,
-        and a late tick still claims the window it lands in.
+        An unfinished pass is carried on before a new one starts, once no live claim
+        holds it. Otherwise a pass starts when the last one is from an earlier window,
+        or there is none. The write is conditional on the row still being as it was
+        read, so two ticks racing on one pass cannot both run it.
+
+        Args:
+            name: The sweep's name.
+            slot: The epoch second the current window opened at.
+            now: The moment the claim's lease runs from.
+
+        Returns:
+            The claim, with the position to carry on from, or `None` when nothing is owed.
         """
+        key = {"ws_user": SWEEP_PARTITION, "notification_id": name}
+        stamp = int(now.timestamp())
+        row = self._repository.get(key) or {}
+        unfinished = bool(row.get("claim_token"))
+        if unfinished:
+            if int(row["claimed_until"]) > stamp:
+                return None
+            condition = Attr("claim_token").eq(row["claim_token"]) & Attr("claimed_until").eq(row["claimed_until"])
+        elif row and int(row["slot"]) >= slot:
+            return None
+        else:
+            condition = Attr("claim_token").not_exists() & (Attr("slot").not_exists() | Attr("slot").lt(slot))
+        claim = SweepClaim(name=name, token=uuid4().hex, position=str(row.get("position") or "") if unfinished else "")
         try:
             self._repository.put(
                 {
-                    "ws_user": SWEEP_PARTITION,
-                    "notification_id": name,
-                    "slot": slot,
+                    **key,
+                    "slot": int(row["slot"]) if unfinished else slot,
                     "claimed_at": instant(now),
                     "expires_at": expires_at(now),
+                    "claim_token": claim.token,
+                    "claimed_until": stamp + int(CLAIM_LEASE.total_seconds()),
+                    "position": claim.position,
                 },
-                condition=Attr("notification_id").not_exists() | Attr("slot").lt(slot),
+                condition=condition,
             )
         except ConditionFailed:
-            return False
-        return True
+            return None
+        return claim
+
+    def pause_sweep(self, claim: SweepClaim, position: str) -> None:
+        """Record how far a claimed pass got and free it, unless another has taken it over."""
+        self._update_sweep(
+            claim, "SET #position = :position, claimed_until = :free", {":position": position, ":free": 0}
+        )
+
+    def finish_sweep(self, claim: SweepClaim) -> None:
+        """Mark a claimed pass as through, unless another has taken it over."""
+        self._update_sweep(claim, "REMOVE claim_token, claimed_until, #position", None)
+
+    def _update_sweep(self, claim: SweepClaim, expression: str, values: dict[str, str | int] | None) -> None:
+        """Write one change to a pass row the claim still holds."""
+        try:
+            self._repository.update(
+                {"ws_user": SWEEP_PARTITION, "notification_id": claim.name},
+                update_expression=expression,
+                expression_names={"#position": "position"},
+                expression_values=values,
+                condition=Attr("claim_token").eq(claim.token),
+            )
+        except ConditionFailed:
+            pass
 
     def last_sweep(self, name: str) -> int | None:
         """The window one sweep last claimed, as its starting epoch second, or `None`."""
