@@ -11,8 +11,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi.testclient import TestClient
+from webbpulse.testing import count_dynamodb_reads
 
-from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, sign_in
+from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, add_team_member, make_team, sign_in
 from tests.domains.views.conftest import OTHER_TEAM, TEAM, seed_issue
 
 
@@ -226,6 +227,78 @@ def test_listing_all_merges_personal_and_visible_team_views(client: TestClient, 
 
     assert response.status_code == 200
     assert [row["name"] for row in response.json()["views"]] == ["Guest personal", "Guest shared"]
+
+
+def test_listing_over_several_teams_leaves_out_a_team_the_caller_cannot_see(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """The one read over every team's views answers only the caller's teams, a private team's views included in none."""
+    third = "01JB0000000000000000000TM3"
+    private = "01JB0000000000000000000TM4"
+    for team_id, key in ((third, "THR"), (private, "PRV")):
+        make_team(repositories, workspace, team_id, key)
+    add_team_member(repositories, workspace, third, GUEST, "member")
+    sign_in(client, OWNER)
+    for name, team_id in (("In team", TEAM), ("In other", OTHER_TEAM), ("In third", third), ("In private", private)):
+        create_view(client, workspace, name=name, team_id=team_id)
+    repositories.memberships.set_team_private(workspace, private, True)
+
+    listed: dict[str, list[str]] = {}
+    for user_id in (GUEST, MEMBER, OWNER):
+        sign_in(client, user_id)
+        for scope in ("team", "all"):
+            response = client.get(f"/api/workspaces/{workspace}/views", params={"scope": scope})
+            assert response.status_code == 200, response.text
+            listed[f"{user_id} {scope}"] = [row["name"] for row in response.json()["views"]]
+
+    everyone = ["In other", "In team", "In third"]
+    assert listed == {
+        f"{GUEST} team": ["In team", "In third"],
+        f"{GUEST} all": ["In team", "In third"],
+        f"{MEMBER} team": everyone,
+        f"{MEMBER} all": everyone,
+        f"{OWNER} team": everyone,
+        f"{OWNER} all": everyone,
+    }
+
+
+def test_listing_takes_the_same_reads_however_many_teams_there_are(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """Ten more teams, each with a view, add no read to the list."""
+    sign_in(client, OWNER)
+    create_view(client, workspace, name="First", team_id=TEAM)
+    params = {"scope": "all"}
+    client.get(f"/api/workspaces/{workspace}/views", params=params)
+    with count_dynamodb_reads() as few:
+        client.get(f"/api/workspaces/{workspace}/views", params=params)
+    for index in range(10):
+        team_id = f"01JB0000000000000000000M{index:02d}"
+        make_team(repositories, workspace, team_id, f"MO{index}")
+        create_view(client, workspace, name=f"View {index}", team_id=team_id)
+
+    with count_dynamodb_reads() as many:
+        response = client.get(f"/api/workspaces/{workspace}/views", params=params)
+
+    assert len(response.json()["views"]) == 11
+    assert many.total == few.total, many.describe()
+
+
+def test_each_team_answers_its_oldest_views_up_to_the_limit(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """The one read keeps the bound on any one team's views that a read per team had."""
+    sign_in(client, OWNER)
+    made = {
+        team_id: [create_view(client, workspace, name=f"{index}", team_id=team_id)["view_id"] for index in range(3)]
+        for team_id in (TEAM, OTHER_TEAM)
+    }
+
+    rows = repositories.views.list_for_teams(workspace, [TEAM, OTHER_TEAM], limit=2)
+
+    found = {team_id: [row.view_id for row in rows if row.team_id == team_id] for team_id in made}
+    assert found == {team_id: sorted(ids)[:2] for team_id, ids in made.items()}
+    assert repositories.views.list_for_teams(workspace, []) == []
 
 
 def test_listing_team_views_of_an_invisible_team_is_not_found(client: TestClient, workspace: str) -> None:
