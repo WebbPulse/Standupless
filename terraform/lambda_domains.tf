@@ -334,6 +334,9 @@ locals {
         ALLOWED_ORIGINS = local.allowed_origins
       },
       domain.secrets ? { APP_SECRETS_ARN = module.app_secrets.arns["app"] } : {},
+      local.same_origin_api && contains(["identity", "workspaces", "views", "discussion", "admin", "integrations"], name) ? {
+        ORIGIN_VERIFY_HEADER = local.origin_verify_header
+      } : {},
       name == "workspaces" ? {
         BILLING_BUSINESS_ENABLED = tostring(var.billing_business_enabled)
         IDENTITY_E2E_USER_IDS    = jsonencode(var.identity_e2e_user_ids)
