@@ -22,10 +22,20 @@ locals {
     jobs   = [for name in local.backend_role_functions.worker : name if contains(local.backend_job_functions, name)]
   }
 
+  backend_events_derived_settings = [
+    for stage in ["integrations", "views", "planning", "issues", "teams"] : "TEAM_PURGE_${upper(stage)}_QUEUE_URL"
+  ]
+
   backend_environment = {
-    api    = merge([for name in local.backend_role_functions.api : local.lambda_domain_environment[name]]...)
-    events = merge([for name in local.backend_worker_functions.events : local.lambda_domain_environment[name]]...)
-    jobs   = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
+    api = merge([for name in local.backend_role_functions.api : local.lambda_domain_environment[name]]...)
+    events = merge(
+      {
+        for key, value in merge([for name in local.backend_worker_functions.events : local.lambda_domain_environment[name]]...) :
+        key => value if !contains(local.backend_events_derived_settings, key)
+      },
+      { AWS_ACCOUNT_ID = data.aws_caller_identity.current.account_id },
+    )
+    jobs = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
   }
 
   backend_worker_aliases = {
