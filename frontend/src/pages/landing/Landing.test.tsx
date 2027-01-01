@@ -11,6 +11,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
+import { PUBLIC_SECTIONS } from '../../components/layout/publicStyles';
 import { wantsResume } from '../../lib/lastWorkspace';
 import Landing, { LANDING_TITLE } from './Landing';
 
@@ -60,7 +61,7 @@ describe('Landing', () => {
     expect(
       screen.getByRole('heading', {
         level: 1,
-        name: 'Issues, cycles and projects for software teams',
+        name: 'An issue tracker built for coding agents',
       })
     ).toBeInTheDocument();
     expect(
@@ -137,6 +138,30 @@ describe('Landing', () => {
       'href',
       '/?landing#features'
     );
+  });
+
+  it('describes agent sessions and says who runs the agent and what it costs', () => {
+    useAuthMock.mockReturnValue(session(false));
+    const { container } = renderPage();
+
+    const agents = screen.getByRole('region', {
+      name: "Follow an agent's work on the issue itself",
+    });
+    expect(within(agents).getByText(/You run the agent/)).toBeInTheDocument();
+    expect(
+      within(agents).getByText(/Agents do not take a paid seat/)
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/developer/i);
+    expect(container.textContent).not.toContain(String.fromCharCode(0x2014));
+  });
+
+  it('has a section for every link in the public bar', () => {
+    useAuthMock.mockReturnValue(session(false));
+    renderPage();
+
+    for (const { id } of PUBLIC_SECTIONS) {
+      expect(document.getElementById(id)).not.toBeNull();
+    }
   });
 
   it('shows a visitor the MCP server address and the CLI install command', () => {

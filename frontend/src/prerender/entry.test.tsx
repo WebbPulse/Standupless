@@ -57,7 +57,7 @@ describe('buildSite', () => {
     expect(file('terms/index.html')).toContain('Terms of Service');
     expect(file('privacy/index.html')).toContain('Privacy Policy');
     expect(file('index.html')).toContain(
-      'Issues, cycles and projects for software teams'
+      'An issue tracker built for coding agents'
     );
   });
 
