@@ -18,6 +18,9 @@ moves and the anchor has nothing to do. The group's count is therefore answered 
 its second page is held until the reader is past it, and it then grows above them by
 thousands of pixels.
 
+The last walks a board down its long column. Cards differ in height, so a column measures the
+ones it has drawn and estimates the rest; no stretch of it may be left blank and no card missed.
+
 All need hundreds of issues, and some need the WebKit build only the local stack's CI job
 installs, so they run on the local stack.
 """
@@ -65,6 +68,15 @@ VIEWPORT_HEIGHT: Final = 720
 
 FLICK_PX: Final = 500
 """How far one flick of the wheel scrolls, less than the list is tall so no flick jumps over a group's end."""
+
+BOARD_STEP_PX: Final = 300
+"""How far one step down the board scrolls, less than its height so every card comes into view."""
+
+MAX_BOARD_STEPS: Final = 150
+"""More steps than the long column takes to cross."""
+
+MAX_DRAWN_CARDS: Final = 80
+"""More cards than one column's window draws at this viewport, and far fewer than the column holds."""
 
 MAX_FLICKS: Final = 20
 """More flicks than the whole list takes to cross."""
@@ -157,6 +169,23 @@ GROUP_END_SCRIPT: Final = f"""
 }}
 """
 """Scrolls a group's end to `offset` pixels above the list's top edge, or below it when negative."""
+
+CARDS_IN_VIEW_SCRIPT: Final = f"""
+(label) => {{
+  {LIST_FUNCTIONS}
+  const column = document.querySelector(`ul[aria-label="${{label}}"]`);
+  const view = scroller();
+  return {{
+    seen: [...column.querySelectorAll('li[data-row-id]')].filter(inView).map((card) => card.dataset.rowId),
+    drawn: column.querySelectorAll('li[data-row-id]').length,
+    atEnd: view.scrollTop + view.clientHeight >= view.scrollHeight - 1,
+  }};
+}}
+"""
+"""The cards of a column in view, how many it draws, and whether the board is scrolled to its end."""
+
+SCROLL_BY_SCRIPT: Final = f"(by) => {{ {LIST_FUNCTIONS} scroller().scrollBy(0, by); }}"
+"""Scrolls the list or board by `by` pixels."""
 
 NEXT_FRAMES_SCRIPT: Final = """
 () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))
@@ -586,3 +615,40 @@ def test_webkit_keeps_the_reader_in_place_as_a_group_grows_above(
         _assert_unmoved(page, reader)
         grown = _group(page, LONG_GROUP).height - before.height
         assert grown > VIEWPORT_HEIGHT, f"{LONG_GROUP} grew by only {grown}px, so the anchor was not tested"
+
+
+@pytest.mark.parametrize("engine", ["browser", "webkit"])
+def test_walking_down_a_board_shows_every_card_and_no_blanks(
+    engine: str,
+    request: pytest.FixtureRequest,
+    e2e_env: Any,
+    login_form: Any,
+    credentials: Any,
+    long_list_workspace: LongListWorkspace,
+) -> None:
+    """A long column shows each of its cards on the way down while only a window of them is drawn.
+
+    Args:
+        engine: The fixture that supplies the browser.
+        request: Reads that fixture.
+        e2e_env: The run's environment.
+        login_form: The product's login form locators.
+        credentials: The run user's credentials.
+        long_list_workspace: The seeded workspace.
+    """
+    browser: Browser = request.getfixturevalue(engine)
+    pages = LaterPages(workspace=long_list_workspace, floor_total=False, released=True)
+    with _list_page(browser, e2e_env, login_form, credentials, pages) as page:
+        page.goto(f"/w/{long_list_workspace.slug}/team/{TEAM_KEY}?layout=board")
+        page.locator(f'ul[aria-label="{LONG_GROUP}"] li[data-row-id]').first.wait_for()
+        seen: set[str] = set()
+        for _ in range(MAX_BOARD_STEPS):
+            page.evaluate(NEXT_FRAMES_SCRIPT)
+            page.wait_for_function(SETTLED_SCRIPT)
+            cards = page.evaluate(CARDS_IN_VIEW_SCRIPT, LONG_GROUP)
+            assert cards["drawn"] <= MAX_DRAWN_CARDS, f"the column draws {cards['drawn']} cards"
+            seen.update(cards["seen"])
+            if cards["atEnd"]:
+                break
+            page.evaluate(SCROLL_BY_SCRIPT, BOARD_STEP_PX)
+        assert len(seen) == LONG_GROUP_ISSUES, f"{len(seen)} of {LONG_GROUP_ISSUES} cards came into view"

@@ -32,11 +32,11 @@ import {
 } from '../../../lib/issueView';
 import IssueListView from './IssueListView';
 import {
-  FIRST_PAINT_CARDS,
   FIRST_PAINT_ROWS,
   progressiveLimits,
   useProgressiveLimit,
 } from './progressiveRender';
+import { FIRST_PAINT_CARDS } from './windowCards';
 import { READY_READ } from '../../../test/readState';
 
 vi.mock(
@@ -377,13 +377,5 @@ describe('a long board', () => {
     await waitFor(() => {
       expect(drawn()).toBe(ROWS);
     }, FILL_WAIT);
-  });
-
-  it('draws every card on a drag', () => {
-    renderView('board');
-
-    fireEvent.dragStart(firstDrawn(), { dataTransfer: transfer() });
-
-    expect(drawn()).toBe(ROWS);
   });
 });

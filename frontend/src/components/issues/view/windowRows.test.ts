@@ -4,7 +4,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { rowWindow, windowPieces, type WindowPiece } from './windowRows';
+import {
+  rowWindow,
+  windowPieces,
+  windowPiecesWith,
+  type WindowPiece,
+} from './windowRows';
 
 /**
  * How many rows a list's pieces cover in all.
@@ -86,5 +91,25 @@ describe('windowPieces', () => {
     expect(windowPieces({ start: 0, end: 40 }, 25, null)).toEqual([
       { kind: 'rows', start: 0, end: 25 },
     ]);
+  });
+});
+
+describe('windowPiecesWith', () => {
+  it('draws every pinned row outside the window once', () => {
+    const pieces = windowPiecesWith(
+      { start: 10, end: 20 },
+      50,
+      [40, 2, 15, 40, -1, 90]
+    );
+    expect(pieces).toEqual([
+      { kind: 'gap', rows: 2 },
+      { kind: 'rows', start: 2, end: 3 },
+      { kind: 'gap', rows: 7 },
+      { kind: 'rows', start: 10, end: 20 },
+      { kind: 'gap', rows: 20 },
+      { kind: 'rows', start: 40, end: 41 },
+      { kind: 'gap', rows: 9 },
+    ]);
+    expect(covered(pieces)).toBe(50);
   });
 });

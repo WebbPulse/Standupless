@@ -73,19 +73,20 @@ export const rowWindow = (place: WindowPlace): RowRange => {
 };
 
 /**
- * The pieces a windowed list draws: the window's rows, the pinned row on its
- * own when it falls outside the window, and gaps for every row between.
+ * The pieces a windowed list draws: the window's rows, each pinned row that
+ * falls outside the window, and gaps for every row between.
  *
  * @param range - The window, or null to draw every row; a window reaching
  *   past the rows held is cut to them.
  * @param count - How many rows the list holds.
- * @param pinned - A row to draw wherever it falls, or null.
+ * @param pins - Rows to draw wherever they fall; an index the list does not
+ *   hold is ignored.
  * @returns The pieces in order, covering every row once.
  */
-export const windowPieces = (
+export const windowPiecesWith = (
   range: RowRange | null,
   count: number,
-  pinned: number | null
+  pins: readonly number[]
 ): WindowPiece[] => {
   if (range === null)
     return count > 0 ? [{ kind: 'rows', start: 0, end: count }] : [];
@@ -93,15 +94,12 @@ export const windowPieces = (
   const end = Math.min(range.end, count);
   const runs: RowRange[] = [];
   if (end > start) runs.push({ start, end });
-  if (
-    pinned !== null &&
-    pinned >= 0 &&
-    pinned < count &&
-    (pinned < start || pinned >= end)
-  ) {
-    runs.push({ start: pinned, end: pinned + 1 });
-    runs.sort((a, b) => a.start - b.start);
+  for (const pin of new Set(pins)) {
+    if (pin >= 0 && pin < count && (pin < start || pin >= end)) {
+      runs.push({ start: pin, end: pin + 1 });
+    }
   }
+  runs.sort((a, b) => a.start - b.start);
   const pieces: WindowPiece[] = [];
   let at = 0;
   for (const run of runs) {
@@ -112,6 +110,21 @@ export const windowPieces = (
   if (count > at) pieces.push({ kind: 'gap', rows: count - at });
   return pieces;
 };
+
+/**
+ * The pieces a windowed list draws with at most one pinned row.
+ *
+ * @param range - The window, or null to draw every row.
+ * @param count - How many rows the list holds.
+ * @param pinned - A row to draw wherever it falls, or null.
+ * @returns The pieces in order, covering every row once.
+ */
+export const windowPieces = (
+  range: RowRange | null,
+  count: number,
+  pinned: number | null
+): WindowPiece[] =>
+  windowPiecesWith(range, count, pinned === null ? [] : [pinned]);
 
 /**
  * One list row's height in pixels, from the `--spacing-row` token in force on
