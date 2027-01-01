@@ -1,0 +1,7 @@
+#include "Shared.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = dev.standupless.app
+STANDUPLESS_APP_HOST = standupless.dev
+STANDUPLESS_APS_ENVIRONMENT = production
+STANDUPLESS_DISPLAY_NAME = Standupless
+STANDUPLESS_SCHEME = standupless

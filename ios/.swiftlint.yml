@@ -1,0 +1,26 @@
+included:
+  - App
+  - Packages
+excluded:
+  - Packages/*/.build
+opt_in_rules:
+  - closure_spacing
+  - empty_count
+  - explicit_init
+  - fatal_error_message
+  - first_where
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - missing_docs
+  - redundant_nil_coalescing
+  - sorted_imports
+  - toggle_bool
+  - unneeded_parentheses_in_closure_argument
+  - unowned_variable_capture
+missing_docs:
+  warning: [open, public, package, internal, fileprivate, private]
+  excludes_extensions: true
+  excludes_inherited_types: true
+trailing_comma:
+  mandatory_comma: true
+line_length: 100
