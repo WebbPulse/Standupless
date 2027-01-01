@@ -23,6 +23,7 @@ jobs:
       cli: ${{ steps.filter.outputs.cli }}
       desktop: ${{ steps.filter.outputs.desktop }}
       mobile: ${{ steps.filter.outputs.mobile }}
+      ios: ${{ steps.filter.outputs.ios }}
       frontend_paths: ${{ steps.filter.outputs.frontend_paths }}
       page_budget: ${{ steps.filter.outputs.page_budget }}
     steps:
@@ -56,6 +57,11 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release-mobile.yml'
               - '.github/workflows/mobile-gradle-cache.yml'
+            ios:
+              - 'ios/**'
+              - 'backend/openapi.json'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/native-ios.yml'
             frontend_paths:
               - 'frontend/src/api/**'
               - 'backend/tests/common/test_frontend_paths.py'
@@ -319,6 +325,14 @@ jobs:
             exit 1
           fi
           scripts/verify-mac.sh "${ZIPS[0]}"
+
+  native-ios:
+    name: Native iOS
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-ios.yml
 
   mobile-ios:
     name: Mobile iOS (${{ matrix.environment }})
@@ -654,7 +668,7 @@ jobs:
       fail-on-suite-failure: true
       affected-tests: report
       e2e-test-map: >-
-        {"**/*.md": [], "mobile/**": [], "desktop/**": [], "terraform/**": [],
+        {"**/*.md": [], "mobile/**": [], "desktop/**": [], "ios/**": [], "terraform/**": [],
         "backend/tests/**": [], "frontend/src/**/*.test.ts": [], "frontend/src/**/*.test.tsx": [],
         "backend/app/domains/identity/**": ["e2e/test_sso.py", "e2e/test_scim.py",
         "e2e/test_email_verification.py", "e2e/test_account_settings.py", "e2e/test_session_restore.py",
@@ -724,6 +738,7 @@ jobs:
       - desktop-mac
       - mobile-ios
       - mobile-android
+      - native-ios
       - frontend-paths
       - page-budget-ratchet
       - e2e-local
@@ -748,5 +763,6 @@ jobs:
             desktop-mac: desktop
             mobile-ios: mobile
             mobile-android: mobile
+            native-ios: ios
             frontend-paths: frontend_paths
             e2e-local: backend, frontend, cli

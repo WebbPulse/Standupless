@@ -1,0 +1,59 @@
+name: Standupless
+options:
+  minimumXcodeGenVersion: 2.49.1
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+configs:
+  Production Debug: debug
+  Production Release: release
+  Staging Debug: debug
+  Staging Release: release
+configFiles:
+  Production Debug: Config/Production.xcconfig
+  Production Release: Config/Production.xcconfig
+  Staging Debug: Config/Staging.xcconfig
+  Staging Release: Config/Staging.xcconfig
+packages:
+  StanduplessAPI:
+    path: Packages/StanduplessAPI
+  StanduplessKit:
+    path: Packages/StanduplessKit
+targets:
+  Standupless:
+    type: application
+    platform: iOS
+    sources:
+      - App/Sources
+      - App/Resources
+    dependencies:
+      - package: StanduplessKit
+schemes:
+  Standupless:
+    build:
+      targets:
+        Standupless: all
+    run:
+      config: Production Debug
+    test:
+      config: Production Debug
+    profile:
+      config: Production Release
+    analyze:
+      config: Production Debug
+    archive:
+      config: Production Release
+  Standupless Staging:
+    build:
+      targets:
+        Standupless: all
+    run:
+      config: Staging Debug
+    test:
+      config: Staging Debug
+    profile:
+      config: Staging Release
+    analyze:
+      config: Staging Debug
+    archive:
+      config: Staging Release
