@@ -8,8 +8,13 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { StatusReadSchema } from '../../api/schemas.generated';
-import type { IssueListFilters } from '../../api/issues';
+import type {
+  IssueListFilters,
+  IssueListSort,
+  ListGroupTotalsBy,
+} from '../../api/issues';
 import { syncIssue, syncReference } from '../../test/localStore';
+import { sortIssues } from '../issueView';
 import { readLocalIssues } from './localIssues';
 import { LocalMirror } from './mirror';
 import type { SyncIssue, TeamCompleteness } from './types';
@@ -122,7 +127,11 @@ describe('readLocalIssues', () => {
     ['top level', { parent_id: 'none' }, ['a', 'b', 'c', 'd', 'f']],
     ['under a parent', { parent_id: 'a' }, ['e']],
     ['cycle', { cycle_id: 'cy1' }, ['b']],
+    ['labelled', { label_id_not: 'none' }, ['d', 'e']],
     ['estimate', { estimate: '3' }, ['c']],
+    ['estimate in any case', { estimate: 'xl' }, ['d']],
+    ['no estimate', { estimate: 'none' }, ['a', 'b', 'e', 'f']],
+    ['estimated', { estimate_not: 'none' }, ['c', 'd']],
     ['creator', { creator_id: 'u9' }, ['d']],
     ['comma separated text', { label_id: 'l1,l2' }, ['d', 'e']],
     ['cancelled, spelled canceled', { status_category: 'canceled' }, ['f']],
@@ -131,9 +140,13 @@ describe('readLocalIssues', () => {
       syncIssue('a', 'eng', { assignee_id: 'u1', project_id: 'p1' }),
       syncIssue('b', 'eng', { status_id: 'eng-doing', cycle_id: 'cy1' }),
       syncIssue('c', 'eng', { priority: 'high', estimate: '3' }),
-      syncIssue('d', 'eng', { label_ids: ['l1'], created_by: 'u9' }),
+      syncIssue('d', 'eng', {
+        label_ids: ['l1'],
+        created_by: 'u9',
+        estimate: 'XL',
+      }),
       syncIssue('e', 'eng', { label_ids: ['l1', 'l2'], parent_id: 'a' }),
-      syncIssue('f', 'eng', { status_id: 'eng-dropped' }),
+      syncIssue('f', 'eng', { status_id: 'eng-dropped', estimate: '' }),
     ]);
 
     expect(ids({ team_id: 'eng', ...filters })).toEqual(expected);
@@ -148,11 +161,6 @@ describe('readLocalIssues', () => {
     ]);
 
     expect(ids({ team_id: 'eng' })).toEqual(['open']);
-    expect(ids({ team_id: 'eng', include_archived: true })).toEqual([
-      'archived',
-      'open',
-    ]);
-    expect(ids({ team_id: 'eng', archived_only: true })).toEqual(['archived']);
     expect(ids({ team_id: 'eng', include_triage: true })).toEqual([
       'open',
       'triage',
@@ -169,6 +177,9 @@ describe('readLocalIssues', () => {
     ['a customer filter', { team_id: 'eng', customer_id: 'c1' }],
     ['condition groups', { team_id: 'eng', groups: '[]' }],
     ['sub-team rollup', { team_id: 'eng', include_sub_teams: true }],
+    ['archived work included', { team_id: 'eng', include_archived: true }],
+    ['archived work alone', { team_id: 'eng', archived_only: true }],
+    ['a customer sort', { team_id: 'eng', sort: 'customer_revenue_desc' }],
     ['a team the store does not hold', { team_id: 'design' }],
   ])(
     'answers null for %s, so the list reads from the server',
@@ -176,6 +187,48 @@ describe('readLocalIssues', () => {
       hold([syncIssue('1', 'eng')]);
 
       expect(readLocalIssues(mirror, query)).toBeNull();
+    }
+  );
+
+  it('keeps a triage row out of the status it will land in', () => {
+    hold([syncIssue('1', 'eng'), syncIssue('2', 'eng', { in_triage: true })]);
+
+    expect(
+      ids({ team_id: 'eng', include_triage: true, status_id: 'eng-todo' })
+    ).toEqual(['1']);
+  });
+
+  it.each<[ListGroupTotalsBy]>([['assignee'], ['project'], ['focus']])(
+    'answers a list grouped by %s, whose counts come from its own rows',
+    (totals_by) => {
+      hold([syncIssue('1', 'eng')], { eng: 'full' });
+
+      expect(ids({ team_id: 'eng', totals_by })).toEqual(['1']);
+    }
+  );
+
+  it.each<[IssueListSort, boolean, string[]]>([
+    ['updated_desc', false, ['3', '2', '1']],
+    ['updated_desc', true, ['1', '2', '3']],
+    ['created_desc', false, ['3', '2', '1']],
+    ['due_asc', false, ['1', '2', '3']],
+    ['due_asc', true, ['3', '2', '1']],
+    ['start_asc', false, ['1', '2', '3']],
+    ['sla_asc', false, ['1', '2', '3']],
+    ['manual', false, ['1', '2', '3']],
+  ])(
+    'breaks %s ties by id as the server does, reversed %s',
+    (sort, reverse, expected) => {
+      hold(
+        ['2', '3', '1'].map((id) => syncIssue(id, 'eng')),
+        { eng: 'full' }
+      );
+
+      const read = readLocalIssues(mirror, { team_id: 'eng', sort, reverse });
+
+      expect(
+        sortIssues(read?.issues ?? [], sort, { reverse }).map(({ id }) => id)
+      ).toEqual(expected);
     }
   );
 
