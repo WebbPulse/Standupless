@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.domains.views.schemas.share import MAX_SHARE_TOKEN_LENGTH
 from tests.domains.helpers import GUEST, MEMBER, add_team_member, sign_in, sign_out
 from tests.domains.views.conftest import OTHER_TEAM, TEAM, seed_issue
 
@@ -151,6 +152,30 @@ def test_a_read_without_a_token_is_invalid(client: TestClient, workspace: str, r
     """A missing or empty token is a validation failure rather than a lookup."""
     assert client.post(f"/api/shared/{read}", json={}).status_code == 422
     assert client.post(f"/api/shared/{read}", json={"token": ""}).status_code == 422
+
+
+@pytest.mark.parametrize("read", ["target", "issue", "view"])
+def test_a_read_refuses_a_field_it_does_not_know(
+    client: TestClient, issues_client: TestClient, workspace: str, read: str
+) -> None:
+    """A live token does not carry an unknown field past validation."""
+    sign_in(issues_client, MEMBER)
+    issue = seed_issue(issues_client, workspace)
+    token = mint(client, workspace, target_type="issue", target_id=issue["id"])["token"]
+
+    response = client.post(f"/api/shared/{read}", json={"token": token, "workspace_id": workspace})
+
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("read", ["target", "issue", "view"])
+def test_a_read_bounds_the_token_length(client: TestClient, workspace: str, read: str) -> None:
+    """A token at the limit is looked up, and one past it is refused unread."""
+    at_limit = client.post(f"/api/shared/{read}", json={"token": "a" * MAX_SHARE_TOKEN_LENGTH})
+    past_limit = client.post(f"/api/shared/{read}", json={"token": "a" * (MAX_SHARE_TOKEN_LENGTH + 1)})
+
+    assert at_limit.status_code == 404
+    assert past_limit.status_code == 422
 
 
 def test_the_old_path_form_still_reads_an_issue(client: TestClient, issues_client: TestClient, workspace: str) -> None:

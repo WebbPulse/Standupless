@@ -36,9 +36,16 @@ vi.mock('../../api/identityClient', () => ({
 }));
 
 vi.mock('../../components/auth/OAuthProviderButtons', () => ({
-  default: ({ disabled }: { disabled?: boolean }) => (
+  default: ({
+    disabled,
+    returnTo,
+  }: {
+    disabled?: boolean;
+    returnTo?: string;
+  }) => (
     <a
       data-testid="oauth-buttons"
+      data-return={returnTo}
       aria-disabled={disabled ? 'true' : undefined}
     >
       Continue with GitHub
@@ -66,9 +73,10 @@ const submit = async (): Promise<void> => {
   });
 };
 
-const renderRegister = () =>
+/** Mounts the page at `path`. */
+const renderRegister = (path = '/register') =>
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <Register />
     </MemoryRouter>
   );
@@ -223,5 +231,29 @@ describe('Register', () => {
     const section = buttons.parentElement;
     expect(section).toHaveClass('has-[a]:block');
     expect(section).toHaveTextContent('or');
+  });
+
+  it.each([
+    'https://evil.example/join',
+    '//evil.example',
+    '/\\evil.example',
+    'javascript:alert(1)',
+  ])('refuses the off-site returnTo %s', (returnTo) => {
+    renderRegister(`/register?returnTo=${encodeURIComponent(returnTo)}`);
+
+    expect(screen.getByTestId('oauth-buttons')).toHaveAttribute(
+      'data-return',
+      '/workspaces'
+    );
+    expect(document.body.innerHTML).not.toContain('evil.example');
+  });
+
+  it('carries an on-site returnTo on to sign in and the providers', () => {
+    renderRegister(`/register?returnTo=${encodeURIComponent('/join')}`);
+
+    expect(screen.getByTestId('oauth-buttons')).toHaveAttribute(
+      'data-return',
+      '/join'
+    );
   });
 });
