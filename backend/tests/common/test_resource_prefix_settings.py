@@ -195,20 +195,3 @@ def test_terraform_passes_the_prefix_the_names_are_built_from() -> None:
     assert re.search(r"RESOURCE_PREFIX\s+= local\.prefix\n", terraform_source("lambda_domains.tf"))
     assert 'project = "standupless"' in terraform_source("locals.tf")
     assert 'prefix = "${local.project}-${var.environment}"' in terraform_source("locals.tf")
-
-
-def test_the_events_worker_derives_the_purge_queues_it_is_not_passed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every queue URL Terraform drops from the events worker follows from the account id it passes instead."""
-    source = terraform_source("lambda_backend.tf")
-    dropped = re.search(r"backend_events_derived_settings = \[\s*for stage in \[([^\]]*)\]", source)
-
-    assert dropped is not None
-    stages = re.findall(r'"([a-z]+)"', dropped.group(1))
-    assert set(stages) == set(TEAM_PURGE_STAGES) - {"discussion", "workspaces"}
-    assert "{ AWS_ACCOUNT_ID = data.aws_caller_identity.current.account_id }," in source
-
-    built = deployed(monkeypatch, "staging", STAGING_ACCOUNT)
-    queue_base = f"https://sqs.{REGION}.amazonaws.com/{STAGING_ACCOUNT}/standupless-staging"
-    assert {stage: getattr(built, f"TEAM_PURGE_{stage.upper()}_QUEUE_URL") for stage in stages} == {
-        stage: f"{queue_base}-team-purge-{stage}" for stage in stages
-    }

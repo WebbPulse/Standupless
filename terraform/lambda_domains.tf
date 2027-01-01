@@ -183,7 +183,7 @@ locals {
 
   team_purge_functions = var.team_purge_enabled ? merge(
     {
-      for stage in ["discussion", "integrations", "views", "planning", "issues", "teams"] :
+      for stage in ["discussion", "views", "planning", "issues", "teams"] :
       "${stage}-purge-consumer" => merge(local.lambda_domains_declared[stage], {
         secrets     = false
         ses         = false
@@ -191,6 +191,12 @@ locals {
       })
     },
     {
+      integrations-purge-consumer = merge(local.lambda_domains_declared["integrations"], {
+        secrets     = false
+        ses         = false
+        tables      = ["github", "counters", "rate-limits"]
+        read_tables = ["workspaces", "users", "teams", "issues"]
+      })
       workspaces-purge-consumer = merge(local.lambda_domains_declared["workspaces"], {
         secrets     = var.billing_enabled
         ses         = false

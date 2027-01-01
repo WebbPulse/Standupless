@@ -210,7 +210,7 @@ output "backend_artifact_s3_prefix" {
 }
 
 output "backend_deferred_functions" {
-  description = "Domain functions the shared backend roles may not run and that stay on their own container functions: the workspaces purge consumer, which writes the users table, while the worker role runs integrations code."
+  description = "Domain functions the backend does not host yet and that stay on their own container functions: every purge stage but integrations. Together they write users, memberships, workspaces, teams and share tokens, which the shared worker role must not, because it runs integrations code."
   value       = local.backend_enabled ? local.backend_deferred_functions : []
 }
 
