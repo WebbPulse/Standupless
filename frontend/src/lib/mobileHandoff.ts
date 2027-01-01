@@ -23,7 +23,7 @@ import {
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { desktopHandoffSchemes } from '../config/app';
 import { isMobileShell } from './mobile';
-import { markAppSheetUrl } from './purchases';
+import { markAppSheetUrl } from './appSheet';
 import { DESKTOP_HANDOFF_FAILED_PARAM, WORKSPACES_PATH } from './paths';
 
 /** Where the pending verifier is kept on the device. */

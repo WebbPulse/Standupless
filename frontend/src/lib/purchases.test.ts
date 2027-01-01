@@ -5,6 +5,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { markAppSheetUrl } from './appSheet';
+import { isDesktopShell } from './desktop';
 import { enterMobileApp, leaveMobileApp } from './mobileAppTesting';
 
 /** Loads the module afresh at an address, as opening a page there does. */
@@ -31,7 +33,9 @@ describe('purchasesOffered', () => {
     expect(purchasesOffered()).toBe(true);
     (window as { standuplessDesktop?: unknown }).standuplessDesktop = {
       platform: 'darwin',
+      setBadgeCount: vi.fn(),
     };
+    expect(isDesktopShell()).toBe(true);
     expect(purchasesOffered()).toBe(true);
   });
 
@@ -42,8 +46,7 @@ describe('purchasesOffered', () => {
   });
 
   it('is false in a sheet the app opened, for as long as the tab lives', async () => {
-    const first = await openAt('/');
-    const marked = new URL(first.markAppSheetUrl('/terms?a=b#payment'));
+    const marked = new URL(markAppSheetUrl('/terms?a=b#payment'));
     expect(`${marked.pathname}${marked.search}${marked.hash}`).toBe(
       '/terms?a=b&in-app=1#payment'
     );
@@ -77,7 +80,7 @@ describe('the Stripe calls', () => {
 
 /** Code that prices, sells or links to where a plan is sold. */
 const SELLS =
-  /createCheckoutSession|createPortalSession|PLAN_OFFERS|PRO_PLANS|priceLine|PRICING_PATH|billingSettingsPath|settings\/billing|View plans|\b[Uu]pgrad(?:e|ing)\b/;
+  /createCheckoutSession|createPortalSession|PLAN_OFFERS|PRO_PLANS|priceLine|PRICING_PATH|billingSettingsPath|settings\/billing|View plans|(?:Standard|Business|Pro) plan|\b[Uu]pgrad(?:e|ing)\b/;
 
 /** An import of the check itself or of the wrappers built on it. */
 const CHECKED =

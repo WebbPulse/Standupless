@@ -14,10 +14,8 @@ import { desktopBrowserSignIn } from '../../lib/desktop';
 import { RESUME_STATE } from '../../lib/lastWorkspace';
 import { mobileBrowserSignIn } from '../../lib/mobileHandoff';
 import { WORKSPACES_PATH } from '../../lib/paths';
-import { markAppSheetUrl } from '../../lib/purchases';
 import {
   isAppShell,
-  isMobileApp,
   openInSystemBrowser,
   SHELL_SIGN_IN_PATH,
 } from '../../lib/shell';
@@ -53,8 +51,9 @@ const ShellPublicHandoff: React.FC = () => {
   useEffect(() => {
     if (handed.current) return;
     handed.current = true;
-    const target = `${location.pathname}${location.search}${location.hash}`;
-    openInSystemBrowser(isMobileApp() ? markAppSheetUrl(target) : target);
+    openInSystemBrowser(
+      `${location.pathname}${location.search}${location.hash}`
+    );
     if (location.key === 'default') {
       void navigate('/', { replace: true });
     } else {

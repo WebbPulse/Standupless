@@ -551,7 +551,7 @@ describe('ConnectedAccountsPanel inside the apps', () => {
     );
     await waitFor(() =>
       expect(mobileBrowserOpen).toHaveBeenCalledWith({
-        url: `${window.location.origin}/security`,
+        url: `${window.location.origin}/security?in-app=1`,
       })
     );
   });
@@ -583,7 +583,7 @@ describe('ConnectedAccountsPanel inside the apps', () => {
     );
     await waitFor(() =>
       expect(mobileBrowserOpen).toHaveBeenCalledWith({
-        url: `${window.location.origin}/security`,
+        url: `${window.location.origin}/security?in-app=1`,
       })
     );
     expect(assign).not.toHaveBeenCalled();

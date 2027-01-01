@@ -11,20 +11,11 @@
  */
 
 import { useSyncExternalStore } from 'react';
+import { APP_SHEET_PARAM } from './appSheet';
 import { isMobileApp } from './shell';
-
-/** The query parameter a mobile app adds to the pages it opens in a sheet. */
-export const APP_SHEET_PARAM = 'in-app';
 
 /** Where a tab remembers that a mobile app opened it. */
 const APP_SHEET_STORAGE_KEY = 'standupless.app-sheet';
-
-/** Marks a URL as opened by a mobile app, so the page there sells nothing. */
-export const markAppSheetUrl = (target: string): string => {
-  const url = new URL(target, globalThis.location.origin);
-  url.searchParams.set(APP_SHEET_PARAM, '1');
-  return url.toString();
-};
 
 /** Whether the tab was marked earlier, false where storage is unavailable. */
 const rememberedAppSheet = (): boolean => {
