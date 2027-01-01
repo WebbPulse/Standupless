@@ -24,9 +24,9 @@
  * prefix instead, which is matched against the keys the open page has
  * registered through {@link useLiveQueryKey}.
  *
- * The connection opens with the identity access token in the query string,
- * because a browser cannot set headers on a WebSocket. The URL is never
- * logged. A drop reconnects with jittered exponential backoff, a heartbeat
+ * The connection offers the identity access token as a subprotocol, the one
+ * handshake header a browser can set on a WebSocket, so the token stays out of
+ * the URL. A drop reconnects with jittered exponential backoff, a heartbeat
  * every few minutes keeps the gateway's idle timer from closing the socket and
  * proves the server still holds the connection, and a reconnect after a drop
  * re-reads every registered key, since notices sent while it was down are
@@ -360,7 +360,7 @@ export interface RealtimeOptions {
   workspaceId: string;
   /** The access token to connect with, refreshed first when `refresh` is set. */
   getToken: (refresh: boolean) => Promise<string | null>;
-  createSocket?: (url: string) => SocketLike;
+  createSocket?: (url: string, protocols: string[]) => SocketLike;
   random?: () => number;
   /** Receives each flush's distinct keys; defaults to `invalidateQueries`. */
   invalidate?: (keys: QueryKey[]) => void;
@@ -391,6 +391,23 @@ export const BASE_BACKOFF_MS = 1000;
 /** The longest reconnect wait. */
 export const MAX_BACKOFF_MS = 60 * 1000;
 
+/** The subprotocol the server selects when it accepts a socket. */
+export const REALTIME_PROTOCOL = 'standupless.v1';
+
+/** What goes before the access token to offer it as a subprotocol. */
+export const BEARER_PROTOCOL_PREFIX = 'standupless.bearer.';
+
+/**
+ * The subprotocols a socket offers: the one the server selects, and the token.
+ *
+ * @param token - The identity access token, whose characters a subprotocol allows.
+ * @returns The list to open the WebSocket with.
+ */
+const realtimeProtocols = (token: string): string[] => [
+  REALTIME_PROTOCOL,
+  `${BEARER_PROTOCOL_PREFIX}${token}`,
+];
+
 const OPEN = 1;
 
 /** Closes a socket that may already be closing, which some browsers throw on. */
@@ -413,7 +430,7 @@ const closeQuietly = (
  */
 export class RealtimeConnection {
   private readonly options: Required<Omit<RealtimeOptions, 'createSocket'>> & {
-    createSocket: (url: string) => SocketLike;
+    createSocket: (url: string, protocols: string[]) => SocketLike;
   };
   private socket: SocketLike | null = null;
   private stopped = true;
@@ -439,7 +456,8 @@ export class RealtimeConnection {
 
   constructor(options: RealtimeOptions) {
     this.options = {
-      createSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+      createSocket: (url, protocols) =>
+        new WebSocket(url, protocols) as unknown as SocketLike,
       random: Math.random,
       invalidate: (keys) => {
         for (const key of keys) invalidateQueries(key);
@@ -519,13 +537,13 @@ export class RealtimeConnection {
       return;
     }
     const query = new URLSearchParams({
-      token,
       workspace_id: this.options.workspaceId,
     });
     let socket: SocketLike;
     try {
       socket = this.options.createSocket(
-        `${this.options.url}?${query.toString()}`
+        `${this.options.url}?${query.toString()}`,
+        realtimeProtocols(token)
       );
     } catch {
       this.scheduleReconnect();

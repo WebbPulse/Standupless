@@ -34,9 +34,11 @@ class FakeSocket implements SocketLike {
     null;
 
   readonly url: string;
+  readonly protocols: string[];
 
-  constructor(url: string) {
+  constructor(url: string, protocols: string[] = []) {
     this.url = url;
+    this.protocols = protocols;
   }
 
   send(data: string): void {
@@ -228,8 +230,8 @@ describe('RealtimeConnection', () => {
         tokens.push(refresh);
         return Promise.resolve('tok');
       },
-      createSocket: (url) => {
-        const socket = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
         sockets.push(socket);
         return socket;
       },
@@ -253,13 +255,16 @@ describe('RealtimeConnection', () => {
     vi.useRealTimers();
   });
 
-  it('connects with the token and workspace in the query string', async () => {
+  it('offers the token as a subprotocol and keeps it out of the URL', async () => {
     connection.start();
     await vi.advanceTimersByTimeAsync(0);
     const url = new URL(latest().url);
     expect(url.origin + url.pathname).toBe('wss://realtime.example/staging');
-    expect(url.searchParams.get('token')).toBe('tok');
-    expect(url.searchParams.get('workspace_id')).toBe(WS);
+    expect([...url.searchParams]).toEqual([['workspace_id', WS]]);
+    expect(latest().protocols).toEqual([
+      'standupless.v1',
+      'standupless.bearer.tok',
+    ]);
   });
 
   it('flushes a burst of notices as one invalidation of distinct keys', async () => {
@@ -429,8 +434,8 @@ describe('RealtimeConnection', () => {
       url: 'wss://realtime.example/staging',
       workspaceId: WS,
       getToken: () => Promise.resolve(null),
-      createSocket: (url) => {
-        const socket = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
         sockets.push(socket);
         return socket;
       },
