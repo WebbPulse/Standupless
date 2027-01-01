@@ -2150,7 +2150,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "bandit", specifier = ">=1.8.6" },
-    { name = "boto3-stubs", extras = ["dynamodb", "scheduler", "sesv2"], specifier = ">=1.45.5" },
+    { name = "boto3-stubs", extras = ["dynamodb", "scheduler", "sesv2"], specifier = ">=1.45.8" },
     { name = "moto", extras = ["dynamodb"], specifier = ">=5.2.7" },
     { name = "pip-audit", specifier = ">=2.9.0" },
     { name = "pyright", specifier = ">=1.1.407" },
