@@ -175,7 +175,6 @@ import {
 import IssueRowMenu from './IssueRowMenu';
 import IssueQuickMenu from './IssueQuickMenu';
 import PullIndicator from '../../ui/PullIndicator';
-import GroupLoadFoot from './GroupLoadFoot';
 import ListRows, { type IssueSection } from './ListRows';
 import PropertyCommand from './PropertyCommand';
 import StatusPositionKeys from './StatusPositionKeys';
@@ -507,30 +506,27 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
     [parentIndex]
   );
 
+  const hidesClosed = completed !== 'all' || !showSubIssues;
   const groupLoads = collection.groups;
   const groupLoad = useMemo(() => {
     if (groupLoads === undefined) return undefined;
     const byKey = new Map<string, StatusGroupLoad>();
     for (const status of context.statuses) {
       const load = groupLoads.get(status.id);
-      if (load !== undefined) byKey.set(statusGroupKey(status), load);
+      if (load === undefined) continue;
+      byKey.set(
+        statusGroupKey(status),
+        load.requested || !hidesClosed ? load : { ...load, total: null }
+      );
     }
     return (key: string): StatusGroupLoad | undefined => byKey.get(key);
-  }, [groupLoads, context.statuses]);
+  }, [groupLoads, context.statuses, hidesClosed]);
   const groupsUnread =
     groupLoads !== undefined &&
     [...groupLoads.values()].some(
       (load) => load.hasMore || (load.total ?? 0) > 0
     );
   const listLoad = collection.more;
-  const pagedAhead =
-    (collection.sortedWithinLoaded === true &&
-      groupLoads !== undefined &&
-      [...groupLoads.values()].some(
-        (load) => load.requested && load.hasMore
-      )) ||
-    (listLoad?.hasMore === true &&
-      (state.groupBy !== 'none' || state.layout === 'board'));
 
   const sections = useMemo<IssueSection[]>(() => {
     const field =
@@ -1926,11 +1922,6 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain pb-20"
       >
         <PullIndicator pull={pullList.pull} refreshing={pullList.refreshing} />
-        {pagedAhead && (
-          <p className="px-4 pt-2 text-xs text-text-faint lg:px-6">
-            Each group holds and sorts the issues loaded so far.
-          </p>
-        )}
         <ListRows
           sections={sections}
           collapsed={collapsed}
@@ -1940,9 +1931,6 @@ export const IssueListView: React.FC<IssueListViewProps> = ({
           createIn={createIn}
           onStateChange={onStateChange}
         />
-        {listLoad !== undefined && (
-          <GroupLoadFoot load={listLoad} label="this list" />
-        )}
         {footer}
       </div>
     );

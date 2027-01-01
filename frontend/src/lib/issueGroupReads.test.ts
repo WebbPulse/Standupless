@@ -10,6 +10,7 @@ import type { IssueListRead, StatusRead } from '../types/Api';
 import { countedKeysOf, listGroupCount } from './groupTotals';
 import {
   foldGroupDelta,
+  readClosedTotals,
   readGroupRun,
   readGroups,
   readPageRun,
@@ -246,6 +247,18 @@ describe('foldGroupDelta', () => {
     expect(folded?.groups['doing']?.total).toBe(1);
   });
 
+  it('moves the count of a closed group that is only counted', () => {
+    const counted: GroupedRows = {
+      ...held,
+      closedTotals: { done: { total: 7, totalIsLowerBound: false } },
+    };
+
+    const folded = foldGroupDelta(counted, [issue('b', 'done')], []);
+
+    expect(folded?.issues.map((row) => row.id)).toEqual(['a', 't']);
+    expect(folded?.closedTotals?.['done']?.total).toBe(8);
+  });
+
   it('drops a removed row and its count', () => {
     const folded = foldGroupDelta(held, [], ['a']);
 
@@ -256,6 +269,31 @@ describe('foldGroupDelta', () => {
   it('asks for a read when the delta names a row not held', () => {
     expect(foldGroupDelta(held, [issue('new', 'doing')], [])).toBeNull();
     expect(foldGroupDelta(held, [], ['gone'])).toBeNull();
+  });
+});
+
+describe('readClosedTotals', () => {
+  it('leaves out a group whose count fails and keeps the others', async () => {
+    listIssues.mockImplementation((_workspaceId, query) =>
+      query.status_id === 'canceled'
+        ? Promise.reject(new Error('offline'))
+        : Promise.resolve({
+            issues: [issue('z', 'done')],
+            next_cursor: 'c1',
+            total: 240,
+            total_is_lower_bound: false,
+          })
+    );
+
+    const totals = await readClosedTotals(
+      'ws-1',
+      { team_id: 'team-1' },
+      ['done', 'canceled'],
+      new AbortController().signal
+    );
+
+    expect(totals).toEqual({ done: { total: 240, totalIsLowerBound: false } });
+    listIssues.mockReset();
   });
 });
 

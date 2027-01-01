@@ -5,7 +5,8 @@
  * A closed group that has not been read yet is asked for only here, so Done
  * and Canceled cost nothing until they are opened or scrolled to. A foot
  * that reserves rows stands as tall as the rows still to read, so the group
- * keeps its full height while its pages land.
+ * keeps its full height while its pages land, and any other foot stands at one
+ * height whether or not a page is being read, so nothing below it moves.
  */
 
 import type React from 'react';
@@ -30,6 +31,11 @@ export interface GroupLoadFootProps {
    * of a list read as one query does; true by default.
    */
   retries?: boolean | undefined;
+  /**
+   * True for a foot that asks for pages without a placeholder, where the rows
+   * they bring belong to no group on screen; false by default.
+   */
+  quiet?: boolean | undefined;
 }
 
 /**
@@ -41,6 +47,7 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   label,
   reserve = 0,
   retries = true,
+  quiet = false,
 }) => {
   const { hasMore, isFetching, error, fetchNext } = load;
   const failed = error !== null;
@@ -56,7 +63,8 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
     return (
       <div
         role="alert"
-        className="flex items-center gap-3 px-4 py-2 text-xs text-text-muted lg:px-6"
+        className="flex items-start gap-3 px-4 py-2 text-xs text-text-muted lg:px-6"
+        style={reserve > 0 ? reservedRowsStyle(reserve) : undefined}
       >
         <span>{errorMessage(error, `Could not load more of ${label}.`)}</span>
         <Button variant="secondary" size="sm" onClick={fetchNext}>
@@ -81,9 +89,9 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
       ref={trigger.ref}
       data-group-foot=""
       aria-busy={isFetching}
-      className="px-4 py-2 lg:px-6"
+      className={quiet ? 'h-px' : 'h-9 px-4 py-2 lg:px-6'}
     >
-      {isFetching && <Skeleton className="h-5 w-full" />}
+      {isFetching && !quiet && <Skeleton className="h-5 w-full" />}
     </div>
   );
 };
