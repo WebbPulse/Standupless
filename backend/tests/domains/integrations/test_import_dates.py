@@ -21,6 +21,12 @@ from tests.domains.integrations.conftest import TEAM, WORKSPACE, seed_issue
 ISSUE_ID = "01JB0000000000000000000IS1"
 
 
+def status_in(repositories: Any, category: str) -> str:
+    """The id of the team's first status in a category."""
+    statuses = repositories.team_config.list_statuses(WORKSPACE, TEAM)
+    return next(status.status_id for status in statuses if status.category == category)
+
+
 def test_a_source_date_in_the_future_is_stamped_as_now(repositories: Any, workspace: str) -> None:
     """A source whose clock runs ahead never leaves an issue started tomorrow."""
     issue = seed_issue(repositories, WORKSPACE, TEAM, ISSUE_ID, "ABC")
@@ -47,3 +53,46 @@ def test_the_sweeps_archive_date_yields_to_the_sources(
     stamp_reimport(repositories, existing, updated, SourceDates(archived_at=archived_there))
 
     assert updated.archived_at == (archived_there if takes_source else archived_here)
+
+
+def test_a_future_source_date_does_not_move_on_every_import(repositories: Any, workspace: str) -> None:
+    """A finished issue whose source date is still to come keeps the dates the first import stored."""
+    issue = seed_issue(repositories, WORKSPACE, TEAM, ISSUE_ID, "ABC")
+    issue.status_id = status_in(repositories, "completed")
+    tomorrow = utc_now() + timedelta(days=1)
+    dates = SourceDates(started_at=tomorrow, finished_at=tomorrow, archived_at=tomorrow)
+    stamp_new_issue(repositories, issue, dates)
+    updated = issue.model_copy()
+
+    stamp_reimport(repositories, issue, updated, dates)
+
+    assert issue.completed_at is not None
+    assert issue.archived_at is not None
+    assert (updated.started_at, updated.completed_at) == (issue.started_at, issue.completed_at)
+    assert updated.archived_at == issue.archived_at
+
+
+def test_a_future_source_date_does_not_beat_a_change_made_here(repositories: Any, workspace: str) -> None:
+    """A status change and a restore made in Standupless stay when the source's dates are still to come."""
+    existing = seed_issue(repositories, WORKSPACE, TEAM, ISSUE_ID, "ABC")
+    moved = build_activity(WORKSPACE, TEAM, ISSUE_ID, OWNER, "field_changed", field="status_id")
+    restored = build_activity(WORKSPACE, TEAM, ISSUE_ID, OWNER, "unarchived")
+    repositories.activity.record_many([moved, restored])
+    updated = existing.model_copy(update={"status_id": status_in(repositories, "completed")})
+    tomorrow = utc_now() + timedelta(days=1)
+
+    stamp_reimport(repositories, existing, updated, SourceDates(finished_at=tomorrow, archived_at=tomorrow))
+
+    assert updated.status_id == existing.status_id
+    assert (updated.completed_at, updated.archived_at) == (None, None)
+
+
+def test_a_future_archive_date_still_archives_a_live_issue(repositories: Any, workspace: str) -> None:
+    """A live issue nobody restored is archived now when the source has archived it with a date still to come."""
+    existing = seed_issue(repositories, WORKSPACE, TEAM, ISSUE_ID, "ABC")
+    updated = existing.model_copy()
+
+    stamp_reimport(repositories, existing, updated, SourceDates(archived_at=utc_now() + timedelta(days=1)))
+
+    assert updated.archived_at is not None
+    assert updated.archived_at <= utc_now()

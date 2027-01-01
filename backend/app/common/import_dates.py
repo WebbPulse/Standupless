@@ -50,6 +50,15 @@ class SourceDates:
             *(min(value, now) if value else None for value in (self.started_at, self.finished_at, self.archived_at))
         )
 
+    def known_by(self, now: datetime) -> SourceDates:
+        """These dates with any later than `now` left out, so a future date reads the same on every later import."""
+        return SourceDates(
+            *(
+                value if value and value <= now else None
+                for value in (self.started_at, self.finished_at, self.archived_at)
+            )
+        )
+
     def moved_after(self, moment: datetime) -> bool:
         """Whether the source started or finished the issue after `moment`."""
         return any(value is not None and value > moment for value in (self.started_at, self.finished_at))
@@ -80,6 +89,10 @@ def stamp_new_issue(repositories: Any, issue: Issue, dates: SourceDates) -> None
 def stamp_reimport(repositories: Any, existing: Issue, updated: Issue, dates: SourceDates) -> None:
     """Correct the dates of an issue imported before in place, keeping later changes made in Standupless.
 
+    A source date still in the future says nothing yet, so the stored date stays
+    and it never outranks a change made here. A future archive date still means
+    archived: an archived issue keeps its date and a live one is archived now.
+
     Args:
         repositories: The import's repository bundle.
         existing: The stored issue.
@@ -89,11 +102,11 @@ def stamp_reimport(repositories: Any, existing: Issue, updated: Issue, dates: So
     from app.common.sla import apply_sla, stamp_completion
 
     now = utc_now()
-    known = dates.until(now)
+    known = dates.known_by(now)
     updated.started_at = known.started_at or existing.started_at
     updated.completed_at = known.finished_at or existing.completed_at
     updated.cancelled_at = known.finished_at or existing.cancelled_at
-    updated.archived_at = known.archived_at
+    updated.archived_at = known.archived_at or (existing.archived_at or now if dates.archived_at else None)
     status = repositories.team_config.get_status(updated.workspace_id, updated.team_id, updated.status_id)
     stamp_completion(updated, status.category if status is not None else "", now)
     if any(getattr(existing, name) != getattr(updated, name) for name in DATED_FIELDS):
