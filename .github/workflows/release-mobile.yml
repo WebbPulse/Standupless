@@ -195,7 +195,6 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>teamID</key><string>${TEAM_ID}</string>
             <key>signingStyle</key><string>manual</string>
-            <key>testFlightInternalTestingOnly</key><true/>
             <key>provisioningProfiles</key>
             <dict><key>${BUNDLE_ID}</key><string>${PROFILE_UUID}</string></dict>
           </dict>
@@ -359,5 +358,5 @@ jobs:
             gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" \
               --verify-tag --latest=false \
               --title "Standupless mobile ${VERSION}" \
-              --notes "Standupless mobile ${VERSION}. Signed iOS builds go to TestFlight and are not attached here. Until its signing is set up, Android is a debug APK. See the Standupless mobile build signing document."
+              --notes "Standupless mobile ${VERSION}. Signed iOS builds go to TestFlight and are not attached here. The Android app bundles are signed with the upload key, so they go to Google Play and do not install directly. See the Standupless mobile build signing document."
           fi
