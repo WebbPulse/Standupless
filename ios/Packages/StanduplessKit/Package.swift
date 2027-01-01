@@ -2,6 +2,7 @@
 
 import PackageDescription
 
+/// The manifest for the package that holds app logic with no user interface.
 let package = Package(
     name: "StanduplessKit",
     platforms: [.iOS(.v17), .macOS(.v14)],
