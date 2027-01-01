@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict
 
 from app.common.api.schemas.workspaces import WorkspaceRead
-from app.common.db.dynamo.memberships import SIGN_IN_METHODS, AuthPolicy
+from app.common.db.dynamo.memberships import AuthPolicy
 from app.common.db.dynamo.users import User
 from app.common.workspace_list import PolicyJudge, member_workspace_list
 from app.domains.identity.endpoints.users import UserRead, user_read
@@ -64,7 +64,7 @@ def policy_is_session_independent(policy: AuthPolicy, *, two_factor: bool) -> bo
     """
     if policy.require_sso:
         return False
-    if set(policy.allowed_methods) != set(SIGN_IN_METHODS):
+    if policy.limits_methods:
         return False
     return not policy.require_two_factor or two_factor
 

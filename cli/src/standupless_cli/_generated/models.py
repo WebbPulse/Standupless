@@ -367,16 +367,16 @@ class AuditLogRead(TypedDict):
 
 
 class AuthPolicyRead(TypedDict):
-    allowed_methods: list[Literal["password", "google", "github", "passkey"]]
+    allowed_methods: list[Literal["password", "google", "github", "apple", "passkey"]]
     available: bool
-    current_method: NotRequired[Literal["password", "google", "github", "passkey"] | None]
+    current_method: NotRequired[Literal["password", "google", "github", "apple", "passkey"] | None]
     require_two_factor: bool
     updated_at: NotRequired[str | None]
     updated_by: NotRequired[str | None]
 
 
 class AuthPolicyUpdate(TypedDict):
-    allowed_methods: NotRequired[list[Literal["password", "google", "github", "passkey"]] | None]
+    allowed_methods: NotRequired[list[Literal["password", "google", "github", "apple", "passkey"]] | None]
     require_two_factor: NotRequired[bool | None]
 
 
