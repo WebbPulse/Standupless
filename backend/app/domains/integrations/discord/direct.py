@@ -155,7 +155,7 @@ def send(repositories: Repositories, digest: ChatDigest) -> bool:
                 "event": "integrations.discord.dm_refused",
                 "workspace_id": digest.workspace_id,
                 "status": error.status_code,
-                "code": error.code,
+                "error_code": error.code,
             },
         )
         return False

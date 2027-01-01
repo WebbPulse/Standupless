@@ -12,6 +12,7 @@ from email.message import EmailMessage
 from typing import Any, Iterator
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from webbpulse.audit import AuditEvent, AuditQuery
 
@@ -413,6 +414,27 @@ def test_an_address_past_its_hourly_ceiling_is_dropped(
     assert consumer.handle_mail(repositories, _mail(_address(token)), s3=FakeS3()) is not None
     second = _mail(_address(token), message_id="<m5@mail.example.com>")
     assert consumer.handle_mail(repositories, second, s3=FakeS3()) is None
+
+
+def test_mail_is_filed_when_the_rate_limiter_cannot_count(
+    workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A limiter outage must not lose mail, so an uncountable message is filed."""
+    from webbpulse.ratelimit import RateLimiter
+
+    counted: list[bool] = []
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        """Raise what a counter write against an unreachable table raises."""
+        counted.append(True)
+        raise ClientError({"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}}, "UpdateItem")
+
+    monkeypatch.setattr(RateLimiter, "update", unavailable)
+    token = _enable(repositories)
+
+    assert consumer.handle_mail(repositories, _mail(_address(token)), s3=FakeS3()) is not None
+    assert counted
+    assert len(_issues(repositories)) == 1
 
 
 def test_a_departed_admin_files_nothing(workspace: str, repositories: Any) -> None:
