@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta, timezone
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.inbox import Notification, expires_at, inbox_partition
 from app.common.db.dynamo.team_config import StandupSettings
-from app.common.email import deliver
+from app.common.email import attempt_delivery
 from app.common.email_unsubscribe import unsubscribe_links
 from app.common.push import deliver_push, wants_push
 from app.common.standup import (
@@ -40,7 +40,7 @@ from app.common.standup import (
     resolve_zone,
 )
 from app.common.stream_deadline import DeadlineReached, Expiring
-from app.domains.views.consumers.notify import can_receive, notification_id
+from app.domains.views.consumers.notify import can_receive, digest_entry, notification_id
 from app.domains.views.consumers.sweeps import SweepWalk, run_pass
 from app.domains.views.email import STANDUP_DIGEST, render_standup_digest
 
@@ -114,7 +114,8 @@ def write_standup(
 
     The row is stamped at the send time, so its id is the same on every pass and
     a repeat is dropped by the conditional put, which is also what keeps the
-    email from going twice.
+    email from going twice. An email the provider turned away for now is held as a
+    line in the member's notification digest, which links to the standup and retries.
     """
     if not can_receive(repositories, workspace_id, digest.team_id, recipient_id):
         return False
@@ -147,7 +148,7 @@ def write_standup(
         return False
     deliver_push(repositories, row, recipient=recipient)
     if email and recipient.email:
-        deliver(
+        outcome = attempt_delivery(
             render_standup_digest(
                 digest,
                 to=str(recipient.email),
@@ -158,6 +159,8 @@ def write_standup(
             ),
             event=f"views.notify.email.{STANDUP_DIGEST}",
         )
+        if outcome == "refused_for_now":
+            repositories.inbox.digests.add(digest_entry(row, standup_date=digest.date))
     return True
 
 

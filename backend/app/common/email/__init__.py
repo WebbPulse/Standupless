@@ -7,12 +7,21 @@ addresses this environment is still allowed to reach while the account sits in t
 SES sandbox, and that a refused send never fails the caller.
 """
 
-from app.common.email.delivery import deliver, email_sender, reset_email_sender, with_reply_to
+from app.common.email.delivery import (
+    DeliveryOutcome,
+    attempt_delivery,
+    deliver,
+    email_sender,
+    reset_email_sender,
+    with_reply_to,
+)
 from app.common.email.gate import RecipientBlocked, allowed_recipient
 
 __all__ = [
+    "DeliveryOutcome",
     "RecipientBlocked",
     "allowed_recipient",
+    "attempt_delivery",
     "deliver",
     "email_sender",
     "reset_email_sender",
