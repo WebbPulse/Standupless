@@ -81,12 +81,15 @@ def test_preload_covers_workspace_parent_and_hidden_statuses(repositories: Any, 
     team_writes.set_parent(repositories, WORKSPACE, child, parent)
     sign_in(client, OWNER)
     base = f"/api/workspaces/{WORKSPACE}"
+    own = client.post(f"{base}/teams/{child}/statuses", json={"name": "Checking", "category": "started"}).json()
     shared = client.post(f"{base}/statuses", json={"name": "Review", "category": "started"}).json()
     client.patch(f"{base}/teams/{child}/statuses/{shared['id']}/override", json={"hidden": True})
     lookup = TeamCategories(repositories, WORKSPACE)
 
     lookup.preload(TEAMS)
 
+    assert lookup(child)[own["id"]] == "started"
+    assert own["id"] not in lookup(parent)
     assert lookup(child)[shared["id"]] == "started"
     assert set(lookup(parent)) < set(lookup(child))
     for team in TEAMS:
