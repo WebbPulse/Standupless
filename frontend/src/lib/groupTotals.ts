@@ -79,7 +79,6 @@ const listsOnePerson = (query: IssueListFilters): boolean => {
  * rows only ever arrive in or below the group being read; a board keeps its
  * own order, since its columns sit side by side and all show at once.
  *
- *
  * @param query - The list's filters and sort.
  * @param state - The view's layout and grouping.
  * @returns The query, naming `totals_by` when the grouping can be counted.
