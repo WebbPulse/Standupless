@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkoutOutcome,
   formatBytes,
-  PLAN_OFFERS,
+  planOffers,
   type PlanOffer,
   planIncludes,
   planName,
@@ -41,7 +41,7 @@ describe('usagePercent', () => {
 
 describe('plan copy', () => {
   it('prices each paid plan per seat by interval', () => {
-    const [standard, business] = PLAN_OFFERS as [PlanOffer, PlanOffer];
+    const [standard, business] = planOffers(false) as [PlanOffer, PlanOffer];
     expect(priceLine(standard, 'year')).toBe(
       '$6 per seat per month, billed annually'
     );
@@ -50,6 +50,18 @@ describe('plan copy', () => {
     );
     expect(priceLine(business, 'year')).toContain('$10');
     expect(priceLine(business, 'month')).toContain('$12');
+  });
+
+  it('offers Pro alone once it is on sale', () => {
+    const offers = planOffers(true);
+    expect(offers.map((offer) => offer.plan)).toEqual(['pro']);
+    const [pro] = offers as [PlanOffer];
+    expect(priceLine(pro, 'year')).toBe(
+      '$8 per seat per month, billed annually'
+    );
+    expect(priceLine(pro, 'month')).toBe(
+      '$10 per seat per month, billed monthly'
+    );
   });
 
   it('names plans and statuses', () => {
@@ -68,12 +80,13 @@ describe('plan copy', () => {
 });
 
 describe('planIncludes', () => {
-  it('gives triage from Standard and SLAs from Business', () => {
+  it('leaves gated features out of Free alone', () => {
     expect(planIncludes('free', 'triage')).toBe(false);
     expect(planIncludes('standard', 'triage')).toBe(true);
     expect(planIncludes('business', 'triage')).toBe(true);
     expect(planIncludes('free', 'issue_slas')).toBe(false);
-    expect(planIncludes('standard', 'issue_slas')).toBe(false);
+    expect(planIncludes('standard', 'issue_slas')).toBe(true);
+    expect(planIncludes('pro', 'issue_slas')).toBe(true);
     expect(planIncludes('business', 'issue_slas')).toBe(true);
   });
 

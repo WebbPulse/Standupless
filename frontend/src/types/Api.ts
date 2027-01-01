@@ -825,7 +825,7 @@ export interface TeamCreate {
   estimate_count_unestimated?: boolean;
   /** The IANA timezone the team's cycles run in, UTC when left out. */
   timezone?: string | null;
-  /** Make the team private from the start. Needs the Business plan. */
+  /** Make the team private from the start. Needs a paid plan. */
   private?: boolean;
   /** A top-level team to sit under, inheriting its statuses and labels. */
   parent_team_id?: string | null;
@@ -852,7 +852,7 @@ export interface TeamUpdate {
   sync_pr_labels?: boolean;
   /** The fields every issue outside triage must have; an empty list turns the rule off. */
   required_fields?: RequiredIssueField[];
-  /** Turning this on needs the Business plan; turning it off never does. */
+  /** Turning this on needs a paid plan; turning it off never does. */
   private?: boolean;
   /** A top-level team to sit under, or null to make the team top-level. */
   parent_team_id?: string | null;
@@ -4912,7 +4912,7 @@ export interface AgentProfileVersionListRead {
 }
 
 /** A paid plan a workspace can check out on. */
-export type PaidPlan = 'standard' | 'business';
+export type PaidPlan = 'standard' | 'pro' | 'business';
 
 /** How often a paid plan is billed. */
 export type BillingInterval = 'month' | 'year';
@@ -4937,10 +4937,16 @@ export interface BillingRead {
   /** Whether paid plans are on sale at all. */
   billing_enabled: boolean;
   business_available: boolean;
+  /** Whether Pro is on sale, which makes it the only plan offered. */
+  pro_available?: boolean;
   features: string[];
   limits: Record<string, number>;
   storage_bytes: number;
   guests_per_seat: number;
+  /** How many unarchived issues the plan allows, or null for no cap. */
+  issue_limit?: number | null;
+  /** How many API requests the plan allows each UTC month, or null for no cap. */
+  monthly_requests?: number | null;
 }
 
 /** A Checkout Session request. */

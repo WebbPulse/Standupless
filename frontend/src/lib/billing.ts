@@ -16,8 +16,17 @@ export interface PlanOffer {
   monthlyPrice: Record<BillingInterval, number>;
 }
 
-/** The paid plans, cheapest first. */
-export const PLAN_OFFERS: readonly PlanOffer[] = [
+/** The one paid plan once it is on sale. */
+export const PRO_OFFER: PlanOffer = {
+  plan: 'pro',
+  name: 'Pro',
+  summary:
+    'Every feature, unlimited issues, 250 teams and 25 agents. Each seat adds 25 GB of storage, 25 GB of downloads and 100,000 API requests a month to one shared pool.',
+  monthlyPrice: { year: 8, month: 10 },
+};
+
+/** The paid plans offered until Pro is on sale, cheapest first. */
+export const LEGACY_PLAN_OFFERS: readonly PlanOffer[] = [
   {
     plan: 'standard',
     name: 'Standard',
@@ -34,35 +43,28 @@ export const PLAN_OFFERS: readonly PlanOffer[] = [
   },
 ];
 
+/** The plans the picker offers, given whether Pro is on sale. */
+export const planOffers = (proAvailable: boolean): readonly PlanOffer[] =>
+  proAvailable ? [PRO_OFFER] : LEGACY_PLAN_OFFERS;
+
 /** A plan gated feature a settings section explains before the server refuses it. */
 export type GatedFeature = 'triage' | 'issue_slas';
 
-/** The plans the client knows the features of. */
-const KNOWN_PLANS: readonly string[] = ['free', 'standard', 'business'];
-
-/** The plans each gated feature comes with, mirroring the server's plan features. */
-const FEATURE_PLANS: Record<GatedFeature, readonly string[]> = {
-  triage: ['standard', 'business'],
-  issue_slas: ['business'],
-};
-
-/** The cheapest plan each gated feature comes with, as it reads. */
-export const FEATURE_PLAN_NAMES: Record<GatedFeature, string> = {
-  triage: 'Standard',
-  issue_slas: 'Business',
+/** The plans known to leave each gated feature out. */
+const PLANS_WITHOUT: Record<GatedFeature, readonly string[]> = {
+  triage: ['free'],
+  issue_slas: ['free'],
 };
 
 /**
- * Whether a workspace on `plan` has `feature`. An unknown plan reads as
- * included, so the server's refusal stays the one that counts.
+ * Whether a workspace on `plan` has `feature`. Only Free is known to leave a
+ * feature out on every stage, so any other plan reads as included and the
+ * server's refusal stays the one that counts.
  */
 export const planIncludes = (
   plan: string | undefined,
   feature: GatedFeature
-): boolean => {
-  if (plan === undefined || !KNOWN_PLANS.includes(plan)) return true;
-  return FEATURE_PLANS[feature].includes(plan);
-};
+): boolean => plan === undefined || !PLANS_WITHOUT[feature].includes(plan);
 
 /** The workspace billing settings page, where a plan is upgraded. */
 export const billingSettingsPath = (slug: string): string =>
@@ -156,6 +158,7 @@ export const RESOURCE_LABELS: Record<string, string> = {
   invites: 'Pending invites',
   webhooks: 'Webhooks',
   api_keys: 'API keys',
+  agents: 'Agents',
 };
 
 /** How a plan feature reads, matching the server's own feature names. */

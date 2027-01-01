@@ -183,6 +183,34 @@ describe('the plan and usage', () => {
     ).not.toBeInTheDocument();
   });
 
+  it("lists Free's issue and request caps while Pro is on sale", async () => {
+    getBilling.mockResolvedValue(
+      plan({ pro_available: true, issue_limit: 500, monthly_requests: 50_000 })
+    );
+    renderPage();
+
+    const issues = await screen.findByText('Unarchived issues');
+    expect(issues.nextElementSibling).toHaveTextContent('500');
+    expect(
+      screen.getByText('API requests each month').nextElementSibling
+    ).toHaveTextContent('50,000');
+  });
+
+  it('shows Pro with no issue cap', async () => {
+    getBilling.mockResolvedValue(
+      plan({
+        plan: 'pro',
+        pro_available: true,
+        issue_limit: null,
+        monthly_requests: 300_000,
+      })
+    );
+    renderPage();
+
+    const issues = await screen.findByText('Unarchived issues');
+    expect(issues.nextElementSibling).toHaveTextContent('Unlimited');
+  });
+
   it('shows a paid subscription with its renewal and billed seats', async () => {
     getBilling.mockResolvedValue(
       plan({
@@ -283,6 +311,27 @@ describe('upgrading', () => {
       interval: 'month',
     });
     expect(sendBrowserTo).toHaveBeenCalledWith('https://checkout.stripe/x');
+  });
+
+  it('offers Pro alone once it is on sale', async () => {
+    getBilling.mockResolvedValue(plan({ pro_available: true }));
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Upgrade to Pro' })
+    );
+
+    expect(createCheckoutSession).toHaveBeenCalledWith({
+      plan: 'pro',
+      interval: 'year',
+    });
+    expect(
+      screen.queryByRole('button', { name: 'Upgrade to Standard' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Upgrade to Business' })
+    ).not.toBeInTheDocument();
   });
 
   it('holds Business back until it is on sale', async () => {

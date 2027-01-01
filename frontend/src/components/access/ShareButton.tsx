@@ -18,7 +18,7 @@
  * is what was on screen when it was made.
  *
  * Creating a link is gated on being able to write in the target's team, and a
- * view or filter link also needs the Standard plan. The server decides both,
+ * view or filter link also needs a paid plan. The server decides both,
  * and its refusal, the plan sentence included, is surfaced rather than guessed at.
  */
 

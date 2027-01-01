@@ -203,8 +203,8 @@ export const getAuthPolicy = async (
 
 /**
  * Changes the workspace's authentication policy: whether a second factor is
- * required and which sign-in methods are allowed. Tightening it needs the
- * Business plan, and the caller's own session must still meet the result.
+ * required and which sign-in methods are allowed. Tightening it needs
+ * a paid plan, and the caller's own session must still meet the result.
  */
 export const updateAuthPolicy = async (
   workspaceId: string,

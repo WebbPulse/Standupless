@@ -974,7 +974,7 @@ export const SsoSection: React.FC<SsoSectionProps> = ({ workspace }) => {
         <Spinner label="Loading single sign-on" />
       ) : data === null ? null : !data.available ? (
         <p className="text-sm text-text-muted">
-          Available on the Business plan.{' '}
+          Available on a paid plan.{' '}
           <TextLink to={`/w/${workspace.slug}/settings/billing`}>
             View plans
           </TextLink>

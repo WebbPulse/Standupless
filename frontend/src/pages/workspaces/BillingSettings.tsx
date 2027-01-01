@@ -35,8 +35,8 @@ import {
   checkoutOutcome,
   FEATURE_LABELS,
   formatBytes,
-  PLAN_OFFERS,
   planName,
+  planOffers,
   priceLine,
   RESOURCE_LABELS,
   sendBrowserTo,
@@ -242,6 +242,8 @@ const Usage: React.FC<{
   storage: StorageUsageRead | null;
 }> = ({ billing, storage }) => {
   const downloads = storage?.downloads ?? null;
+  const issueLimit = billing.issue_limit ?? null;
+  const monthlyRequests = billing.monthly_requests ?? null;
   const guests = billing.guests_per_seat * Math.max(1, billing.seats_in_use);
   const features = billing.features.map(
     (feature) => FEATURE_LABELS[feature] ?? feature
@@ -281,6 +283,22 @@ const Usage: React.FC<{
             </dd>
           </React.Fragment>
         ))}
+        {(billing.pro_available === true || issueLimit !== null) && (
+          <>
+            <dt className="text-text-muted">Unarchived issues</dt>
+            <dd className="text-right tabular-nums">
+              {issueLimit === null ? 'Unlimited' : issueLimit.toLocaleString()}
+            </dd>
+          </>
+        )}
+        {monthlyRequests !== null && (
+          <>
+            <dt className="text-text-muted">API requests each month</dt>
+            <dd className="text-right tabular-nums">
+              {monthlyRequests.toLocaleString()}
+            </dd>
+          </>
+        )}
         <dt className="text-text-muted">Guests</dt>
         <dd className="text-right tabular-nums">
           {billing.guests_per_seat === 0
@@ -304,6 +322,7 @@ const Plans: React.FC<{
   onUpgrade: (plan: PaidPlan, interval: BillingInterval) => void;
 }> = ({ billing, busy, onUpgrade }) => {
   const [interval, setInterval] = useState<BillingInterval>('year');
+  const offers = planOffers(billing.pro_available === true);
 
   return (
     <section aria-labelledby="billing-upgrade" className="space-y-3">
@@ -339,8 +358,8 @@ const Plans: React.FC<{
           ))}
         </div>
       </div>
-      <ul className="grid gap-3 sm:grid-cols-2">
-        {PLAN_OFFERS.map((offer) => {
+      <ul className={cn('grid gap-3', offers.length > 1 && 'sm:grid-cols-2')}>
+        {offers.map((offer) => {
           const available =
             offer.plan !== 'business' || billing.business_available;
           return (
@@ -359,7 +378,7 @@ const Plans: React.FC<{
               <div className="mt-auto">
                 <Button
                   type="button"
-                  variant={offer.plan === 'standard' ? 'primary' : 'secondary'}
+                  variant={offer.plan === 'business' ? 'secondary' : 'primary'}
                   size="sm"
                   disabled={busy || !available}
                   onClick={() => {

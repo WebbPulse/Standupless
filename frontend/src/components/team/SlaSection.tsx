@@ -11,7 +11,7 @@
  * Every control is one choice, so each saves as soon as it is picked rather
  * than through a draft. A rule is stamped onto an issue when its SLA starts,
  * so a change only reaches SLAs that start after it, which the hint says.
- * SLAs need the Business plan, so on a lower plan the rules are read only, the
+ * SLAs need a paid plan, so on Free the rules are read only, the
  * switch only turns off, and a note links to the plans.
  *
  * Below the hours sits the paused set: a checkbox per open status, such as On
@@ -247,9 +247,7 @@ export const SlaSection: React.FC<SlaSectionProps> = ({
         </p>
       </div>
 
-      {!planIncluded && (
-        <PlanRequiredNote feature="issue_slas" name="SLAs" slug={slug} />
-      )}
+      {!planIncluded && <PlanRequiredNote slug={slug} />}
 
       {error !== null && (
         <ErrorAlert

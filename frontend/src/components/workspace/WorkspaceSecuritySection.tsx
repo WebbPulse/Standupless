@@ -3,7 +3,7 @@
  * have an authenticator app or a passkey, and a row of the sign-in methods
  * that may reach the workspace.
  *
- * Tightening either needs the Business plan, and the admin's own session must
+ * Tightening either needs a paid plan, and the admin's own session must
  * still meet the result, so the controls say what is missing rather than
  * letting the server refuse it. Loosening is always allowed.
  */
@@ -159,7 +159,7 @@ export const WorkspaceSecuritySection: React.FC<
               </p>
               {!required && !available && (
                 <p className="text-xs text-text-muted">
-                  Available on the Business plan.{' '}
+                  Available on a paid plan.{' '}
                   <TextLink to={`/w/${workspace.slug}/settings/billing`}>
                     View plans
                   </TextLink>
@@ -217,7 +217,7 @@ export const WorkspaceSecuritySection: React.FC<
               </p>
               {!restricted && !available && (
                 <p className="text-xs text-text-muted">
-                  Available on the Business plan.{' '}
+                  Available on a paid plan.{' '}
                   <TextLink to={`/w/${workspace.slug}/settings/billing`}>
                     View plans
                   </TextLink>

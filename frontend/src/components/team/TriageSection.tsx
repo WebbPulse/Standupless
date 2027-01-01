@@ -240,9 +240,7 @@ export const TriageSection: React.FC<TriageSectionProps> = ({
         </p>
       </div>
 
-      {!planIncluded && (
-        <PlanRequiredNote feature="triage" name="Triage" slug={slug} />
-      )}
+      {!planIncluded && <PlanRequiredNote slug={slug} />}
 
       {error !== null && (
         <ErrorAlert

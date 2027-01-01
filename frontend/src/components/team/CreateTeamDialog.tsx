@@ -9,7 +9,7 @@
  * that second write fails the team still exists and the dialog says so rather
  * than leaving the person unsure whether to try again.
  *
- * A team can start private, which the server allows on the Business plan only;
+ * A team can start private, which the server allows on a paid plan only;
  * its refusal is shown as sent.
  *
  * A team can also start under a parent team, created nested in the one call so
@@ -425,7 +425,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({
           />
           <p id="create-team-private-help" className="text-xs text-text-faint">
             Only members can see a private team and its issues, and people join
-            by invite. Needs the Business plan.
+            by invite. Needs a paid plan.
           </p>
         </div>
 
