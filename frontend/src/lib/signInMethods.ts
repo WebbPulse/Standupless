@@ -10,6 +10,7 @@ export const SIGN_IN_METHODS: readonly SignInMethod[] = [
   'password',
   'google',
   'github',
+  'apple',
   'passkey',
 ];
 
@@ -18,6 +19,7 @@ export const SIGN_IN_METHOD_NAMES: Record<SignInMethod, string> = {
   password: 'Password',
   google: 'Google',
   github: 'GitHub',
+  apple: 'Apple',
   passkey: 'Passkey',
 };
 

@@ -20,10 +20,10 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
- * Guards the iOS orientation policy in {@code mobile/ios/App/App/Info.plist}: iPhones stay in
- * portrait, iPads rotate freely and keep multitasking.
+ * Guards {@code mobile/ios/App/App/Info.plist}: iPhones stay in portrait, iPads rotate freely and
+ * keep multitasking, and the camera and microphone an upload can open each say what they are for.
  */
-public class IosOrientationPlistTest {
+public class IosInfoPlistTest {
 
     private static final String PLIST_PATH = "../../ios/App/App/Info.plist";
 
@@ -77,6 +77,17 @@ public class IosOrientationPlistTest {
         Element value = valueFor("UIRequiresFullScreen");
         if (value != null) {
             assertFalse("UIRequiresFullScreen must be absent or false", value.getTagName().equals("true"));
+        }
+    }
+
+    /** iOS ends an app that opens the camera or microphone without this text. */
+    @Test
+    public void captureForUploadsSaysWhatItIsFor() {
+        for (String key : List.of("NSCameraUsageDescription", "NSMicrophoneUsageDescription")) {
+            Element value = valueFor(key);
+            assertNotNull(key + " is missing from Info.plist", value);
+            assertEquals(key + " is not a string", "string", value.getTagName());
+            assertFalse(key + " is empty", value.getTextContent().isBlank());
         }
     }
 

@@ -23,7 +23,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
 import { useInviteToken } from '../../hooks/useInviteToken';
 import { errorMessage, isEmailNotVerified } from '../../lib/errors';
-import { dropInviteToken } from '../../lib/inviteToken';
+import { dropInviteToken, isInviteTokenSpent } from '../../lib/inviteToken';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { WORKSPACES_KEY } from '../../lib/queryKeys';
 
@@ -78,6 +78,7 @@ const AcceptPanel: React.FC<{ token: string }> = ({ token }) => {
       })
       .catch((error: unknown) => {
         if (isEmailNotVerified(error)) return;
+        if (isInviteTokenSpent(error)) dropInviteToken('invite');
         setMessage(
           errorMessage(
             error,
@@ -149,7 +150,7 @@ const AcceptPanel: React.FC<{ token: string }> = ({ token }) => {
 };
 
 /** Finds the link's token, then redeems it. */
-const AcceptInvite: React.FC = () => {
+const InviteLink: React.FC = () => {
   const { token, moving } = useInviteToken('invite');
 
   if (moving) return <Spinner label="Opening your invite" />;
@@ -168,5 +169,13 @@ const AcceptInvite: React.FC = () => {
   }
   return <AcceptPanel key={token} token={token} />;
 };
+
+/** The page, which asks the browser to send its address to no other site. */
+const AcceptInvite: React.FC = () => (
+  <>
+    <meta name="referrer" content="no-referrer" />
+    <InviteLink />
+  </>
+);
 
 export default AcceptInvite;

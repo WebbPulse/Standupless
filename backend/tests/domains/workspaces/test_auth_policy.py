@@ -18,10 +18,11 @@ from __future__ import annotations
 import time
 from functools import partial
 from types import SimpleNamespace
-from typing import Any, Iterator, cast
+from typing import Any, Iterator, Literal, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from webbpulse.audit import AuditQuery
 
 from app.common.composition.domains import DOMAINS
@@ -40,6 +41,12 @@ from tests.domains.helpers import (
 WORKSPACE = "01JB00000000000000000000WS"
 
 POLICY = f"/api/workspaces/{WORKSPACE}/auth-policy"
+
+ALL_METHODS = ["password", "google", "github", "apple", "passkey"]
+
+ALL_BUT_APPLE = ["password", "google", "github", "passkey"]
+
+APPLE_AMR = ["oauth", "apple"]
 
 
 @pytest.fixture
@@ -374,6 +381,10 @@ def google_only(repositories: Any, workspace: str) -> str:
         (["pwd", "swk", "mfa"], "password"),
         (["oauth", "google"], "google"),
         (["oauth", "github", "otp", "mfa"], "github"),
+        (["oauth", "apple"], "apple"),
+        (["oauth", "apple", "otp", "mfa"], "apple"),
+        ('["oauth","apple"]', "apple"),
+        ("[oauth apple]", "apple"),
         (["swk", "pin"], "passkey"),
         (["swk", "otp", "mfa"], "passkey"),
         ('["oauth","google"]', "google"),
@@ -394,7 +405,7 @@ def test_the_sign_in_method_is_the_first_factor(amr: Any, method: Any) -> None:
 def test_the_policy_allows_every_method_by_default(client: TestClient, workspace: str) -> None:
     sign_in(client, ADMIN, amr=["pwd"])
     body = client.get(POLICY).json()
-    assert body["allowed_methods"] == ["password", "google", "github", "passkey"]
+    assert body["allowed_methods"] == ALL_METHODS
     assert body["current_method"] == "password"
 
 
@@ -432,11 +443,9 @@ def test_limiting_the_methods_needs_the_business_plan(client: TestClient, reposi
 def test_allowing_every_method_again_needs_no_plan(client: TestClient, google_only: str, repositories: Any) -> None:
     repositories.workspaces.set_billing(google_only, plan="free")
     sign_in(client, OWNER, amr=GOOGLE_AMR)
-    response = client.put(
-        POLICY, json={"require_two_factor": False, "allowed_methods": ["password", "google", "github", "passkey"]}
-    )
+    response = client.put(POLICY, json={"require_two_factor": False, "allowed_methods": ALL_METHODS})
     assert response.status_code == 200
-    assert response.json()["allowed_methods"] == ["password", "google", "github", "passkey"]
+    assert response.json()["allowed_methods"] == ALL_METHODS
 
 
 def test_saving_two_factor_alone_keeps_the_methods(client: TestClient, google_only: str, repositories: Any) -> None:
@@ -525,7 +534,7 @@ def test_changing_the_methods_is_audited_apart_from_two_factor(
     assert changes == {
         "Require two-factor authentication": ({"require_two_factor": False}, {"require_two_factor": True}),
         "Allowed sign-in methods": (
-            {"allowed_methods": ["password", "google", "github", "passkey"]},
+            {"allowed_methods": ALL_METHODS},
             {"allowed_methods": ["google", "passkey"]},
         ),
     }
@@ -545,3 +554,168 @@ def test_mcp_consent_leaves_out_a_workspace_limiting_the_sign_in_method(reposito
     assert google_only not in {choice.id for choice in resolve_tenants(_subject(("pwd",)))}
     assert google_only not in {choice.id for choice in resolve_tenants(_subject())}
     assert google_only in {choice.id for choice in resolve_tenants(_subject(("oauth", "google")))}
+
+
+def _store_legacy_policy(repositories: Any, workspace: str, allowed_methods: list[str]) -> None:
+    """Put a policy row exactly as the version before Apple wrote it."""
+    repositories.memberships._repository.put(
+        {
+            "workspace_id": workspace,
+            "member_key": "policy#auth",
+            "require_two_factor": False,
+            "allowed_methods": allowed_methods,
+            "require_sso": False,
+            "updated_at": "2026-10-01T00:00:00Z",
+            "updated_by": OWNER,
+            "enforced_since": None,
+        }
+    )
+
+
+def _stored_policy(repositories: Any, workspace: str) -> dict[str, Any]:
+    """The policy row as it sits in the table."""
+    item = repositories.memberships._repository.get({"workspace_id": workspace, "member_key": "policy#auth"})
+    assert item is not None
+    return dict(item)
+
+
+def _read_by_the_previous_version(item: dict[str, Any]) -> list[str]:
+    """The methods a function still running the version before Apple reads from a row."""
+
+    class PreviousAuthPolicy(BaseModel):
+        """The stored policy as that version declared it."""
+
+        allowed_methods: list[Literal["password", "google", "github", "passkey"]]
+
+    return list(PreviousAuthPolicy.model_validate(item).allowed_methods)
+
+
+def _status(client: TestClient, workspace: str, amr: list[str]) -> int:
+    """What a member signed in this way gets from the workspace."""
+    sign_in(client, MEMBER, amr=amr)
+    return client.get(f"/api/workspaces/{workspace}").status_code
+
+
+def test_an_apple_sign_in_is_recorded_as_apple() -> None:
+    """The identity package's own OAuth login, not a claim written by hand, reads back as Apple."""
+    from webbpulse.identity.flows import IdentityFlows
+
+    from app.common.api.dependencies.authz import sign_in_method_of
+
+    issued: dict[str, Any] = {}
+    flow = SimpleNamespace(
+        _hooks=SimpleNamespace(may_authenticate=lambda user: None),
+        _challenge_for=lambda user, amr: None,
+        _issue=lambda user, **kwargs: issued.update(kwargs),
+    )
+    IdentityFlows.issue_for_oauth(cast(Any, flow), {"id": MEMBER}, provider="apple")
+    assert sign_in_method_of({"sub": MEMBER, "amr": issued["amr"]}) == "apple"
+
+
+def test_a_workspace_limited_to_apple_admits_only_apple(client: TestClient, workspace: str, repositories: Any) -> None:
+    sign_in(client, ADMIN, amr=APPLE_AMR)
+    response = client.put(POLICY, json={"allowed_methods": ["apple"]})
+    assert response.status_code == 200
+    assert response.json()["allowed_methods"] == ["apple"]
+    assert response.json()["current_method"] == "apple"
+    assert _status(client, workspace, APPLE_AMR) == 200
+    for amr in (["pwd"], GOOGLE_AMR, ["swk", "pin"], []):
+        assert _status(client, workspace, amr) == 403
+    assert _read_by_the_previous_version(_stored_policy(repositories, workspace)) == []
+
+
+def test_a_restricted_workspace_allows_apple_only_when_listed(client: TestClient, google_only: str) -> None:
+    assert _status(client, google_only, APPLE_AMR) == 403
+    sign_in(client, ADMIN, amr=GOOGLE_AMR)
+    assert client.put(POLICY, json={"allowed_methods": ["google", "apple"]}).status_code == 200
+    assert _status(client, google_only, APPLE_AMR) == 200
+    assert _status(client, google_only, ["pwd"]) == 403
+
+
+@pytest.mark.parametrize("amr", [["pwd"], GOOGLE_AMR, ["oauth", "github"], ["swk", "pin"], APPLE_AMR, ["device"], []])
+def test_a_legacy_policy_naming_every_former_method_still_admits_everyone(
+    client: TestClient, workspace: str, repositories: Any, amr: list[str]
+) -> None:
+    _store_legacy_policy(repositories, workspace, ALL_BUT_APPLE)
+    assert _status(client, workspace, amr) == 200
+
+
+def test_a_legacy_limited_policy_keeps_refusing_apple(client: TestClient, workspace: str, repositories: Any) -> None:
+    _store_legacy_policy(repositories, workspace, ["google", "passkey"])
+    assert _status(client, workspace, GOOGLE_AMR) == 200
+    for amr in (APPLE_AMR, ["pwd"], []):
+        assert _status(client, workspace, amr) == 403
+
+
+def test_deliberately_leaving_out_only_apple_refuses_apple(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    _store_legacy_policy(repositories, workspace, ALL_BUT_APPLE)
+    sign_in(client, ADMIN, amr=GOOGLE_AMR)
+    assert client.get(POLICY).json()["allowed_methods"] == ALL_METHODS
+    response = client.put(POLICY, json={"allowed_methods": ALL_BUT_APPLE})
+    assert response.status_code == 200
+    assert response.json()["allowed_methods"] == ALL_BUT_APPLE
+    assert client.get(POLICY).json()["allowed_methods"] == ALL_BUT_APPLE
+
+    for amr in (["pwd"], GOOGLE_AMR, ["oauth", "github"], ["swk", "pin"]):
+        assert _status(client, workspace, amr) == 200
+    for amr in (APPLE_AMR, ["device"], []):
+        assert _status(client, workspace, amr) == 403
+    assert repositories.memberships.get_auth_policy(workspace).enforced_since is not None
+
+
+def test_changing_another_setting_keeps_what_the_policy_says_about_apple(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    sign_in(client, ADMIN, amr=["oauth", "google", "otp", "mfa"], two_factor=True)
+    _store_legacy_policy(repositories, workspace, ALL_BUT_APPLE)
+    assert client.put(POLICY, json={"require_two_factor": True}).json()["allowed_methods"] == ALL_METHODS
+    assert client.put(POLICY, json={"allowed_methods": ALL_BUT_APPLE}).status_code == 200
+    assert client.put(POLICY, json={"require_two_factor": False}).json()["allowed_methods"] == ALL_BUT_APPLE
+
+
+def test_resaving_a_legacy_open_policy_is_not_a_tightening(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    _store_legacy_policy(repositories, workspace, ALL_BUT_APPLE)
+    before = repositories.memberships.get_auth_policy(workspace).delegated_cutoff()
+    sign_in(client, ADMIN, amr=["pwd"])
+    assert client.put(POLICY, json={"allowed_methods": ALL_METHODS}).status_code == 200
+    assert repositories.memberships.get_auth_policy(workspace).enforced_since == before
+    rows = repositories.audit.list_events(workspace, AuditQuery(action="auth_policy.updated")).events
+    assert rows == []
+
+
+def test_leaving_apple_out_needs_another_sign_in_and_the_business_plan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    sign_in(client, ADMIN, amr=APPLE_AMR)
+    assert client.put(POLICY, json={"allowed_methods": ALL_BUT_APPLE}).status_code == 409
+    repositories.workspaces.set_billing(workspace, plan="free")
+    sign_in(client, ADMIN, amr=GOOGLE_AMR)
+    assert client.put(POLICY, json={"allowed_methods": ALL_BUT_APPLE}).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("allowed_methods", "previously_read"),
+    [(ALL_METHODS, ALL_BUT_APPLE), (ALL_BUT_APPLE, ALL_BUT_APPLE), (["google", "apple"], ["google"])],
+)
+def test_the_previous_version_can_still_read_a_new_policy(
+    client: TestClient, workspace: str, repositories: Any, allowed_methods: list[str], previously_read: list[str]
+) -> None:
+    """Functions deploy one at a time, so the version before Apple must not fail on a new row."""
+    sign_in(client, ADMIN, amr=GOOGLE_AMR)
+    assert client.put(POLICY, json={"allowed_methods": allowed_methods}).status_code == 200
+    assert _read_by_the_previous_version(_stored_policy(repositories, workspace)) == previously_read
+
+
+def test_the_refusal_names_apple(repositories: Any, workspace: str) -> None:
+    from app.common.api.dependencies.authz import auth_policy_refusal
+
+    repositories.memberships.set_auth_policy(
+        workspace, require_two_factor=False, allowed_methods=["google", "apple"], updated_by=OWNER
+    )
+    refusal = auth_policy_refusal(repositories, workspace, {"sub": MEMBER, "amr": ["pwd"]})
+    assert refusal is not None
+    assert "Google or Apple" in refusal.detail()["message"]

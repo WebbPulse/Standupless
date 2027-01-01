@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getIdentityClient } from '../api/identityClient';
+import { dropInviteTokens } from '../lib/inviteToken';
 import { isMobileShell } from '../lib/mobile';
 import { preferencesOf, setPreferences } from '../lib/preferences';
 import { clearQueryPersistence } from '../lib/queryPersistence';
@@ -173,8 +174,8 @@ const usePreferenceSync = (user: UserRead | null): void => {
 };
 
 /**
- * Deletes the device copy of the workspace's reads once a signed in session
- * ends, however it ended: a sign out here, one in another tab, or an expired
+ * Deletes the device copy of the workspace's reads, and any join or invite
+ * token this tab is keeping, once a signed in session ends, however it ended: a sign out here, one in another tab, or an expired
  * session. The `@webbpulse/auth` provider empties the in-memory polled query
  * cache and shared reads itself on every identity change, so the next person
  * signing in on this browser paints from neither copy.
@@ -192,6 +193,7 @@ const useSignedOutPersistenceClear = (
     }
     if (!isLoading && signedIn.current) {
       signedIn.current = false;
+      dropInviteTokens();
       void clearQueryPersistence();
     }
   }, [isAuthenticated, isLoading]);
@@ -243,6 +245,7 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
       } catch {
         void 0;
       }
+      dropInviteTokens();
       void clearQueryPersistence();
       clearSignedIn();
       void navigate(to, { replace: true });

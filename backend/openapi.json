@@ -2935,6 +2935,7 @@
                 "password",
                 "google",
                 "github",
+                "apple",
                 "passkey"
               ],
               "type": "string"
@@ -2954,6 +2955,7 @@
                   "password",
                   "google",
                   "github",
+                  "apple",
                   "passkey"
                 ],
                 "type": "string"
@@ -3012,6 +3014,7 @@
                     "password",
                     "google",
                     "github",
+                    "apple",
                     "passkey"
                   ],
                   "type": "string"
@@ -25036,9 +25039,11 @@
         "type": "object"
       },
       "ShareTokenBody": {
-        "description": "The body an anonymous read takes: the share token, kept out of the address.",
+        "additionalProperties": false,
+        "description": "The body an anonymous read takes: the share token, kept out of the address.\n\nA field the route does not know is refused, and so is a token far longer than\nany that is minted, before anything is hashed or looked up.",
         "properties": {
           "token": {
+            "maxLength": 256,
             "minLength": 1,
             "title": "Token",
             "type": "string"
@@ -25051,6 +25056,7 @@
         "type": "object"
       },
       "ShareViewBody": {
+        "additionalProperties": false,
         "description": "The body `POST /api/shared/view` takes: the share token and which page to read.",
         "properties": {
           "cursor": {
@@ -25072,6 +25078,7 @@
             "type": "integer"
           },
           "token": {
+            "maxLength": 256,
             "minLength": 1,
             "title": "Token",
             "type": "string"

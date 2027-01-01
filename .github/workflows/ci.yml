@@ -695,6 +695,8 @@ jobs:
     uses: WebbPulse/.github/.github/workflows/terraform-lint.yml@v3
     with:
       working-directories: terraform terraform/stripe
+      module-directories: terraform/lambda_env_budget
+      run-tests: true
 
   standards:
     name: Standards

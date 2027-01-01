@@ -26,6 +26,7 @@ import {
   type StubAuthClient,
 } from '@webbpulse/auth/testing';
 import { useAuth } from '../hooks/useAuth';
+import { keepInviteToken, keptInviteToken } from '../lib/inviteToken';
 import type { UserRead } from '../types/Api';
 import { AuthProvider } from './AuthContext';
 
@@ -115,5 +116,46 @@ describe('the cached reads across sign out', () => {
 
     expect(getPolledQueryData(STATUSES_KEY)).toEqual([{ id: 'st-1' }]);
     expect(clearQueryPersistence).not.toHaveBeenCalled();
+  });
+});
+
+describe('the kept join and invite tokens across sign out', () => {
+  beforeEach(() => {
+    keepInviteToken('join', 'tok-join');
+    keepInviteToken('invite', 'tok-invite');
+  });
+
+  it('are dropped by a sign out', async () => {
+    renderProvider();
+    expect(keptInviteToken('join')).toBe('tok-join');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+
+    await waitFor(() => {
+      expect(keptInviteToken('join')).toBeNull();
+    });
+    expect(keptInviteToken('invite')).toBeNull();
+  });
+
+  it('are dropped when the session ends some other way', async () => {
+    renderProvider();
+
+    act(() => {
+      client.moveTo('signed-out');
+    });
+
+    await waitFor(() => {
+      expect(keptInviteToken('join')).toBeNull();
+    });
+    expect(keptInviteToken('invite')).toBeNull();
+  });
+
+  it('wait for a visitor who has yet to sign in', () => {
+    client = createStubAuthClient<UserRead>('signed-out');
+
+    renderProvider();
+
+    expect(keptInviteToken('join')).toBe('tok-join');
+    expect(keptInviteToken('invite')).toBe('tok-invite');
   });
 });

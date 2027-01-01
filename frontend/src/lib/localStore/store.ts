@@ -158,27 +158,6 @@ const EMPTY_META: StoreMeta = {
 const DEFAULT_BOOTSTRAP_CONCURRENCY = 4;
 
 /**
- * Turns a change into the database write that persists it.
- *
- * @param change - The change applied to the mirror.
- * @returns The write.
- */
-const writeOf = (change: StoreChange): StoreWrite => {
-  switch (change.kind) {
-    case 'issues':
-      return { putIssues: change.upsert, deleteIssueIds: change.remove };
-    case 'reference':
-      return { reference: change.reference };
-    case 'teams':
-      return { putTeams: change.upsert, deleteTeamIds: change.remove };
-    case 'bodies':
-      return { putBodies: change.upsert, deleteBodyKeys: change.remove };
-    case 'meta':
-      return { meta: change.meta };
-  }
-};
-
-/**
  * Folds changes into one database write, so a pull lands in one transaction.
  * The changes must not overlap: deletes run before puts within the write.
  *
@@ -451,8 +430,10 @@ export class LocalStore {
   }
 
   /**
-   * Caches an issue's description. The leader writes it; another tab keeps
-   * it in memory and hands it to the leader to write.
+   * Caches the description of an issue the store holds, under the issue's
+   * team. The leader writes it; another tab keeps it in memory and hands it to
+   * the leader to write. With no row held there is no team to purge it by, so
+   * nothing is cached.
    *
    * @param id - The issue.
    * @param bodyVersion - The body version it was read at.
@@ -460,9 +441,12 @@ export class LocalStore {
    * @returns Resolves once the leader has written it, or at once in another tab.
    */
   rememberBody(id: string, bodyVersion: string, body: string): Promise<void> {
+    const issue = this.mirror.issues.get(id);
+    if (issue === undefined) return Promise.resolve();
     const entry: BodyEntry = {
       key: `${id}:${bodyVersion}`,
       id,
+      team_id: issue.team_id,
       body_version: bodyVersion,
       body,
       last_read_at: this.now(),
@@ -520,8 +504,9 @@ export class LocalStore {
   }
 
   /**
-   * Runs while this tab leads: reloads the mirror from the database, asks
-   * for persistent storage once, bootstraps what is missing and fits the budget.
+   * Runs while this tab leads: reloads the mirror from the database, deletes
+   * stored descriptions that do not parse, asks for persistent storage once,
+   * bootstraps what is missing and fits the budget.
    *
    * @param signal - Aborted when this tab stops leading.
    * @returns Resolves when the work settles; a failure is left for the next leader or reload.
@@ -530,7 +515,11 @@ export class LocalStore {
     const db = this.db;
     if (db === null) return;
     try {
-      this.mirror.load(await db.read());
+      const snapshot = await db.read();
+      this.mirror.load(snapshot);
+      if (snapshot.unreadableBodyKeys.length > 0) {
+        await db.write({ deleteBodyKeys: snapshot.unreadableBodyKeys });
+      }
       this.changes?.post({ type: 'leader' });
       await this.requestPersistence();
       await this.bootstrap(signal);
@@ -564,9 +553,10 @@ export class LocalStore {
 
   /**
    * Pulls the change feed by the cursors held and applies the answer: rows at
-   * a higher revision replace the ones held, removed rows go, a team no longer
-   * readable is purged with its cursor, a new team is bootstrapped, and a team
-   * the feed cannot carry forward is bootstrapped again on its own.
+   * a higher revision replace the ones held, removed rows go with their
+   * descriptions, a team no longer readable is purged with its cursor and every
+   * description cached for it, a new team is bootstrapped, and a team the feed
+   * cannot carry forward is bootstrapped again on its own.
    *
    * @param signal - Aborted when this tab stops leading.
    */
@@ -588,14 +578,8 @@ export class LocalStore {
     const upsert = new Map<string, SyncIssue>();
     const teams: TeamMeta[] = [];
     const rebootstrap = new Set(answer.teams_added);
-    const purged = new Set<string>();
     for (const issue of this.mirror.issues.values()) {
-      if (removedTeams.has(issue.team_id)) purged.add(issue.id);
-    }
-    for (const id of purged) remove.add(id);
-    const purgedBodyKeys: string[] = [];
-    for (const entry of this.mirror.bodies.values()) {
-      if (purged.has(entry.id)) purgedBodyKeys.push(entry.key);
+      if (removedTeams.has(issue.team_id)) remove.add(issue.id);
     }
     for (const change of answer.teams) {
       if (removedTeams.has(change.team_id)) continue;
@@ -618,6 +602,11 @@ export class LocalStore {
       });
     }
     for (const id of upsert.keys()) remove.delete(id);
+    const purgedBodyKeys = this.bodyKeysWhere(
+      (entry) =>
+        remove.has(entry.id) ||
+        removedTeams.has(upsert.get(entry.id)?.team_id ?? entry.team_id)
+    );
 
     const changes: StoreChange[] = [];
     if (answer.reference !== null) {
@@ -665,7 +654,9 @@ export class LocalStore {
   /**
    * Reads a team's open work afresh and replaces every row of it the store
    * holds in one transaction, so rows the gap removed go too. Its closed work
-   * is dropped, and read again when a view next asks for it.
+   * is dropped, and read again when a view next asks for it. Descriptions of
+   * issues not in the fresh read go as well, since the gap may hide a move to a
+   * team this person cannot read.
    *
    * @param teamId - The team.
    * @param signal - Aborted when this tab stops leading.
@@ -701,7 +692,39 @@ export class LocalStore {
         ],
         remove: [],
       },
+      {
+        kind: 'bodies',
+        upsert: [],
+        remove: this.bodyKeysWhere(
+          (entry) => entry.team_id === teamId && !fresh.has(entry.id)
+        ),
+      },
     ]);
+  }
+
+  /**
+   * The keys of the cached descriptions that match.
+   *
+   * @param matches - Whether a description is wanted.
+   * @returns Their keys.
+   */
+  private bodyKeysWhere(matches: (entry: BodyEntry) => boolean): string[] {
+    return [...this.mirror.bodies.values()]
+      .filter(matches)
+      .map((entry) => entry.key);
+  }
+
+  /**
+   * Gives each description the team of the row the store holds for its issue.
+   *
+   * @param entries - The descriptions.
+   * @returns The ones whose issue is held, under its team; the rest are left out.
+   */
+  private underHeldTeams(entries: readonly BodyEntry[]): BodyEntry[] {
+    return entries.flatMap((entry) => {
+      const issue = this.mirror.issues.get(entry.id);
+      return issue === undefined ? [] : [{ ...entry, team_id: issue.team_id }];
+    });
   }
 
   /**
@@ -766,6 +789,12 @@ export class LocalStore {
     if (signal.aborted) return;
     await this.commit({ kind: 'reference', reference });
     const access = reference.teams.map((team) => team.id);
+    const orphaned = this.bodyKeysWhere(
+      (entry) => !access.includes(entry.team_id)
+    );
+    if (orphaned.length > 0) {
+      await this.commit({ kind: 'bodies', upsert: [], remove: orphaned });
+    }
     const gone = [...this.mirror.teams.keys()].filter(
       (id) => !access.includes(id)
     );
@@ -931,16 +960,14 @@ export class LocalStore {
    * @returns Resolves once it is written.
    * @throws DOMException when the write fails.
    */
-  private async commit(change: StoreChange): Promise<void> {
-    const db = this.db;
-    if (db === null || this.closed) return;
-    const effective = this.mirror.apply(change);
-    await db.write(writeOf(effective));
-    this.changes?.post({ type: 'change', change: effective });
+  private commit(change: StoreChange): Promise<void> {
+    return this.commitAll([change]);
   }
 
   /**
-   * Applies changes to the mirror, writes them in one transaction and tells the other tabs.
+   * Applies changes to the mirror, writes them in one transaction and tells
+   * the other tabs. A description whose issue arrives under another team moves
+   * to that team in the same transaction.
    *
    * @param changes - The changes, which must not overlap.
    * @returns Resolves once they are written.
@@ -949,11 +976,37 @@ export class LocalStore {
   private async commitAll(changes: readonly StoreChange[]): Promise<void> {
     const db = this.db;
     if (db === null || this.closed || changes.length === 0) return;
-    const effective = changes.map((change) => this.mirror.apply(change));
+    const effective = changes.flatMap((change) => {
+      const applied = this.mirror.apply(change);
+      if (applied.kind !== 'issues') return [applied];
+      const moved = this.movedBodies(applied.upsert);
+      return moved.length === 0
+        ? [applied]
+        : [
+            applied,
+            this.mirror.apply({ kind: 'bodies', upsert: moved, remove: [] }),
+          ];
+    });
     await db.write(mergeWrites(effective));
     for (const change of effective) {
       this.changes?.post({ type: 'change', change });
     }
+  }
+
+  /**
+   * The cached descriptions whose issue now belongs to another team.
+   *
+   * @param issues - The rows just written.
+   * @returns Those descriptions, under the issue's new team.
+   */
+  private movedBodies(issues: readonly SyncIssue[]): BodyEntry[] {
+    const teamOf = new Map(issues.map((issue) => [issue.id, issue.team_id]));
+    return [...this.mirror.bodies.values()].flatMap((entry) => {
+      const teamId = teamOf.get(entry.id);
+      return teamId === undefined || teamId === entry.team_id
+        ? []
+        : [{ ...entry, team_id: teamId }];
+    });
   }
 
   /**
@@ -976,7 +1029,7 @@ export class LocalStore {
         if (this.leading) {
           void this.commit({
             kind: 'bodies',
-            upsert: message.upsert,
+            upsert: this.underHeldTeams(message.upsert),
             remove: [],
           }).catch(() => undefined);
         }

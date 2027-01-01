@@ -348,7 +348,13 @@ def list_issues(
             reverse=reverse,
             completed_by_recency=completed_by_recency,
         )
-        changed_parents = parents_of(repositories.issues, repositories.teams, context.workspace_id, changes.issues)
+        changed_parents = parents_of(
+            repositories.issues,
+            repositories.teams,
+            context.workspace_id,
+            changes.issues,
+            issue_reader(repositories, context),
+        )
         delta = IssueSyncListRead(
             items=[IssueRead.from_row(issue, changed_parents.get(issue.parent_id or "")) for issue in changes.issues],
             next_cursor=None,
@@ -385,7 +391,9 @@ def list_issues(
         reverse=reverse,
         completed_by_recency=completed_by_recency,
     )
-    parents = parents_of(repositories.issues, repositories.teams, context.workspace_id, rows)
+    parents = parents_of(
+        repositories.issues, repositories.teams, context.workspace_id, rows, issue_reader(repositories, context)
+    )
     body = IssueSyncListRead(
         items=[IssueRead.from_row(issue, parents.get(issue.parent_id or "")) for issue in rows],
         next_cursor=next_cursor,
@@ -452,7 +460,9 @@ def _focus_list(
         reverse=reverse,
         completed_by_recency=completed_by_recency,
     )
-    parents = parents_of(repositories.issues, repositories.teams, context.workspace_id, page.rows)
+    parents = parents_of(
+        repositories.issues, repositories.teams, context.workspace_id, page.rows, issue_reader(repositories, context)
+    )
     body = IssueSyncListRead(
         items=[IssueRead.from_row(issue, parents.get(issue.parent_id or "")) for issue in page.rows],
         next_cursor=page.next_cursor,

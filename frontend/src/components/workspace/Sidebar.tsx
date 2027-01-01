@@ -173,6 +173,7 @@ import ReviewsBadge from '../views/ReviewsBadge';
 import TeamNotificationsDialog from '../team/TeamNotifications';
 import AddToFavoriteFolder from './AddToFavoriteFolder';
 import FavoritesSection from './FavoritesSection';
+import { useDeferredArrival } from '../../hooks/useDeferredArrival';
 import { useTeamsFor } from '../../hooks/useTeams';
 import { activeTeams } from '../../lib/teamRetirement';
 
@@ -654,6 +655,8 @@ const TeamSection: React.FC<TeamSectionProps> = ({
  * rather than stored. Arriving on a sub-team's page expands its parent and
  * saves that like a manual expand, once per arrival, so the active sub-team
  * shows in its nested place and collapsing the parent afterwards still hides it.
+ * The team list's first arrival is drawn one render late, so the page can send
+ * its own reads before a long list takes the main thread.
  */
 export const Sidebar: React.FC<SidebarProps> = ({
   workspace,
@@ -702,7 +705,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     readExpanded(workspace.id)
   );
 
-  const { data: teams, refetch: refetchTeams } = useTeamsFor(workspace.id);
+  const { data: readTeams, refetch: refetchTeams } = useTeamsFor(workspace.id);
+  const teams = useDeferredArrival(readTeams);
   const [pendingOrder, setPendingOrder] = useState<string[] | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);

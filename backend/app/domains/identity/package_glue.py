@@ -58,8 +58,10 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
     """The `IdentitySettings` fields a deployed environment derives rather than reads.
 
     Each follows from a product setting the function already has: the environment, the
-    product name, the SPA origin, the issuer, and the sender and configuration set the
-    product's own mail uses. Two are product policy rather than configuration: TOTP seeds
+    product name, the SPA origin, the issuer, the sender and configuration set the
+    product's own mail uses, and the mobile app's id, which Apple's account notifications
+    may name as their audience instead of the Services ID the package always accepts. Two
+    are product policy rather than configuration: TOTP seeds
     are sealed with the app secret's master key, and a re-authorization keeps the scopes
     a client already holds. A field whose `IDENTITY_*` variable is set, even empty, keeps
     the variable's value. Nothing is derived without `RESOURCE_PREFIX`, which is the state
@@ -86,6 +88,7 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
         "support_email": f"support@{host}",
         "totp_cipher": "secret",
         "mcp_include_granted_scopes": True,
+        "apple_notification_audiences": [settings.apns_topic],
     }
     if settings.EMAIL_FROM:
         derived["email_from"] = settings.EMAIL_FROM

@@ -400,6 +400,7 @@ export const SCHEMA_NARROWINGS: Narrowings = {
       'password',
       'google',
       'github',
+      'apple',
       'passkey',
     ]),
     project_update_interval_days: updateIntervals,

@@ -359,7 +359,8 @@ export interface WorkspaceRead {
 }
 
 /** A way of signing in a workspace may allow or refuse. */
-export type SignInMethod = 'password' | 'google' | 'github' | 'passkey';
+export type SignInMethod =
+  'password' | 'google' | 'github' | 'apple' | 'passkey';
 
 /** Why a workspace's authentication policy refuses a session. */
 export type AuthPolicyReason = 'two_factor' | 'sign_in_method' | 'sso';
