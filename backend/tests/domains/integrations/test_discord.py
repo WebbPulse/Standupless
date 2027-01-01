@@ -1,7 +1,7 @@
 """The Discord App: install, account linking, the signed receiver, the commands, the form and bot delivery.
 
-No request reaches Discord. `api.bot`, `api.exchange_code` and `api.current_user`
-are patched at the boundary, so every call the code makes is recorded and answered
+No request reaches Discord. `api.bot`, `api.exchange_code`, `api.current_user`
+and `api.revoke_token` are patched at the boundary, so every call the code makes is recorded and answered
 from a script, and every interaction Discord would send is built here and signed
 with a test Ed25519 key exactly as Discord signs it.
 """
@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from typing import Any, Iterator, Mapping
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -22,7 +24,8 @@ from webbpulse.audit import AuditQuery
 
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.channels import ChannelDestination, channel_key, new_channel_id
-from app.common.db.dynamo.discord import DiscordInstallation
+from app.common.db.dynamo.discord import DiscordInstallation, DiscordStore
+from app.domains.integrations import install_revoke
 from app.domains.integrations.discord import api, commands, install, people, signature, transport
 from app.domains.integrations.discord.api import DiscordError
 from app.domains.integrations.install_state import DISCORD_INSTALL_BINDING, mint_state, read_state
@@ -61,6 +64,8 @@ class FakeDiscord:
         self.calls: list[tuple[str, str, Any]] = []
         self.errors: dict[tuple[str, str], DiscordError] = {}
         self.person = "D_OWNER"
+        self.revoked: list[str] = []
+        self.revoke_error: Exception | None = None
 
     def bot(self, method: str, path: str, payload: Any = None) -> Any:
         """Record one call, then answer it or raise the error scripted for it."""
@@ -80,6 +85,12 @@ class FakeDiscord:
     def exchange_code(self, code: str) -> dict[str, Any]:
         """The token answer of an install or a link."""
         return {"access_token": "a-user-access-token", "guild": {"id": GUILD, "name": "Acme Discord"}}
+
+    def revoke_token(self, access_token: str) -> None:
+        """Record one revocation, then raise the error scripted for it, if any."""
+        self.revoked.append(access_token)
+        if self.revoke_error is not None:
+            raise self.revoke_error
 
     def current_user(self, access_token: str) -> dict[str, Any]:
         """The Discord person the scripted access token belongs to."""
@@ -106,6 +117,7 @@ def discord(monkeypatch: pytest.MonkeyPatch, discord_env: None) -> FakeDiscord:
     monkeypatch.setattr(api, "bot", fake.bot)
     monkeypatch.setattr(api, "exchange_code", fake.exchange_code)
     monkeypatch.setattr(api, "current_user", fake.current_user)
+    monkeypatch.setattr(api, "revoke_token", fake.revoke_token)
     return fake
 
 
@@ -375,6 +387,117 @@ def test_a_server_bound_elsewhere_is_refused(
     assert query["discord"] == ["discord_guild_taken"]
     assert repositories.github.discord.get(OTHER_WORKSPACE) is None
     assert repositories.github.discord.bound_workspace(GUILD) == WORKSPACE
+
+
+@pytest.mark.parametrize(
+    ("workspace_id", "user_id", "changes", "reason"),
+    [
+        (WORKSPACE, MEMBER, {}, "not_admin"),
+        (WORKSPACE, ADMIN, {"guild": None}, "error"),
+        (OTHER_WORKSPACE, OWNER, {}, "discord_guild_taken"),
+    ],
+)
+def test_a_refused_install_revokes_its_token_once_and_keeps_the_live_server(
+    installed: DiscordInstallation,
+    repositories: Any,
+    discord: FakeDiscord,
+    workspace_id: str,
+    user_id: str,
+    changes: dict[str, Any],
+    reason: str,
+) -> None:
+    """Each refusal revokes the installer's token and never takes the bot out of a connected server."""
+    make_workspace(repositories, OTHER_WORKSPACE, "other", OWNER)
+
+    with pytest.raises(install.InstallRejected) as refusal:
+        install.bind(repositories, workspace_id, user_id, {**discord.exchange_code("a-code"), **changes})
+
+    assert refusal.value.reason == reason
+    assert discord.revoked == ["a-user-access-token"]
+    assert discord.paths("DELETE") == []
+    assert repositories.github.discord.bound_workspace(GUILD) == WORKSPACE
+
+
+def test_an_unexpected_bind_failure_revokes_the_token_and_still_raises(
+    workspace: str, repositories: Any, discord: FakeDiscord, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store that fails leaves no live token behind and is not swallowed."""
+
+    def fail(self: DiscordStore, installation: DiscordInstallation) -> DiscordInstallation:
+        """Fail the write."""
+        raise RuntimeError("the table did not answer")
+
+    monkeypatch.setattr(DiscordStore, "put", fail)
+
+    with pytest.raises(RuntimeError, match="the table did not answer"):
+        install.bind(repositories, WORKSPACE, ADMIN, discord.exchange_code("a-code"))
+
+    assert discord.revoked == ["a-user-access-token"]
+
+
+def test_an_accepted_install_and_reinstall_never_revoke(
+    installed: DiscordInstallation, repositories: Any, discord: FakeDiscord
+) -> None:
+    """The happy path revokes nothing."""
+    install.bind(repositories, WORKSPACE, ADMIN, discord.exchange_code("a-code"))
+    assert discord.revoked == []
+
+
+@pytest.mark.parametrize("error", [DiscordError(503), ValueError("bad form a-user-access-token")])
+def test_a_failed_revocation_keeps_the_refusal_and_is_logged_and_counted_without_the_token(
+    discord_client: TestClient,
+    workspace: str,
+    discord: FakeDiscord,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+) -> None:
+    """The browser still sees the refusal, and the failure leaves one warning and one count."""
+    monkeypatch.setattr(install_revoke, "metrics_enabled_from_env", lambda environment: True)
+    discord.revoke_error = error
+    state, _ = mint_state(WORKSPACE, MEMBER, audience=install.STATE_AUDIENCE, binder=BINDER)
+
+    with caplog.at_level(logging.INFO):
+        _, query = _callback(discord_client, code="a-code", state=state)
+
+    assert query["discord"] == ["not_admin"]
+    events = [getattr(record, "event", "") for record in caplog.records]
+    assert events.count("integrations.discord.refused_install_revoke_failed") == 1
+    output = capsys.readouterr().out
+    assert output.count('"InstallRevokeFailed":1') == 1
+    assert "a-user-access-token" not in output
+    assert all("a-user-access-token" not in str(record.__dict__) for record in caplog.records)
+
+
+@pytest.mark.parametrize("status_code", [200, 401])
+def test_revoking_a_token_posts_it_as_a_form_with_the_app_credentials(
+    discord_env: None, monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    """The token travels in the form body, and a refusal raises without it."""
+    requests: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Record the request and answer the scripted status."""
+        requests.append(request)
+        return httpx.Response(status_code, json={})
+
+    monkeypatch.setattr(api, "_client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
+
+    if status_code == 200:
+        api.revoke_token("a-user-access-token")
+    else:
+        with pytest.raises(DiscordError) as refusal:
+            api.revoke_token("a-user-access-token")
+        assert "a-user-access-token" not in str(refusal.value)
+
+    [request] = requests
+    assert (request.method, str(request.url)) == ("POST", f"{api.API_ROOT}/oauth2/token/revoke")
+    assert request.headers["authorization"].startswith("Basic ")
+    assert parse_qs(request.content.decode()) == {
+        "token": ["a-user-access-token"],
+        "token_type_hint": ["access_token"],
+    }
 
 
 def test_an_interaction_discord_did_not_sign_is_refused(
