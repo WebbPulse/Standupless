@@ -433,6 +433,63 @@ def test_an_unexpected_bind_failure_revokes_the_token_and_still_raises(
         install.bind(repositories, WORKSPACE, ADMIN, discord.exchange_code("a-code"))
 
     assert discord.revoked == ["a-user-access-token"]
+    assert discord.paths("DELETE") == []
+
+
+def test_a_refused_install_takes_the_bot_out_of_a_server_no_workspace_is_connected_to(
+    workspace: str, repositories: Any, discord: FakeDiscord
+) -> None:
+    """The bot Discord added during the refused authorization leaves that server."""
+    with pytest.raises(install.InstallRejected) as refusal:
+        install.bind(repositories, WORKSPACE, MEMBER, discord.exchange_code("a-code"))
+
+    assert refusal.value.reason == "not_admin"
+    assert discord.paths("DELETE") == [f"/users/@me/guilds/{GUILD}"]
+
+
+@pytest.mark.parametrize("guild", [None, {}, {"id": "../channels/1"}])
+def test_a_refused_install_naming_no_usable_server_leaves_nothing(
+    workspace: str, repositories: Any, discord: FakeDiscord, guild: Any
+) -> None:
+    """Only a numeric server id from Discord's answer reaches the leave call."""
+    with pytest.raises(install.InstallRejected):
+        install.bind(repositories, WORKSPACE, MEMBER, {**discord.exchange_code("a-code"), "guild": guild})
+
+    assert discord.paths("DELETE") == []
+
+
+def test_a_refused_install_keeps_the_bot_when_the_connection_cannot_be_read(
+    workspace: str, repositories: Any, discord: FakeDiscord, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed lookup is not read as an unconnected server, and the refusal stands."""
+
+    def fail(self: DiscordStore, outside_id: str) -> str:
+        """Fail the lookup."""
+        raise RuntimeError("the table did not answer")
+
+    monkeypatch.setattr(DiscordStore, "bound_workspace", fail)
+
+    with pytest.raises(install.InstallRejected) as refusal:
+        install.bind(repositories, WORKSPACE, MEMBER, discord.exchange_code("a-code"))
+
+    assert refusal.value.reason == "not_admin"
+    assert discord.paths("DELETE") == []
+
+
+def test_a_failed_leave_keeps_the_refusal_and_is_logged(
+    discord_client: TestClient, workspace: str, discord: FakeDiscord, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The browser still sees why the install was refused when Discord does not let the bot leave."""
+    discord.errors[("DELETE", "/users/@me/guilds/")] = DiscordError(503)
+    state, _ = mint_state(WORKSPACE, MEMBER, audience=install.STATE_AUDIENCE, binder=BINDER)
+
+    with caplog.at_level(logging.INFO):
+        _, query = _callback(discord_client, code="a-code", state=state)
+
+    assert query["discord"] == ["not_admin"]
+    assert discord.revoked == ["a-user-access-token"]
+    events = [getattr(record, "event", "") for record in caplog.records]
+    assert events.count("integrations.discord.refused_install_leave_failed") == 1
 
 
 def test_an_accepted_install_and_reinstall_never_revoke(
