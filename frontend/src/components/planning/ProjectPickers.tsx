@@ -531,12 +531,18 @@ export interface DependencyPickerProps extends ProjectPickerBaseProps {
   type: ProjectRelationType;
   /** The linked project ids on this side. */
   value: string[];
-  /** Every project that may be linked, the project itself already left out. */
+  /** The projects offered and the linked ones, the project itself already left out. */
   candidates: ProjectRead[];
   /** The project ids linked the other way, offered disabled. */
   opposite?: string[];
   /** Links the picked project, or unlinks it when it is already linked. */
   onToggle: (projectId: string) => void;
+  /** Hears the picker open and close, for choices read on demand. */
+  onOpenChange?: (open: boolean) => void;
+  /** Hears the typed text, for choices found through the server. */
+  onQueryChange?: (query: string) => void;
+  /** Shown when no project matches. */
+  emptyMessage?: string;
 }
 
 /**
@@ -550,6 +556,9 @@ export const DependencyPicker: React.FC<DependencyPickerProps> = ({
   candidates,
   opposite = [],
   onToggle,
+  onOpenChange,
+  onQueryChange,
+  emptyMessage,
   disabled = false,
   variant = 'chip',
   align = 'start',
@@ -586,6 +595,7 @@ export const DependencyPicker: React.FC<DependencyPickerProps> = ({
       align={align}
       block={variant === 'rail'}
       contentClassName="w-72"
+      {...(onOpenChange === undefined ? {} : { onOpenChange })}
       trigger={(trigger) => (
         <Trigger
           trigger={trigger}
@@ -610,6 +620,8 @@ export const DependencyPicker: React.FC<DependencyPickerProps> = ({
         options={options}
         selected={value}
         onSelect={onToggle}
+        {...(onQueryChange === undefined ? {} : { onQueryChange })}
+        {...(emptyMessage === undefined ? {} : { emptyMessage })}
       />
     </Popover>
   );

@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useQueryAuth } from '@webbpulse/auth/react';
 import {
+  getPolledQueryData,
   invalidateQueries,
   serializeQueryKey,
   subscribeToRefetch,
@@ -26,7 +27,11 @@ import type {
 } from '../types/Api';
 import { ProjectReadArraySchema } from '../api/derivedSchemas';
 import { ProjectReadSchema } from '../api/schemas.generated';
-import { useCursorPages, type CursorPage } from './useCursorPages';
+import {
+  cursorPageParser,
+  useCursorPages,
+  type CursorPage,
+} from './useCursorPages';
 
 /** How often the projects re-read. */
 const POLL_MS = 60000;
@@ -235,6 +240,41 @@ export const useWorkspaceProjects = (
   return { projects: data ?? [], error, isLoading, queryKey, refetch: retry };
 };
 
+/**
+ * The key the first page of a projects list is held under.
+ *
+ * @param listKey - The whole list's key, serialised.
+ * @returns The first page's key.
+ */
+const projectPagesKey = (listKey: string): QueryKey => [
+  'projects-pages',
+  listKey,
+];
+
+/**
+ * A project as a workspace wide list already read holds it, without a request,
+ * so a page opened from a list paints at once.
+ *
+ * @param workspaceId - The project's workspace.
+ * @param projectId - The project wanted.
+ * @returns The held row, or undefined when no list holds it.
+ */
+export const heldProject = (
+  workspaceId: string,
+  projectId: string
+): ProjectRead | undefined => {
+  const listKey = projectsKey(workspaceId, '', '');
+  const isWanted = (project: ProjectRead): boolean =>
+    project.project_id === projectId;
+  return (
+    getPolledQueryData(listKey, ProjectReadArraySchema)?.find(isWanted) ??
+    getPolledQueryData(
+      projectPagesKey(serializeQueryKey(listKey)),
+      cursorPageParser(ProjectReadSchema)
+    )?.rows.find(isWanted)
+  );
+};
+
 /** What {@link usePagedWorkspaceProjects} hands back. */
 export interface PagedWorkspaceProjects extends WorkspaceProjects {
   /** True while a later page is being fetched. */
@@ -290,10 +330,7 @@ export const usePagedWorkspaceProjects = (
     narrowing
   );
   const listKey = serializeQueryKey(queryKey);
-  const pagesKey = useMemo(
-    (): QueryKey => ['projects-pages', listKey],
-    [listKey]
-  );
+  const pagesKey = useMemo(() => projectPagesKey(listKey), [listKey]);
   const live = enabled && workspaceId !== '';
 
   const read = useCallback(
