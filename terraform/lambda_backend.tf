@@ -15,17 +15,17 @@ locals {
 
   backend_job_functions = ["workspaces-export-consumer", "integrations-import-consumer"]
 
-  backend_deferred_functions = [for name in sort(keys(local.team_purge_functions)) : name if name != "integrations-purge-consumer"]
-
   backend_worker_functions = {
-    events = [for name in local.backend_role_functions.worker : name if !contains(concat(local.backend_job_functions, local.backend_deferred_functions), name)]
-    jobs   = [for name in local.backend_role_functions.worker : name if contains(local.backend_job_functions, name)]
+    events   = [for name in local.backend_role_functions.worker : name if !contains(local.backend_job_functions, name)]
+    jobs     = [for name in local.backend_role_functions.worker : name if contains(local.backend_job_functions, name)]
+    accounts = local.backend_role_functions.accounts
   }
 
   backend_environment = {
-    api    = merge([for name in local.backend_role_functions.api : local.lambda_domain_environment[name]]...)
-    events = merge([for name in local.backend_worker_functions.events : local.lambda_domain_environment[name]]...)
-    jobs   = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
+    api      = merge([for name in local.backend_role_functions.api : local.lambda_domain_environment[name]]...)
+    events   = merge([for name in local.backend_worker_functions.events : local.lambda_domain_environment[name]]...)
+    jobs     = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
+    accounts = merge([for name in local.backend_worker_functions.accounts : local.lambda_domain_environment[name]]...)
   }
 
   backend_worker_aliases = {
@@ -42,9 +42,12 @@ locals {
     "workspaces-export-consumer",
   ]
 
-  backend_queue_source_arns = local.backend_enabled ? sort(distinct(flatten([
-    for name in local.backend_queue_consumers : [for source in values(lookup(local.lambda_domain_sqs_sources, name, {})) : source.queue_arn]
-  ]))) : []
+  backend_queue_source_arns = {
+    for role in ["worker", "accounts"] : role => local.backend_enabled ? sort(distinct(flatten([
+      for name in local.backend_queue_consumers : [for source in values(lookup(local.lambda_domain_sqs_sources, name, {})) : source.queue_arn]
+      if contains(local.backend_role_functions[role], name)
+    ]))) : []
+  }
 
   backend_stream_consumers = [
     "issues",
@@ -74,7 +77,7 @@ module "backend" {
   count = local.backend_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.89.0"
+  version = "2.112.0"
 
   name        = local.prefix
   description = "Standupless ${var.environment} API, every HTTP domain in one function behind the Lambda Web Adapter"
@@ -111,6 +114,17 @@ module "backend" {
       description            = "Standupless ${var.environment} workspace export and issue import"
       environment_variables  = local.backend_environment.jobs
       extra_aliases          = local.backend_worker_aliases.jobs
+    }
+    accounts = {
+      handler                 = local.backend_worker_handler
+      timeout                 = 150
+      description             = "Standupless ${var.environment} consumers that write accounts, memberships and share tokens: MCP agent changes and the team purge stages"
+      inherit_api_environment = false
+      environment_variables   = local.backend_environment.accounts
+      extra_aliases           = local.backend_worker_aliases.accounts
+      role = {
+        additional_policy_arns = local.backend_role_policy_arns.accounts
+      }
     }
   }
 

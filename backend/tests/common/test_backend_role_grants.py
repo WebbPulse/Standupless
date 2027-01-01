@@ -116,23 +116,46 @@ def test_the_integrations_domain_keeps_its_own_function() -> None:
 
 
 def test_the_worker_role_leaves_out_functions_it_does_not_run() -> None:
-    """The deferred purge consumers, workspaces' users write among them, stay off the worker role."""
+    """Every consumer that writes an account or access table is kept off the shared worker role."""
     roles = _local_block(_source("lambda_backend_roles.tf"), "backend_role_functions")
     worker = re.search(r"^\s*worker\s*=\s*\[(.*?)\]$", roles, re.M)
 
     assert worker, "backend_role_functions declares no worker role"
-    assert "!contains(local.backend_deferred_functions, name)" in worker.group(1)
+    assert "!contains(local.backend_account_functions, name)" in worker.group(1)
+
+
+def test_the_accounts_worker_runs_no_integrations_code_and_has_its_own_role() -> None:
+    """The accounts worker hosts the agents consumer and every purge stage but integrations, on its own role."""
+    accounts = _local_list(_source("lambda_backend_roles.tf"), "backend_account_functions")
+    worker = re.search(r"^    accounts = \{\n(.*?)^    \}", _source("lambda_backend.tf"), re.S | re.M)
+
+    assert accounts == [
+        "workspaces-agents-consumer",
+        "discussion-purge-consumer",
+        "issues-purge-consumer",
+        "planning-purge-consumer",
+        "teams-purge-consumer",
+        "views-purge-consumer",
+        "workspaces-purge-consumer",
+    ]
+    assert "integrations" not in {_image(name) for name in accounts}
+    assert worker, "the backend declares no accounts worker"
+    assert "additional_policy_arns = local.backend_role_policy_arns.accounts" in worker.group(1)
+    assert re.search(r"inherit_api_environment\s+= false", worker.group(1))
+
+
+def test_integrations_may_invoke_only_the_agents_alias_of_the_accounts_worker() -> None:
+    """The integrations function cannot reach the workspaces purge alias or the function's other qualifiers."""
+    domains = _source("lambda_domains.tf")
+
+    assert re.findall(r'workers\["accounts"\]\.([^\s]+)\]', domains) == ['extra_alias_arns["workspaces-agents"]']
 
 
 def test_the_integrations_purge_writes_nothing_the_events_worker_does_not_already_write() -> None:
     """The one purge stage beside the integrations consumers adds no writable table to their role."""
-    backend = _source("lambda_backend.tf")
-    deferred = re.search(r"^  backend_deferred_functions = (.*)$", backend, re.M)
-
     assert purge_grants()["integrations"].write <= _declared_write_tables()["integrations-events-consumer"]
-    assert deferred, "backend_deferred_functions is not declared"
-    assert deferred.group(1) == (
-        '[for name in sort(keys(local.team_purge_functions)) : name if name != "integrations-purge-consumer"]'
+    assert "integrations-purge-consumer" not in _local_list(
+        _source("lambda_backend_roles.tf"), "backend_account_functions"
     )
 
 
@@ -140,7 +163,11 @@ def test_the_worker_functions_write_no_account_or_access_table() -> None:
     """No hand-written consumer on the shared worker role writes a table its integrations code must not."""
     roles = _source("lambda_backend_roles.tf")
     forbidden = set(_local_list(roles, "backend_integrations_forbidden_write_tables"))
-    off_the_worker = {*_local_list(roles, "backend_standalone_functions"), *_local_list(roles, "backend_api_domains")}
+    off_the_worker = {
+        name
+        for functions in ("backend_standalone_functions", "backend_account_functions", "backend_api_domains")
+        for name in _local_list(roles, functions)
+    }
     worker = {name: tables for name, tables in _declared_write_tables().items() if name not in off_the_worker}
 
     assert forbidden == {"users", "share-tokens", "memberships", "invites", "workspaces"}
