@@ -329,6 +329,52 @@ jobs:
           retention-days: 7
           path: mobile/android/dist/*
 
+  play:
+    name: Upload Android to Play internal testing
+    needs: [check, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: play
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the production bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mobile-android-production
+          path: play-bundle
+
+      - name: Sign in to Google as the Play publisher
+        id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+
+      - name: Upload the bundle
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/upload_play_bundle.py \
+            --package dev.standupless.app \
+            --bundle play-bundle/standupless-android-production.aab \
+            --track internal \
+            --status "$PLAY_RELEASE_STATUS" \
+            --name "$VERSION"
+
   publish:
     name: Publish the release
     needs: [ios, android]
