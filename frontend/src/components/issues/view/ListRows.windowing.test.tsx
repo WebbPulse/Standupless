@@ -193,6 +193,9 @@ const windowOf = (container: HTMLElement): { ids: string[]; gaps: number } => ({
 /** Where the list's top edge sits against the viewport. */
 let listTop = 0;
 
+/** The furthest the page can scroll. */
+let scrollEnd = 0;
+
 /** How far the row anchoring has scrolled the page. */
 const scrolled = vi.fn();
 
@@ -234,6 +237,7 @@ const intoView = vi.fn();
 
 beforeEach(() => {
   listTop = 0;
+  scrollEnd = 1_000_000;
   scrolled.mockReset();
   intoView.mockReset();
   vi.stubGlobal('innerHeight', 720);
@@ -241,6 +245,9 @@ beforeEach(() => {
   document.documentElement.scrollBy = scrolled;
   vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(
     () => -listTop
+  );
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(
+    () => scrollEnd
   );
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
     function (this: HTMLElement) {
@@ -489,6 +496,32 @@ describe('ListRows scroll anchoring below a longer group', () => {
 
     expect(topOf(146)).toBe(0);
     expect(scrolled).toHaveBeenCalledWith(0, ROW * 40);
+  });
+
+  it('leaves the reader where they jumped to when rows land before the next frame', async () => {
+    const view = render(treeOf([upper(100), lower], null));
+    await filled();
+    await nextFrame();
+
+    listTop = -ROW * 105;
+    view.rerender(treeOf([upper(140), lower], null));
+
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(listTop).toBe(-ROW * 105);
+  });
+
+  it('keeps the row in view still when a shrinking list pulls the scroll up', () => {
+    const doing = { ...lower, issues: all.slice(140, 180) };
+    listTop = -ROW * 45;
+    const view = render(treeOf([upper(40), doing], null));
+    expect(topOf(146)).toBe(0);
+
+    scrollEnd = ROW * 40;
+    listTop = -scrollEnd;
+    view.rerender(treeOf([upper(20), doing], null));
+
+    expect(topOf(146)).toBe(0);
+    expect(scrolled).toHaveBeenCalledWith(0, -ROW * 15);
   });
 
   it('leaves the view where it is when the reader folds a group', () => {
