@@ -114,36 +114,30 @@ def test_the_integrations_domain_keeps_its_own_function() -> None:
 
 
 def test_the_worker_role_leaves_out_functions_it_does_not_run() -> None:
-    """Only the workspaces purge, which writes users, is kept off the worker role among the purges."""
+    """The deferred purge consumers, workspaces' users write among them, stay off the worker role."""
     roles = _local_block(_source("lambda_backend_roles.tf"), "backend_role_functions")
     worker = re.search(r"^\s*worker\s*=\s*\[(.*?)\]$", roles, re.M)
 
     assert worker, "backend_role_functions declares no worker role"
     assert "!contains(local.backend_deferred_functions, name)" in worker.group(1)
-    assert _local_list(_source("lambda_backend.tf"), "backend_deferred_functions") == ["workspaces-purge-consumer"]
 
 
-def test_the_purge_stages_on_the_worker_write_no_users_row() -> None:
-    """The six team purge stages the worker hosts run domains that never write users."""
-    stages = re.search(r"  team_purge_functions = .*?for stage in \[(.*?)\]", _source("lambda_domains.tf"), re.S)
-    declared = _declared_write_tables()
+def test_the_integrations_purge_writes_nothing_the_events_worker_does_not_already_write() -> None:
+    """The one purge stage beside the integrations consumers adds no writable table to their role."""
+    backend = _source("lambda_backend.tf")
+    purge = re.search(
+        r"^      integrations-purge-consumer = (.*?)^      \}\)", _source("lambda_domains.tf"), re.S | re.M
+    )
+    deferred = re.search(r"^  backend_deferred_functions = (.*)$", backend, re.M)
 
-    assert stages, "team_purge_functions lists no stages"
-    hosted = re.findall(r'"([^"]+)"', stages.group(1))
-    assert sorted(hosted) == ["discussion", "integrations", "issues", "planning", "teams", "views"]
-    assert not [stage for stage in hosted if "users" in declared[stage]]
-
-
-def test_the_purge_stages_never_move_a_table_between_live_policies() -> None:
-    """Tables only a purge writes sit in their own policies, so adding one takes no grant from another."""
-    roles = _source("lambda_backend_roles.tf")
-    shared = _local_block(roles, "backend_role_shared_write_tables")
-    reads = _local_block(roles, "backend_role_read_tables")
-
-    assert "local.backend_role_purge_write_tables[role]" in shared
-    assert "local.backend_role_shared_write_tables[role]" in reads
-    assert "chunklist(local.backend_role_shared_write_tables[role]" in roles
-    assert "chunklist(local.backend_role_purge_write_tables[role]" in roles
+    assert purge, "team_purge_functions declares no integrations stage of its own"
+    listed = re.search(r"^\s*tables\s*=\s*\[(.*?)\]", purge.group(1), re.S | re.M)
+    assert listed, "the integrations stage inherits every table the integrations routes write"
+    assert set(re.findall(r'"([^"]+)"', listed.group(1))) <= _declared_write_tables()["integrations-events-consumer"]
+    assert deferred, "backend_deferred_functions is not declared"
+    assert deferred.group(1) == (
+        '[for name in sort(keys(local.team_purge_functions)) : name if name != "integrations-purge-consumer"]'
+    )
 
 
 def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -> None:
