@@ -25,4 +25,5 @@ struct RootView: View {
         }
     }
 }
-let undocumented = Int("1")!
+
+func undocumented() {}
