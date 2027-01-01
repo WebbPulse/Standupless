@@ -16,7 +16,7 @@ from app.domains.views.consumers.due_reminders import run_due_reminders
 from app.domains.views.consumers.project_reminders import run_reminders
 from app.domains.views.consumers.pulse_digest import run_pulse_digests
 from app.domains.views.consumers.standups import run_standups
-from app.domains.views.consumers.sweeps import SweepWalk, run_pass
+from app.domains.views.consumers.sweeps import UNIT_TRIES, SweepWalk, run_pass
 from tests.domains.helpers import ADMIN, MEMBER
 from tests.domains.views import test_due_reminders as due_cases
 from tests.domains.views import test_project_reminders as project_cases
@@ -136,6 +136,82 @@ def test_a_failed_sweep_is_logged_and_tried_again(repositories: Any) -> None:
     assert run_pass(repositories, "s", INTERVAL, HOUR, fail, Deadline(20))
     assert run_pass(repositories, "s", INTERVAL, HOUR + timedelta(minutes=1), _walker(seen), Deadline(20))
     assert seen == UNITS
+
+
+def test_a_unit_that_kills_every_run_is_left_behind(repositories: Any) -> None:
+    """The second kill skips it, so the units after it are walked and the next pass starts."""
+    seen: list[str] = []
+
+    def body(walk: SweepWalk) -> None:
+        """Be killed by one unit whenever it is reached."""
+        for unit in walk.units("W1", UNITS, lambda item: item):
+            if unit == "b":
+                raise Killed
+            seen.append(unit)
+
+    for attempt in range(2):
+        with pytest.raises(Killed):
+            run_pass(repositories, "s", INTERVAL, HOUR + attempt * CLAIM_LEASE, body, Deadline(20))
+    assert run_pass(repositories, "s", INTERVAL, HOUR + 2 * CLAIM_LEASE, body, Deadline(20))
+
+    assert seen == ["a", "a", "c", "d"]
+    with pytest.raises(Killed):
+        run_pass(repositories, "s", INTERVAL, HOUR + INTERVAL, body, Deadline(20))
+
+
+@pytest.mark.parametrize("raises", [True, False])
+def test_a_unit_that_never_gets_through_is_left_behind(
+    repositories: Any, caplog: pytest.LogCaptureFixture, raises: bool
+) -> None:
+    """One that raises, or runs out of time on its own, is tried a few times and then passed."""
+    seen: list[str] = []
+
+    def body(walk: SweepWalk) -> None:
+        """Fail on one unit, or stop part way through it, whenever it is reached."""
+        for unit in walk.units("W1", UNITS, lambda item: item):
+            seen.append(unit)
+            if unit == "a" and raises:
+                raise RuntimeError("unit failed")
+            if unit == "a":
+                walk.stop()
+                return
+
+    for tick in range(UNIT_TRIES + 1):
+        assert run_pass(repositories, "s", INTERVAL, HOUR + tick * timedelta(minutes=1), body, Deadline(20))
+
+    assert seen == [*["a"] * UNIT_TRIES, "b", "c", "d"]
+    [record] = [item for item in caplog.records if getattr(item, "event", "") == "views.notify.sweep_left_behind"]
+    assert getattr(record, "workspace_id") == "W1"
+
+
+def test_a_workspace_whose_units_cannot_be_listed_is_left_behind(repositories: Any, workspace: str) -> None:
+    """A workspace that always fails is not handed out again in the same pass."""
+    tries: list[str] = []
+
+    def body(walk: SweepWalk) -> None:
+        """Fail to list the units of every workspace."""
+        for found in walk.workspaces(repositories):
+            tries.append(found.id)
+            raise RuntimeError("no units")
+
+    for tick in range(UNIT_TRIES + 2):
+        run_pass(repositories, "s", INTERVAL, HOUR + tick * timedelta(minutes=1), body, Deadline(20))
+    assert tries == [workspace] * UNIT_TRIES
+
+
+def test_a_sweep_that_fails_before_any_unit_gives_up_the_pass(repositories: Any) -> None:
+    """With nothing to leave behind the pass ends, and the next window starts another."""
+    ticks: list[int] = []
+
+    def fail(walk: SweepWalk) -> None:
+        """Stand in for a workspace listing that cannot be read."""
+        ticks.append(1)
+        raise RuntimeError("no listing")
+
+    for tick in range(UNIT_TRIES + 2):
+        run_pass(repositories, "s", INTERVAL, HOUR + tick * timedelta(minutes=1), fail, Deadline(20))
+    assert len(ticks) == UNIT_TRIES
+    assert run_pass(repositories, "s", INTERVAL, HOUR + INTERVAL, fail, Deadline(20))
 
 
 def test_a_standup_stopped_between_members_reaches_the_rest(

@@ -174,11 +174,15 @@ SWEEP_PARTITION = "sweep#passes"
 
 @dataclass(frozen=True)
 class SweepClaim:
-    """One tick's hold on a sweep's pass, and where the pass had got to."""
+    """One tick's hold on a sweep's pass, and where the pass had got to.
+
+    `tries` is how many earlier ticks took the pass from this position and got no further.
+    """
 
     name: str
     token: str
     position: str
+    tries: int = 0
 
 
 RETENTION = timedelta(days=90)
@@ -749,7 +753,12 @@ class InboxRepository:
             return None
         else:
             condition = Attr("claim_token").not_exists() & (Attr("slot").not_exists() | Attr("slot").lt(slot))
-        claim = SweepClaim(name=name, token=uuid4().hex, position=str(row.get("position") or "") if unfinished else "")
+        claim = SweepClaim(
+            name=name,
+            token=uuid4().hex,
+            position=str(row.get("position") or "") if unfinished else "",
+            tries=int(row.get("tries") or 0) if unfinished else 0,
+        )
         try:
             self._repository.put(
                 {
@@ -760,6 +769,7 @@ class InboxRepository:
                     "claim_token": claim.token,
                     "claimed_until": stamp + int(CLAIM_LEASE.total_seconds()),
                     "position": claim.position,
+                    "tries": claim.tries + 1,
                 },
                 condition=condition,
             )
@@ -770,12 +780,18 @@ class InboxRepository:
     def pause_sweep(self, claim: SweepClaim, position: str) -> None:
         """Record how far a claimed pass got and free it, unless another has taken it over."""
         self._update_sweep(
-            claim, "SET #position = :position, claimed_until = :free", {":position": position, ":free": 0}
+            claim,
+            "SET #position = :position, claimed_until = :free, tries = :tries",
+            {":position": position, ":free": 0, ":tries": claim.tries + 1 if position == claim.position else 0},
         )
+
+    def mark_sweep(self, claim: SweepClaim, position: str) -> None:
+        """Record where a claimed pass carries on if this tick is killed, keeping the claim."""
+        self._update_sweep(claim, "SET #position = :position", {":position": position})
 
     def finish_sweep(self, claim: SweepClaim) -> None:
         """Mark a claimed pass as through, unless another has taken it over."""
-        self._update_sweep(claim, "REMOVE claim_token, claimed_until, #position", None)
+        self._update_sweep(claim, "REMOVE claim_token, claimed_until, tries, #position", None)
 
     def _update_sweep(self, claim: SweepClaim, expression: str, values: dict[str, str | int] | None) -> None:
         """Write one change to a pass row the claim still holds."""
