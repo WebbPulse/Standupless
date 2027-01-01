@@ -1,5 +1,5 @@
 import { ApiError } from '@webbpulse/api-client';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   errorMessage,
@@ -7,6 +7,7 @@ import {
   isPlanFeatureUnavailable,
   isPlanLimit,
 } from './errors';
+import { enterMobileApp, leaveMobileApp } from './mobileAppTesting';
 
 /** A refusal carrying the given envelope body, as the shared client throws it. */
 const refusal = (status: number, body: unknown): ApiError =>
@@ -26,6 +27,10 @@ const planLimitBody = (message: string) => ({
   request_id: 'req-1',
   error_code: 'PLAN_LIMIT_REACHED',
   details: { resource: 'webhooks', limit: 20, plan: 'free' },
+});
+
+afterEach(() => {
+  leaveMobileApp();
 });
 
 describe('plan limit errors', () => {
@@ -96,6 +101,47 @@ describe('plan feature errors', () => {
     expect(errorMessage(unnamed, 'Could not save.')).toBe(
       'This feature is not included in the workspace plan. Upgrade the workspace on the billing page to use it.'
     );
+  });
+});
+
+describe('plan refusals in the mobile app', () => {
+  /** A limit refusal whose server sentence suggests upgrading. */
+  const limited = (details: Record<string, unknown>) =>
+    refusal(403, {
+      ...planLimitBody('Full. Upgrade to make room.'),
+      details,
+    });
+
+  it('state only the limit that was reached', () => {
+    enterMobileApp();
+    expect(
+      errorMessage(
+        limited({ resource: 'storage', limit: 2 * 1024 ** 3, plan: 'free' }),
+        'x'
+      )
+    ).toBe('This workspace has reached its plan limit for storage: 2 GB.');
+    expect(
+      errorMessage(
+        limited({ resource: 'api_keys', limit: 5, plan: 'free' }),
+        'x'
+      )
+    ).toBe('This workspace has reached its plan limit for API keys: 5.');
+    expect(
+      errorMessage(limited({ resource: 'teams', limit: 1, plan: 'free' }), 'x')
+    ).toBe('This workspace has reached its plan limit for teams: 1.');
+    expect(errorMessage(limited({}), 'x')).toBe(
+      'This workspace has reached its plan limit.'
+    );
+  });
+
+  it('name the missing feature and no plan to move to', () => {
+    enterMobileApp();
+    expect(
+      errorMessage(
+        refusal(403, planFeatureBody('Upgrade the workspace.', 'business')),
+        'x'
+      )
+    ).toBe("Issue SLAs is not included in this workspace's plan.");
   });
 });
 

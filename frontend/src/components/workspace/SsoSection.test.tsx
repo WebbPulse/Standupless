@@ -10,7 +10,7 @@ import { ApiError } from '@webbpulse/api-client';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SsoConnectionRead,
   SsoConnectionUpdate,
@@ -20,6 +20,11 @@ import type {
   WorkspaceRole,
 } from '../../types/Api';
 import SsoSection from './SsoSection';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const getSsoSettings = vi.fn<() => Promise<SsoSettingsRead>>();
 const addSsoDomain = vi.fn<(domain: string) => Promise<SsoDomainRead>>();
@@ -173,6 +178,10 @@ beforeEach(() => {
   beginSso.mockResolvedValue(undefined);
 });
 
+afterEach(() => {
+  leaveMobileApp();
+});
+
 describe('the single sign-on section', () => {
   it('points at the plans below Business', async () => {
     getSsoSettings.mockResolvedValue(settings({ available: false }));
@@ -188,6 +197,16 @@ describe('the single sign-on section', () => {
     expect(
       screen.queryByRole('switch', { name: 'Require single sign-on' })
     ).not.toBeInTheDocument();
+  });
+
+  it('sells nothing in the mobile app', async () => {
+    enterMobileApp();
+    getSsoSettings.mockResolvedValue(settings({ available: false }));
+    renderSection();
+    expect(
+      await screen.findByText(/Not included in this workspace's plan/)
+    ).toBeInTheDocument();
+    expect(sellingContent(document.body)).toEqual([]);
   });
 
   it('adds a domain and shows the TXT record to publish', async () => {

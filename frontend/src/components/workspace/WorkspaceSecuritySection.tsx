@@ -29,6 +29,7 @@ import type {
 } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Checkbox from '../ui/checkbox';
+import { PlanAvailabilityNote } from '../billing/PurchaseOnly';
 import TextLink from '../ui/link';
 import RelativeTime from '../ui/relative-time';
 import Spinner from '../ui/spinner';
@@ -159,10 +160,9 @@ export const WorkspaceSecuritySection: React.FC<
               </p>
               {!required && !available && (
                 <p className="text-xs text-text-muted">
-                  Available on the Business plan.{' '}
-                  <TextLink to={`/w/${workspace.slug}/settings/billing`}>
-                    View plans
-                  </TextLink>
+                  <PlanAvailabilityNote slug={workspace.slug}>
+                    Available on the Business plan.
+                  </PlanAvailabilityNote>
                 </p>
               )}
               {!required && available && !ownFactor && (
@@ -217,10 +217,9 @@ export const WorkspaceSecuritySection: React.FC<
               </p>
               {!restricted && !available && (
                 <p className="text-xs text-text-muted">
-                  Available on the Business plan.{' '}
-                  <TextLink to={`/w/${workspace.slug}/settings/billing`}>
-                    View plans
-                  </TextLink>
+                  <PlanAvailabilityNote slug={workspace.slug}>
+                    Available on the Business plan.
+                  </PlanAvailabilityNote>
                 </p>
               )}
               {available && currentMethod !== null && (

@@ -23,6 +23,7 @@ import {
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { desktopHandoffSchemes } from '../config/app';
 import { isMobileShell } from './mobile';
+import { markAppSheetUrl } from './appSheet';
 import { DESKTOP_HANDOFF_FAILED_PARAM, WORKSPACES_PATH } from './paths';
 
 /** Where the pending verifier is kept on the device. */
@@ -96,16 +97,18 @@ export const startMobileBrowserSignIn = async (
     scheme,
     allowedSchemes: desktopHandoffSchemes,
   });
+  const sheetUrl = markAppSheetUrl(url);
   mobileHandoffVerifier.keep(pkce.verifier);
-  if (Capacitor.getPlatform() !== 'ios') return openInBrowserTab(url);
+  if (Capacitor.getPlatform() !== 'ios') return openInBrowserTab(sheetUrl);
   try {
     const session = await webAuthSession().start({
-      url,
+      url: sheetUrl,
       callbackScheme: scheme,
     });
     return session.url ?? null;
   } catch (failure) {
-    if (hasErrorCode(failure, 'UNIMPLEMENTED')) return openInBrowserTab(url);
+    if (hasErrorCode(failure, 'UNIMPLEMENTED'))
+      return openInBrowserTab(sheetUrl);
     throw failure;
   }
 };

@@ -57,7 +57,7 @@ import Badge from '../ui/badge';
 import Button, { IconButton } from '../ui/button';
 import Field from '../ui/field';
 import Label from '../ui/label';
-import TextLink from '../ui/link';
+import { PlanAvailabilityNote } from '../billing/PurchaseOnly';
 import RelativeTime from '../ui/relative-time';
 import ScimBlock from './ScimBlock';
 import { SelectField } from '../ui/select';
@@ -974,10 +974,9 @@ export const SsoSection: React.FC<SsoSectionProps> = ({ workspace }) => {
         <Spinner label="Loading single sign-on" />
       ) : data === null ? null : !data.available ? (
         <p className="text-sm text-text-muted">
-          Available on the Business plan.{' '}
-          <TextLink to={`/w/${workspace.slug}/settings/billing`}>
-            View plans
-          </TextLink>
+          <PlanAvailabilityNote slug={workspace.slug}>
+            Available on the Business plan.
+          </PlanAvailabilityNote>
         </p>
       ) : (
         <div className="space-y-6">

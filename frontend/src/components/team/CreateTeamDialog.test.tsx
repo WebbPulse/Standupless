@@ -14,6 +14,11 @@ import type { TeamRead } from '../../types/Api';
 import CreateTeamDialog, {
   type CreateTeamDialogProps,
 } from './CreateTeamDialog';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const network = vi.hoisted(() => ({ offline: false }));
 
@@ -24,6 +29,7 @@ vi.mock('../../hooks/useOffline', async (importOriginal) => ({
 }));
 
 afterEach(() => {
+  leaveMobileApp();
   network.offline = false;
 });
 
@@ -112,6 +118,22 @@ describe('the key', () => {
     await user.type(screen.getByLabelText('Name'), 'A');
 
     expect(screen.getByRole('button', { name: 'Create team' })).toBeDisabled();
+  });
+});
+
+describe('the private team note', () => {
+  it('names the plan on the web', () => {
+    renderDialog();
+    expect(screen.getByText(/Needs the Business plan/)).toBeInTheDocument();
+  });
+
+  it('sells nothing in the mobile app', () => {
+    enterMobileApp();
+    renderDialog();
+    expect(
+      screen.getByText(/Only members can see a private team/)
+    ).toBeInTheDocument();
+    expect(sellingContent(document.body)).toEqual([]);
   });
 });
 

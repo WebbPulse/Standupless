@@ -15,6 +15,7 @@ import { updateTeam } from '../../api/teams';
 import { errorMessage } from '../../lib/errors';
 import { teamsKey } from '../../lib/queryKeys';
 import type { TeamRead } from '../../types/Api';
+import { PurchaseOnly } from '../billing/PurchaseOnly';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import Dialog from '../ui/dialog';
@@ -72,7 +73,10 @@ export const TeamPrivacySection: React.FC<TeamPrivacySectionProps> = ({
           <p className="text-sm text-text-muted">
             {isPrivate
               ? 'Open the team to everyone in the workspace.'
-              : 'Make the team private. Needs the Business plan.'}
+              : 'Make the team private.'}
+            {!isPrivate && (
+              <PurchaseOnly> Needs the Business plan.</PurchaseOnly>
+            )}
           </p>
           <Button
             type="button"

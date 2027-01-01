@@ -20,7 +20,10 @@ import Button from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { Input } from '@webbpulse/ui';
 import Label from '../../components/ui/label';
+import { PurchaseOnly } from '../../components/billing/PurchaseOnly';
 import TextLink from '../../components/ui/link';
+import { billingSettingsPath } from '../../lib/billing';
+import { usePurchasesOffered } from '../../lib/purchases';
 import RelativeTime from '../../components/ui/relative-time';
 import { SelectField } from '../../components/ui/select';
 import Spinner from '../../components/ui/spinner';
@@ -168,6 +171,7 @@ const AuditRow: React.FC<{ row: AuditEventRead }> = ({ row }) => {
 const AuditLogSection: React.FC<{ workspace: WorkspaceRead }> = ({
   workspace,
 }) => {
+  const offered = usePurchasesOffered();
   const auth = useQueryAuth();
   const idPrefix = useId();
   const [actorId, setActorId] = useState('');
@@ -269,11 +273,17 @@ const AuditLogSection: React.FC<{ workspace: WorkspaceRead }> = ({
 
       {!available ? (
         <EmptyState
-          message="The audit log is available on the Business plan. Events are already being recorded, so upgrading shows the past year."
+          message={
+            offered
+              ? 'The audit log is available on the Business plan. Events are already being recorded, so upgrading shows the past year.'
+              : "The audit log is not included in this workspace's plan."
+          }
           action={
-            <TextLink to={`/w/${workspace.slug}/settings/billing`}>
-              View plans
-            </TextLink>
+            <PurchaseOnly>
+              <TextLink to={billingSettingsPath(workspace.slug)}>
+                View plans
+              </TextLink>
+            </PurchaseOnly>
           }
         />
       ) : (

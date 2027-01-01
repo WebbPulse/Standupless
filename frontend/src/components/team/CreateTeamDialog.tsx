@@ -26,6 +26,7 @@
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import { invalidateQueries } from '@webbpulse/api-client/react';
+import { PurchaseOnly } from '../billing/PurchaseOnly';
 import { createTeam, updateTeam } from '../../api/teams';
 import { useOffline } from '../../hooks/useOffline';
 import { errorMessage, hasStatus, CONFLICT } from '../../lib/errors';
@@ -425,7 +426,8 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({
           />
           <p id="create-team-private-help" className="text-xs text-text-faint">
             Only members can see a private team and its issues, and people join
-            by invite. Needs the Business plan.
+            by invite.
+            <PurchaseOnly> Needs the Business plan.</PurchaseOnly>
           </p>
         </div>
 

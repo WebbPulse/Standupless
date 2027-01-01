@@ -11,7 +11,14 @@ import {
   formatApiErrorMessage,
   getErrorCode,
 } from '@webbpulse/api-client';
+import {
+  FEATURE_LABELS,
+  formatBytes,
+  planName,
+  RESOURCE_LABELS,
+} from './billing';
 import { EMAIL_NOT_VERIFIED } from './emailNotVerified';
+import { purchasesOffered } from './purchases';
 
 /** The status the API answers when a workspace is invisible to the caller. */
 export const NOT_FOUND = 404;
@@ -41,9 +48,14 @@ export const PLAN_FEATURE_UNAVAILABLE = 'PLAN_FEATURE_UNAVAILABLE';
 export const isPlanFeatureUnavailable = (error: unknown): boolean =>
   getErrorCode(error) === PLAN_FEATURE_UNAVAILABLE;
 
-/** A plan name as a person reads it, such as `Business` for `business`. */
-const planTitle = (plan: string): string =>
-  plan.charAt(0).toUpperCase() + plan.slice(1);
+/** The `details` a refusal's body carried, empty when it carried none. */
+const refusalDetails = (body: unknown): Partial<Record<string, unknown>> => {
+  if (typeof body !== 'object' || body === null || !('details' in body)) {
+    return {};
+  }
+  const details = body.details;
+  return typeof details === 'object' && details !== null ? { ...details } : {};
+};
 
 /**
  * The plan a plan feature refusal names as the one to move to.
@@ -52,18 +64,7 @@ const planTitle = (plan: string): string =>
  * @returns The `details.required_plan` it carried, or null when it named none.
  */
 const requiredPlan = (body: unknown): string | null => {
-  if (typeof body !== 'object' || body === null || !('details' in body)) {
-    return null;
-  }
-  const details = body.details;
-  if (
-    typeof details !== 'object' ||
-    details === null ||
-    !('required_plan' in details)
-  ) {
-    return null;
-  }
-  const required = details.required_plan;
+  const required = refusalDetails(body)['required_plan'];
   return typeof required === 'string' && required.length > 0 ? required : null;
 };
 
@@ -78,21 +79,59 @@ const requiredPlan = (body: unknown): string | null => {
 const planFeatureMessage = (body: unknown): string => {
   const required = requiredPlan(body);
   if (required !== null) {
-    return `This feature needs the ${planTitle(required)} plan. Upgrade the workspace on the billing page to use it.`;
+    return `This feature needs the ${planName(required)} plan. Upgrade the workspace on the billing page to use it.`;
   }
   return 'This feature is not included in the workspace plan. Upgrade the workspace on the billing page to use it.';
 };
 
 /**
+ * A plan limit refusal as the mobile apps read it: the limit that was reached
+ * and nothing about other plans, whatever the server's own sentence says.
+ *
+ * @param body - The refusal's parsed body.
+ * @returns The sentence to show.
+ */
+const appPlanLimitMessage = (body: unknown): string => {
+  const { resource, limit } = refusalDetails(body);
+  if (typeof resource !== 'string' || typeof limit !== 'number') {
+    return 'This workspace has reached its plan limit.';
+  }
+  const amount =
+    resource === 'storage' ? formatBytes(limit) : limit.toLocaleString();
+  const label = (
+    RESOURCE_LABELS[resource] ?? resource.replace(/_/g, ' ')
+  ).replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
+  return `This workspace has reached its plan limit for ${label}: ${amount}.`;
+};
+
+/**
+ * A plan feature refusal as the mobile apps read it, naming only the feature.
+ *
+ * @param body - The refusal's parsed body.
+ * @returns The sentence to show.
+ */
+const appPlanFeatureMessage = (body: unknown): string => {
+  const { feature } = refusalDetails(body);
+  const name =
+    typeof feature === 'string' ? FEATURE_LABELS[feature] : undefined;
+  return `${name ?? 'This feature'} is not included in this workspace's plan.`;
+};
+
+/**
  * The wording for the plan refusals, which keeps the server's sentence when it
- * sent one because it names the resource, the number or the plan.
+ * sent one because it names the resource, the number or the plan. The mobile
+ * apps replace it, since that sentence may suggest buying another plan.
  */
 const PLAN_MESSAGE_OPTIONS: ErrorMessageOptions = {
   overrides: {
     [PLAN_LIMIT_REACHED]: (body) =>
-      formatApiErrorMessage(body, PLAN_LIMIT_MESSAGE),
+      purchasesOffered()
+        ? formatApiErrorMessage(body, PLAN_LIMIT_MESSAGE)
+        : appPlanLimitMessage(body),
     [PLAN_FEATURE_UNAVAILABLE]: (body) =>
-      formatApiErrorMessage(body, planFeatureMessage(body)),
+      purchasesOffered()
+        ? formatApiErrorMessage(body, planFeatureMessage(body))
+        : appPlanFeatureMessage(body),
   },
 };
 
