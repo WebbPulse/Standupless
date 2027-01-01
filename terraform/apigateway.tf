@@ -303,7 +303,7 @@ locals {
 
   backend_integration_names = local.backend_enabled ? ["backend"] : []
 
-  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views", "teams", "issues", "workspaces"] : []
+  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views", "teams", "issues", "workspaces", "identity"] : []
 
   api_route_keys = {
     for key, route in local.lambda_domain_route_keys : key => merge(route, {
@@ -380,7 +380,7 @@ module "api" {
     signing_public_keys = module.identity.signing_public_keys_pem
   } : null
 
-  identity_jwt_depends_on = local.identity_jwt_native_enforced && local.image_functions_enabled ? [module.lambda_domain["identity"].function_arn, module.lambda_domain["identity"].version] : []
+  identity_jwt_depends_on = local.identity_jwt_native_enforced && local.backend_enabled ? [module.backend[0].alias_arn] : []
 
   domain_name        = local.custom_domain ? "api.${local.domain_name}" : null
   certificate_arn    = module.api_certificate.certificate_arn
