@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.common.purge_grants import purge_grants
+
 TERRAFORM = Path(__file__).resolve().parents[2].parent / "terraform"
 
 
@@ -125,15 +127,9 @@ def test_the_worker_role_leaves_out_functions_it_does_not_run() -> None:
 def test_the_integrations_purge_writes_nothing_the_events_worker_does_not_already_write() -> None:
     """The one purge stage beside the integrations consumers adds no writable table to their role."""
     backend = _source("lambda_backend.tf")
-    purge = re.search(
-        r"^      integrations-purge-consumer = (.*?)^      \}\)", _source("lambda_domains.tf"), re.S | re.M
-    )
     deferred = re.search(r"^  backend_deferred_functions = (.*)$", backend, re.M)
 
-    assert purge, "team_purge_functions declares no integrations stage of its own"
-    listed = re.search(r"^\s*tables\s*=\s*\[(.*?)\]", purge.group(1), re.S | re.M)
-    assert listed, "the integrations stage inherits every table the integrations routes write"
-    assert set(re.findall(r'"([^"]+)"', listed.group(1))) <= _declared_write_tables()["integrations-events-consumer"]
+    assert purge_grants()["integrations"].write <= _declared_write_tables()["integrations-events-consumer"]
     assert deferred, "backend_deferred_functions is not declared"
     assert deferred.group(1) == (
         '[for name in sort(keys(local.team_purge_functions)) : name if name != "integrations-purge-consumer"]'
