@@ -9,7 +9,8 @@ import pytest
 
 from app.common.db.dynamo.issues import Issue
 from app.common.issue_filters import build_issue_filter
-from app.common.issue_focus import focus_section_of, order_by_focus, person_scoped
+from app.common.issue_focus import focus_rank, focus_section_of
+from app.common.issue_person_pages import person_scoped
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 
@@ -103,10 +104,13 @@ def test_order_puts_sections_first_then_started_then_priority_then_the_incoming_
     started = {none_started.issue_id}
     incoming = [backlog, low_unstarted, high_unstarted_early, high_unstarted_late, none_started]
 
-    ordered = order_by_focus(
+    ordered = sorted(
         incoming,
-        lambda issue: "backlog" if issue.issue_id in sections else "active",
-        lambda issue: "started" if issue.issue_id in started else "unstarted",
+        key=lambda issue: focus_rank(
+            issue,
+            "backlog" if issue.issue_id in sections else "active",
+            "started" if issue.issue_id in started else "unstarted",
+        ),
     )
 
     assert [issue.number for issue in ordered] == [5, 4, 3, 2, 1]

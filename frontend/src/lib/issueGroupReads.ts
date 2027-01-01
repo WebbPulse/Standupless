@@ -119,7 +119,7 @@ export const unreadKeyOf = (
 
 /**
  * Page one's exact per-group counts for a read: its group totals when it was
- * grouped by assignee or project, its status totals otherwise.
+ * grouped by assignee, project or Focus, its status totals otherwise.
  *
  * @param page - The list's page one.
  * @param query - The list's filters, naming the grouping counted.
@@ -129,8 +129,9 @@ const pageGroupTotals = (
   page: IssueListRead,
   query: IssueListFilters
 ): Record<string, number> | null =>
-  (query.totals_by === undefined ? page.status_totals : page.group_totals) ??
-  null;
+  (query.totals_by === undefined || query.totals_by === 'status'
+    ? page.status_totals
+    : page.group_totals) ?? null;
 
 /**
  * Takes a page's rows off the counts still unread, never below zero.

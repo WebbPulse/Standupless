@@ -535,7 +535,7 @@ def walk_page(
     position = resume_key(cursor, scope) or {}
     start = (_position(position, "t"), _position(position, "b"))
     offset = _position(position, "o")
-    mark = _decode_place(position.get("p"))
+    mark = decode_place(position.get("p"))
     step = budget or TEAM_SCAN_BUDGET
     stretch = _position(position, "r") or step
     end: Optional[tuple[int, int]] = None
@@ -557,11 +557,11 @@ def walk_page(
         ordered = [issue for issue in ordered if not last(issue)] + [issue for issue in ordered if last(issue)]
     if completed_by_recency:
         ordered = closed_by_recency(ordered)
-    placed = _Placing(key=key, descending=descending, last=last, completed_by_recency=completed_by_recency)
+    placed = Placing(key=key, descending=descending, last=last, completed_by_recency=completed_by_recency)
     begin = placed.index_after(ordered, mark) if mark is not None else offset
     window_rows = ordered[begin : begin + limit]
     if window_rows and begin + len(window_rows) < len(ordered):
-        resume = {"t": start[0], "b": start[1], "p": _encode_place(placed.place(window_rows[-1]))}
+        resume = {"t": start[0], "b": start[1], "p": encode_place(placed.place(window_rows[-1]))}
         if stretch != step:
             resume["r"] = stretch
         next_cursor = encode_start_key(resume, scope=scope)
@@ -597,7 +597,7 @@ CLOSED_SEGMENT = 2
 
 
 @dataclass(frozen=True)
-class _Placing:
+class Placing:
     """How one walk orders its matches, as places a cursor can record and resume strictly after.
 
     Attributes:
@@ -665,6 +665,34 @@ class _Placing:
             return 0
 
 
+def list_placing(
+    sort: str,
+    *,
+    reverse: bool = False,
+    completed_by_recency: bool = False,
+    ranks: Optional[StatusRanks] = None,
+    customers: Optional[CustomerIndex] = None,
+) -> Placing:
+    """How `list_issues` orders one list, for a caller that records places in that order itself.
+
+    Args:
+        sort: The list's sort.
+        reverse: Whether the sort runs the other way round.
+        completed_by_recency: Whether closed issues are listed last, newest closed first.
+        ranks: The board places the status sort climbs, unused by every other sort.
+        customers: The request counts the customer sorts read.
+
+    Returns:
+        The places of the list's order.
+    """
+    return Placing(
+        key=sort_key(sort, ranks, customers),
+        descending=descending(sort) != reverse,
+        last=unset_value(sort, customers) if reverse else None,
+        completed_by_recency=completed_by_recency,
+    )
+
+
 def _plain(value: Any) -> PlainValue:
     """One sort key value as plain JSON, tagging the types JSON cannot hold.
 
@@ -713,7 +741,7 @@ def _thawed(value: PlainValue) -> Any:
     return value
 
 
-def _encode_place(place: Place) -> str:
+def encode_place(place: Place) -> str:
     """A place as the text a walk cursor carries.
 
     Args:
@@ -725,7 +753,7 @@ def _encode_place(place: Place) -> str:
     return json.dumps([place[0], _plain(place[1])], separators=(",", ":"))
 
 
-def _decode_place(raw: object) -> Optional[Place]:
+def decode_place(raw: object) -> Optional[Place]:
     """A place back from a walk cursor, or `None` when the cursor holds none it can use.
 
     Args:
