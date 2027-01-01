@@ -1,11 +1,22 @@
 locals {
   backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "admin"]
 
-  backend_standalone_functions = ["workspaces-agents-consumer", "integrations", "integrations-slack-events"]
+  backend_standalone_functions = ["integrations", "integrations-slack-events"]
+
+  backend_account_functions = [
+    "workspaces-agents-consumer",
+    "discussion-purge-consumer",
+    "issues-purge-consumer",
+    "planning-purge-consumer",
+    "teams-purge-consumer",
+    "views-purge-consumer",
+    "workspaces-purge-consumer",
+  ]
 
   backend_role_functions = {
-    api    = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domain_catalog), name)]
-    worker = [for name in keys(local.lambda_domain_catalog) : name if !contains(local.backend_standalone_functions, name) && !contains(local.backend_deferred_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
+    api      = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domain_catalog), name)]
+    accounts = [for name in local.backend_account_functions : name if contains(keys(local.lambda_domain_catalog), name)]
+    worker   = [for name in keys(local.lambda_domain_catalog) : name if !contains(local.backend_standalone_functions, name) && !contains(local.backend_account_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
   }
 
   backend_role_integrations_functions = {
@@ -290,9 +301,9 @@ locals {
             Sid      = "ReceiveFromTheConsumedQueues"
             Effect   = "Allow"
             Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
-            Resource = local.backend_queue_source_arns
+            Resource = local.backend_queue_source_arns[role]
           },
-        ] : item if role == "worker" && length(local.backend_queue_source_arns) > 0],
+        ] : item if length(lookup(local.backend_queue_source_arns, role, [])) > 0],
         [for item in [
           {
             Sid      = "ReadTheConsumedStreams"

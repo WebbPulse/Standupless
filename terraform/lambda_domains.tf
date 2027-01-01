@@ -901,10 +901,13 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Resource = ["${module.attachments_bucket.bucket_arn}/workspaces/*"]
         },
         {
-          Sid      = "InvokeTheWorkspacesAgentsConsumer"
-          Effect   = "Allow"
-          Action   = ["lambda:InvokeFunction"]
-          Resource = [module.lambda_domain["workspaces-agents-consumer"].function_arn]
+          Sid    = "InvokeTheWorkspacesAgentsConsumer"
+          Effect = "Allow"
+          Action = ["lambda:InvokeFunction"]
+          Resource = concat(
+            [module.lambda_domain["workspaces-agents-consumer"].function_arn],
+            local.backend_enabled ? [module.backend[0].workers["accounts"].extra_alias_arns["workspaces-agents"]] : [],
+          )
         },
       ] : [],
       each.key == "workspaces-export-consumer" ? [
