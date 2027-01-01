@@ -21,7 +21,7 @@ import statistics
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -36,6 +36,8 @@ from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.client import E2EClient
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.identity import login
+
+from app.common.core.config import settings
 
 if TYPE_CHECKING:
     from playwright.sync_api import Browser, Page
@@ -326,11 +328,15 @@ TOP_ORDERS: Final = (
 """The orders the server reads from an index for one status, so its first rows are the true top."""
 
 
-def _seed_local_workspace() -> None:
-    """Write the local workspace, or nothing when this stack already holds it."""
+def _run_locally(*arguments: str) -> None:
+    """Run one of the backend's Python commands against the local stack.
+
+    Args:
+        arguments: The arguments after the interpreter.
+    """
     environment = {**os.environ, "ENVIRONMENT": "local", "PYTHONPATH": f"{BACKEND_DIRECTORY}{os.pathsep}e2e"}
     result = subprocess.run(
-        [sys.executable, "-m", "webbpulse.seed", "--profile", "local_store_profile:JOB"],
+        [sys.executable, *arguments],
         cwd=BACKEND_DIRECTORY,
         env=environment,
         capture_output=True,
@@ -338,7 +344,19 @@ def _seed_local_workspace() -> None:
         timeout=SEED_TIMEOUT_SECONDS,
         check=False,
     )
-    assert result.returncode == 0, f"the local seed failed: {result.stdout[-400:]} {result.stderr[-400:]}"
+    assert result.returncode == 0, f"{arguments} failed: {result.stdout[-400:]} {result.stderr[-400:]}"
+
+
+def _seed_local_workspace() -> None:
+    """Write the local workspace, then turn on the status sort indexes a deployed stack reads.
+
+    The seed writes nothing when this stack already holds the workspace. Without the marker the
+    backfill writes, the server sorts only the newest 2,000 issues of a team, so the top of the
+    large team's list would not be the true top.
+    """
+    _run_locally("-m", "webbpulse.seed", "--profile", "local_store_profile:JOB")
+    stage = settings.dynamodb_table_prefix.removeprefix("standupless-")
+    _run_locally("scripts/backfill_status_sort_indexes.py", "--stage", stage)
 
 
 @pytest.fixture(scope="module")
@@ -366,7 +384,7 @@ def lists(anon: E2EClient, e2e_env: E2EEnvironment, owner_credentials: Credentia
         owner_credentials: The workspace's owner.
 
     Returns:
-        The workspace.
+        The workspace, named for this run on the local stack, where other modules sign in as its owner.
     """
     if e2e_env.is_local:
         _seed_local_workspace()
@@ -379,6 +397,9 @@ def lists(anon: E2EClient, e2e_env: E2EEnvironment, owner_credentials: Credentia
     workspace_id = next((str(row["id"]) for row in listed["workspaces"] if row["slug"] == slug), None)
     if workspace_id is None:
         pytest.fail(f"the durable e2e user has no workspace {slug}; run the seed first")
+    if e2e_env.is_local:
+        name = f"{e2e_env.resource_prefix}local-store"
+        _json_object(client.patch(f"/api/workspaces/{workspace_id}", json={"name": name}), "naming the workspace")
     teams = _json_object(client.get(f"/api/workspaces/{workspace_id}/teams"), "listing teams")["teams"]
     ids = {str(team["key_prefix"]): str(team["id"]) for team in teams}
     return ListWorkspace(
@@ -572,19 +593,22 @@ def test_regrouping_and_resorting_a_large_list_asks_no_server(
     list_reads: HeldRequests,
     lists: ListWorkspace,
     published_artifacts_dir: Path,
+    record_property: Callable[[str, object], None],
 ) -> None:
     """Every regroup and resort of a large list is drawn from the store, and a resort quickly.
 
     The time runs from the change in the Display menu to the last change of the rows in view,
     layout included. Every switch's rounds and median are written beside the browser artifacts
-    with the target. Only the resorts are held to a ceiling: a regroup still mounts every row of
-    the list before it windows them, whatever the rows were read from.
+    with the target, and the medians go in the test report too.
+    Only the resorts are held to a ceiling: a regroup still mounts every row of the list before
+    it windows them, whatever the rows were read from.
 
     Args:
         list_page: The signed-in page.
         list_reads: The issue list reads the page made.
         lists: The seeded workspace.
         published_artifacts_dir: Where the timings are written.
+        record_property: Adds a median to the test report.
     """
     _open_flat_list(list_page, lists, lists.large)
     asked = len(list_reads.held)
@@ -606,6 +630,8 @@ def test_regrouping_and_resorting_a_large_list_asks_no_server(
     report = {"target_ms": RENDER_TARGET_MS, "switches": [asdict(timing) for timing in timings]}
     path = published_artifacts_dir / "local-store-render.json"
     path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    for timing in timings:
+        record_property(f"{timing.control} {timing.value} median ms", timing.median_ms)
 
     assert len(list_reads.held) == asked, "regrouping or resorting asked the server for the issue list"
     slow = [timing for timing in timings if timing.control == ORDER_CONTROL and timing.median_ms >= RESORT_CEILING_MS]
