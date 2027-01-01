@@ -85,5 +85,5 @@ def log_secret_key_check(read_secret_key: Callable[[], str]) -> None:
         outcome = COULD_NOT_CHECK
     logger.info(
         "secret key checked against known literals",
-        extra={"event": STARTUP_CHECK_EVENT, "secret_key_known_literal": outcome},
+        extra={"event": STARTUP_CHECK_EVENT, "known_literal": outcome},
     )

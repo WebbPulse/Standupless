@@ -104,7 +104,11 @@ def register_commands() -> bool:
     except api.DiscordError as error:
         _log.warning(
             "Discord refused the command registration.",
-            extra={"event": "integrations.discord.commands_failed", "status": error.status_code, "code": error.code},
+            extra={
+                "event": "integrations.discord.commands_failed",
+                "status": error.status_code,
+                "error_code": error.code,
+            },
         )
         return False
     return True
@@ -148,7 +152,7 @@ def disconnect(repositories: Repositories, workspace_id: str) -> bool:
     except api.DiscordError as error:
         _log.info(
             "The bot could not leave the Discord server; forgetting it anyway.",
-            extra={"event": "integrations.discord.leave_failed", "status": error.status_code, "code": error.code},
+            extra={"event": "integrations.discord.leave_failed", "status": error.status_code, "error_code": error.code},
         )
     _forget(repositories, workspace_id, DISCONNECTED_REASON, notify=False)
     return True
