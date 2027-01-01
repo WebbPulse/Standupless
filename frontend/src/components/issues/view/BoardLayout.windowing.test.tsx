@@ -4,7 +4,7 @@
  * card and the card being dragged.
  */
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../../api/issues';
@@ -274,6 +274,60 @@ describe('BoardLayout windowing', () => {
     await nextFrame();
 
     expect(drawn()).not.toContain('iss-1');
+  });
+
+  it('keeps the card holding the browser focus until focus leaves it', async () => {
+    renderBoard();
+    await nextFrame();
+    const link = column('Todo').querySelector<HTMLElement>(
+      '[data-row-id="iss-1"] a'
+    );
+    if (link === null) throw new Error('the first card has no link');
+    act(() => {
+      link.focus();
+    });
+
+    await scrollTo(-6000);
+
+    expect(document.activeElement).toBe(link);
+    expect(drawn()).toContain('iss-1');
+    expect(drawn()).not.toContain('iss-2');
+
+    act(() => {
+      link.blur();
+    });
+
+    await waitFor(() => {
+      expect(drawn()).not.toContain('iss-1');
+    });
+  });
+
+  it('moves the drop slot to the column whose gap a drag is over', async () => {
+    renderBoard();
+    await nextFrame();
+    const card = column('Todo').querySelector('[data-row-id="iss-1"]');
+    if (card === null) throw new Error('the first card is not drawn');
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: vi.fn(),
+      setDragImage: vi.fn(),
+      effectAllowed: 'all',
+      dropEffect: 'none',
+    };
+    fireEvent.dragStart(card, { dataTransfer });
+    fireEvent.dragOver(column('Doing'), { dataTransfer });
+    expect(
+      column('Doing').querySelector('[data-drop-placeholder]')
+    ).not.toBeNull();
+
+    const gap = column('Todo').querySelector('[data-window-gap]');
+    if (gap === null) throw new Error('the column has no gap');
+    fireEvent.dragOver(gap, { dataTransfer, clientY: 10 });
+
+    expect(column('Doing').querySelector('[data-drop-placeholder]')).toBeNull();
+    expect(
+      column('Todo').querySelector('[data-drop-placeholder]')
+    ).not.toBeNull();
   });
 });
 

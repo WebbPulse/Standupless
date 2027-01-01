@@ -84,7 +84,7 @@ import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import { BoardColumnCell } from './BoardColumnCell';
 import { placeListFeet } from './listFeet';
 import { unreadInGroup, unreadInListGroup } from './reservedRows';
-import { CardHeights } from './windowCards';
+import { CardHeights, type CardFocusHandlers } from './windowCards';
 
 /** Where a dragged card would land. */
 interface DropTarget {
@@ -131,6 +131,7 @@ interface BoardCardProps {
   onDragStart: (event: React.DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (event: React.DragEvent) => void;
+  focusHandlers: CardFocusHandlers;
 }
 
 /** One compact card. */
@@ -141,6 +142,7 @@ const BoardCard: React.FC<BoardCardProps> = ({
   onDragStart,
   onDragEnd,
   onDragOver,
+  focusHandlers,
 }) => {
   const env = useIssueViewEnv();
   const shows = (property: (typeof env.state.visible)[number]): boolean =>
@@ -158,6 +160,8 @@ const BoardCard: React.FC<BoardCardProps> = ({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
+      onFocus={focusHandlers.onFocus}
+      onBlur={focusHandlers.onBlur}
       onMouseMove={() => {
         if (!isFocused) env.focus(issue.id);
       }}
@@ -421,7 +425,11 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
       if (drag === null) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-      if ((event.target as HTMLElement).closest('[data-row-id]') !== null)
+      if (
+        (event.target as HTMLElement).closest(
+          '[data-row-id], [data-window-gap]'
+        ) !== null
+      )
         return;
       if (
         target?.lane !== lane ||
@@ -433,12 +441,13 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     };
 
   const overCard =
-    (lane: string, column: string, index: number) =>
+    (lane: string, column: string, index: number, cards = 1) =>
     (event: React.DragEvent): void => {
       if (drag === null) return;
       event.preventDefault();
       const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      const at = event.clientY > box.top + box.height / 2 ? index + 1 : index;
+      const at =
+        event.clientY > box.top + box.height / 2 ? index + cards : index;
       if (
         target?.lane !== lane ||
         target.column !== column ||
@@ -509,6 +518,9 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
         slot={showsPlaceholder ? target.index : null}
         placeholder={placeholder}
         onDragOver={overCell(lane.key, column.key, cell.issues.length)}
+        onDragOverGap={(index, cards) =>
+          overCard(lane.key, column.key, index, cards)
+        }
         onDrop={(event) => {
           event.preventDefault();
           drop(
@@ -525,7 +537,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
           laneField === 'none' ? 'min-h-24' : 'min-h-12',
           isTarget && drag !== null ? 'bg-surface/80' : 'bg-surface/40'
         )}
-        renderCard={(issue, index) => (
+        renderCard={(issue, index, focusHandlers) => (
           <BoardCard
             issue={issue}
             draggable={editable(issue)}
@@ -560,6 +572,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
             }}
             onDragEnd={endDrag}
             onDragOver={overCard(lane.key, column.key, index)}
+            focusHandlers={focusHandlers}
           />
         )}
         renderFoot={(heightFor) => (

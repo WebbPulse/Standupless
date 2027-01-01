@@ -8,7 +8,14 @@
  * board scrolls.
  */
 
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+} from 'react';
 import type { RowRange } from './windowRows';
 
 /** How far past each edge of the viewport a column draws cards, in pixels. */
@@ -216,4 +223,58 @@ export const useCardWindow = (
   }, [schedule]);
 
   return { ref, node, ...measured };
+};
+
+/** How long focus may be on its way elsewhere before its card is let go, in ms. */
+const FOCUS_SETTLE_MS = 100;
+
+/** The focus handlers a windowed card passes to its element. */
+export interface CardFocusHandlers {
+  onFocus: () => void;
+  onBlur: (event: FocusEvent) => void;
+}
+
+/** What {@link useHeldFocus} hands back. */
+export interface HeldFocus {
+  /** The card holding the browser's focus, or null. */
+  id: string | null;
+  /** Makes the handlers for one card. */
+  handlersFor: (id: string) => CardFocusHandlers;
+}
+
+/**
+ * Tracks which card holds the browser's focus, so a column can keep it drawn
+ * however far the board scrolls. React carries focus events out of portals, so
+ * a card also counts as focused while a picker it opened is. A card is let go
+ * a moment after focus leaves it, which covers focus moving between a card's
+ * own controls, and is kept while the window itself is in the background.
+ *
+ * @returns The card's id and the handlers each card takes.
+ */
+export const useHeldFocus = (): HeldFocus => {
+  const [id, setId] = useState<string | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+    },
+    []
+  );
+
+  const handlersFor = (card: string): CardFocusHandlers => ({
+    onFocus: () => {
+      window.clearTimeout(timer.current);
+      setId(card);
+    },
+    onBlur: (event) => {
+      if (document.activeElement === event.target) return;
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => {
+        setId(null);
+      }, FOCUS_SETTLE_MS);
+    },
+  });
+
+  return { id, handlersFor };
 };

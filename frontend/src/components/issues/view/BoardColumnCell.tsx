@@ -1,9 +1,10 @@
 /**
  * One cell of the board: a column's cards, or one swimlane's share of them.
  * Draws the cards near the viewport and holds the height of the rest in
- * spacers. The focused card and the card a drag started on are always drawn,
- * so the keyboard can scroll to one and the browser never loses the source of
- * the other.
+ * spacers. The focused card, the card holding the browser's focus and the card
+ * a drag started on are always drawn, so the keyboard can scroll to the first,
+ * Tab carries on from the second and the browser never loses the source of the
+ * third.
  */
 
 import React, { useMemo } from 'react';
@@ -12,6 +13,8 @@ import {
   FALLBACK_CARD_HEIGHT,
   runHeight,
   useCardWindow,
+  useHeldFocus,
+  type CardFocusHandlers,
   type CardHeights,
 } from './windowCards';
 import {
@@ -34,23 +37,26 @@ export interface BoardColumnCellProps {
   slot: number | null;
   /** The drop placeholder. */
   placeholder: React.ReactNode;
-  /** Draws one card at its index. */
-  renderCard: (issue: OrderedIssueRead, index: number) => React.ReactNode;
+  /** Draws one card at its index, which passes on the focus handlers given. */
+  renderCard: (
+    issue: OrderedIssueRead,
+    index: number,
+    focusHandlers: CardFocusHandlers
+  ) => React.ReactNode;
   /**
    * Draws what follows the cards, told the height to hold open for a number of
    * cards still to read.
    */
   renderFoot: (heightFor: (cards: number) => number) => React.ReactNode;
   onDragOver: (event: React.DragEvent) => void;
+  /** Makes the drag handler of a spacer from its first card and card count. */
+  onDragOverGap: (
+    index: number,
+    cards: number
+  ) => (event: React.DragEvent) => void;
   onDrop: (event: React.DragEvent) => void;
   className: string;
 }
-
-/** Keeps a drag over a spacer from moving the drop slot. */
-const overGap = (event: React.DragEvent): void => {
-  event.preventDefault();
-  event.stopPropagation();
-};
 
 /** One cell of the board. */
 export const BoardColumnCell: React.FC<BoardColumnCellProps> = ({
@@ -63,6 +69,7 @@ export const BoardColumnCell: React.FC<BoardColumnCellProps> = ({
   renderCard,
   renderFoot,
   onDragOver,
+  onDragOverGap,
   onDrop,
   className,
 }) => {
@@ -75,7 +82,13 @@ export const BoardColumnCell: React.FC<BoardColumnCellProps> = ({
     view.range,
     pinned === null ? null : (ids[pinned] ?? null)
   );
-  const pins = [pinned ?? -1, draggedId === null ? -1 : ids.indexOf(draggedId)];
+  const heldFocus = useHeldFocus();
+  const pins = [
+    pinned ?? -1,
+    ...[draggedId, heldFocus.id].map((id) =>
+      id === null ? -1 : ids.indexOf(id)
+    ),
+  ];
   const estimate = view.estimate > 0 ? view.estimate : FALLBACK_CARD_HEIGHT;
   const drawn: React.ReactNode[] = [];
   let at = 0;
@@ -97,7 +110,7 @@ export const BoardColumnCell: React.FC<BoardColumnCellProps> = ({
               ids.slice(at, at + piece.rows).map((id) => heights.of(id))
             ),
           }}
-          onDragOver={overGap}
+          onDragOver={onDragOverGap(at, piece.rows)}
         />
       );
       at += piece.rows;
@@ -110,7 +123,9 @@ export const BoardColumnCell: React.FC<BoardColumnCellProps> = ({
         );
       }
       drawn.push(
-        <React.Fragment key={issue.id}>{renderCard(issue, at)}</React.Fragment>
+        <React.Fragment key={issue.id}>
+          {renderCard(issue, at, heldFocus.handlersFor(issue.id))}
+        </React.Fragment>
       );
       at += 1;
     }
