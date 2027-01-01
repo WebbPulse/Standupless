@@ -7,7 +7,8 @@ Run from the repository root with a Play publisher access token in `PLAY_ACCESS_
 
 Google Play groups changes into an edit, and nothing in an edit takes effect until it is
 committed. The script opens one, uploads the bundle, points the track at it and commits, so a
-failure at any step leaves the track as it was. Google refuses an app's very first bundle here:
+failure at any step leaves the track as it was. A commit is refused while Google is reviewing
+other changes, so an upload never cancels a review. Google refuses an app's very first bundle here:
 that one is uploaded by hand in Play Console.
 """
 
@@ -26,6 +27,9 @@ from urllib.parse import quote
 API_ROOT = "https://androidpublisher.googleapis.com"
 TOKEN_VARIABLE = "PLAY_ACCESS_TOKEN"
 TIMEOUT_SECONDS = 300
+COMMIT_QUERY = "changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+"""Makes a commit fail during a review, where Google's default cancels the review and resubmits."""
+
 TRACKS = ("internal",)
 STATUSES = ("draft", "completed")
 
@@ -122,7 +126,7 @@ def upload(send: Send, *, package: str, bundle: bytes, track: str, status: str, 
         raise PlayError("the uploaded bundle has no version code")
     body = json.dumps(release_body(track, version_code, status, name)).encode()
     send("PUT", f"{API_ROOT}/{edit}/tracks/{quote(track, safe='')}", body, "application/json")
-    send("POST", f"{API_ROOT}/{edit}:commit", b"", "application/json")
+    send("POST", f"{API_ROOT}/{edit}:commit?{COMMIT_QUERY}", b"", "application/json")
     return version_code
 
 

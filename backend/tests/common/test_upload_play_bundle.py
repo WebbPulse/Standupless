@@ -72,13 +72,24 @@ def test_uploads_releases_and_commits_in_one_edit(arguments: list[str]) -> None:
         ("POST", f"{ROOT}/{EDIT}"),
         ("POST", f"{ROOT}/upload/{EDIT}/e1/bundles?uploadType=media"),
         ("PUT", f"{ROOT}/{EDIT}/e1/tracks/internal"),
-        ("POST", f"{ROOT}/{EDIT}/e1:commit"),
+        ("POST", f"{ROOT}/{EDIT}/e1:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"),
     ]
     assert play.calls[1][2] == b"bundle"
     assert json.loads(play.calls[2][2]) == {
         "track": "internal",
         "releases": [{"name": "1.0.0", "status": "draft", "versionCodes": ["41"]}],
     }
+
+
+def test_a_commit_refused_during_a_review_fails_the_job(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The review is left alone and the job says why it stopped."""
+    play = FakePlay(refuse="ERROR_IF_IN_REVIEW")
+
+    assert script.main(arguments, sender=lambda _token: play) == 1
+
+    assert "no access" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("refuse", ["/edits", "uploadType=media", "/tracks/internal"])
@@ -90,7 +101,7 @@ def test_a_refused_step_is_never_committed(
 
     assert script.main(arguments, sender=lambda _token: play) == 1
 
-    assert not any(url.endswith(":commit") for _, url, _ in play.calls)
+    assert not any(":commit" in url for _, url, _ in play.calls)
     assert "403: no access" in capsys.readouterr().out
 
 
@@ -100,7 +111,7 @@ def test_a_bundle_without_a_version_code_is_never_committed(arguments: list[str]
 
     assert script.main(arguments, sender=lambda _token: play) == 1
 
-    assert not any(url.endswith(":commit") for _, url, _ in play.calls)
+    assert not any(":commit" in url for _, url, _ in play.calls)
 
 
 def test_a_missing_token_calls_nothing(arguments: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
