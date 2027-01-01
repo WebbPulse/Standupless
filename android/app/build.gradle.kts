@@ -35,15 +35,17 @@ val mobilePackageVersion: Provider<String> =
 val releaseKeystore: String? =
     providers.environmentVariable("STANDUPLESS_ANDROID_KEYSTORE_PATH").orNull
 
-val robolectricAndroid: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isTransitive = false
-}
+val robolectricAndroid: Configuration =
+    configurations.create("robolectricAndroid") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
 
-val syncRobolectricAndroid: TaskProvider<Sync> by tasks.registering(Sync::class) {
-    from(robolectricAndroid)
-    into(layout.buildDirectory.dir("robolectric-android"))
-}
+val syncRobolectricAndroid: TaskProvider<Sync> =
+    tasks.register<Sync>("syncRobolectricAndroid") {
+        from(robolectricAndroid)
+        into(layout.buildDirectory.dir("robolectric-android"))
+    }
 
 android {
     namespace = "dev.standupless.app"
