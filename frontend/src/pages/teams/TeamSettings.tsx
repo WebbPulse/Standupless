@@ -1,6 +1,6 @@
 /**
  * One team's settings: its name and key, the parent team it sits under, who belongs to it, the statuses its
- * issues move through, its labels, the project labels and statuses its projects are offered beside the workspace's, its issue templates and the recurring issues made from them, its on-call schedules and their next 14 days, its automatic cycles, the addresses mail files issues through, when stale open
+ * issues move through, its labels, the project labels and statuses its projects are offered beside the workspace's, its issue templates and the recurring issues made from them, its on-call schedules and their next 14 days, its escalation policies, its automatic cycles, the addresses mail files issues through, when stale open
  * issues close, how long closed issues stay before they are archived, its SLA
  * rules, the rules that move an issue when a pull request changes, whether
  * linked pull requests carry its issue labels, the GitHub repository its issues sync with, the release
@@ -21,6 +21,7 @@ import AutoArchiveSection from '../../components/team/AutoArchiveSection';
 import AutoCloseSection from '../../components/team/AutoCloseSection';
 import ParentAutoCloseSection from '../../components/team/ParentAutoCloseSection';
 import CyclesSection from '../../components/team/CyclesSection';
+import EscalationPoliciesSection from '../../components/team/EscalationPoliciesSection';
 import EmailIntakeSection from '../../components/team/EmailIntakeSection';
 import IssueSyncSection from '../../components/team/IssueSyncSection';
 import LabelsSection from '../../components/team/LabelsSection';
@@ -335,11 +336,18 @@ const TeamSettings: React.FC = () => {
           )}
           {frame(
             'oncall',
-            <OncallSection
-              workspaceId={workspaceId}
-              teamId={team.id}
-              canEdit={writable}
-            />
+            <div className="space-y-8">
+              <OncallSection
+                workspaceId={workspaceId}
+                teamId={team.id}
+                canEdit={writable}
+              />
+              <EscalationPoliciesSection
+                workspaceId={workspaceId}
+                teamId={team.id}
+                canEdit={writable}
+              />
+            </div>
           )}
           {frame(
             'cycles',
