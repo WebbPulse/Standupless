@@ -9,7 +9,7 @@ index holds more, and pages the teams instead.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Optional
+from typing import Collection, Optional
 
 from app.common import issue_keyed_reads
 from app.common.api.dependencies.authz import AuthzContext
@@ -27,14 +27,21 @@ class PersonRead:
     Attributes:
         rows: The candidate issues, or `None` when the list has to read the teams.
         overflows: Whether that is because the person holds more than one keyed read takes.
+        outlined: Whether the rows carry only the attributes asked for, so a page of them has to be read in full.
     """
 
     rows: Optional[list[Issue]]
     overflows: bool = False
+    outlined: bool = False
 
 
 def person_read(
-    repositories: Repositories, context: AuthzContext, wanted: IssueFilter, subscribed: bool, teams: list[str]
+    repositories: Repositories,
+    context: AuthzContext,
+    wanted: IssueFilter,
+    subscribed: bool,
+    teams: list[str],
+    attributes: Optional[Collection[str]] = None,
 ) -> PersonRead:
     """The candidate rows of a person-keyed list, unless the person holds more than one read takes.
 
@@ -48,6 +55,8 @@ def person_read(
         wanted: The resolved filter.
         subscribed: Whether only the caller's own subscriptions are wanted.
         teams: The teams the caller may read.
+        attributes: What to read of each issue in an index that holds the issues
+            themselves, or `None` for all of it.
 
     Returns:
         The rows, or none of them with whether the index held too many.
@@ -59,8 +68,10 @@ def person_read(
     assignee = issue_keyed_reads.single(wanted.assignee_ids)
     if not subscribed and (wanted.match != "all" or wanted.issue_ids or (creator is None and assignee is None)):
         return PersonRead(issue_keyed_reads.keyed_rows(repositories, context, wanted, subscribed, teams))
+    outlined = False
     if not subscribed and creator is None and assignee is not None:
-        rows = repositories.issues.iter_for_assignee(workspace_id, assignee, max_items=window)
+        outlined = attributes is not None
+        rows = repositories.issues.iter_for_assignee(workspace_id, assignee, max_items=window, attributes=attributes)
         if len(rows) > cap:
             return PersonRead(None, overflows=True)
     else:
@@ -72,7 +83,8 @@ def person_read(
             return PersonRead(None, overflows=True)
         rows = list(repositories.issues.get_many(workspace_id, ids).values())
     allowed = set(teams)
-    return PersonRead(current_all(repositories.teams, (issue for issue in rows if issue.team_id in allowed)))
+    held = current_all(repositories.teams, (issue for issue in rows if issue.team_id in allowed))
+    return PersonRead(held, outlined=outlined)
 
 
 def match_subscriptions(repositories: Repositories, context: AuthzContext, wanted: IssueFilter) -> IssueFilter:
