@@ -2,12 +2,14 @@
 
 A report writes nothing to the workspace: no notification, no activity and no audit
 event, because a workspace's admins read all three and may be who was reported. The
-log line carries ids alone, so an operator can trace a report without its text.
+log line carries ids alone, so an operator can trace a report without its text. The
+email carries a copy of the reported text, read here and never taken from the caller.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from urllib.parse import quote
 
 from fastapi import HTTPException, status
@@ -32,24 +34,45 @@ REPORTS_PER_HOUR = 10
 """The most reports one person may send in an hour, across every workspace they are in."""
 
 
-def _locate(repositories: Repositories, context: AuthzContext, payload: ContentReportCreate) -> tuple[str, str]:
-    """The path of the reported content under its workspace and its author's id, or a 404.
+@dataclass(frozen=True)
+class _Located:
+    """Reported content the caller may read: its path under the workspace, its author and its stored text."""
+
+    path: str
+    author_id: str
+    text: str
+
+
+def _locate(repositories: Repositories, context: AuthzContext, payload: ContentReportCreate) -> _Located:
+    """The reported content, or a 404.
+
+    The text comes from the row the access check answered, so there is no second,
+    unguarded read. It is the reported item's alone: an issue's title and
+    description, or one comment.
 
     Every branch goes through the read the content itself is served by, so a target
     the caller cannot see is the same 404 as one that does not exist.
     """
     if payload.target_kind == "issue":
         issue = load_visible_issue(repositories, context, payload.target_id)
-        return f"issues/{quote(issue.key, safe='')}", issue.created_by
+        return _Located(
+            path=f"issues/{quote(issue.key, safe='')}",
+            author_id=issue.created_by,
+            text=f"{issue.title}\n\n{issue.body or ''}",
+        )
     anchor = f"#comment-{quote(payload.target_id, safe='')}"
     if payload.document_id:
         comment = load_document_comment(repositories, context, payload.document_id, payload.target_id)
-        return f"documents/{quote(payload.document_id, safe='')}{anchor}", comment.author_id
+        return _Located(
+            path=f"documents/{quote(payload.document_id, safe='')}{anchor}",
+            author_id=comment.author_id,
+            text=comment.body,
+        )
     if not payload.issue_id:
         raise not_found()
     issue = load_visible_issue(repositories, context, payload.issue_id)
     comment = load_comment(repositories, context, payload.issue_id, payload.target_id)
-    return f"issues/{quote(issue.key, safe='')}{anchor}", comment.author_id
+    return _Located(path=f"issues/{quote(issue.key, safe='')}{anchor}", author_id=comment.author_id, text=comment.body)
 
 
 def _hold_to_limit(user_id: str) -> None:
@@ -80,7 +103,7 @@ def send_report(repositories: Repositories, context: AuthzContext, payload: Cont
             the email did not go.
     """
     refuse_api_key_actor(context)
-    path, author_id = _locate(repositories, context, payload)
+    located = _locate(repositories, context, payload)
     workspace = repositories.workspaces.get(context.workspace_id)
     reporter = repositories.users.get(context.user_id)
     if workspace is None or reporter is None:
@@ -92,11 +115,12 @@ def send_report(repositories: Repositories, context: AuthzContext, payload: Cont
         reporter=Reporter(user_id=context.user_id, name=reporter.display_name, email=reporter.email),
         target=ReportedContent(
             kind=payload.target_kind,
-            url=f"{settings.frontend_base_url}/w/{quote(workspace.slug, safe='')}/{path}",
-            author_id=author_id,
+            url=f"{settings.frontend_base_url}/w/{quote(workspace.slug, safe='')}/{located.path}",
+            author_id=located.author_id,
             workspace_id=context.workspace_id,
             workspace_name=workspace.name,
             target_id=payload.target_id,
+            text=located.text,
         ),
         reason=payload.reason,
     )

@@ -183,6 +183,7 @@ def _cases() -> dict[str, Callable[[], EmailMessage]]:
                 workspace_id="w1",
                 workspace_name="Acme",
                 target_id="c1",
+                text="Nobody wants you here.\nLeave, @u3.",
             ),
             reason="This comment insults a colleague.",
         ),

@@ -64923,7 +64923,7 @@
     },
     "/api/workspaces/{workspace_id}/reports": {
       "post": {
-        "description": "Send a report of one issue or comment to support.\n\nOpen to every signed-in member who can see the content, viewers and guests\nincluded, because it changes nothing in the workspace. A 204 means the mail\nprovider took the report; anything else means support did not get it.",
+        "description": "Send a report of one issue or comment to support.\n\nOpen to every signed-in member who can see the content, viewers and guests\nincluded, because it changes nothing in the workspace. Support receives a copy\nof the reported text as it is stored now, and who reported it. A 204 means the mail\nprovider took the report; anything else means support did not get it.",
         "operationId": "report_content_api_workspaces__workspace_id__reports_post",
         "parameters": [
           {

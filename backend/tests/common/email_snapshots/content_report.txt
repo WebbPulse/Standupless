@@ -2,7 +2,14 @@ Reported comment
 
 Mel Member (mel@example.com) reported a comment in Acme on Standupless.
 
-Their reason: This comment insults a colleague.
+Their reason:
+
+> This comment insults a colleague.
+
+The comment as it was when reported:
+
+> Nobody wants you here.
+> Leave, @u3.
 
 Open the comment:
 https://standupless.example/w/acme/issues/ENG-12#comment-c1

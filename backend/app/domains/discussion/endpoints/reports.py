@@ -23,7 +23,8 @@ def report_content(
     """Send a report of one issue or comment to support.
 
     Open to every signed-in member who can see the content, viewers and guests
-    included, because it changes nothing in the workspace. A 204 means the mail
+    included, because it changes nothing in the workspace. Support receives a copy
+    of the reported text as it is stored now, and who reported it. A 204 means the mail
     provider took the report; anything else means support did not get it.
     """
     send_report(repositories, context, payload)
