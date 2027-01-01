@@ -22,6 +22,17 @@ export interface WorkspaceSkeletonProps {
 const SIDEBAR_ROW_WIDTHS = ['w-2/5', 'w-1/2', 'w-1/3', 'w-3/5', 'w-3/4'];
 
 /**
+ * One placeholder bar on the sidebar's darker ground, where the shared
+ * skeleton's colour all but disappears in the light theme.
+ */
+const SidebarBar: React.FC<{ className: string }> = ({ className }) => (
+  <span
+    aria-hidden="true"
+    className={cn('block animate-pulse rounded-sm bg-line-strong', className)}
+  />
+);
+
+/**
  * Covers the viewport with the sidebar column and an empty page panel at the
  * sizes the workspace frame gives them.
  */
@@ -44,9 +55,9 @@ const WorkspaceSkeleton: React.FC<WorkspaceSkeletonProps> = ({
           className="hidden shrink-0 space-y-4 px-4 py-4 lg:block"
           style={{ width }}
         >
-          <Skeleton className="h-4 w-1/2" />
+          <SidebarBar className="h-4 w-1/2" />
           {SIDEBAR_ROW_WIDTHS.map((rowWidth) => (
-            <Skeleton key={rowWidth} className={cn('h-3', rowWidth)} />
+            <SidebarBar key={rowWidth} className={cn('h-3', rowWidth)} />
           ))}
         </div>
       )}
