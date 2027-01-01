@@ -44,6 +44,7 @@ from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.attachments import Attachment
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.issues import Issue
+from app.common.download_allowance import charge_download
 from app.common.media_tokens import CONTENT_PATH, referenced_attachments
 from app.common.upload_rules import VIDEO_CONTENT_TYPES, normalized_content_type
 from app.common.url_attachments import TITLE_MAX, delete_attachment
@@ -189,10 +190,12 @@ def _get_attachment(call: ToolCall) -> Any:
 
     bucket = _bucket()
     content_type = normalized_content_type(attachment.content_type or "")
-    if call.optional("as_url", False) or content_type not in INLINE_IMAGE_TYPES:
-        return _download(bucket, attachment)
-    if (attachment.size_bytes or 0) > MAX_INLINE_IMAGE_BYTES:
+    as_url = call.optional("as_url", False) or content_type not in INLINE_IMAGE_TYPES
+    if not as_url and (attachment.size_bytes or 0) > MAX_INLINE_IMAGE_BYTES:
         raise _too_large(attachment.size_bytes or 0)
+    charge_download(call.repositories, call.context.workspace_id, attachment.size_bytes)
+    if as_url:
+        return _download(bucket, attachment)
 
     data = _read_object(bucket, attachment.s3_key)
     if len(data) > MAX_INLINE_IMAGE_BYTES:

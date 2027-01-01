@@ -44,6 +44,7 @@ INBOX_KINDS: tuple[str, ...] = (
     "import_failed",
     "app_approval_requested",
     "app_approval_decided",
+    "download_limit_near",
 )
 """Every kind an inbox row can carry: the member facing ones plus the workspace notices."""
 

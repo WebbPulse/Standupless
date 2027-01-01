@@ -65,8 +65,12 @@ Longer than a download link because a video element keeps issuing range requests
 against the URL it was redirected to while the reader watches and seeks.
 """
 
-CONTENT_REDIRECT_MAX_AGE = 300
-"""How long a browser may reuse one content redirect, well inside `CONTENT_EXPIRES_IN`."""
+CONTENT_REDIRECT_MAX_AGE = 840
+"""How long a browser may reuse one content redirect, a minute inside `CONTENT_EXPIRES_IN`.
+
+Every reuse saves the workspace a second charge for the same file, and the file itself
+is cacheable for as long.
+"""
 
 REACTION_EMOJI: tuple[str, ...] = (
     "\N{THUMBS UP SIGN}",
@@ -458,12 +462,23 @@ class UploadCommit(BaseModel):
     title: Optional[str] = Field(default=None, max_length=TITLE_MAX)
 
 
+class DownloadUsageRead(BaseModel):
+    """The attachment bytes a workspace downloaded in this UTC calendar month."""
+
+    used_bytes: int
+    limit_bytes: int
+    resets_at: datetime
+
+
 class StorageUsageRead(BaseModel):
-    """The workspace's pooled attachment storage: what its uploads hold against its plan."""
+    """The workspace's pooled attachment storage and downloads, against what its plan allows."""
 
     plan: str
     used_bytes: int
     limit_bytes: int
+    downloads: Optional[DownloadUsageRead] = Field(
+        default=None, description="This month's attachment downloads, or null when the plan has no download cap."
+    )
 
 
 class DownloadRead(BaseModel):
@@ -486,3 +501,7 @@ class MediaTokensRead(BaseModel):
 
     tokens: dict[str, str]
     expires_at: datetime
+    downloads_blocked_until: Optional[datetime] = Field(
+        default=None,
+        description="When files open again, set only while the workspace has used up its downloads for the month.",
+    )

@@ -1375,6 +1375,39 @@ describe('inbox', () => {
     ).toHaveTextContent('Grace added you to Payments');
   });
 
+  it('opens the usage page from a download warning', async () => {
+    const user = userEvent.setup();
+    const title =
+      'This workspace has used 80% of its file downloads for the month.';
+    listInbox.mockResolvedValue({
+      notifications: [
+        notification({
+          notification_id: 'n-20',
+          kind: 'download_limit_near',
+          issue_id: '',
+          issue_key: '',
+          issue_title: title,
+          team_id: '',
+        }),
+      ],
+      next_cursor: null,
+    });
+    renderPage();
+
+    await user.click(
+      await screen.findByRole('button', { name: /^This workspace has used/ })
+    );
+    const pane = await screen.findByRole('complementary', {
+      name: 'Download limit notice',
+    });
+    expect(pane).toHaveTextContent(title);
+    await user.click(screen.getByRole('button', { name: 'View usage' }));
+
+    expect(screen.getByLabelText('location')).toHaveTextContent(
+      '/w/mine/settings/billing'
+    );
+  });
+
   it('says who made you an initiative owner and opens the initiative', async () => {
     const user = userEvent.setup();
     listInbox.mockResolvedValue({

@@ -66,6 +66,8 @@ STORAGE_RESOURCE = "storage"
 
 GUESTS_RESOURCE = "guests"
 
+DOWNLOADS_RESOURCE = "downloads"
+
 MIB = 1024**2
 
 GIB = 1024**3
@@ -97,6 +99,7 @@ PRO_AGENTS = 25
 PRO_STORAGE_BYTES_PER_SEAT = 25 * GIB
 PRO_GUESTS_PER_SEAT = 5
 PRO_MONTHLY_REQUESTS_PER_SEAT = 100_000
+PRO_MONTHLY_DOWNLOAD_BYTES_PER_SEAT = 25 * GIB
 
 BUSINESS_TEAMS = 250
 BUSINESS_MEMBERS = 2500
@@ -175,6 +178,9 @@ PRO_ERA_FREE_ISSUES = 500
 
 PRO_ERA_FREE_MONTHLY_REQUESTS = 50_000
 """How many API requests a free workspace may make in a UTC calendar month while Pro is on sale."""
+
+PRO_ERA_FREE_MONTHLY_DOWNLOAD_BYTES = GIB
+"""The attachment bytes a free workspace may download in a UTC calendar month while Pro is on sale."""
 
 PLAN_STORAGE_BYTES: dict[str, int] = {
     Plan.FREE: FREE_STORAGE_BYTES,
@@ -298,6 +304,20 @@ def monthly_requests_of(workspace: Workspace | str | None) -> int | None:
     return None
 
 
+def monthly_download_bytes_of(workspace: Workspace | str | None) -> int | None:
+    """The attachment bytes this workspace may download in a UTC calendar month, or `None` for no cap.
+
+    Nobody is capped unless Pro is on sale.
+    """
+    if not settings.pro_on_sale:
+        return None
+    if _pro_era_free(workspace):
+        return PRO_ERA_FREE_MONTHLY_DOWNLOAD_BYTES
+    if plan_of(workspace) == Plan.PRO:
+        return PRO_MONTHLY_DOWNLOAD_BYTES_PER_SEAT * paid_seats(workspace)
+    return None
+
+
 def guests_per_seat_of(workspace: Workspace | str | None) -> int:
     """How many guests each seat of this workspace's plan admits right now."""
     return PREVIEW_FREE_GUESTS_PER_SEAT if _previewing(workspace) else PLAN_GUESTS_PER_SEAT[plan_of(workspace)]
@@ -343,7 +363,7 @@ def check_storage(workspace: Workspace | str | None, used_bytes: int, adding_byt
         plan,
         STORAGE_RESOURCE,
         limit,
-        f"This upload would take the workspace past its {plan} plan limit of {_size(limit)} of storage. "
+        f"This upload would take the workspace past its {plan} plan limit of {byte_size(limit)} of storage. "
         "Delete attachments or upgrade to make room.",
     )
 
@@ -375,6 +395,6 @@ def _counted(limit: int, resource: LimitedResource) -> str:
     return f"{limit} {noun.removesuffix('s') if limit == 1 else noun}"
 
 
-def _size(size: int) -> str:
+def byte_size(size: int) -> str:
     """A byte count for a refusal message, in whole GiB, or whole MiB below one GiB."""
     return f"{size // GIB} GiB" if size >= GIB else f"{size // MIB} MiB"

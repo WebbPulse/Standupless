@@ -94,6 +94,7 @@ const EXEMPT: Record<string, string> = {
   '/src/lib/pricing.ts': 'defines the copy of the pricing page',
   '/src/lib/settingsIndex.ts': 'links to the billing page, which is checked',
   '/src/prerender/entry.tsx': 'builds the public pages outside a browser',
+  '/src/pages/inbox/Inbox.tsx': 'links to the billing page, which is checked',
   '/src/pages/landing/AppPreview.tsx': 'shows a sample issue title',
   '/src/pages/pricing/Pricing.tsx': 'only renders inside PurchaseRoute',
 };

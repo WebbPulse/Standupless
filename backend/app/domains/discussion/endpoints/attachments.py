@@ -30,10 +30,11 @@ from app.common.attachment_uploads import start_upload
 from app.common.core.config import settings
 from app.common.db.dynamo.attachments import as_attachment
 from app.common.db.dynamo.base import utc_now
+from app.common.download_allowance import charge_download, download_usage, downloads_blocked_until
 from app.common.media_tokens import (
     MAX_MEDIA_TOKENS,
-    MEDIA_TOKEN_TTL_SECONDS,
     MediaTokenError,
+    media_tokens_expire_at,
     mint_media_token,
     read_media_token,
 )
@@ -49,6 +50,7 @@ from app.domains.discussion.schemas.discussion import (
     AttachmentListRead,
     AttachmentRead,
     DownloadRead,
+    DownloadUsageRead,
     MediaTokensRead,
     StorageUsageRead,
     UploadCommit,
@@ -193,12 +195,18 @@ def storage_usage(
     context: Annotated[AuthzContext, Depends(require(Capability.WORKSPACE_READ))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> StorageUsageRead:
-    """The workspace's pooled attachment storage, used against what its plan allows."""
+    """The workspace's pooled attachment storage and this month's downloads, against what its plan allows."""
     workspace = repositories.workspaces.get(context.workspace_id)
+    downloads = download_usage(workspace)
     return StorageUsageRead(
         plan=plan_of(workspace),
         used_bytes=repositories.attachments.storage_used(context.workspace_id),
         limit_bytes=storage_limit_of(workspace),
+        downloads=DownloadUsageRead(
+            used_bytes=downloads.used_bytes, limit_bytes=downloads.limit_bytes, resets_at=downloads.resets_at
+        )
+        if downloads is not None
+        else None,
     )
 
 
@@ -225,7 +233,8 @@ def media_tokens(
             break
     return MediaTokensRead(
         tokens=tokens,
-        expires_at=utc_now() + timedelta(seconds=MEDIA_TOKEN_TTL_SECONDS),
+        expires_at=media_tokens_expire_at(),
+        downloads_blocked_until=downloads_blocked_until(repositories, context.workspace_id),
     )
 
 
@@ -246,6 +255,9 @@ def attachment_content(
 
     The redirect is cacheable for less time than the URL it points at stays valid,
     so a cached redirect always lands on a live URL.
+
+    Each fresh redirect takes the file's size from the workspace's monthly downloads, and
+    answers the 403 `plan_limit_reached` once they are used up.
     """
     try:
         grant = read_media_token(token, workspace_id, attachment_id)
@@ -256,11 +268,13 @@ def attachment_content(
     if attachment is None or attachment.kind != "file" or not attachment.s3_key:
         raise not_found()
 
+    charge_download(repositories, grant.workspace_id, attachment.size_bytes)
     content_type = attachment.content_type or "application/octet-stream"
     download = presigned_get(
         attachments_bucket(),
         attachment.s3_key,
         CONTENT_EXPIRES_IN,
+        response_cache_control=f"private, max-age={CONTENT_REDIRECT_MAX_AGE}",
         response_content_type=content_type,
         response_content_disposition=content_disposition(content_type, attachment.title),
         region_name=settings.AWS_REGION,
@@ -287,7 +301,9 @@ def download_attachment(
     so a ULID key downloads under a human name.
 
     The URL is a bearer credential for that one key until it expires. It is minted
-    per request and neither stored nor logged.
+    per request and neither stored nor logged. Each one takes the file's size from the
+    workspace's monthly downloads, and the 403 `plan_limit_reached` answers once they are
+    used up.
     """
     load_visible_issue(repositories, context, issue_id)
     attachment = repositories.attachments.get(context.workspace_id, issue_id, attachment_id)
@@ -296,6 +312,7 @@ def download_attachment(
     if attachment.kind != "file" or not attachment.s3_key:
         raise unprocessable("That attachment is a link, not a file")
 
+    charge_download(repositories, context.workspace_id, attachment.size_bytes)
     content_type = attachment.content_type or "application/octet-stream"
     download = presigned_get(
         attachments_bucket(),

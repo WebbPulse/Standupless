@@ -2145,6 +2145,8 @@ export interface FileAttachmentCreate {
 export interface MediaTokensRead {
   tokens: Record<string, string>;
   expires_at: string;
+  /** When files open again, set only once the month's downloads are used up. */
+  downloads_blocked_until?: string | null;
 }
 
 /** A presigned GET, minted per request and never stored. */
@@ -2478,7 +2480,8 @@ export type InboxKind =
   | 'import_ready'
   | 'import_failed'
   | 'app_approval_requested'
-  | 'app_approval_decided';
+  | 'app_approval_decided'
+  | 'download_limit_near';
 
 /**
  * One inbox row. The issue key and title are denormalised at write, so a
@@ -4718,6 +4721,8 @@ export interface SharedIssueRead {
   comments: SharedCommentRead[];
   /** Media tokens for the attachments the body and comments embed. */
   media?: Record<string, string>;
+  /** When files open again, set only once the month's downloads are used up. */
+  downloads_blocked_until?: string | null;
 }
 
 /** One row of a shared view listing, with no ids a reader could spend. */
@@ -4955,6 +4960,15 @@ export interface StorageUsageRead {
   plan: string;
   used_bytes: number;
   limit_bytes: number;
+  /** This month's downloads, or null when the plan has no download cap. */
+  downloads?: DownloadUsageRead | null;
+}
+
+/** The attachment bytes a workspace downloaded in this UTC calendar month. */
+export interface DownloadUsageRead {
+  used_bytes: number;
+  limit_bytes: number;
+  resets_at: string;
 }
 
 /** What an insights breakdown can group issues by. */

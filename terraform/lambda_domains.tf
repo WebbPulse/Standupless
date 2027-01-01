@@ -67,7 +67,7 @@ locals {
       secrets     = true
       ses         = false
       memory      = 512
-      tables      = ["comments", "reactions", "attachments", "subscriptions", "activity", "rate-limits"]
+      tables      = ["comments", "reactions", "attachments", "subscriptions", "activity", "rate-limits", "inbox"]
       read_tables = ["memberships", "workspaces", "users", "teams", "issues", "api-keys", "planning"]
     }
     planning = {

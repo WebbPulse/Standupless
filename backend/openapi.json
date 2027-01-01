@@ -7583,6 +7583,31 @@
         "title": "DownloadRead",
         "type": "object"
       },
+      "DownloadUsageRead": {
+        "description": "The attachment bytes a workspace downloaded in this UTC calendar month.",
+        "properties": {
+          "limit_bytes": {
+            "title": "Limit Bytes",
+            "type": "integer"
+          },
+          "resets_at": {
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          },
+          "used_bytes": {
+            "title": "Used Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_bytes",
+          "limit_bytes",
+          "resets_at"
+        ],
+        "title": "DownloadUsageRead",
+        "type": "object"
+      },
       "DraftListRead": {
         "description": "The caller's drafts, newest saved first.",
         "properties": {
@@ -15843,6 +15868,19 @@
       "MediaTokensRead": {
         "description": "Media tokens for the file attachments on one issue, keyed by attachment id.\n\nEach token is appended to that attachment's stable content path at render time,\nso a stored body never carries a credential.",
         "properties": {
+          "downloads_blocked_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When files open again, set only while the workspace has used up its downloads for the month.",
+            "title": "Downloads Blocked Until"
+          },
           "expires_at": {
             "format": "date-time",
             "title": "Expires At",
@@ -25176,6 +25214,19 @@
             "title": "Created At",
             "type": "string"
           },
+          "downloads_blocked_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When files open again, set only while the workspace has used up its downloads for the month.",
+            "title": "Downloads Blocked Until"
+          },
           "due_date": {
             "anyOf": [
               {
@@ -27914,8 +27965,19 @@
         "type": "object"
       },
       "StorageUsageRead": {
-        "description": "The workspace's pooled attachment storage: what its uploads hold against its plan.",
+        "description": "The workspace's pooled attachment storage and downloads, against what its plan allows.",
         "properties": {
+          "downloads": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DownloadUsageRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This month's attachment downloads, or null when the plan has no download cap."
+          },
           "limit_bytes": {
             "title": "Limit Bytes",
             "type": "integer"
@@ -32027,7 +32089,7 @@
                 "items": {
                   "type": "string"
                 },
-                "maxItems": 36,
+                "maxItems": 37,
                 "type": "array"
               },
               {
@@ -41776,7 +41838,7 @@
     },
     "/api/workspaces/{workspace_id}/attachments/usage": {
       "get": {
-        "description": "The workspace's pooled attachment storage, used against what its plan allows.",
+        "description": "The workspace's pooled attachment storage and this month's downloads, against what its plan allows.",
         "operationId": "storage_usage_api_workspaces__workspace_id__attachments_usage_get",
         "parameters": [
           {
@@ -41887,7 +41949,7 @@
     },
     "/api/workspaces/{workspace_id}/attachments/{attachment_id}/content": {
       "get": {
-        "description": "Redirect to a fresh presigned GET for one embedded file, on a media token.\n\nThe stable path is what a body stores; the token in the query is the credential,\nbecause an `<img>` or `<video>` element sends no identity header and the API is\non another origin. The token names the workspace, the issue and the attachment,\nand all three must agree with the row served, so a token for one attachment opens\nnothing else. Every refusal is the same 404.\n\nThe redirect is cacheable for less time than the URL it points at stays valid,\nso a cached redirect always lands on a live URL.",
+        "description": "Redirect to a fresh presigned GET for one embedded file, on a media token.\n\nThe stable path is what a body stores; the token in the query is the credential,\nbecause an `<img>` or `<video>` element sends no identity header and the API is\non another origin. The token names the workspace, the issue and the attachment,\nand all three must agree with the row served, so a token for one attachment opens\nnothing else. Every refusal is the same 404.\n\nThe redirect is cacheable for less time than the URL it points at stays valid,\nso a cached redirect always lands on a live URL.\n\nEach fresh redirect takes the file's size from the workspace's monthly downloads, and\nanswers the 403 `plan_limit_reached` once they are used up.",
         "operationId": "attachment_content_api_workspaces__workspace_id__attachments__attachment_id__content_get",
         "parameters": [
           {
@@ -41944,7 +42006,7 @@
     },
     "/api/workspaces/{workspace_id}/attachments/{attachment_id}/download": {
       "get": {
-        "description": "Mint a short-lived presigned GET for one stored object.\n\nThe disposition is decided by the stored type, so anything outside the\ninline-safe set downloads rather than rendering, and a stored `text/html` or\nSVG cannot be served as a page from the bucket origin. The filename rides along\nso a ULID key downloads under a human name.\n\nThe URL is a bearer credential for that one key until it expires. It is minted\nper request and neither stored nor logged.",
+        "description": "Mint a short-lived presigned GET for one stored object.\n\nThe disposition is decided by the stored type, so anything outside the\ninline-safe set downloads rather than rendering, and a stored `text/html` or\nSVG cannot be served as a page from the bucket origin. The filename rides along\nso a ULID key downloads under a human name.\n\nThe URL is a bearer credential for that one key until it expires. It is minted\nper request and neither stored nor logged. Each one takes the file's size from the\nworkspace's monthly downloads, and the 403 `plan_limit_reached` answers once they are\nused up.",
         "operationId": "download_attachment_api_workspaces__workspace_id__attachments__attachment_id__download_get",
         "parameters": [
           {
@@ -51253,7 +51315,7 @@
               "items": {
                 "type": "string"
               },
-              "maxItems": 36,
+              "maxItems": 37,
               "title": "Kind",
               "type": "array"
             }

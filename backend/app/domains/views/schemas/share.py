@@ -208,6 +208,10 @@ class SharedIssue(BaseModel):
     updated_at: datetime
     comments: list[SharedComment] = Field(default_factory=list)
     media: dict[str, str] = Field(default_factory=dict)
+    downloads_blocked_until: Optional[datetime] = Field(
+        default=None,
+        description="When files open again, set only while the workspace has used up its downloads for the month.",
+    )
 
 
 class SharedIssueSummary(BaseModel):

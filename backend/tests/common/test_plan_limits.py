@@ -32,6 +32,7 @@ from app.common.plan_limits import (
     guests_per_seat_of,
     issue_limit_of,
     limit_for,
+    monthly_download_bytes_of,
     monthly_requests_of,
     storage_limit_of,
 )
@@ -181,6 +182,21 @@ def test_a_comp_does_not_keep_the_seats_of_an_ended_subscription(pro_on: None) -
     ended.comp_plan = "pro"
     assert monthly_requests_of(ended) == 100_000
     assert storage_limit_of(ended) == 25 * 1024**3
+
+
+def test_downloads_are_capped_only_while_pro_is_on_sale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Free gets 1 GiB a month and Pro 25 GiB a paid seat, and the older paid plans no cap."""
+    four = Workspace(name="Acme", slug="acme", plan="pro", billed_seats=4)
+    assert monthly_download_bytes_of("free") is None
+    assert monthly_download_bytes_of(four) is None
+
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+
+    assert monthly_download_bytes_of("free") == 1024**3
+    assert monthly_download_bytes_of(four) == 100 * 1024**3
+    assert monthly_download_bytes_of("standard") is None
+    assert monthly_download_bytes_of("business") is None
 
 
 def test_nobody_is_capped_on_requests_while_pro_is_off_sale() -> None:
