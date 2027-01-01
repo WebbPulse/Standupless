@@ -1,9 +1,10 @@
 /**
- * The public pricing page at `/pricing`: the three plans side by side with
+ * The public pricing page at `/pricing`: the plans on sale side by side with
  * both billing intervals printed on each card, then the billing questions a
  * buyer asks before paying. Both prices are always in the markup rather than
  * behind a toggle, so the prerendered HTML a crawler reads carries every
- * number the plans are sold at.
+ * number the plans are sold at. Which plans those are follows
+ * `billingProEnabled`, the same switch checkout follows.
  */
 
 import type React from 'react';
@@ -18,15 +19,26 @@ import {
 } from '../../components/layout/publicStyles';
 import TextLink from '../../components/ui/link';
 import { cn } from '@webbpulse/ui';
+import { billingProEnabled } from '../../config/app';
 import { CONTACT_PATH, REFUNDS_PATH, TERMS_PATH } from '../../lib/paths';
-import { formatPrice, PLANS, type PricedPlan } from '../../lib/pricing';
+import { formatPrice, plansOnSale, type PricedPlan } from '../../lib/pricing';
 
 /** The document title while this page is showing. */
 export const PRICING_TITLE = 'Pricing | Standupless';
 
+/**
+ * The meta description for the plans on sale.
+ *
+ * @param proOnSale - Whether Pro is on sale in this environment.
+ * @returns One sentence naming every plan and its prices.
+ */
+export const pricingDescription = (proOnSale: boolean): string =>
+  proOnSale
+    ? 'Standupless plans: Free at $0, and Pro at $8 per seat a month billed annually or $10 monthly. Agents do not take a paid seat.'
+    : 'Standupless plans: Free at $0, Standard at $6 per seat a month billed annually or $8 monthly, and Business at $10 annually or $12 monthly.';
+
 /** The meta description while this page is showing. */
-export const PRICING_DESCRIPTION =
-  'Standupless plans: Free at $0, Standard at $6 per seat a month billed annually or $8 monthly, and Business at $10 annually or $12 monthly.';
+export const PRICING_DESCRIPTION = pricingDescription(billingProEnabled);
 
 /** The price block of one card: the annual rate large, the monthly rate under it. */
 const PlanPrice: React.FC<{ plan: PricedPlan }> = ({ plan }) => {
@@ -38,7 +50,7 @@ const PlanPrice: React.FC<{ plan: PricedPlan }> = ({ plan }) => {
             {formatPrice(0)}
           </span>
         </p>
-        <p className="text-[13px] text-text-muted">Free for every workspace</p>
+        <p className="text-[13px] text-text-muted">{plan.priceNote}</p>
       </div>
     );
   }
@@ -117,11 +129,31 @@ interface Question {
   answer: React.ReactNode;
 }
 
-const QUESTIONS: Question[] = [
+/** The questions only the Free and Pro plans raise. */
+const PRO_QUESTIONS: Question[] = [
+  {
+    question: 'What counts as a request?',
+    answer:
+      'Every call to Standupless from the web app, the API, the CLI and the MCP server, added up across the workspace. The count starts again at the beginning of each calendar month, in UTC. At the limit, requests are refused until then or until you upgrade. Signing in and billing do not count.',
+  },
+  {
+    question: 'How many free workspaces can I have?',
+    answer: 'One for each person. Workspaces on Pro do not count toward that.',
+  },
+];
+
+/** What the Free limits do to a workspace that is already over them. */
+const freeDataAnswer = (proOnSale: boolean): string =>
+  proOnSale
+    ? 'Nothing is deleted when a workspace moves to Free. Everything over a Free limit stays and you can still read it, but you cannot add more until you are under the limit or upgrade.'
+    : 'Nothing is deleted when a workspace moves to Free. You can keep reading and editing everything; you only cannot add teams, members, webhooks or API keys past the Free limits.';
+
+/** The billing questions for the plans on sale. */
+const questions = (proOnSale: boolean): Question[] => [
   {
     question: 'What counts as a seat?',
     answer:
-      'Every member of the workspace except guests. The seat count follows your members as people join and leave, and a change partway through a billing period is prorated on the next invoice.',
+      'Every member of the workspace except guests, viewers and agents. The seat count follows your members as people join and leave, and a change partway through a billing period is prorated on the next invoice.',
   },
   {
     question: 'How do I pay?',
@@ -142,9 +174,9 @@ const QUESTIONS: Question[] = [
   },
   {
     question: 'What happens to my data on Free?',
-    answer:
-      'Nothing is deleted when a workspace moves to Free. You can keep reading and editing everything; you only cannot add teams, members, webhooks or API keys past the Free limits.',
+    answer: freeDataAnswer(proOnSale),
   },
+  ...(proOnSale ? PRO_QUESTIONS : []),
   {
     question: 'Who do I ask about something else?',
     answer: (
@@ -158,7 +190,7 @@ const QUESTIONS: Question[] = [
 ];
 
 /** Sets the page title and description while the page is mounted. */
-const usePricingMeta = (): void => {
+const usePricingMeta = (description: string): void => {
   useEffect(() => {
     const previousTitle = document.title;
     const meta = document.querySelector<HTMLMetaElement>(
@@ -166,19 +198,25 @@ const usePricingMeta = (): void => {
     );
     const previousDescription = meta?.content;
     document.title = PRICING_TITLE;
-    if (meta !== null) meta.content = PRICING_DESCRIPTION;
+    if (meta !== null) meta.content = description;
     return () => {
       document.title = previousTitle;
       if (meta !== null && previousDescription !== undefined) {
         meta.content = previousDescription;
       }
     };
-  }, []);
+  }, [description]);
 };
 
+/** What the pricing page can be told, which only its tests need to. */
+interface PricingProps {
+  /** Whether to show Free and Pro; this build's own setting when left out. */
+  proOnSale?: boolean;
+}
+
 /** The pricing page. */
-const Pricing: React.FC = () => {
-  usePricingMeta();
+const Pricing: React.FC<PricingProps> = ({ proOnSale = billingProEnabled }) => {
+  usePricingMeta(pricingDescription(proOnSale));
 
   return (
     <PublicShell>
@@ -203,13 +241,19 @@ const Pricing: React.FC = () => {
             Pricing
           </h1>
           <p className="mx-auto max-w-xl text-[17px] leading-relaxed text-text-muted">
-            Start free with unlimited issues. Pay per seat when your team needs
-            more teams, guests or storage.
+            {proOnSale
+              ? 'Free is enough to start with one agent. Pro is priced for the people in the workspace, and your agents do not take a seat.'
+              : 'Start free with unlimited issues. Pay per seat when your team needs more teams, guests or storage.'}
           </p>
         </div>
         <div className={cn(PUBLIC_CONTAINER, 'relative pb-24 sm:pb-32')}>
-          <ul className="grid gap-px overflow-hidden rounded-xl border border-line bg-line lg:grid-cols-3">
-            {PLANS.map((plan) => (
+          <ul
+            className={cn(
+              'grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line',
+              proOnSale ? 'mx-auto max-w-4xl md:grid-cols-2' : 'lg:grid-cols-3'
+            )}
+          >
+            {plansOnSale(proOnSale).map((plan) => (
               <PlanCard key={plan.id} plan={plan} />
             ))}
           </ul>
@@ -230,7 +274,7 @@ const Pricing: React.FC = () => {
             Billing questions
           </h2>
           <dl className="divide-y divide-line border-y border-line">
-            {QUESTIONS.map((item) => (
+            {questions(proOnSale).map((item) => (
               <div key={item.question} className="space-y-2 py-6">
                 <dt className="text-[15px] font-medium text-text">
                   {item.question}
