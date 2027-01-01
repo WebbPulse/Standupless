@@ -124,9 +124,6 @@ android {
                         .get()
                         .asFile.path,
                 )
-                test.testLogging {
-                    events("passed", "skipped", "failed")
-                }
             }
         }
     }
