@@ -51,7 +51,7 @@ const useHomeSearch = (): string => {
 };
 
 const NAV_LINK =
-  'rounded-xs text-[13px] text-text-muted transition-colors hover:text-text';
+  'rounded-xs text-[13px] whitespace-nowrap text-text-muted transition-colors hover:text-text';
 
 /** The top bar: wordmark, section links, a hairline divider and the account actions. */
 export const PublicNav: React.FC = () => {

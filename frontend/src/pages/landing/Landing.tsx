@@ -23,6 +23,9 @@ import {
   LuBot,
   LuCalendarRange,
   LuCode,
+  LuFileText,
+  LuKeyRound,
+  LuListChecks,
   LuColumns3,
   LuGitMerge,
   LuGitPullRequest,
@@ -30,9 +33,9 @@ import {
   LuLayers,
   LuListTodo,
   LuMap,
+  LuMessageSquare,
   LuSearch,
   LuTerminal,
-  LuUsers,
   LuWebhook,
 } from 'react-icons/lu';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
@@ -52,14 +55,16 @@ import { RESUME_STATE } from '../../lib/lastWorkspace';
 import { isAppShell } from '../../lib/shell';
 import { ShellStart } from '../../components/routes/ShellRoutes';
 import { LANDING_PARAM, WORKSPACES_PATH } from '../../lib/paths';
+import AgentSessionPreview from './AgentSessionPreview';
 import AppPreview from './AppPreview';
 
 /** The document title while this page is showing. */
-export const LANDING_TITLE = 'Standupless: issue tracking for software teams';
+export const LANDING_TITLE =
+  'Standupless: an issue tracker built for coding agents';
 
 /** The meta description while this page is showing. */
 export const LANDING_DESCRIPTION =
-  'Standupless is an issue tracker for software teams. Plan cycles, track projects on a roadmap, work from the keyboard and link pull requests to issues.';
+  'Standupless is an issue tracker for software engineers who build with coding agents. Connect agents over MCP or the CLI and follow their work on each issue.';
 
 /** One feature on the home page. */
 interface Feature {
@@ -81,9 +86,9 @@ const FEATURES: Feature[] = [
     body: 'Every issue gets a team key, a status, a priority, labels, an estimate and an assignee. Break big work into sub-issues and link related ones.',
   },
   {
-    icon: <LuUsers className={FEATURE_ICON} />,
-    title: 'Teams',
-    body: 'Each team keeps its own key prefix, workflow statuses, labels and members, so one workspace can hold several ways of working.',
+    icon: <LuFileText className={FEATURE_ICON} />,
+    title: 'Documents',
+    body: 'Write plans and specs in Markdown on a project or initiative. Your agents can read and edit them over MCP or the CLI.',
   },
   {
     icon: <LuCalendarRange className={FEATURE_ICON} />,
@@ -93,12 +98,12 @@ const FEATURES: Feature[] = [
   {
     icon: <LuMap className={FEATURE_ICON} />,
     title: 'Projects and roadmap',
-    body: 'Group issues across teams into projects with a lead, dates and progress, then see every project and cycle on one roadmap.',
+    body: 'Group issues into projects with a lead, dates and progress, then see every project and cycle on one roadmap.',
   },
   {
     icon: <LuColumns3 className={FEATURE_ICON} />,
     title: 'Board, list and saved views',
-    body: 'Switch between a list and a board, filter by any property, and save the views you come back to so the whole team can use them.',
+    body: 'Switch between a list and a board, filter by any property, and save the views you come back to.',
   },
   {
     icon: <LuInbox className={FEATURE_ICON} />,
@@ -107,18 +112,35 @@ const FEATURES: Feature[] = [
   },
 ];
 
-/** The ways into the product from outside the app, for the API section. */
+const POINT_ICON = 'h-4 w-4';
+
+/** One thing agents can do here, for the agents section. */
+interface AgentPoint {
+  icon: React.ReactNode;
+  body: string;
+}
+
+const AGENT_POINTS: AgentPoint[] = [
+  {
+    icon: <LuListChecks className={POINT_ICON} />,
+    body: 'The session shows the plan, steps, questions and result your agent reports.',
+  },
+  {
+    icon: <LuMessageSquare className={POINT_ICON} />,
+    body: 'Reply in the session to answer a question, or ask the agent to stop.',
+  },
+  {
+    icon: <LuKeyRound className={POINT_ICON} />,
+    body: 'Each agent can have its own account and API keys, so its changes carry its name. Agents do not take a paid seat.',
+  },
+  {
+    icon: <LuWebhook className={POINT_ICON} />,
+    body: 'You run the agent. Standupless can send it a signed webhook when a session opens or you reply.',
+  },
+];
+
+/** The ways into the product from outside the app, for the MCP and CLI section. */
 const integrations = (mcpUrl: string): Feature[] => [
-  {
-    icon: <LuCode className={FEATURE_ICON} />,
-    title: 'REST API',
-    body: 'A documented API with workspace API keys for scripts and services.',
-  },
-  {
-    icon: <LuWebhook className={FEATURE_ICON} />,
-    title: 'Webhooks',
-    body: 'Get a signed request when an issue is created, updated or changes status, or when someone comments.',
-  },
   {
     id: 'mcp',
     icon: <LuBot className={FEATURE_ICON} />,
@@ -132,6 +154,16 @@ const integrations = (mcpUrl: string): Feature[] => [
     title: 'CLI',
     body: 'List, create, edit and close issues from your terminal, and get a branch name for one. Every command can print JSON for scripts.',
     code: { text: CLI_INSTALL_PIP, label: 'CLI install command', prompt: true },
+  },
+  {
+    icon: <LuCode className={FEATURE_ICON} />,
+    title: 'REST API',
+    body: 'A documented API with workspace API keys for scripts and services.',
+  },
+  {
+    icon: <LuWebhook className={FEATURE_ICON} />,
+    title: 'Webhooks',
+    body: 'Get a signed request when an issue is created, updated or changes status, or when someone comments.',
   },
 ];
 
@@ -291,7 +323,7 @@ const FeatureGrid: React.FC<{ items: Feature[]; twoUp?: boolean }> = ({
 }) => (
   <ul
     className={cn(
-      'grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2',
+      'grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2',
       !twoUp && 'lg:grid-cols-3'
     )}
   >
@@ -384,12 +416,13 @@ export const LandingContent: React.FC = () => {
               id="hero-title"
               className="max-w-[15ch] text-[44px] leading-[1.02] font-semibold tracking-[-0.045em] text-text sm:text-[64px] lg:text-[80px]"
             >
-              Issues, cycles and projects for software teams
+              An issue tracker built for coding agents
             </h1>
             <p className="mt-6 max-w-xl text-[17px] leading-relaxed text-text-muted sm:text-lg">
-              Standupless is an issue tracker for software engineers. File
-              issues, plan cycles, group work into projects and link pull
-              requests, then check progress in the app instead of in a meeting.
+              Standupless is for software engineers who work alone or in a very
+              small team and build with coding agents. Your agents read and
+              update issues through the MCP server or the CLI, and they do not
+              take a paid seat.
             </p>
             <div className="mt-9 flex flex-wrap items-center gap-3">
               <Link
@@ -414,6 +447,61 @@ export const LandingContent: React.FC = () => {
           </div>
         </section>
 
+        <section id="agents" aria-labelledby="agents-title" className={SECTION}>
+          <div
+            className={cn(
+              SECTION_BODY,
+              'grid grid-cols-1 items-center gap-14 lg:grid-cols-2 lg:gap-20'
+            )}
+          >
+            <div className="space-y-8">
+              <SectionHeading
+                id="agents-title"
+                eyebrow="Agents"
+                title="Follow an agent's work on the issue itself"
+                lead="Delegate an issue to one of your agents, or mention it in a comment, and a session opens on that issue. The assignee stays the same."
+              />
+              <ul className="space-y-3 text-sm text-text-muted">
+                {AGENT_POINTS.map((point) => (
+                  <li key={point.body} className="flex gap-3">
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 shrink-0 text-accent"
+                    >
+                      {point.icon}
+                    </span>
+                    {point.body}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <AgentSessionPreview />
+          </div>
+        </section>
+
+        <section id="api" aria-labelledby="api-title" className={SECTION}>
+          <div className={cn(SECTION_BODY, 'space-y-14')}>
+            <SectionHeading
+              id="api-title"
+              eyebrow="MCP and CLI"
+              title="Connect the coding agent you already use"
+              lead="The MCP server and the CLI work with the same issues, projects and cycles you see in the app. The issue history marks which changes came through each."
+              split
+            />
+            <FeatureGrid items={integrations(mcpServerUrl())} twoUp />
+            <p className="text-sm text-text-muted">
+              Once you are signed in, the MCP and CLI page in settings has the
+              setup for each agent and for the CLI.{' '}
+              <Link
+                to="/register"
+                className="text-text underline-offset-2 hover:underline"
+              >
+                Create an account
+              </Link>
+            </p>
+          </div>
+        </section>
+
         <section
           id="features"
           aria-labelledby="features-title"
@@ -424,48 +512,10 @@ export const LandingContent: React.FC = () => {
               id="features-title"
               eyebrow="Features"
               title="What a workspace holds"
-              lead="Issues, the teams that own them, the cycles and projects they are planned into, and the views and inbox you read them through."
+              lead="Issues, the cycles and projects they are planned into, the documents that explain them, and the views and inbox you read them through."
               split
             />
             <FeatureGrid items={FEATURES} />
-          </div>
-        </section>
-
-        <section
-          id="keyboard"
-          aria-labelledby="keyboard-title"
-          className={SECTION}
-        >
-          <div
-            className={cn(
-              SECTION_BODY,
-              'grid items-center gap-14 lg:grid-cols-2 lg:gap-20'
-            )}
-          >
-            <div className="space-y-10">
-              <SectionHeading
-                id="keyboard-title"
-                eyebrow="Keyboard"
-                title="Every common action has a shortcut"
-                lead="Press Command K or Ctrl K to reach any action from anywhere, or learn the single keys for the ones you use most."
-              />
-              <ul className="divide-y divide-line rounded-xl border border-line">
-                {SHORTCUTS.map((shortcut) => (
-                  <li
-                    key={shortcut.label}
-                    className="flex h-11 items-center justify-between gap-3 px-4 text-sm"
-                  >
-                    <span className="text-text-muted">{shortcut.label}</span>
-                    <span className="flex items-center gap-1">
-                      {shortcut.keys.map((key) => (
-                        <Kbd key={key}>{key}</Kbd>
-                      ))}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <PalettePreview />
           </div>
         </section>
 
@@ -473,7 +523,7 @@ export const LandingContent: React.FC = () => {
           <div
             className={cn(
               SECTION_BODY,
-              'grid items-center gap-14 lg:grid-cols-2 lg:gap-20'
+              'grid grid-cols-1 items-center gap-14 lg:grid-cols-2 lg:gap-20'
             )}
           >
             <div className="order-2 lg:order-1">
@@ -514,26 +564,41 @@ export const LandingContent: React.FC = () => {
           </div>
         </section>
 
-        <section id="api" aria-labelledby="api-title" className={SECTION}>
-          <div className={cn(SECTION_BODY, 'space-y-14')}>
-            <SectionHeading
-              id="api-title"
-              eyebrow="API"
-              title="Reach the same data from your own tools"
-              lead="What you can do in the app, your scripts, your terminal and your AI assistants can do through the API."
-              split
-            />
-            <FeatureGrid items={integrations(mcpServerUrl())} twoUp />
-            <p className="text-sm text-text-muted">
-              Once you are signed in, the MCP and CLI page in settings has the
-              setup for each assistant and for the CLI.{' '}
-              <Link
-                to="/register"
-                className="text-text underline-offset-2 hover:underline"
-              >
-                Create an account
-              </Link>
-            </p>
+        <section
+          id="keyboard"
+          aria-labelledby="keyboard-title"
+          className={SECTION}
+        >
+          <div
+            className={cn(
+              SECTION_BODY,
+              'grid grid-cols-1 items-center gap-14 lg:grid-cols-2 lg:gap-20'
+            )}
+          >
+            <div className="space-y-10">
+              <SectionHeading
+                id="keyboard-title"
+                eyebrow="Keyboard"
+                title="Every common action has a shortcut"
+                lead="Press Command K or Ctrl K to reach any action from anywhere, or learn the single keys for the ones you use most."
+              />
+              <ul className="divide-y divide-line rounded-xl border border-line">
+                {SHORTCUTS.map((shortcut) => (
+                  <li
+                    key={shortcut.label}
+                    className="flex h-11 items-center justify-between gap-3 px-4 text-sm"
+                  >
+                    <span className="text-text-muted">{shortcut.label}</span>
+                    <span className="flex items-center gap-1">
+                      {shortcut.keys.map((key) => (
+                        <Kbd key={key}>{key}</Kbd>
+                      ))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <PalettePreview />
           </div>
         </section>
 
@@ -552,7 +617,8 @@ export const LandingContent: React.FC = () => {
                 Set up a workspace and file your first issue
               </h2>
               <p className="max-w-md text-[15px] text-text-muted">
-                Create an account, name the workspace, add a team and start.
+                Create an account, name the workspace, add a team and connect
+                your agent.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
