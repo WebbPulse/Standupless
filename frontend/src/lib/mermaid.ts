@@ -5,8 +5,9 @@
  * page without one never pays for it.
  *
  * Rendering runs at Mermaid's strict security level, so diagram text cannot
- * carry script or click handlers, and the SVG it answers with has been through
- * Mermaid's own sanitiser. Diagrams are drawn in the palette of the theme the
+ * carry script or click handlers, and the SVG it answers with is built from
+ * shapes and plain text, never the HTML a label was written with. Equations and
+ * the hand-drawn look come from Mermaid's own plugins. Diagrams are drawn in the palette of the theme the
  * page is painted in, and a diagram that does not parse answers with a short
  * error rather than throwing.
  */
@@ -184,15 +185,23 @@ export const shortMermaidError = (error: unknown): string => {
 
 let pending: Promise<MermaidApi> | null = null;
 
+/** Imports the renderer and registers the plugins diagrams may call on. */
+const importMermaid = async (): Promise<MermaidApi> => {
+  const [{ default: api }, { math }, { handDrawn }] = await Promise.all([
+    import('mermaid'),
+    import('@mermaid-js/plugin-math'),
+    import('@mermaid-js/plugin-hand-drawn'),
+  ]);
+  await api.registerPlugins([math, handDrawn]);
+  return api;
+};
+
 /** Loads the renderer once, however often it is asked, retrying after a failure. */
 export const loadMermaid = (): Promise<MermaidApi> => {
-  pending ??= import('mermaid').then(
-    (module) => module.default,
-    (error: unknown) => {
-      pending = null;
-      throw error;
-    }
-  );
+  pending ??= importMermaid().catch((error: unknown) => {
+    pending = null;
+    throw error;
+  });
   return pending;
 };
 
