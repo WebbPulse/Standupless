@@ -46,12 +46,15 @@ ALLOWED_UNROUTED_METHODS = frozenset({"OPTIONS"})
 
 
 def _describe(entry: AccessLogEntry) -> str:
-    """One access log entry as a single line a reader can act on."""
+    """One access log entry as a single line a reader can act on.
+
+    The log records no request path, since a path can carry a share token, so the
+    route key and the request id are what identify the request.
+    """
     route = entry.route_key or "-"
     return (
-        f"{entry.method} {entry.path} -> status {entry.status}, "
-        f"integrationStatus {entry.integration_status}, routeKey {route}, "
-        f"requestId {entry.request_id}"
+        f"{entry.method} routeKey {route} -> status {entry.status}, "
+        f"integrationStatus {entry.integration_status}, requestId {entry.request_id}"
     )
 
 
