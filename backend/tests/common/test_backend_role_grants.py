@@ -169,3 +169,18 @@ def test_the_role_serving_identity_holds_its_tables_and_signing_keys() -> None:
     worker = re.search(r"^\s*worker\s*=\s*\[(.*?)\]$", _local_block(roles, "backend_role_functions"), re.M)
     assert worker, "backend_role_functions declares no worker role"
     assert "!contains(local.backend_api_domains, name)" in worker.group(1)
+
+
+def test_the_users_stream_invokes_the_backend_alias_by_its_full_arn() -> None:
+    """The purge mapping targets the alias ARN, and the api role can read the stream.
+
+    A `name:alias` target plans a change on every run (TF-242), so the qualifier input
+    stays unset.
+    """
+    identity = _source("identity.tf")
+    grant = re.search(r'"ReadTheUsersStream"(.*?)\},', _source("lambda_backend_roles.tf"), re.S)
+
+    assert re.search(r"identity_function_name = local\.backend_enabled \? module\.backend\[0\]\.alias_arn :", identity)
+    assert "identity_function_qualifier" not in identity
+    assert grant, "the api role cannot read the users stream"
+    assert 'module.dynamodb.stream_arns["users"]' in grant.group(1)
