@@ -210,7 +210,7 @@ output "backend_artifact_s3_prefix" {
 }
 
 output "backend_deferred_functions" {
-  description = "Domain functions the backend does not host yet and that stay on their own container functions: the team purge consumers, whose queue URLs push the events worker past Lambda's 4 KB environment because lambda-api merges every worker's environment over the API's."
+  description = "Domain functions the shared backend roles may not run and that stay on their own container functions: the workspaces purge consumer, which writes the users table, while the worker role runs integrations code."
   value       = local.backend_enabled ? local.backend_deferred_functions : []
 }
 
