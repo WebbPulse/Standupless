@@ -379,7 +379,7 @@ def list_issues(
     require_customer_list_reader(context, wanted.needs_customers, sort)
     wanted = resolve_issue_filter(repositories, context.workspace_id, teams, wanted, sort=sort)
     outline = outline_attributes(wanted, sort, limit)
-    person = person_read(repositories, context, wanted, subscribed, teams, outline)
+    person = person_read(repositories, context, wanted, subscribed, teams, outline, limit)
     if person.overflows and subscribed:
         wanted = match_subscriptions(repositories, context, wanted)
         outline = outline_attributes(wanted, sort, limit)

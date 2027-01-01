@@ -249,6 +249,40 @@ def test_a_walk_does_not_read_descriptions(client: TestClient, workspace: str, m
     assert asked and all(names >= OUTLINE_ATTRIBUTES and "body" not in names for names in asked)
 
 
+@pytest.mark.parametrize(
+    ("limit", "calls"),
+    [(3, ["Query whole"]), (2, ["Query whole", "Query outline", "BatchGetItem"])],
+)
+def test_a_person_s_issues_are_outlined_only_past_one_page(
+    client: TestClient, workspace: str, monkeypatch: pytest.MonkeyPatch, limit: int, calls: list[str]
+) -> None:
+    """Three assigned issues that fit the page are read once, and only a longer list is read as outlines."""
+    sign_in(client, OWNER)
+    for index in range(3):
+        create_issue(client, workspace, title=f"Mine {index}", assignee_id=OWNER)
+    original = BaseClient._make_api_call  # pyright: ignore[reportPrivateUsage]
+    made: list[str] = []
+
+    def noted(self: BaseClient, operation_name: str, api_params: dict[str, Any]) -> Any:
+        """Make the call, noting the reads of the person's issues and of a page in full."""
+        if operation_name == "BatchGetItem" and any(name.endswith("-issues") for name in api_params["RequestItems"]):
+            made.append(operation_name)
+        if api_params.get("IndexName") == "ws_assignee-updated_at-index":
+            made.append(f"{operation_name} {'outline' if 'ProjectionExpression' in api_params else 'whole'}")
+        return original(self, operation_name, api_params)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(BaseClient, "_make_api_call", noted)
+        response = client.get(
+            f"/api/workspaces/{workspace}/issues",
+            params={"sort": "priority_desc", "assignee_id": "me", "limit": limit},
+        )
+
+    assert response.status_code == 200, response.text
+    assert len(response.json()["issues"]) == limit
+    assert made == calls
+
+
 def test_an_issue_closed_to_the_caller_after_the_walk_is_left_out(
     client: TestClient, workspace: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

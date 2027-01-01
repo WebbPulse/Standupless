@@ -42,6 +42,7 @@ def person_read(
     subscribed: bool,
     teams: list[str],
     attributes: Optional[Collection[str]] = None,
+    page: int = 0,
 ) -> PersonRead:
     """The candidate rows of a person-keyed list, unless the person holds more than one read takes.
 
@@ -57,6 +58,9 @@ def person_read(
         teams: The teams the caller may read.
         attributes: What to read of each issue in an index that holds the issues
             themselves, or `None` for all of it.
+        page: The page size asked for. A person with no more assigned issues than
+            this has them read whole in one query, since an outline would only
+            have the same issues read again in full.
 
     Returns:
         The rows, or none of them with whether the index held too many.
@@ -70,8 +74,14 @@ def person_read(
         return PersonRead(issue_keyed_reads.keyed_rows(repositories, context, wanted, subscribed, teams))
     outlined = False
     if not subscribed and creator is None and assignee is not None:
-        outlined = attributes is not None
-        rows = repositories.issues.iter_for_assignee(workspace_id, assignee, max_items=window, attributes=attributes)
+        rows = repositories.issues.iter_for_assignee(
+            workspace_id, assignee, max_items=window if attributes is None else min(page + 1, window)
+        )
+        outlined = attributes is not None and len(rows) > page
+        if outlined:
+            rows = repositories.issues.iter_for_assignee(
+                workspace_id, assignee, max_items=window, attributes=attributes
+            )
         if len(rows) > cap:
             return PersonRead(None, overflows=True)
     else:
