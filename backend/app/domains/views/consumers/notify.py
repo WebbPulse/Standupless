@@ -96,7 +96,7 @@ from app.common.issue_rules import COMPLETED_CATEGORIES
 from app.common.notification_pause import bypasses_hold, held_until
 from app.common.project_update_report import report_for_item
 from app.common.push import deliver_push, wants_push
-from app.common.stream_deadline import deadline_stream_router
+from app.common.stream_deadline import current_deadline, deadline_stream_router
 from app.common.team_privacy import person_can_see_initiative, person_can_see_team
 from app.common.trash_stream import touches_trash
 from app.common.triage_duty import duty_notified
@@ -1532,13 +1532,14 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     """
     repositories = _GRANT.narrow(repositories)
     if is_digest_flush(record):
-        flush_due(repositories)
-        flush_due_chats(repositories)
+        deadline = current_deadline()
+        flush_due(repositories, deadline=deadline)
+        flush_due_chats(repositories, deadline=deadline)
         from app.domains.views.consumers import due_reminders, issue_reminders, pulse_digest, standups
         from app.domains.views.consumers.project_reminders import run_reminders, sweep_due
 
         now = datetime.now(timezone.utc)
-        issue_reminders.run_issue_reminders(repositories, now)
+        issue_reminders.run_issue_reminders(repositories, now, deadline=deadline)
         if sweep_due(repositories, now):
             run_reminders(repositories, now)
         if standups.sweep_due(repositories, now):
