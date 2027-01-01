@@ -290,6 +290,27 @@ describe('readPageRun', () => {
     expect(run.paging.unread).toEqual({ 'user-1': 18, none: 9 });
   });
 
+  it('keeps the status counts of a list paged by status group, less the rows read', async () => {
+    listIssues.mockResolvedValueOnce({
+      issues: [issue('a', 'todo'), { ...issue('b', 'doing'), in_triage: true }],
+      next_cursor: 'c1',
+      total: 9,
+      total_is_lower_bound: false,
+      status_totals: { triage: 1, todo: 5, doing: 3 },
+    });
+
+    const run = await readPageRun(
+      'ws-1',
+      { subscriber_id: 'me', totals_by: 'status' },
+      null,
+      1,
+      2,
+      signal
+    );
+
+    expect(run.paging.unread).toEqual({ triage: 0, todo: 4, doing: 3 });
+  });
+
   it('keeps the Focus section counts, less the rows read in each section the server named', async () => {
     listIssues
       .mockResolvedValueOnce({

@@ -9,7 +9,8 @@ import pytest
 
 from app.common.db.dynamo.issues import Issue
 from app.common.issue_filters import build_issue_filter
-from app.common.issue_focus import focus_section_of, order_by_focus, person_scoped
+from app.common.issue_focus import focus_section_of, order_by_focus
+from app.common.issue_person_pages import person_scoped
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 
