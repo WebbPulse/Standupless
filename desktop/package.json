@@ -30,16 +30,16 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.12",
-    "electron": "45.7.0",
+    "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "eslint": "10.17.0",
     "globals": "17.15.0",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0"
+    "typescript-eslint": "8.76.0"
   },
   "overrides": {
-    "tar": "8.1.5",
+    "tar": "8.2.1",
     "minimatch@>=7.0.0 <11.0.8": "11.0.25",
     "semver@>=7.0.0 <7.8.6": "7.8.6"
   }

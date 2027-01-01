@@ -18,7 +18,7 @@ standupless = "standupless_cli.main:run"
 
 [dependency-groups]
 dev = [
-  "datamodel-code-generator==0.111.0",
+  "datamodel-code-generator==0.115.0",
   "pytest>=9.1.1",
   "pytest-cov>=7.1.0",
   "pytest-xdist>=3.8.0",
@@ -30,7 +30,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.12.10,<0.14"]
+requires = ["uv_build>=0.12.10,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
