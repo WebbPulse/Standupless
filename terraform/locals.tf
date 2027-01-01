@@ -22,6 +22,8 @@ locals {
 
   same_origin_api = var.same_origin_api_enabled && local.custom_domain
 
+  origin_verify_header = "X-Standupless-Origin-Verify"
+
   frontend_url = module.frontend.frontend_url
   api_url      = module.api.api_url
 

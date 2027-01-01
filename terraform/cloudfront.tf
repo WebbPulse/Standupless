@@ -90,6 +90,10 @@ module "frontend" {
     domain_name = "api.${local.domain_name}"
   } : null
 
+  api_origin_custom_headers = local.same_origin_api ? {
+    (local.origin_verify_header) = random_password.origin_verify[0].result
+  } : {}
+
   origin_request_policy_id = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
 
   security_headers = {
