@@ -1,10 +1,12 @@
 /**
  * The layout route between the workspace provider and every page under
  * `/w/:slug`. Each page renders its own {@link WorkspaceShell}, so anything
- * that must outlive a page change lives here instead: the shortcut registry,
- * the command palette, the peek pane, the one create issue dialog, the create
- * team dialog, the create project and initiative dialogs, the Leave workspace confirmation, the shortcut help overlay, the shared team list, the mention
- * directory and the one toast stack every page raises notices into.
+ * that must outlive a page change lives here instead: the workspace frame with
+ * its sidebar, the shortcut registry, the command palette, the peek pane, the
+ * one create issue dialog, the create team dialog, the create project and
+ * initiative dialogs, the Leave workspace confirmation, the shortcut help
+ * overlay, the shared team list, the mention directory and the one toast stack
+ * every page raises notices into.
  *
  * It also records the workspace as the one this browser last opened, which
  * the home page resumes for a signed in visitor, and the last page outside
@@ -108,6 +110,7 @@ import { Toaster } from '../ui/toast';
 import CustomizeSidebarDialog from './CustomizeSidebarDialog';
 import LeaveWorkspaceProvider from './LeaveWorkspaceProvider';
 import { PeekProvider } from './PeekPane';
+import WorkspaceFrame from './WorkspaceFrame';
 import WorkspaceShell from './WorkspaceShell';
 import { estimateOptionsOf } from '../../lib/validation';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
@@ -464,11 +467,13 @@ const WorkspaceOverlays: React.FC = () => {
                   <PeekProvider>
                     <Toaster />
                     <OfflineBanner />
-                    <RouteErrorBoundary fallback={WorkspaceRouteError}>
-                      <Suspense fallback={<WorkspacePageLoading />}>
-                        <Outlet />
-                      </Suspense>
-                    </RouteErrorBoundary>
+                    <WorkspaceFrame>
+                      <RouteErrorBoundary fallback={WorkspaceRouteError}>
+                        <Suspense fallback={<WorkspacePageLoading />}>
+                          <Outlet />
+                        </Suspense>
+                      </RouteErrorBoundary>
+                    </WorkspaceFrame>
 
                     {workspace !== null && (
                       <>
