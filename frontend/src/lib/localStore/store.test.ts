@@ -20,8 +20,13 @@ import {
   syncReference,
   type FakeTeam,
 } from '../../test/localStore';
-import { openLocalDatabase } from './database';
-import { LOCAL_STORE_SCHEMA_VERSION, localStoreName } from './names';
+import { BODIES_STORE, openLocalDatabase } from './database';
+import { estimateBytes } from './eviction';
+import {
+  LOCAL_STORE_SCHEMA_VERSION,
+  changeChannelName,
+  localStoreName,
+} from './names';
 import { PULL_FALLBACK_DOWN_MS } from './puller';
 import type { IssueRead } from '../../types/Api';
 import {
@@ -108,6 +113,70 @@ const storedBodyKeys = async (): Promise<string[]> => {
   const snapshot = await db.read();
   db.close();
   return snapshot.bodies.map((entry) => entry.key).sort();
+};
+
+/**
+ * Runs one request against the stored descriptions as they are on disk,
+ * without the store's own parsing.
+ *
+ * @param run - Makes the request.
+ * @returns The request's result.
+ */
+const onStoredBodies = <T>(
+  run: (bodies: IDBObjectStore) => IDBRequest<T>
+): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const open = factory.open(localStoreName(USER, WS));
+    open.onerror = () => {
+      reject(open.error ?? new Error('Could not open the store'));
+    };
+    open.onsuccess = () => {
+      const db = open.result;
+      const transaction = db.transaction(BODIES_STORE, 'readwrite');
+      const request = run(transaction.objectStore(BODIES_STORE));
+      transaction.oncomplete = () => {
+        db.close();
+        resolve(request.result);
+      };
+      transaction.onerror = () => {
+        db.close();
+        reject(transaction.error ?? new Error('The request failed'));
+      };
+    };
+  });
+
+/**
+ * Opens a leading tab that caches a description of a closed issue in `ops`
+ * and then evicts the issue's row, keeping the description.
+ *
+ * @returns The store.
+ */
+const openWithEvictedRow = async (): Promise<LocalStore> => {
+  const ops = source.teams['ops'];
+  if (ops === undefined) throw new Error('ops is missing');
+  ops.closed = [
+    syncIssue('o9', 'ops', {
+      cancelled_at: '2026-12-01T00:00:00Z',
+      title: 'x'.repeat(4000),
+    }),
+  ];
+  const first = await openTab();
+  await first.whenIdle();
+  await first.requestClosed('ops');
+  await first.rememberBody('o9', 'v1', 'Ops secret');
+  await first.rememberBody('e1', 'v1', 'Eng note');
+  const held = [
+    ...first.mirror.issues.values(),
+    ...first.mirror.bodies.values(),
+  ].reduce((sum, value) => sum + estimateBytes(value), 0);
+  first.close();
+
+  const store = await openTab({ budgetBytes: held - 1000 });
+  await store.whenIdle();
+  expect(store.mirror.issues.has('o9')).toBe(false);
+  expect(store.readBody('o9', 'v1')).toBe('Ops secret');
+  expect(await storedBodyKeys()).toEqual(['e1:v1', 'o9:v1']);
+  return store;
 };
 
 beforeEach(() => {
@@ -396,6 +465,75 @@ describe('LocalStore bodies', () => {
       expect(leader.readBody('e1', 'v1')).toBe('From follower');
     });
   });
+
+  it('stores every description under its issue’s team', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    await store.rememberBody('e1', 'v1', 'Eng note');
+    await store.rememberBody('o1', 'v1', 'Ops note');
+
+    expect(await onStoredBodies((bodies) => bodies.getAll())).toMatchObject([
+      { id: 'e1', team_id: 'eng' },
+      { id: 'o1', team_id: 'ops' },
+    ]);
+  });
+
+  it('stores nothing for an issue it does not hold', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    await store.rememberBody('unknown', 'v1', 'No team');
+
+    expect(store.readBody('unknown', 'v1')).toBeNull();
+    expect(await onStoredBodies((bodies) => bodies.count())).toBe(0);
+  });
+
+  it('leaves out another tab’s description of an issue the leader does not hold', async () => {
+    const leader = await openTab();
+    await leader.whenIdle();
+    const entry = { body_version: 'v1', body: 'Text', last_read_at: 1 };
+
+    hub.open(changeChannelName(USER, WS)).post({
+      type: 'propose-bodies',
+      upsert: [
+        { ...entry, key: 'gone:v1', id: 'gone', team_id: 'ops' },
+        { ...entry, key: 'e1:v1', id: 'e1', team_id: 'ops' },
+      ],
+    });
+
+    await vi.waitFor(() => {
+      expect(leader.mirror.bodies.get('e1:v1')?.team_id).toBe('eng');
+    });
+    expect(leader.mirror.bodies.has('gone:v1')).toBe(false);
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('deletes stored descriptions that name no team, without another bootstrap', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    await first.rememberBody('e1', 'v1', 'Eng note');
+    first.close();
+    await onStoredBodies((bodies) =>
+      bodies.put({
+        key: 'o1:v1',
+        id: 'o1',
+        body_version: 'v1',
+        body: 'Ops secret',
+        last_read_at: 1,
+      })
+    );
+    const pagesBefore = source.pageCalls.length;
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(await onStoredBodies((bodies) => bodies.getAllKeys())).toEqual([
+      'e1:v1',
+    ]);
+    expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(source.pageCalls).toHaveLength(pagesBefore);
+  });
 });
 
 describe('LocalStore change pull', () => {
@@ -545,6 +683,136 @@ describe('LocalStore change pull', () => {
     expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3']);
     expect(store.readBody('o1', 'v1')).toBeNull();
     expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('purges a removed team’s description whose issue row was already evicted', async () => {
+    const store = await openWithEvictedRow();
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c2' }],
+        teams_removed: ['ops'],
+      })
+    );
+
+    await store.pull();
+
+    expect(store.readBody('o9', 'v1')).toBeNull();
+    expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(await onStoredBodies((bodies) => bodies.getAllKeys())).toEqual([
+      'e1:v1',
+    ]);
+  });
+
+  it('drops the description of a removed issue whose row was already evicted', async () => {
+    const store = await openWithEvictedRow();
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'c2' },
+          { team_id: 'ops', cursor: 'c2', removed_ids: ['o9'] },
+        ],
+      })
+    );
+
+    await store.pull();
+
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('keeps a moved issue’s description under its new team', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.rememberBody('o1', 'v1', 'Moved note');
+    source.feed.push(
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c2',
+            issues: [syncIssue('o1', 'eng', { revision: 2 })],
+          },
+        ],
+        teams_removed: ['ops'],
+      })
+    );
+    await store.pull();
+
+    expect(store.readBody('o1', 'v1')).toBe('Moved note');
+    expect(await onStoredBodies((bodies) => bodies.getAll())).toMatchObject([
+      { id: 'o1', team_id: 'eng' },
+    ]);
+
+    source.feed.push(syncChanges({ teams_removed: ['eng'] }));
+    await store.pull();
+
+    expect(store.readBody('o1', 'v1')).toBeNull();
+    expect(await storedBodyKeys()).toEqual([]);
+  });
+
+  it('drops a description only a follower holds when its team is removed', async () => {
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b' });
+    await leader.whenIdle();
+    follower.mirror.apply({
+      kind: 'bodies',
+      upsert: [
+        {
+          key: 'o1:v1',
+          id: 'o1',
+          team_id: 'ops',
+          body_version: 'v1',
+          body: 'Ops secret',
+          last_read_at: 1,
+        },
+      ],
+      remove: [],
+    });
+    source.feed.push(syncChanges({ teams_removed: ['ops'] }));
+
+    await leader.pull();
+
+    await vi.waitFor(() => {
+      expect(follower.mirror.teams.has('ops')).toBe(false);
+    });
+    expect(follower.readBody('o1', 'v1')).toBeNull();
+  });
+
+  it('drops descriptions of issues a resync no longer reads', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.rememberBody('e1', 'v1', 'Kept');
+    await store.rememberBody('e2', 'v1', 'Gone');
+    await store.rememberBody('o1', 'v1', 'Ops note');
+    const eng = source.teams['eng'];
+    if (eng === undefined) throw new Error('eng is missing');
+    eng.active = [syncIssue('e1', 'eng')];
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'stale', resync_required: true }],
+      })
+    );
+
+    await store.pull();
+
+    expect(await storedBodyKeys()).toEqual(['e1:v1', 'o1:v1']);
+  });
+
+  it('drops descriptions of teams a repeated bootstrap no longer lists', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    await first.rememberBody('o1', 'v1', 'Ops secret');
+    await first.rememberBody('e1', 'v1', 'Eng note');
+    first.close();
+    const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+    await db.write({ deleteTeamIds: ['eng'] });
+    db.close();
+    delete source.teams['ops'];
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(store.readBody('o1', 'v1')).toBeNull();
     expect(await storedBodyKeys()).toEqual(['e1:v1']);
   });
 

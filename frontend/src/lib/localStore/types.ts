@@ -42,10 +42,15 @@ export const StoreMetaSchema = z.object({
 /** What the store knows about itself. */
 export type StoreMeta = z.infer<typeof StoreMetaSchema>;
 
-/** One cached issue description, keyed by issue id and the body version it was read at. */
+/**
+ * One cached issue description, keyed by issue id and the body version it was
+ * read at. It names its issue's team itself, so losing the team drops it even
+ * when the issue's row was evicted first.
+ */
 export const BodyEntrySchema = z.object({
   key: z.string().min(1),
   id: z.string().min(1),
+  team_id: z.string().min(1),
   body_version: z.string(),
   body: z.string(),
   last_read_at: z.number(),
