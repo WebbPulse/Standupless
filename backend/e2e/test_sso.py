@@ -24,11 +24,14 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 
 import httpx
 import pytest
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser
 
 WRITES = pytest.mark.e2e_writes
 
@@ -240,16 +243,21 @@ def sso_workspace(api: Any, e2e_env: Any, schedule_workspace_deletion: Any) -> I
     schedule_workspace_deletion(workspace["id"])
 
 
-@WRITES
-def test_oidc_sign_in_joins_tests_and_requires_sso(
-    api: Any, e2e_env: Any, keycloak: str, sso_workspace: dict[str, Any]
-) -> None:
-    """A first sign-in through Keycloak joins the workspace, and an admin's own test unlocks requiring it."""
-    api_base = e2e_env.api_base_url.rstrip("/")
-    workspace_id = sso_workspace["id"]
-    base = f"/api/workspaces/{workspace_id}/sso"
-    domain = f"{secrets.token_hex(5)}.sso-e2e.test"
+@contextlib.contextmanager
+def _connected_provider(api: Any, api_base: str, keycloak: str, workspace_id: str, domain: str) -> Iterator[Provider]:
+    """Connect a workspace to a throwaway provider over OIDC, and undo both afterwards.
 
+    Args:
+        api: The workspace owner's API client.
+        api_base: The API origin the callback lives on.
+        keycloak: The local provider's base URL.
+        workspace_id: The workspace to connect.
+        domain: The email domain to verify for it.
+
+    Yields:
+        The provider, with its domain verified and its connection saved.
+    """
+    base = f"/api/workspaces/{workspace_id}/sso"
     settings = api.get(base)
     assert settings.status_code == 200, settings.text[:300]
     redirect_uri = settings.json()["service_provider"]["oidc_redirect_uri"]
@@ -279,7 +287,25 @@ def test_oidc_sign_in_joins_tests_and_requires_sso(
         assert provider.client_secret not in saved.text
         assert saved.json()["connection"]["has_client_secret"] is True
         assert saved.json()["can_require"] is False
+        yield provider
+    finally:
+        api.put(f"{base}/policy", json={"require_sso": False})
+        api.delete(f"{base}/connection")
+        api.delete(f"{base}/domains/{domain}")
+        provider.delete()
 
+
+@WRITES
+def test_oidc_sign_in_joins_tests_and_requires_sso(
+    api: Any, e2e_env: Any, keycloak: str, sso_workspace: dict[str, Any]
+) -> None:
+    """A first sign-in through Keycloak joins the workspace, and an admin's own test unlocks requiring it."""
+    api_base = e2e_env.api_base_url.rstrip("/")
+    workspace_id = sso_workspace["id"]
+    base = f"/api/workspaces/{workspace_id}/sso"
+    domain = f"{secrets.token_hex(5)}.sso-e2e.test"
+
+    with _connected_provider(api, api_base, keycloak, workspace_id, domain) as provider:
         too_early = api.put(f"{base}/policy", json={"require_sso": True})
         assert too_early.status_code == 409
 
@@ -342,11 +368,43 @@ def test_oidc_sign_in_joins_tests_and_requires_sso(
                 lifted = alice.put(f"{base}/policy", json={"require_sso": False})
                 assert lifted.status_code == 200
                 assert lifted.json()["require_sso"] is False
-    finally:
-        api.put(f"{base}/policy", json={"require_sso": False})
-        api.delete(f"{base}/connection")
-        api.delete(f"{base}/domains/{domain}")
-        provider.delete()
+
+
+@WRITES
+def test_sso_from_the_web_app_starts_on_the_api_host_and_signs_in(
+    api: Any, browser: Browser, e2e_env: Any, keycloak: str, sso_workspace: dict[str, Any]
+) -> None:
+    """The sign-in page starts at the API host, whose state cookie the provider's callback reads.
+
+    The web app sends its other calls to its own origin. Cookies on localhost ignore the
+    port, so this stack would accept a start sent there; the request's host is the proof.
+    """
+    api_base = e2e_env.api_base_url.rstrip("/")
+    workspace_id = sso_workspace["id"]
+    domain = f"{secrets.token_hex(5)}.sso-e2e.test"
+    with _connected_provider(api, api_base, keycloak, workspace_id, domain) as provider:
+        context = browser.new_context(base_url=e2e_env.web_base_url)
+        context.set_default_timeout(e2e_env.browser_timeout_ms)
+        with contextlib.closing(context):
+            page = context.new_page()
+            sent: list[str] = []
+            page.on("request", lambda request: sent.append(f"{request.method} {request.url}"))
+            page.goto("/login")
+            page.get_by_test_id("login-sso").click()
+            page.get_by_test_id("login-email").fill(provider.email)
+            page.get_by_test_id("login-submit").click()
+
+            page.wait_for_url(f"{provider.issuer}/**")
+            page.locator("#kc-form-login input[name=username]").fill(provider.email)
+            page.locator("#kc-form-login input[name=password]").fill(provider.password)
+            page.locator("#kc-form-login [type=submit]").click()
+            page.wait_for_url(re.compile(rf"/w/{re.escape(sso_workspace['slug'])}(/|$|\?)"))
+
+            starts = [entry for entry in sent if entry.endswith("/auth/sso/start")]
+            assert starts == [f"POST {api_base}/api/auth/sso/start"]
+            assert any(f" {e2e_env.web_base_url.rstrip('/')}/api/" in entry for entry in sent), (
+                "the web app made no same-origin API call, so this stack does not serve it that way"
+            )
 
 
 @WRITES

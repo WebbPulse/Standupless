@@ -6,7 +6,8 @@ page-budget cases build their own long-lived context on the Chrome for Testing b
 they install the same rules here, enforced through the Chrome DevTools Protocol instead of
 Playwright routing. Playwright turns off the HTTP cache of every context that has a route,
 whatever the route matches, which made each measured load download every asset again. A
-DevTools `Fetch` pattern limited to the API leaves the cache on. The guard is defence in
+DevTools `Fetch` pattern limited to the API, on its own host and under the web origin's `/api`,
+leaves the cache on. The guard is defence in
 depth: the production e2e user is a server-side viewer, and the server refuses its writes.
 """
 
@@ -84,10 +85,10 @@ def guard_if_read_only(context: GuardableContext, env: E2EEnvironment) -> bool:
     if browser is None:
         msg = "the read-only guard needs a context that belongs to a launched browser"
         raise RuntimeError(msg)
-    guard = ReadOnlyRouteGuard.for_api(env.api_base_url)
+    guard = ReadOnlyRouteGuard.for_api(env.api_base_url, env.web_base_url)
     session = browser.new_browser_cdp_session()
     session.on("Fetch.requestPaused", paused_request_handler(session, guard))
-    session.send("Fetch.enable", {"patterns": [{"urlPattern": api_url_pattern(guard.api_base_url)}]})
+    session.send("Fetch.enable", {"patterns": [{"urlPattern": api_url_pattern(base)} for base in guard.base_urls]})
     setattr(context, GUARD_ATTRIBUTE, guard)
     return True
 
@@ -96,7 +97,7 @@ def api_url_pattern(api_base_url: str) -> str:
     """The DevTools URL pattern that pauses every request to the API.
 
     Args:
-        api_base_url: The API origin, with any path prefix the routes sit under.
+        api_base_url: One base URL API routes sit under, with any path prefix.
 
     Returns:
         A prefix pattern with the base URL's own wildcard characters escaped.

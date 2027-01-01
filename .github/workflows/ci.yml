@@ -554,7 +554,7 @@ jobs:
       aws-region: us-west-2
       frontend-directory: frontend
       frontend-build-env-json: >-
-        {"VITE_API_URL": "http://localhost:8000"}
+        {"VITE_API_URL": "http://localhost:8000", "VITE_DATA_API_URL": "/api"}
       preview-command: npx vite preview --host localhost --port 5173
       web-base-url: http://localhost:5173
       backend-env-json: >-

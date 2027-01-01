@@ -14,6 +14,7 @@ import pytest
 from webbpulse.e2e import E2EEnvironment
 from webbpulse.e2e.browser import GUARD_ATTRIBUTE, ReadOnlyRouteGuard, is_read_only_guarded
 
+WEB = "https://app.example.test"
 API = "https://api.example.test"
 
 
@@ -127,7 +128,7 @@ def _env(*, read_only: bool, signed_in: bool) -> E2EEnvironment:
     return E2EEnvironment(
         environment="production",
         api_base_url=API,
-        web_base_url="https://app.example.test",
+        web_base_url=WEB,
         aws_region="us-west-2",
         api_id="api",
         access_log_group="/aws/api",
@@ -151,11 +152,13 @@ def _guarded_session() -> _FakeSession:
 
 
 def test_a_signed_in_read_only_run_guards_the_context() -> None:
-    """Only API requests are paused, and `sign_in` recognises the guard."""
+    """Only API requests are paused, on both hosts that serve them, and `sign_in` recognises the guard."""
     browser = _FakeBrowser()
     context = _FakeContext(browser)
     assert ros.guard_if_read_only(context, _env(read_only=True, signed_in=True)) is True
-    assert browser.session.commands == [("Fetch.enable", {"patterns": [{"urlPattern": f"{API}*"}]})]
+    assert browser.session.commands == [
+        ("Fetch.enable", {"patterns": [{"urlPattern": f"{API}*"}, {"urlPattern": f"{WEB}/api*"}]})
+    ]
     assert is_read_only_guarded(_FakePage(context))
 
 
@@ -169,6 +172,17 @@ def test_paused_reads_continue_and_paused_writes_fail() -> None:
     assert session.pause("POST", f"{API}.elsewhere.test/api") == continued
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert session.pause(method, f"{API}/api/workspaces/w1/issues") == blocked
+
+
+def test_paused_same_origin_writes_fail() -> None:
+    """A write sent through the web origin's `/api` is refused like one sent to the API host."""
+    session = _guarded_session()
+    blocked = ("Fetch.failRequest", {"requestId": "r1", "errorReason": "BlockedByClient"})
+    continued = ("Fetch.continueRequest", {"requestId": "r1"})
+    assert session.pause("GET", f"{WEB}/api/workspaces") == continued
+    assert session.pause("POST", f"{WEB}/api-docs") == continued
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        assert session.pause(method, f"{WEB}/api/workspaces/w1/issues") == blocked
 
 
 def test_a_request_that_expired_with_its_page_is_ignored_and_other_errors_surface() -> None:

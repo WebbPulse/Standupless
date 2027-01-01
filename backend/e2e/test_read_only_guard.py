@@ -163,7 +163,7 @@ def guarded(playwright: Any, e2e_env: E2EEnvironment) -> Iterator[GuardedBrowser
         web = stack.enter_context(RecordingServer(redirect_to=f"{api.url}/api/redirected"))
         browser = playwright.chromium.launch(channel=e2e_env.browser_channel or None)
         stack.callback(browser.close)
-        env = replace(e2e_env, api_base_url=api.url, read_only=True, read_only_signed_in=True)
+        env = replace(e2e_env, api_base_url=api.url, web_base_url=web.url, read_only=True, read_only_signed_in=True)
         context = browser.new_context()
         assert guard_if_read_only(context, env) is True
         yield GuardedBrowser(context, web, api)
@@ -199,3 +199,14 @@ def test_writes_from_workers_popups_beacons_and_redirects_are_blocked(guarded: G
 
     assert ("POST", "/redirect") in guarded.web.requests
     assert guarded.writes() == []
+
+
+def test_same_origin_writes_are_blocked(guarded: GuardedBrowser) -> None:
+    """No mutating request reaches the API routes the web origin serves under `/api`."""
+    page = guarded.context.new_page()
+    page.goto(f"{guarded.web.url}/")
+    outcomes = page.evaluate(SEND_EACH_METHOD, guarded.web.url)
+
+    assert outcomes["GET"] == 200
+    assert {outcomes[method] for method in ("POST", "PUT", "PATCH", "DELETE")} == {"blocked"}
+    assert [request for request in guarded.web.requests if request[1] == "/api/issues"] == [("GET", "/api/issues")]
