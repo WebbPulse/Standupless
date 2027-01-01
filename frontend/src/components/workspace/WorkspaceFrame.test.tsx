@@ -9,7 +9,13 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect, useState } from 'react';
 import type React from 'react';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import {
+  Link,
+  MemoryRouter,
+  Route,
+  Routes,
+  useNavigate,
+} from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   resetSidebarLayout,
@@ -111,6 +117,7 @@ const Framed: React.FC = () => (
         element={
           <WorkspaceShell title="Inbox">
             <p>inbox body</p>
+            <Link to="/w/acme/settings/labels">Go to labels</Link>
           </WorkspaceShell>
         }
       />
@@ -119,6 +126,7 @@ const Framed: React.FC = () => (
         element={
           <WorkspaceShell title="Labels">
             <p>labels body</p>
+            <Link to="/w/acme/inbox">Back to inbox</Link>
           </WorkspaceShell>
         }
       />
@@ -208,5 +216,35 @@ describe('WorkspaceFrame', () => {
     expect(screen.queryByTestId('sidebar')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(screen.getByTestId('sidebar')).toBeInTheDocument();
+  });
+
+  it('keeps the drawer closed on returning to the page it was left open on', () => {
+    renderAt('/w/acme/inbox');
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    expect(
+      screen.getByRole('dialog', { name: 'Navigation' })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Go to labels'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByText('Back to inbox'));
+
+    expect(screen.getByText('inbox body')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('forgets the hover overlay once the sidebar is pinned', () => {
+    act(() => setSidebarCollapsed(true));
+    renderAt('/w/acme/inbox');
+    fireEvent.mouseEnter(screen.getByTestId('sidebar-hover-zone'));
+    expect(screen.getByTestId('sidebar-peek')).toBeInTheDocument();
+
+    act(() => setSidebarCollapsed(false));
+    expect(screen.getByTestId('sidebar-frame')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Go to labels'));
+    act(() => setSidebarCollapsed(true));
+
+    expect(screen.getByTestId('sidebar-hover-zone')).toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-peek')).toBeNull();
   });
 });

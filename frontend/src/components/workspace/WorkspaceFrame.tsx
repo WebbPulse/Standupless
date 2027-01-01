@@ -21,6 +21,9 @@
  * states fill the screen. The elements stay in place, so the page inside is
  * not mounted afresh when the workspace arrives.
  *
+ * The frame outlives the pages, so a change of address closes the drawer for
+ * good, and the hover overlay is forgotten once the sidebar is pinned open.
+ *
  * The frame is positioned and clips, and so is the sidebar's column, so an
  * absolutely positioned element anywhere inside, such as a visually hidden
  * live region below the fold of the sidebar, can never stretch the app shell
@@ -64,6 +67,7 @@ export const WorkspaceFrame: React.FC<WorkspaceFrameProps> = ({ children }) => {
   const inSettings = underSettingsLayout || isSettingsPath(location.pathname);
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const drawerOpen = openedAt === location.pathname;
+  if (openedAt !== null && !drawerOpen) setOpenedAt(null);
   const closeDrawer = () => {
     setOpenedAt(null);
   };
@@ -72,6 +76,7 @@ export const WorkspaceFrame: React.FC<WorkspaceFrameProps> = ({ children }) => {
   const { collapsed, setCollapsed } = layout;
   const [peeking, setPeeking] = useState(false);
   const showPeek = collapsed && peeking;
+  if (peeking && (!collapsed || workspace === null)) setPeeking(false);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -97,7 +102,6 @@ export const WorkspaceFrame: React.FC<WorkspaceFrameProps> = ({ children }) => {
         setOpenedAt(location.pathname);
       },
       expand: () => {
-        setPeeking(false);
         setCollapsed(false);
       },
     }),
