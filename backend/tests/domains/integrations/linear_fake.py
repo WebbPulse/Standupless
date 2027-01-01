@@ -6,7 +6,8 @@ Connections page by `first` and an opaque `after` cursor, and nested connections
 page by `nested_page_size`, so pagination at both levels is exercised. A key not
 in `keys` is refused the way Linear refuses one, and `rate_limit_next` answers
 that many requests with HTTP 429 and a reset time before serving again. An
-operation in `rejected_operations` is refused as a schema mismatch.
+operation in `rejected_operations` is refused as a schema mismatch, and one in
+`forbidden_operations` as something the accepted key may not read.
 
 The module is standard library only apart from `transport`, which builds an
 `httpx` transport lazily, so the e2e group can run `serve` without the backend's
@@ -53,10 +54,12 @@ class FakeLinear:
     initiatives: list[dict[str, Any]] = field(default_factory=list)
     project_relations: list[dict[str, Any]] = field(default_factory=list)
     customers: list[dict[str, Any]] = field(default_factory=list)
+    customer_needs: list[dict[str, Any]] = field(default_factory=list)
     states: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     templates: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     labels: list[dict[str, Any]] = field(default_factory=list)
     rejected_operations: set[str] = field(default_factory=set)
+    forbidden_operations: set[str] = field(default_factory=set)
     nested_page_size: int = 50
     rate_limit_next: int = 0
     requests: list[Request] = field(default_factory=list)
@@ -91,6 +94,8 @@ class FakeLinear:
         if operation in self.rejected_operations:
             message = f"Cannot query field on type Query in {operation}"
             return 400, {}, {"errors": [{"message": message, "extensions": {"code": "GRAPHQL_VALIDATION_FAILED"}}]}
+        if operation in self.forbidden_operations:
+            return 200, {}, {"errors": [{"message": "Forbidden", "extensions": {"code": "FORBIDDEN"}}], "data": None}
         if handler is None:
             return 400, {}, {"errors": [{"message": f"Unknown operation {operation}"}]}
         return 200, {}, {"data": handler(variables)}
@@ -279,6 +284,11 @@ class FakeLinear:
         """The workspace's customers with their status, tier and owner."""
         customers = list(self.customers)
         return {"customers": self._connection(customers, variables.get("first"), variables.get("after"))}
+
+    def _op_CustomerNeeds(self, variables: dict[str, Any]) -> dict[str, Any]:
+        """The workspace's customer requests, which Linear calls needs."""
+        needs = list(self.customer_needs)
+        return {"customerNeeds": self._connection(needs, variables.get("first"), variables.get("after"))}
 
 
 def ref(node: dict[str, Any]) -> dict[str, Any]:
