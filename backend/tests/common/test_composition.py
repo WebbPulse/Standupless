@@ -331,9 +331,15 @@ def test_starting_an_app_builds_the_aws_clients_its_first_request_needs(monkeypa
 
 
 def test_warming_the_aws_clients_calls_no_aws_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Startup warming only builds clients, so it reaches no AWS API and opens no socket."""
+    """Startup warming only builds clients, so it reaches no AWS API and opens no socket.
+
+    The credentials and session are the test's own: with none in the environment
+    boto3 asks the instance metadata address for some, which is the machine's
+    setup and not anything the warming does.
+    """
     import socket
 
+    import boto3
     import botocore.client
 
     from app.common.composition.wiring import warm_aws_clients
@@ -347,6 +353,11 @@ def test_warming_the_aws_clients_calls_no_aws_service(monkeypatch: pytest.Monkey
         """Fail the test on any socket connection."""
         raise AssertionError(f"socket {address!r} during warming")
 
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-west-2")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
     reset_clients()
     monkeypatch.setattr(botocore.client.BaseClient, "_make_api_call", refuse_api_call)
     monkeypatch.setattr(socket.socket, "connect", refuse_connect)
