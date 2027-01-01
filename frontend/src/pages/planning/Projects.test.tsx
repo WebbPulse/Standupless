@@ -37,6 +37,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { invalidateQueries } from '@webbpulse/api-client/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -44,6 +45,7 @@ import {
   type WorkspaceContextType,
 } from '../../contexts/WorkspaceContextDefinition';
 import { initiativePath } from '../../lib/paths';
+import { projectsKey } from '../../lib/queryKeys';
 import type {
   ProjectCreate,
   ProjectListRead,
@@ -68,6 +70,7 @@ import {
   installFakeIntersectionObserver,
   reachListEnd,
   scrollListEndIntoReach,
+  scrollListEndOutOfReach,
 } from '../../test/intersection';
 
 const listProjects =
@@ -475,6 +478,39 @@ describe('Projects', () => {
     expect(
       screen.queryByRole('status', { name: 'Loading more projects' })
     ).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('drops a deleted project and shows a changed one with the list end out of reach', async () => {
+    installFakeIntersectionObserver();
+    let first = [launch, rebrand];
+    let later = { ...launch, project_id: 'prj-3', name: 'Follow-up' };
+    listProjects.mockImplementation((query) =>
+      Promise.resolve(
+        query.cursor === 'next'
+          ? { projects: [later], next_cursor: null }
+          : { projects: first, next_cursor: 'next' }
+      )
+    );
+    renderPage();
+    await screen.findByRole('link', { name: 'Launch' });
+    await reachListEnd();
+    await screen.findByRole('link', { name: 'Follow-up' });
+    act(() => {
+      scrollListEndOutOfReach();
+    });
+
+    first = [rebrand];
+    later = { ...later, name: 'Follow-up renamed' };
+    act(() => {
+      invalidateQueries(projectsKey('ws-1', '', ''));
+    });
+
+    expect(
+      await screen.findByRole('link', { name: 'Follow-up renamed' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Launch' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Rebrand' })).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 

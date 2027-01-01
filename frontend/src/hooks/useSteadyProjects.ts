@@ -3,10 +3,11 @@
  * after the first are dropped whenever the first one is re-read, by a poll or
  * after a write, so a list drawn straight from them would shrink to one page
  * and grow back. Once every page has been seen, the rows from that read stand
- * in for the ones still to come.
+ * in for the ones still to come, and the rest are read at once rather than at
+ * the list end, so what stands in lasts only as long as those reads.
  */
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { serializeQueryKey, type QueryKey } from '@webbpulse/api-client/react';
 import type { ProjectRead } from '../types/Api';
 
@@ -20,6 +21,10 @@ export interface PagedProjects {
   hasMore: boolean;
   /** Why the last later page failed, or null. */
   pageError: unknown;
+  /** True while a later page is in flight. */
+  isPaging: boolean;
+  /** Reads the next page. */
+  loadMore: () => void;
 }
 
 /** What {@link useSteadyProjects} hands back. */
@@ -55,8 +60,9 @@ const overlay = (held: ProjectRead[], fresh: ProjectRead[]): ProjectRead[] => {
 
 /**
  * Draws a paged list from its last complete read while later pages are read
- * again. A deleted project leaves once the last page has been read. When a
- * page fails, the rows that did load are handed back as they are.
+ * again, reading the rest without waiting for a scroll. A deleted project
+ * leaves once the last page has been read. When a page fails the reading
+ * stops, and the rows that did load are handed back as they are.
  *
  * @param paged - The paged list.
  * @returns The rows to draw, and whether unseen pages are still arriving.
@@ -66,6 +72,8 @@ export const useSteadyProjects = ({
   queryKey,
   hasMore,
   pageError,
+  isPaging,
+  loadMore,
 }: PagedProjects): SteadyProjects => {
   const key = serializeQueryKey(queryKey);
   const complete = useRef<CompleteRead | null>(null);
@@ -73,11 +81,15 @@ export const useSteadyProjects = ({
   const waiting = hasMore && (pageError === null || pageError === undefined);
   const held =
     waiting && complete.current?.key === key ? complete.current.projects : null;
+  const standsIn = held !== null;
+  useEffect(() => {
+    if (standsIn && !isPaging) loadMore();
+  }, [standsIn, isPaging, loadMore]);
   const drawn = useMemo(
     () => (held === null ? projects : overlay(held, projects)),
     [held, projects]
   );
-  return { projects: drawn, isArriving: waiting && held === null };
+  return { projects: drawn, isArriving: waiting && !standsIn };
 };
 
 export default useSteadyProjects;

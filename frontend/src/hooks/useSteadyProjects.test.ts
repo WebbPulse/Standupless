@@ -2,11 +2,13 @@
  * The steady project list. Covers that a first read hands rows on as they
  * come, that reading the pages again keeps every row in place with the newest
  * values, that a deleted project leaves once the last page is in, that a
- * failed page hands back what did load, and that a new key starts over.
+ * failed page hands back what did load and stops the reading, that the pages
+ * still to come are read at once while old rows stand in, and that a new key
+ * starts over.
  */
 
 import { renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ProjectRead } from '../types/Api';
 import { useSteadyProjects, type PagedProjects } from './useSteadyProjects';
 
@@ -42,6 +44,8 @@ const paged = (
   queryKey: ['projects', 'ws'],
   hasMore: false,
   pageError: null,
+  isPaging: false,
+  loadMore: () => undefined,
   ...patch,
 });
 
@@ -80,6 +84,32 @@ describe('useSteadyProjects', () => {
     rerender(paged([project('a', 'a2'), project('new'), project('c')]));
 
     expect(names(result.current.projects)).toEqual(['a2', 'new', 'c']);
+  });
+
+  it('reads the remaining pages at once while old rows stand in', () => {
+    const loadMore = vi.fn();
+    const { rerender } = render(
+      paged([project('a')], { hasMore: true, loadMore })
+    );
+    expect(loadMore).not.toHaveBeenCalled();
+    rerender(paged([project('a'), project('b')], { loadMore }));
+
+    rerender(paged([project('a')], { hasMore: true, loadMore }));
+    expect(loadMore).toHaveBeenCalledTimes(1);
+
+    rerender(
+      paged([project('a')], { hasMore: true, loadMore, isPaging: true })
+    );
+    expect(loadMore).toHaveBeenCalledTimes(1);
+
+    rerender(
+      paged([project('a')], {
+        hasMore: true,
+        loadMore,
+        pageError: new Error('Offline'),
+      })
+    );
+    expect(loadMore).toHaveBeenCalledTimes(1);
   });
 
   it('hands back what loaded when a page fails', () => {

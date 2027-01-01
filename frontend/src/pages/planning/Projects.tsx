@@ -1042,6 +1042,8 @@ export const Projects: React.FC<ProjectsProps> = ({ view, leading, scope }) => {
     queryKey,
     hasMore,
     pageError,
+    isPaging,
+    loadMore,
   });
   const { customers } = useCustomers(workspaceId, customersShown);
   const { labels: projectLabels } = useProjectLabels(workspaceId);
