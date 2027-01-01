@@ -22,6 +22,7 @@ from app.common.db.dynamo.discord import DiscordInstallation, discord_install_ke
 from app.domains.integrations.chat.destinations import turn_off
 from app.domains.integrations.discord import api
 from app.domains.integrations.install_admin import NOT_ADMIN, is_current_admin
+from app.domains.integrations.install_revoke import revoke_refused
 
 _log = logging.getLogger(__name__)
 
@@ -55,13 +56,36 @@ class BotUnavailable(Exception):
     """The bot is no longer in the workspace's Discord server."""
 
 
+def _revoke_exchanged(answer: Mapping[str, Any]) -> None:
+    """Revoke the installer's grant that a refused install exchanged, when the answer carries one.
+
+    This ends only that person's tokens. A connected server is served by the App's
+    own bot token, so it keeps working whoever's install was refused.
+    """
+    token = str(answer.get("access_token", "") or "")
+    if token:
+        api.revoke_token(token)
+
+
 def bind(repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]) -> DiscordInstallation:
     """Record the server an install answer names as this workspace's installation, or `InstallRejected`.
 
     The person must be an admin of the workspace now, not only when the install started.
     The user access token the answer also carries is never stored: the bot acts
-    with the App's own token, so the installer's grant is not needed again.
+    with the App's own token, so the installer's grant is not needed again. Any
+    failure revokes that grant before it is raised.
     """
+    try:
+        return _bind(repositories, workspace_id, user_id, answer)
+    except Exception:
+        revoke_refused("discord", lambda: _revoke_exchanged(answer))
+        raise
+
+
+def _bind(
+    repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]
+) -> DiscordInstallation:
+    """Check and store the server one exchanged answer names, or `InstallRejected`."""
     if not is_current_admin(repositories, workspace_id, user_id):
         raise InstallRejected(NOT_ADMIN)
     guild = answer.get("guild") or {}

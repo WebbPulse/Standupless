@@ -9,6 +9,7 @@ with the test signing secret exactly as Slack signs it.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any, Iterator, Mapping
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -18,7 +19,8 @@ from fastapi.testclient import TestClient
 
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.channels import ChannelDestination, channel_key, new_channel_id
-from app.common.db.dynamo.slack import SlackInstallation
+from app.common.db.dynamo.slack import SlackInstallation, SlackStore
+from app.domains.integrations import install_revoke
 from app.domains.integrations.install_state import SLACK_BINDING, mint_state
 from app.domains.integrations.outbound.payloads import Links
 from app.domains.integrations.slack import api, commands, install, people, signature, transport
@@ -50,6 +52,7 @@ class FakeSlack:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.errors: dict[str, str] = {}
         self.responded: list[tuple[str, dict[str, Any]]] = []
+        self.revokes = True
 
     def call(self, method: str, token: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Record one call, then answer it or raise the error scripted for its method."""
@@ -74,11 +77,17 @@ class FakeSlack:
             }
         if method == "chat.getPermalink":
             return {"ok": True, "permalink": "https://acme.slack.com/archives/C0ENG/p1"}
+        if method == "auth.revoke":
+            return {"ok": True, "revoked": self.revokes}
         return {"ok": True}
 
     def methods(self) -> list[str]:
         """The methods called, in order."""
         return [method for method, _, _ in self.calls]
+
+    def revoked(self) -> list[str]:
+        """The tokens `auth.revoke` was called with, in order."""
+        return [token for method, token, _ in self.calls if method == "auth.revoke"]
 
     def last(self, method: str) -> dict[str, Any]:
         """The payload of the latest call of one method."""
@@ -382,6 +391,145 @@ def test_a_slack_team_bound_elsewhere_is_refused(
     assert query["slack"] == ["slack_team_taken"]
     assert repositories.github.slack.get(OTHER_WORKSPACE) is None
     assert repositories.github.slack.bound_workspace(SLACK_TEAM) == WORKSPACE
+
+
+@pytest.mark.parametrize(
+    ("user_id", "changes", "reason"),
+    [
+        (MEMBER, {}, "not_admin"),
+        (ADMIN, {"is_enterprise_install": True, "team": None}, "enterprise_unsupported"),
+        (ADMIN, {"team": None}, "error"),
+        (ADMIN, {"token_type": "user"}, "error"),
+    ],
+)
+def test_a_refused_install_revokes_its_token_once(
+    workspace: str, repositories: Any, slack: FakeSlack, user_id: str, changes: dict[str, Any], reason: str
+) -> None:
+    """Each refusal for a Slack team nobody has connected revokes the exchanged token."""
+    with pytest.raises(install.InstallRejected) as refusal:
+        install.bind(repositories, WORKSPACE, user_id, {**_answer(), **changes})
+
+    assert refusal.value.reason == reason
+    assert slack.revoked() == [BOT_TOKEN]
+
+
+def test_an_install_that_cannot_be_sealed_revokes_its_token(
+    workspace: str, repositories: Any, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing master key refuses the install and revokes the exchanged token."""
+    monkeypatch.setenv("WEBHOOK_SIGNING_KEY", "")
+
+    with pytest.raises(install.InstallRejected) as refusal:
+        install.bind(repositories, WORKSPACE, ADMIN, _answer())
+
+    assert refusal.value.reason == "not_configured"
+    assert slack.revoked() == [BOT_TOKEN]
+
+
+def test_an_unexpected_bind_failure_revokes_the_token_and_still_raises(
+    workspace: str, repositories: Any, github_env: None, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store that fails before writing leaves no live token behind and is not swallowed."""
+
+    def fail(self: SlackStore, installation: SlackInstallation) -> SlackInstallation:
+        """Fail the write."""
+        raise RuntimeError("the table did not answer")
+
+    monkeypatch.setattr(SlackStore, "put", fail)
+
+    with pytest.raises(RuntimeError, match="the table did not answer"):
+        install.bind(repositories, WORKSPACE, ADMIN, _answer())
+
+    assert slack.revoked() == [BOT_TOKEN]
+
+
+def test_a_bind_failure_after_the_install_is_stored_keeps_the_token(
+    workspace: str, repositories: Any, github_env: None, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write that lands but fails to answer leaves an installation whose token still works."""
+    write = SlackStore.put
+
+    def fail_late(self: SlackStore, installation: SlackInstallation) -> SlackInstallation:
+        """Write the rows, then fail."""
+        write(self, installation)
+        raise RuntimeError("the answer was lost")
+
+    monkeypatch.setattr(SlackStore, "put", fail_late)
+
+    with pytest.raises(RuntimeError):
+        install.bind(repositories, WORKSPACE, ADMIN, _answer())
+
+    assert repositories.github.slack.get(WORKSPACE) is not None
+    assert slack.revoked() == []
+
+
+@pytest.mark.parametrize(
+    ("workspace_id", "user_id", "reason"),
+    [(WORKSPACE, MEMBER, "not_admin"), (OTHER_WORKSPACE, OWNER, "slack_team_taken")],
+)
+def test_a_refusal_for_a_connected_slack_team_keeps_its_bot(
+    installed: SlackInstallation,
+    repositories: Any,
+    slack: FakeSlack,
+    workspace_id: str,
+    user_id: str,
+    reason: str,
+) -> None:
+    """Revoking would deactivate the bot the live connection uses, so a refusal leaves it alone."""
+    make_workspace(repositories, OTHER_WORKSPACE, "other", OWNER)
+
+    with pytest.raises(install.InstallRejected) as refusal:
+        install.bind(repositories, workspace_id, user_id, _answer())
+
+    assert refusal.value.reason == reason
+    assert slack.revoked() == []
+    assert repositories.github.slack.bound_workspace(SLACK_TEAM) == WORKSPACE
+
+
+def test_an_accepted_install_and_reinstall_never_revoke(
+    installed: SlackInstallation, repositories: Any, slack: FakeSlack
+) -> None:
+    """The happy path keeps its token."""
+    install.bind(repositories, WORKSPACE, ADMIN, _answer())
+    assert slack.revoked() == []
+
+
+@pytest.mark.parametrize("failure", ["refused", "not_revoked", "crashed"])
+def test_a_failed_revocation_keeps_the_refusal_and_is_logged_and_counted_without_the_token(
+    slack_client: TestClient,
+    workspace: str,
+    slack: FakeSlack,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    """The browser still sees the refusal, and the failure leaves one warning and one count."""
+    monkeypatch.setattr(install_revoke, "metrics_enabled_from_env", lambda environment: True)
+    monkeypatch.setattr(api, "exchange_code", lambda code: _answer())
+    if failure == "refused":
+        slack.errors["auth.revoke"] = "invalid_auth"
+    elif failure == "not_revoked":
+        slack.revokes = False
+    else:
+
+        def crash(method: str, token: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+            """Fail with a message carrying the token."""
+            raise ValueError(f"bad header {token}")
+
+        monkeypatch.setattr(api, "call", crash)
+    state, _ = mint_state(WORKSPACE, MEMBER, audience=install.STATE_AUDIENCE, binder=BINDER)
+
+    with caplog.at_level(logging.INFO):
+        _, query = _callback(slack_client, code="a-code", state=state)
+
+    assert query["slack"] == ["not_admin"]
+    events = [getattr(record, "event", "") for record in caplog.records]
+    assert events.count("integrations.slack.refused_install_revoke_failed") == 1
+    output = capsys.readouterr().out
+    assert output.count('"InstallRevokeFailed":1') == 1
+    assert BOT_TOKEN not in output
+    assert all(BOT_TOKEN not in str(record.__dict__) for record in caplog.records)
 
 
 def test_a_request_slack_did_not_sign_is_refused(slack_client: TestClient, installed: SlackInstallation) -> None:

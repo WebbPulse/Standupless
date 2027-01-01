@@ -135,6 +135,27 @@ def exchange_code(code: str) -> dict[str, Any]:
     return answer
 
 
+def revoke_token(access_token: str) -> None:
+    """Revoke a user access token, and the rest of its authorization, or raise `DiscordError`.
+
+    Args:
+        access_token: The token a code exchange answered.
+
+    Raises:
+        DiscordError: Discord refused the revocation or did not answer it.
+    """
+    try:
+        with _client() as client:
+            response = client.post(
+                f"{API_ROOT}/oauth2/token/revoke",
+                data={"token": access_token, "token_type_hint": "access_token"},
+                auth=(settings.DISCORD_APPLICATION_ID, settings.DISCORD_CLIENT_SECRET),
+            )
+    except httpx.HTTPError as error:
+        raise DiscordError(0) from error
+    _answer(response)
+
+
 def current_user(access_token: str) -> dict[str, Any]:
     """The Discord person a user access token belongs to, with their email when granted."""
     try:
