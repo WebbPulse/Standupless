@@ -390,7 +390,7 @@ def emit_created(
     except Exception:
         _log.exception(
             "Could not describe an agent session event.",
-            extra={"event": "agent_sessions.webhook.describe_failed", "session_id": session.session_id},
+            extra={"event": "agent_sessions.webhook.describe_failed", "agent_session_id": session.session_id},
         )
         return False
     return queue_event(event, seed=f"{session.session_id}#created")
@@ -420,7 +420,7 @@ def emit_prompted(
     except Exception:
         _log.exception(
             "Could not describe an agent session event.",
-            extra={"event": "agent_sessions.webhook.describe_failed", "session_id": session.session_id},
+            extra={"event": "agent_sessions.webhook.describe_failed", "agent_session_id": session.session_id},
         )
         return False
     return queue_event(event, seed=f"{session.session_id}#{activity.activity_id}")

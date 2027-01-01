@@ -771,7 +771,7 @@ def run_shortcut_page(repositories: Any, job: Any) -> Any:
             raise
         _log.warning(
             "A Shortcut import cannot read its workspace.",
-            extra={"event": "issue.import.shortcut_refused", "import_id": job.import_id, "code": exc.code},
+            extra={"event": "issue.import.shortcut_refused", "import_id": job.import_id, "error_code": exc.code},
         )
         return issue_import.fail(repositories, job, exc)
     current = issue_import.load_job(job.workspace_id, job.import_id)
