@@ -6,6 +6,7 @@ import importlib.util
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -15,6 +16,7 @@ from webbpulse.e2e import E2EEnvironment
 from webbpulse.e2e.browser import GUARD_ATTRIBUTE, ReadOnlyRouteGuard, is_read_only_guarded
 
 WEB = "https://app.example.test"
+WWW = "https://www.app.example.test"
 API = "https://api.example.test"
 
 
@@ -157,7 +159,15 @@ def test_a_signed_in_read_only_run_guards_the_context() -> None:
     context = _FakeContext(browser)
     assert ros.guard_if_read_only(context, _env(read_only=True, signed_in=True)) is True
     assert browser.session.commands == [
-        ("Fetch.enable", {"patterns": [{"urlPattern": f"{API}*"}, {"urlPattern": f"{WEB}/api*"}]})
+        (
+            "Fetch.enable",
+            {
+                "patterns": [
+                    {"urlPattern": pattern}
+                    for pattern in (f"{API}*", f"{WEB}/api*", f"{WEB}/*%*", f"{WEB}//*", f"{WWW}/*")
+                ]
+            },
+        )
     ]
     assert is_read_only_guarded(_FakePage(context))
 
@@ -180,9 +190,36 @@ def test_paused_same_origin_writes_fail() -> None:
     blocked = ("Fetch.failRequest", {"requestId": "r1", "errorReason": "BlockedByClient"})
     continued = ("Fetch.continueRequest", {"requestId": "r1"})
     assert session.pause("GET", f"{WEB}/api/workspaces") == continued
-    assert session.pause("POST", f"{WEB}/api-docs") == continued
+    assert session.pause("POST", f"{WEB}/api/auth/login") == continued
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert session.pause(method, f"{WEB}/api/workspaces/w1/issues") == blocked
+
+
+@pytest.mark.parametrize("origin", [WEB, WWW])
+@pytest.mark.parametrize("path", ["/api/issues", "/%61pi/issues", "//api/issues", "/api%2Fissues", "/%2Fapi/issues"])
+def test_every_spelling_of_the_same_origin_api_is_paused_and_held_to_reads(origin: str, path: str) -> None:
+    """A spelling the CDN resolves to the API is intercepted, and only its reads go on."""
+    session = _guarded_session()
+    enabled = session.commands[0][1]
+    assert enabled is not None
+    assert any(fnmatchcase(f"{origin}{path}", pattern["urlPattern"]) for pattern in enabled["patterns"])
+    assert session.pause("GET", f"{origin}{path}")[0] == "Fetch.continueRequest"
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        assert session.pause(method, f"{origin}{path}")[0] == "Fetch.failRequest"
+
+
+@pytest.mark.parametrize("path", ["/", "/w/acme/issues", "/assets/index-abc123.js"])
+def test_page_and_asset_requests_are_not_paused(path: str) -> None:
+    """The measured page loads keep their timings, since no pattern covers their requests."""
+    enabled = _guarded_session().commands[0][1]
+    assert enabled is not None
+    assert not any(fnmatchcase(f"{WEB}{path}", pattern["urlPattern"]) for pattern in enabled["patterns"])
+
+
+def test_an_environment_without_a_web_app_has_no_web_origins_or_patterns() -> None:
+    """An empty web base URL adds nothing to intercept."""
+    assert ros.web_origins("") == ()
+    assert ros.web_url_patterns("") == ()
 
 
 def test_a_request_that_expired_with_its_page_is_ignored_and_other_errors_surface() -> None:

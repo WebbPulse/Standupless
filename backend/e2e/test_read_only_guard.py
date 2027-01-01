@@ -28,6 +28,16 @@ SEND_EACH_METHOD: Final = """async (api) => {
   return outcomes;
 }"""
 
+SEND_WRITES_TO: Final = """async (urls) => {
+  const outcomes = [];
+  for (const url of urls) {
+    for (const method of ["POST", "DELETE"]) {
+      outcomes.push(await fetch(url, { method }).then((r) => r.status, () => "blocked"));
+    }
+  }
+  return outcomes;
+}"""
+
 SEND_INDIRECT_WRITES: Final = """async (api) => {
   const source = `fetch("${api}/api/worker", { method: "POST" }).then(() => postMessage(0), () => postMessage(0))`;
   const worker = new Worker(URL.createObjectURL(new Blob([source])));
@@ -61,7 +71,7 @@ class RecordingServer:
             The running server.
         """
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _handler_for(self))
-        self.url = f"http://127.0.0.1:{self._server.server_port}"
+        self.url = f"http://localhost:{self._server.server_port}"
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         return self
 
@@ -210,3 +220,18 @@ def test_same_origin_writes_are_blocked(guarded: GuardedBrowser) -> None:
     assert outcomes["GET"] == 200
     assert {outcomes[method] for method in ("POST", "PUT", "PATCH", "DELETE")} == {"blocked"}
     assert [request for request in guarded.web.requests if request[1] == "/api/issues"] == [("GET", "/api/issues")]
+
+
+def test_writes_to_other_spellings_of_the_same_origin_api_are_blocked(guarded: GuardedBrowser) -> None:
+    """An encoded, double-slash or `www` spelling of `/api` is refused, and its reads still arrive."""
+    web = guarded.web.url
+    www = web.replace("://", "://www.")
+    urls = [f"{web}/%61pi/issues", f"{web}//api/issues", f"{web}/api%2Fissues", f"{www}/api/issues"]
+    page = guarded.context.new_page()
+    page.goto(f"{web}/")
+    outcomes = page.evaluate(SEND_WRITES_TO, urls)
+    reads = page.evaluate("(urls) => Promise.all(urls.map((url) => fetch(url).then((r) => r.status)))", urls)
+
+    assert outcomes == ["blocked"] * (2 * len(urls))
+    assert reads == [200] * len(urls)
+    assert {method for method, _ in guarded.web.requests} <= {"GET", "OPTIONS"}

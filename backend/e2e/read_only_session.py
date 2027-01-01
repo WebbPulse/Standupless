@@ -6,15 +6,23 @@ page-budget cases build their own long-lived context on the Chrome for Testing b
 they install the same rules here, enforced through the Chrome DevTools Protocol instead of
 Playwright routing. Playwright turns off the HTTP cache of every context that has a route,
 whatever the route matches, which made each measured load download every asset again. A
-DevTools `Fetch` pattern limited to the API, on its own host and under the web origin's `/api`,
-leaves the cache on. The guard is defence in
-depth: the production e2e user is a server-side viewer, and the server refuses its writes.
+DevTools `Fetch` pattern limited to the API leaves the cache on.
+
+The web host serves the API too, and its CDN decodes a path and collapses its slashes before
+choosing a route, so `/%61pi`, `//api` and `/api%2F` all reach the API, as they do on the `www`
+host. The guard pauses every such spelling and refuses any paused write to either web host
+without working out its route, because those hosts take no writes besides the API's. Plain
+asset requests are never paused.
+
+The guard is defence in depth: the production e2e user is a server-side viewer, and the
+server refuses its writes.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from typing import Any, Final, Protocol
+from urllib.parse import urlsplit
 
 from webbpulse.e2e import E2EEnvironment
 from webbpulse.e2e.browser import GUARD_ATTRIBUTE, ReadOnlyRouteGuard
@@ -87,8 +95,9 @@ def guard_if_read_only(context: GuardableContext, env: E2EEnvironment) -> bool:
         raise RuntimeError(msg)
     guard = ReadOnlyRouteGuard.for_api(env.api_base_url, env.web_base_url)
     session = browser.new_browser_cdp_session()
-    session.on("Fetch.requestPaused", paused_request_handler(session, guard))
-    session.send("Fetch.enable", {"patterns": [{"urlPattern": api_url_pattern(base)} for base in guard.base_urls]})
+    session.on("Fetch.requestPaused", paused_request_handler(session, guard, web_origins(env.web_base_url)))
+    patterns = [*map(api_url_pattern, guard.base_urls), *web_url_patterns(env.web_base_url)]
+    session.send("Fetch.enable", {"patterns": [{"urlPattern": pattern} for pattern in patterns]})
     setattr(context, GUARD_ATTRIBUTE, guard)
     return True
 
@@ -102,16 +111,61 @@ def api_url_pattern(api_base_url: str) -> str:
     Returns:
         A prefix pattern with the base URL's own wildcard characters escaped.
     """
-    escaped = api_base_url.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
-    return f"{escaped}*"
+    return f"{_escape_wildcards(api_base_url)}*"
 
 
-def paused_request_handler(session: CdpSession, guard: ReadOnlyRouteGuard) -> Callable[[Mapping[str, Any]], None]:
+def _escape_wildcards(url: str) -> str:
+    """Make a URL match only itself inside a DevTools URL pattern.
+
+    Args:
+        url: The literal URL.
+
+    Returns:
+        The URL with its wildcard and escape characters escaped.
+    """
+    return url.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?")
+
+
+def web_origins(web_base_url: str) -> tuple[str, ...]:
+    """The origins that serve the web app, and the API with it.
+
+    Args:
+        web_base_url: The web app's base URL, or an empty string when there is none.
+
+    Returns:
+        The web app's own origin, then its `www` origin.
+    """
+    if not web_base_url:
+        return ()
+    parts = urlsplit(web_base_url)
+    return f"{parts.scheme}://{parts.netloc}", f"{parts.scheme}://www.{parts.netloc}"
+
+
+def web_url_patterns(web_base_url: str) -> tuple[str, ...]:
+    """The DevTools URL patterns for the API spellings a plain `/api` prefix misses.
+
+    Args:
+        web_base_url: The web app's base URL, or an empty string when there is none.
+
+    Returns:
+        Patterns for an encoded URL and a path of doubled slashes on the web host, and for
+        every request to the `www` host.
+    """
+    if not web_base_url:
+        return ()
+    web, www = map(_escape_wildcards, web_origins(web_base_url))
+    return f"{web}/*%*", f"{web}//*", f"{www}/*"
+
+
+def paused_request_handler(
+    session: CdpSession, guard: ReadOnlyRouteGuard, guarded_origins: tuple[str, ...]
+) -> Callable[[Mapping[str, Any]], None]:
     """Build the handler that answers each paused request with the guard's verdict.
 
     Args:
         session: The session that paused the request.
         guard: The read-only rules.
+        guarded_origins: Origins whose paused requests are held to the rules whatever their path.
 
     Returns:
         A `Fetch.requestPaused` handler.
@@ -125,7 +179,9 @@ def paused_request_handler(session: CdpSession, guard: ReadOnlyRouteGuard) -> Ca
         """
         method, url = event["request"]["method"], event["request"]["url"]
         command, params = "Fetch.continueRequest", {"requestId": event["requestId"]}
-        if guard.matches(url) and not guard.allows(method, url):
+        parts = urlsplit(url)
+        guarded = f"{parts.scheme}://{parts.netloc}" in guarded_origins or guard.matches(url)
+        if guarded and not guard.allows(method, url):
             command, params = "Fetch.failRequest", {**params, "errorReason": "BlockedByClient"}
         try:
             session.send(command, params)
