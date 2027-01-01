@@ -1,6 +1,7 @@
 package dev.standupless.app
 
-import android.content.Context
+import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
@@ -11,11 +12,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 /** Tests for the links the installed app claims from the browser. */
 @RunWith(RobolectricTestRunner::class)
 class LinkFilterTest {
-    private val context: Context = RuntimeEnvironment.getApplication()
+    private val application: Application = RuntimeEnvironment.getApplication()
 
     /** The sign-in return opens the app. */
     @Test
@@ -46,7 +48,7 @@ class LinkFilterTest {
     /** Session data must never leave the device in a backup. */
     @Test
     fun refusesBackup() {
-        assertEquals(0, context.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
+        assertEquals(0, application.applicationInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
     }
 
     /**
@@ -56,10 +58,17 @@ class LinkFilterTest {
      * @return true when an activity of this app handles it.
      */
     private fun opensApp(url: String): Boolean {
+        shadowOf(application).checkActivities(true)
         val intent =
             Intent(Intent.ACTION_VIEW, Uri.parse(url))
                 .addCategory(Intent.CATEGORY_BROWSABLE)
-                .setPackage(context.packageName)
-        return context.packageManager.queryIntentActivities(intent, 0).isNotEmpty()
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .setPackage(application.packageName)
+        return try {
+            application.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
     }
 }
