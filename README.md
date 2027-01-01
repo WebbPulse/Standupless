@@ -235,3 +235,4 @@ workflow.
 **License:** PolyForm Strict License 1.0.0, see `LICENSE`. This is not open source.
 The clients in `android/`, `cli/`, `desktop/`, `ios/` and `mobile/` are under the
 PolyForm Internal Use License 1.0.0, see the `LICENSE` in each directory.
+
