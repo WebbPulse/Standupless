@@ -21,10 +21,24 @@ locals {
     ))
   }
 
+  backend_role_purge_write_tables = {
+    for role, names in local.backend_role_functions : role => sort(setsubtract(
+      local.backend_role_write_tables[role],
+      flatten([for name in names : local.lambda_domain_catalog[name].tables if !endswith(name, "-purge-consumer")]),
+    ))
+  }
+
+  backend_role_shared_write_tables = {
+    for role in keys(local.backend_role_functions) : role => sort(setsubtract(
+      local.backend_role_write_tables[role],
+      local.backend_role_purge_write_tables[role],
+    ))
+  }
+
   backend_role_read_tables = {
     for role, names in local.backend_role_functions : role => sort(setsubtract(
       flatten([for name in names : local.lambda_domain_catalog[name].read_tables]),
-      concat(local.identity_owned_tables, local.backend_role_write_tables[role]),
+      concat(local.identity_owned_tables, local.backend_role_shared_write_tables[role]),
     ))
   }
 
@@ -54,10 +68,19 @@ locals {
   backend_dynamodb_policies = merge([
     for role in keys(local.backend_role_functions) : merge(
       {
-        for index, tables in chunklist(local.backend_role_write_tables[role], local.backend_dynamodb_chunk_size) :
+        for index, tables in chunklist(local.backend_role_shared_write_tables[role], local.backend_dynamodb_chunk_size) :
         "${role}-dynamodb-write-${index}" => {
           role    = role
           sid     = "ReadWriteDomainTables"
+          actions = local.dynamodb_domain_write_actions
+          arns    = flatten([for table in tables : [module.dynamodb.table_arns[table], "${module.dynamodb.table_arns[table]}/index/*"]])
+        }
+      },
+      {
+        for index, tables in chunklist(local.backend_role_purge_write_tables[role], local.backend_dynamodb_chunk_size) :
+        "${role}-dynamodb-purge-write-${index}" => {
+          role    = role
+          sid     = "ReadWritePurgedTables"
           actions = local.dynamodb_domain_write_actions
           arns    = flatten([for table in tables : [module.dynamodb.table_arns[table], "${module.dynamodb.table_arns[table]}/index/*"]])
         }
