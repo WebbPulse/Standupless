@@ -1,7 +1,7 @@
 # standupless CLI
 
 Standupless from the terminal: list, view, create and close issues, comment, get a
-branch name, see teams, cycles and projects, and record releases. It talks to the public REST API
+branch name, work a triage inbox, see teams, cycles and projects, and record releases. It talks to the public REST API
 with a per-user API key.
 
 ## Install
@@ -76,6 +76,9 @@ standupless status hide|unhide|reset Review -t ENG
 standupless status rename Review QA -t ENG
 standupless status clear-rename Review -t ENG
 standupless status delete Review --shared
+standupless triage list -t ENG [--snoozed]           # also accept, decline, duplicate, snooze, enable, disable
+standupless template list -t ENG                     # also create, delete
+standupless recurring create "Weekly review" -t ENG --every weekly --on monday   # from a team template; also list, update, delete
 standupless label list -t ENG [--include-hidden]
 standupless label create Bug --shared --color "#eb5757"
 standupless label create Area -t ENG --color "#5e6ad2" --is-group   # a label group
@@ -126,6 +129,9 @@ standupless standup settings -t ENG [--cadence off|daily|weekly] [--send-time 09
                                     [--timezone America/New_York] [--weekday monday]
 standupless workspace status "On vacation" [--emoji 🌴] [--away] [--until 2026-11-01T00:00:00Z] [--clear]
 ```
+
+`standupless team retire|unretire`, `standupless workspace view|update`, `standupless workspace agents`
+and `standupless agent-session` cover the rest. Every command explains its options with `--help`.
 
 A release records what shipped where. Recording a `--sha` that already has a release
 advances that release, so a deploy script can call `release create` for every stage.

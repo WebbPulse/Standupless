@@ -1,34 +1,74 @@
 # Standupless
 
-A multi-tenant issue tracker. Workspaces hold projects, projects hold issues, and
-every key carries the workspace id so no read can cross a tenant boundary.
+Standupless is an issue tracker for software teams that replaces the daily standup
+meeting. Status comes from the work itself: issues, cycles, projects and pull
+requests feed a standup digest that each team reads when it suits them.
 
-**Stack:** FastAPI (Python 3.13) · React 19 (TypeScript) · DynamoDB · AWS (Lambda
-container images behind an HTTP API), with Terraform for infrastructure.
+It runs in production at [standupless.dev](https://standupless.dev). Plans are on
+the [pricing page](https://standupless.dev/pricing).
 
-**Status:** day one skeleton. The auth shell and one `workspaces` domain are in
-place.
+**Stack:** FastAPI (Python 3.13) · React 19 (TypeScript) · DynamoDB · AWS Lambda
+behind an HTTP API, with Terraform for infrastructure.
+
+---
+
+## What it does
+
+- **Issues:** sub-issues, relations, labels, estimates, templates, recurring issues
+  and a triage inbox per team.
+- **Planning:** cycles, projects, milestones, initiatives, documents, customers and
+  releases.
+- **Status without a meeting:** standup digests, project updates, an inbox,
+  dashboards and insights.
+- **Integrations:** a GitHub App, GitLab, Slack, Discord, email intake, outgoing
+  webhooks, and imports from Linear, Jira, Asana, Shortcut, GitHub or a file.
+- **Agents:** a remote MCP server at `https://api.standupless.dev/api/mcp` that signs
+  in with OAuth, agent accounts and agent sessions on issues.
+- **Administration:** SSO, SCIM, an audit log and a whole-workspace export.
+
+A workspace holds teams, and a team holds issues. Projects and initiatives group
+work across teams. Every database key carries the workspace id, so no read can
+cross a tenant boundary.
+
+## Clients
+
+| Client | State |
+| --- | --- |
+| Web app | Live at [standupless.dev](https://standupless.dev) |
+| Desktop (Electron) | Released for macOS, Windows and Linux, on the [download page](https://standupless.dev/download) |
+| Command line | Published on PyPI as [`standupless-cli`](https://pypi.org/project/standupless-cli/), documented in [cli/README.md](cli/README.md) |
+| Mobile (Capacitor) | Not in the App Store or Google Play. Builds go to TestFlight, and Android bundles are attached to the `mobile-v*` releases |
+| REST API | Uses API keys created under Settings, API keys |
 
 ---
 
 ## Structure
 
 ```
-backend/      FastAPI app, one Lambda image per domain, DynamoDB table definitions
-frontend/     React + Vite, on the shared @webbpulse packages
+backend/      FastAPI app, split into domains, with its DynamoDB table definitions
+frontend/     React + Vite web app, on the shared @webbpulse packages
+cli/          The standupless command line client
+desktop/      Electron app around the web app
+mobile/       Capacitor iOS and Android shells around the web app
+slack/        Slack App manifests
+discord/      Discord application and command definitions
+scripts/      Helpers the workflows run
 terraform/    AWS infrastructure, applied by the WebbPulse control plane
 ```
 
 Signing, the GitHub, Slack and Discord Apps, and the import and export formats are
-documented as Standupless documents under the STUP team.
+documented as Standupless documents under the STUP team. Conventions and the full
+command list are in [CLAUDE.md](CLAUDE.md), and infrastructure is in
+[terraform/README.md](terraform/README.md).
 
 ---
 
 ## Quickstart
 
-**Prerequisites:** Python 3.13, Node 22+, Docker for DynamoDB Local, and an AWS
-login that can mint a CodeArtifact token. Both halves depend on private
-`webbpulse` packages, so read the CodeArtifact steps in [CLAUDE.md](CLAUDE.md)
+**Prerequisites:** Python 3.13, uv, Node 22+, Docker for DynamoDB Local, and an AWS
+login that can mint a CodeArtifact token. The backend and frontend depend on
+private `webbpulse` packages, so they cannot be installed without access to
+WebbPulse's package registry. Read the CodeArtifact steps in [CLAUDE.md](CLAUDE.md)
 before installing.
 
 ### Shared package versions
@@ -51,9 +91,17 @@ command line.
 cd backend
 uv sync
 docker compose up -d
-DYNAMODB_ENDPOINT_URL=http://localhost:8001 uv run python scripts/create_local_tables.py
+export DYNAMODB_ENDPOINT_URL=http://localhost:8001
+export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_DEFAULT_REGION=us-west-2
+uv run python scripts/create_local_tables.py
 uv run uvicorn app.common.composition.app:app --reload
 ```
+
+Keep `DYNAMODB_ENDPOINT_URL` set for the server as well as the table script, or the
+API uses real AWS. Signing in locally also needs the `IDENTITY_*` settings. The
+`e2e-local` job in `.github/workflows/ci.yml` lists a complete set of local values
+under `backend-env-json`, and the scripts it runs to create a user and the local
+AWS resources.
 
 Checks:
 
@@ -61,8 +109,12 @@ Checks:
 uv run ruff format --check . && uv run ruff check .
 uv run pyright
 uv run bandit -r app -ll
-systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 uv run pytest
+uv run pytest
 ```
+
+The tests use an in-memory AWS mock, so no service has to be running. On Linux, run
+pytest inside the `systemd-run` scope shown in [CLAUDE.md](CLAUDE.md), which caps
+its memory.
 
 ### Operator scripts
 
@@ -76,7 +128,8 @@ Run from `backend/` with credentials for the environment's account. `--stage` is
   write is recorded in the audit log of every workspace the person belongs to.
   It prints the user id and outcome, never an email.
 - `scripts/grant_comp_plan.py` grants or revokes an internal comp plan on one
-  workspace.
+  workspace, named by `--workspace`. Unlike `grant_admin.py` it writes unless
+  `--dry-run` is passed.
 
 ```bash
 uv run python scripts/grant_admin.py --stage production --user-id <id>
@@ -106,32 +159,62 @@ Against a deployed API, sign in on localhost with email and password, plus TOTP
 when the account has it. Passkeys do not work there, because they are bound to
 the `standupless.dev` relying party id.
 
-Checks: `npm run lint`, `npm run type-check`, `npm run test:run`, `npm run build`.
+Checks: `npm run format:check`, `npm run lint`, `npm run type-check`,
+`npm run test:run`, `npm run build`.
+
+### Desktop and mobile
+
+Both wrap the hosted web app, so most product changes need no change here.
+
+```bash
+cd desktop && npm ci && npm start
+cd mobile && npm ci && npm run sync:staging
+```
+
+`npm run sync` and `npm run sync:staging` copy the Capacitor configuration into the
+native projects, which then build in Xcode or Android Studio.
 
 ---
 
 ## Adding a backend domain
 
-A domain is one deployed Lambda serving one slice of the API. Adding one is three
-edits:
+A domain is one slice of the API with its own package. Adding one takes:
 
 1. A new package under `backend/app/domains/<name>/` with an `entrypoint.py`.
 2. One entry in `DOMAINS` in `backend/app/common/composition/domains.py`.
-3. One entry in `local.lambda_domains_declared` in `terraform/lambda_domains.tf`,
-   plus its path prefix in `terraform/apigateway.tf`.
+3. In `terraform/`, one entry in `local.lambda_domains_declared`
+   (`lambda_domains.tf`), its name in `local.lambda_domain_names` (`ecr.tf`), and
+   its path prefix and its name in `local.routed_lambda_domains_declared`
+   (`apigateway.tf`).
 
-Nothing else enumerates domains. The Dockerfile, both composition roots and the
-CI test sharding all read the registry, and a test holds the registry against the
-Terraform grants so the two cannot drift apart.
+The Dockerfile, both composition roots and the CI test sharding read the registry,
+and a test holds the registry against the Terraform grants so the two cannot drift
+apart. Adding a domain to a running environment takes two applies, described in
+[terraform/README.md](terraform/README.md#domains).
 
 ---
 
-## Deploys
+## Testing and deploys
+
+Pull requests into `staging` run the checks above for each part they touch, plus an
+end-to-end suite against a local stack. `all-checks-passed` is the required check.
 
 Every commit to `staging` or `main` deploys. `staging` serves
-`staging.standupless.dev`, `main` serves `standupless.dev`, and the API is at
-`api.staging.standupless.dev` and `api.standupless.dev`. Only the domains a commit
-affects are rebuilt.
+`staging.standupless.dev`, behind an access gate, and `main` serves
+`standupless.dev`. The APIs are at `api.staging.standupless.dev` and
+`api.standupless.dev`. The end-to-end suite runs again after each deploy, and a
+release is a pull request from `staging` into `main`.
+
+The backend is moving from one container image per domain to a single zip-packaged
+API function with two workers. Both are deployed today, and `terraform/apigateway.tf`
+decides which one serves each route.
+
+Desktop, mobile and CLI releases are tagged from `main` by
+`.github/workflows/tag-client-release.yml`, and each tag runs its own release
+workflow.
+
+---
 
 **License:** PolyForm Strict License 1.0.0, see `LICENSE`. This is not open source.
-The CLI in `cli/` is under the PolyForm Internal Use License 1.0.0, see `cli/LICENSE`.
+The clients in `cli/`, `desktop/` and `mobile/` are under the PolyForm Internal Use
+License 1.0.0, see the `LICENSE` in each directory.
