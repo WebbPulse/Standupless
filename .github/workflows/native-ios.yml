@@ -46,7 +46,7 @@ jobs:
         run: swift format lint --strict --recursive --configuration .swift-format App Packages
 
       - name: Lint
-        run: swiftlint lint --strict --reporter github-actions-logging
+        run: swiftlint lint --strict
 
       - name: Test the packages
         run: |
