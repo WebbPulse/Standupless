@@ -53,6 +53,7 @@ WORKER_ROUTES: Mapping[str, str] = {
     "teams-purge": "app.domains.teams.consumers.purge_entrypoint",
     "teams-escalation": "app.domains.teams.consumers.escalation_entrypoint",
     "workspaces-purge": "app.domains.workspaces.consumers.purge_entrypoint",
+    "workspaces-agents": "app.domains.workspaces.agents_entrypoint",
 }
 """Worker alias to the entrypoint module whose `build_app` serves that consumer.
 
@@ -61,6 +62,10 @@ One alias per image function the workers replace, named after it without `-consu
 mappings and the cycle close schedule post to the issues application's pass-through route.
 The notify digest and the cycle schedule keep targeting the consumer they target today,
 through `views-notify` and `planning-rollup`.
+
+`workspaces-agents` and `workspaces-purge` are the two consumers that write the `users`
+table. The shared worker role must not hold that write, because the integrations consumers
+run as it, so neither alias belongs on the `events` or `jobs` function.
 """
 
 
