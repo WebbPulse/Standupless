@@ -2,8 +2,6 @@ name: Native Android
 
 on:
   workflow_call:
-  push:
-    branches: [tw/native-android-scaffold]
 
 permissions:
   contents: read
