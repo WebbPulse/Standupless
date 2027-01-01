@@ -23,6 +23,7 @@ subprojects {
     pluginManager.withPlugin("com.android.base") {
         extensions.configure<CommonExtension> {
             compileSdk = 37
+            compileSdkMinor = 1
             defaultConfig.minSdk = 26
             compileOptions.sourceCompatibility = JavaVersion.VERSION_21
             compileOptions.targetCompatibility = JavaVersion.VERSION_21

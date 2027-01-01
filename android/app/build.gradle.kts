@@ -54,7 +54,11 @@ android {
         applicationId = "dev.standupless.app"
         targetSdk = 37
         versionCode =
-            providers.environmentVariable("STANDUPLESS_ANDROID_VERSION_CODE").orElse("1").get().toInt()
+            providers
+                .environmentVariable("STANDUPLESS_ANDROID_VERSION_CODE")
+                .orElse("1")
+                .get()
+                .toInt()
         versionName =
             providers
                 .environmentVariable("STANDUPLESS_ANDROID_VERSION_NAME")
@@ -69,7 +73,8 @@ android {
                 storePassword =
                     providers.environmentVariable("STANDUPLESS_ANDROID_KEYSTORE_PASSWORD").orNull
                 keyAlias = providers.environmentVariable("STANDUPLESS_ANDROID_KEY_ALIAS").orNull
-                keyPassword = providers.environmentVariable("STANDUPLESS_ANDROID_KEY_PASSWORD").orNull
+                keyPassword =
+                    providers.environmentVariable("STANDUPLESS_ANDROID_KEY_PASSWORD").orNull
             }
         }
     }
