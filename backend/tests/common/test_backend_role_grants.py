@@ -140,16 +140,31 @@ def test_the_integrations_purge_writes_nothing_the_events_worker_does_not_alread
     )
 
 
-def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -> None:
-    """A precondition fails the plan if a later move regrants the users write."""
+def test_the_worker_functions_write_no_account_or_access_table() -> None:
+    """No hand-written consumer on the shared worker role writes a table its integrations code must not."""
+    roles = _source("lambda_backend_roles.tf")
+    forbidden = set(_local_list(roles, "backend_integrations_forbidden_write_tables"))
+    off_the_worker = {*_local_list(roles, "backend_standalone_functions"), *_local_list(roles, "backend_api_domains")}
+    worker = {name: tables for name, tables in _declared_write_tables().items() if name not in off_the_worker}
+
+    assert forbidden == {"users", "share-tokens", "memberships", "invites", "workspaces"}
+    assert "integrations-dispatch-consumer" in worker
+    assert {name: tables & forbidden for name, tables in worker.items() if tables & forbidden} == {}
+
+
+def test_terraform_refuses_account_and_access_writes_on_a_role_running_integrations_code() -> None:
+    """A precondition fails the plan if a later move regrants a users, membership or share link write."""
     source = _source("lambda_backend_roles.tf")
     runtime = re.search(r'resource "aws_iam_policy" "backend_runtime" \{(.*?)\n\}', source, re.S)
 
     assert runtime, "backend_runtime policy not found"
     precondition = re.search(r"precondition \{(.*?)\n    \}", runtime.group(1), re.S)
     assert precondition, "backend_runtime carries no precondition"
-    assert "local.backend_role_integrations_functions[each.key]" in precondition.group(1)
-    assert 'contains(local.backend_role_write_tables[each.key], "users")' in precondition.group(1)
+    assert "length(local.backend_role_forbidden_writes[each.key]) == 0" in precondition.group(1)
+    checked = _local_block(source, "backend_role_forbidden_writes")
+    assert "local.backend_role_write_tables[role]" in checked
+    assert "local.backend_identity_write_tables[role]" in checked
+    assert "local.backend_integrations_forbidden_write_tables" in checked
 
 
 def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() -> None:
