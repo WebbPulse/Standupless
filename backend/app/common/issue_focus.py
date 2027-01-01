@@ -17,7 +17,7 @@ A Focus read is allowed only on a list keyed on one person; see
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Optional
@@ -131,29 +131,21 @@ def focus_section_of(
     return "active"
 
 
-def order_by_focus(
-    rows: Sequence[Issue],
-    section_of: Callable[[Issue], FocusSection],
-    category_of: Callable[[Issue], Optional[str]],
-) -> list[Issue]:
-    """Rows in section order, and within a section started first, then by priority, then as given.
+def focus_rank(issue: Issue, section: FocusSection, category: Optional[str]) -> tuple[int, int, int]:
+    """Where an issue is listed: by section, then started first, then by priority.
 
     Args:
-        rows: The rows in the list's own sort order.
-        section_of: Each row's section.
-        category_of: The category of each row's status, `None` when unknown.
+        issue: The issue.
+        section: The section it lands in.
+        category: The category of its status, `None` when unknown.
 
     Returns:
-        The rows reordered, the incoming order breaking every tie.
+        Its rank, lower first, the list's own sort breaking every tie.
     """
-    rank = {section: index for index, section in enumerate(FOCUS_SECTIONS)}
-    return sorted(
-        rows,
-        key=lambda issue: (
-            rank[section_of(issue)],
-            0 if category_of(issue) == "started" else 1,
-            FOCUS_PRIORITY_RANK.get(issue.priority, len(FOCUS_PRIORITY_RANK)),
-        ),
+    return (
+        FOCUS_SECTIONS.index(section),
+        0 if category == "started" else 1,
+        FOCUS_PRIORITY_RANK.get(issue.priority, len(FOCUS_PRIORITY_RANK)),
     )
 
 
@@ -223,7 +215,8 @@ def focus_page(
         issue.issue_id: focus_section_of(issue, category_of(issue), cycles, moment) for issue in held.rows
     }
     page, next_cursor = cut_page(
-        order_by_focus(held.rows, lambda issue: sections[issue.issue_id], category_of),
+        held,
+        lambda issue: focus_rank(issue, sections[issue.issue_id], category_of(issue)),
         grouping="focus",
         workspace_id=context.workspace_id,
         query=query,

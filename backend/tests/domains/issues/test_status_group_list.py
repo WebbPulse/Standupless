@@ -79,6 +79,30 @@ def test_status_groups_page_in_order_across_teams_with_exact_totals(
     assert ranks == sorted(ranks)
 
 
+@pytest.mark.parametrize("sort", ["updated_desc", "created_desc", "priority_desc", "due_asc", "status_asc"])
+@pytest.mark.parametrize("reverse", ["false", "true"])
+def test_closing_the_last_row_of_a_page_skips_nothing(
+    client: TestClient, repositories: Any, workspace: str, sort: str, reverse: str
+) -> None:
+    """The next page starts after the place the last row held, not after wherever it has moved to since."""
+    made = _seed(client, repositories, workspace)
+    params = {"assignee_id": "me", "totals_by": "status", "limit": 3, "sort": sort, "reverse": reverse}
+    first = client.get(f"/api/workspaces/{workspace}/issues", params=params).json()
+    read = [row["id"] for row in first["issues"]]
+    last = first["issues"][-1]
+    cancelled = _statuses(repositories, workspace, last["team_id"])["cancelled"]
+    moved = client.patch(f"/api/workspaces/{workspace}/issues/{last['id']}", json={"status_id": cancelled})
+    assert moved.status_code == 200, moved.text
+
+    rest = client.get(
+        f"/api/workspaces/{workspace}/issues", params={**params, "limit": 50, "cursor": first["next_cursor"]}
+    ).json()
+
+    after = [row["id"] for row in rest["issues"]]
+    assert set(read) | set(after) == set(made)
+    assert set(read) & set(after) <= {last["id"]}
+
+
 def test_triage_leads_when_it_is_listed(client: TestClient, repositories: Any, workspace: str) -> None:
     """An issue waiting in triage is listed ahead of every status, as its group is drawn."""
     made = _seed(client, repositories, workspace)

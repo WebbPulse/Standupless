@@ -10,10 +10,11 @@ see `app.common.issue_focus` and `app.common.issue_status_groups`.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Union
 
 from webbpulse.dynamodb import encode_start_key
 
@@ -24,7 +25,10 @@ from app.common.db.dynamo.issues import Issue
 from app.common.issue_filters import IssueFilter
 from app.common.issue_keyed_reads import KEYED_READ_CAP, single
 from app.common.issue_rules import TRIAGE_STATUS_ID, TeamCategories
-from app.common.issue_writes import list_issues
+from app.common.issue_writes import Place, Placing, decode_place, encode_place, list_issues, list_placing, status_ranks
+
+GroupRank = tuple[Union[int, str], ...]
+"""Where an issue's group, and its place among the group's own ranks, is drawn; lower reads first."""
 
 
 class NeedsPersonScope(ValueError):
@@ -56,10 +60,12 @@ class PersonRows:
 
     Attributes:
         rows: The rows in the list's sort order.
+        placing: Where each row sits in that order, as a place a cursor can record.
         is_floor: Whether the person index held more issues than one read gathers, so counts are floors.
     """
 
     rows: list[Issue]
+    placing: Placing
     is_floor: bool
 
     @property
@@ -126,30 +132,72 @@ def read_person_rows(
         completed_by_recency=query.completed_by_recency,
         team_categories=categories,
     )
-    return PersonRows(rows=rows, is_floor=unread is not None or len(rows) >= KEYED_READ_CAP)
+    ranks = None
+    if query.sort == "status_asc":
+        ranks = status_ranks(repositories, context.workspace_id, sorted({issue.team_id for issue in rows}))
+    placing = list_placing(
+        query.sort,
+        reverse=query.reverse,
+        completed_by_recency=query.completed_by_recency,
+        ranks=ranks,
+        customers=query.wanted.customer_index,
+    )
+    return PersonRows(rows=rows, placing=placing, is_floor=unread is not None or len(rows) >= KEYED_READ_CAP)
 
 
-def _start_of(ordered: Sequence[Issue], position: Mapping[str, object]) -> int:
-    """Where a page resumes: just after the last issue answered, or at the saved offset once it has moved away.
+def _mark_of(position: Mapping[str, object]) -> Optional[tuple[GroupRank, Place]]:
+    """The place a cursor recorded, or `None` when it holds none it can use.
 
     Args:
-        ordered: The whole list in group order.
         position: The decoded cursor, empty for the first page.
 
     Returns:
-        The index of the first row of the page.
+        The last answered issue's group rank and its place in the list's sort, as they were when it was answered.
     """
-    last = position.get("i")
-    if isinstance(last, str):
-        for index, issue in enumerate(ordered):
-            if issue.issue_id == last:
-                return index + 1
-    offset = position.get("o")
-    return offset if isinstance(offset, int) and offset > 0 else 0
+    raw = position.get("g")
+    place = decode_place(position.get("p"))
+    if not isinstance(raw, str) or place is None:
+        return None
+    try:
+        rank = json.loads(raw)
+    except ValueError:
+        return None
+    return (tuple(rank), place) if isinstance(rank, list) else None
+
+
+def _start_of(
+    ordered: Sequence[Issue],
+    rank_of: Callable[[Issue], GroupRank],
+    placing: Placing,
+    mark: tuple[GroupRank, Place],
+) -> int:
+    """The index of the first issue strictly after a recorded place, or the length when none is.
+
+    Args:
+        ordered: The whole list in group order.
+        rank_of: Each issue's group rank.
+        placing: Where each issue sits in the list's sort.
+        mark: The place a cursor recorded.
+
+    Returns:
+        Where the page starts, the beginning when the place cannot be compared with this list's.
+    """
+    rank, place = mark
+
+    def follows(issue: Issue) -> bool:
+        """Whether one issue is listed after the recorded place."""
+        own = rank_of(issue)
+        return own > rank if own != rank else placing.follows(placing.place(issue), place)
+
+    try:
+        return next((index for index, issue in enumerate(ordered) if follows(issue)), len(ordered))
+    except TypeError:
+        return 0
 
 
 def cut_page(
-    ordered: Sequence[Issue],
+    held: PersonRows,
+    rank_of: Callable[[Issue], GroupRank],
     *,
     grouping: str,
     workspace_id: str,
@@ -157,15 +205,18 @@ def cut_page(
     cursor: Optional[str],
     limit: int,
 ) -> tuple[list[Issue], Optional[str]]:
-    """One page of a whole ordered list, and the cursor of the next.
+    """One page of a person's list in group order, and the cursor of the next.
 
-    The cursor names the last issue answered, so a page resumes after it even
-    when rows above have moved, and falls back to its offset when that issue has
-    left the list. It is bound to the grouping, filter, sort and mode, so carried
-    to another list it starts over.
+    The cursor records where the last issue answered sat, its group rank and its
+    place in the list's sort, and the next page starts strictly after that. An
+    issue that changes group between pages, the last one answered included,
+    therefore never makes the next page skip the issues between its old place and
+    its new one. The cursor is bound to the grouping, filter, sort and mode, so
+    carried to another list it starts over.
 
     Args:
-        ordered: The whole list in group order.
+        held: The whole list in its sort order.
+        rank_of: Each issue's group rank, the list's sort breaking ties.
         grouping: The name of the grouping the list is ordered by.
         workspace_id: The workspace.
         query: The list.
@@ -179,9 +230,15 @@ def cut_page(
         f"{grouping}:{workspace_id}:{query.sort}:{query.reverse}:{query.completed_by_recency}"
         f":{query.subscribed}:{query.wanted.fingerprint()}"
     )
-    start = _start_of(ordered, resume_key(cursor, scope) or {})
-    page = list(ordered[start : start + limit])
-    end = start + len(page)
-    if not page or end >= len(ordered):
+    ordered = sorted(held.rows, key=rank_of)
+    mark = _mark_of(resume_key(cursor, scope) or {})
+    start = 0 if mark is None else _start_of(ordered, rank_of, held.placing, mark)
+    page = ordered[start : start + limit]
+    if not page or start + len(page) >= len(ordered):
         return page, None
-    return page, encode_start_key({"i": page[-1].issue_id, "o": end}, scope=scope)
+    last = page[-1]
+    resume = {
+        "g": json.dumps(rank_of(last), separators=(",", ":")),
+        "p": encode_place(held.placing.place(last)),
+    }
+    return page, encode_start_key(resume, scope=scope)

@@ -116,7 +116,8 @@ def status_group_page(
         return ranks.get((issue.team_id, issue.status_id), UNKNOWN_GROUP_RANK)
 
     rows, next_cursor = cut_page(
-        sorted(held.rows, key=rank_of),
+        held,
+        rank_of,
         grouping="status",
         workspace_id=workspace_id,
         query=query,
