@@ -96,6 +96,22 @@ def dynamo_tables(dynamodb_resource: Any) -> Iterator[None]:
 
 
 @pytest.fixture
+def rate_limits_table(dynamo_tables: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The `rate-limits` table, which a limiter that fails closed needs to allow any request.
+
+    `dynamo_tables` leaves it out because no product repository owns it. The package
+    names the table from `DYNAMODB_TABLE_PREFIX`, which every deployed function sets.
+    """
+    from app.common.core.config import settings
+    from app.common.db.dynamo.client import get_client, table_name
+    from app.common.db.dynamo.tables import RATE_LIMITS
+
+    monkeypatch.setenv("DYNAMODB_TABLE_PREFIX", settings.dynamodb_table_prefix)
+    get_client().create_table(**RATE_LIMITS.create_table_request(table_name(RATE_LIMITS)))
+    yield
+
+
+@pytest.fixture
 def repositories(dynamo_tables: None) -> Any:
     """A bundle carrying every repository, against the mocked tables."""
     from app.common.api.dependencies.repositories import ALL_REPOSITORY_NAMES, build_bundle

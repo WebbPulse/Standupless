@@ -43,7 +43,7 @@ def rejected_count() -> int:
 
 
 @pytest.fixture
-def ses(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+def ses(repositories: Any, rate_limits_table: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """A moto SES v2 client and the process-wide sender resolved from settings.
 
     Rides the mock the `repositories` fixture already opened, so the table writes
