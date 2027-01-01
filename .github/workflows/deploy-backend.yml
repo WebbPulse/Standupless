@@ -162,6 +162,7 @@ jobs:
       source-paths: |
         backend/app
         backend/run.sh
+        backend/run_integrations.sh
       handler: run.sh
       import-target: app.lambda_api
       lockfile: backend/uv.lock
@@ -181,6 +182,7 @@ jobs:
       source-paths: |
         backend/app
         backend/run.sh
+        backend/run_integrations.sh
       handler: app.lambda_worker.handler
       import-target: ""
       lockfile: backend/uv.lock

@@ -133,6 +133,7 @@ jobs:
       source-paths: |
         backend/app
         backend/run.sh
+        backend/run_integrations.sh
       handler: ${{ matrix.handler }}
       import-target: ${{ matrix.import-target }}
       lockfile: backend/uv.lock
