@@ -132,3 +132,20 @@ def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -
     assert precondition, "backend_runtime carries no precondition"
     assert "local.backend_role_integrations_functions[each.key]" in precondition.group(1)
     assert 'contains(local.backend_role_write_tables[each.key], "users")' in precondition.group(1)
+
+
+def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() -> None:
+    """The role behind the realtime alias holds the gate key read, on the gated stage only.
+
+    The WebSocket `$connect` runs on the events worker, and its gate check reads the
+    signing key from CloudFront. Without the grant every staging socket answers 403
+    (STUP-1366).
+    """
+    roles = _source("lambda_backend_roles.tf")
+    grant = re.search(r'"ReadTheStagingGatePublicKey"(.*?)\] : item if ([^\n]*)\]', roles, re.S)
+
+    assert grant, "no backend role is granted the gate key read"
+    assert '["cloudfront:GetPublicKey"]' in grant.group(1)
+    assert 'contains(names, "integrations-realtime-consumer")' in grant.group(2)
+    assert "local.staging_gate_enabled" in grant.group(2)
+    assert "integrations-realtime-consumer" not in _local_list(roles, "backend_standalone_functions")
