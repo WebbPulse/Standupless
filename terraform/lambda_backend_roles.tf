@@ -35,10 +35,12 @@ locals {
 
   backend_integrations_forbidden_write_tables = ["users", "share-tokens", "memberships", "invites", "workspaces"]
 
+  backend_integrations_role_write_tables = ["memberships", "invites", "workspaces"]
+
   backend_role_forbidden_writes = {
     for role, names in local.backend_role_integrations_functions : role => length(names) == 0 ? [] : sort(setintersection(
       concat(local.backend_role_write_tables[role], local.backend_identity_write_tables[role]),
-      local.backend_integrations_forbidden_write_tables,
+      setsubtract(local.backend_integrations_forbidden_write_tables, role == "integrations" ? local.backend_integrations_role_write_tables : []),
     ))
   }
 

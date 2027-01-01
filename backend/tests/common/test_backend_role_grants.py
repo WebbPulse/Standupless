@@ -190,7 +190,7 @@ def test_the_worker_functions_write_no_account_or_access_table() -> None:
     forbidden = set(_local_list(roles, "backend_integrations_forbidden_write_tables"))
     off_the_worker = {
         name
-        for functions in ("backend_standalone_functions", "backend_account_functions", "backend_api_domains")
+        for functions in ("backend_integrations_functions", "backend_account_functions", "backend_api_domains")
         for name in _local_list(roles, functions)
     }
     worker = {name: tables for name, tables in _declared_write_tables().items() if name not in off_the_worker}
@@ -198,6 +198,17 @@ def test_the_worker_functions_write_no_account_or_access_table() -> None:
     assert forbidden == {"users", "share-tokens", "memberships", "invites", "workspaces"}
     assert "integrations-dispatch-consumer" in worker
     assert {name: tables & forbidden for name, tables in worker.items() if tables & forbidden} == {}
+
+
+def test_only_the_integrations_role_keeps_the_membership_writes_its_routes_make() -> None:
+    """The one exception covers what the integrations routes write today, never users or share links."""
+    roles = _source("lambda_backend_roles.tf")
+    allowed = set(_local_list(roles, "backend_integrations_role_write_tables"))
+    checked = _local_block(roles, "backend_role_forbidden_writes")
+
+    assert allowed == {"memberships", "invites", "workspaces"}
+    assert allowed <= _declared_write_tables()["integrations"]
+    assert 'role == "integrations" ? local.backend_integrations_role_write_tables : []' in checked
 
 
 def test_terraform_refuses_account_and_access_writes_on_a_role_running_integrations_code() -> None:
