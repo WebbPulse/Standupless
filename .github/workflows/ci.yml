@@ -24,6 +24,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       mobile: ${{ steps.filter.outputs.mobile }}
       ios: ${{ steps.filter.outputs.ios }}
+      android: ${{ steps.filter.outputs.android }}
       frontend_paths: ${{ steps.filter.outputs.frontend_paths }}
       page_budget: ${{ steps.filter.outputs.page_budget }}
     steps:
@@ -62,6 +63,12 @@ jobs:
               - 'backend/openapi.json'
               - '.github/workflows/ci.yml'
               - '.github/workflows/native-ios.yml'
+            android:
+              - 'android/**'
+              - 'backend/openapi.json'
+              - 'mobile/package.json'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/native-android.yml'
             frontend_paths:
               - 'frontend/src/api/**'
               - 'backend/tests/common/test_frontend_paths.py'
@@ -333,6 +340,14 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/native-ios.yml
+
+  native-android:
+    name: Native Android
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-android.yml
 
   mobile-ios:
     name: Mobile iOS (${{ matrix.environment }})
@@ -668,7 +683,7 @@ jobs:
       fail-on-suite-failure: true
       affected-tests: report
       e2e-test-map: >-
-        {"**/*.md": [], "mobile/**": [], "desktop/**": [], "ios/**": [], "terraform/**": [],
+        {"**/*.md": [], "mobile/**": [], "desktop/**": [], "ios/**": [], "android/**": [], "terraform/**": [],
         "backend/tests/**": [], "frontend/src/**/*.test.ts": [], "frontend/src/**/*.test.tsx": [],
         "backend/app/domains/identity/**": ["e2e/test_sso.py", "e2e/test_scim.py",
         "e2e/test_email_verification.py", "e2e/test_account_settings.py", "e2e/test_session_restore.py",
@@ -741,6 +756,7 @@ jobs:
       - mobile-ios
       - mobile-android
       - native-ios
+      - native-android
       - frontend-paths
       - page-budget-ratchet
       - e2e-local
@@ -766,5 +782,6 @@ jobs:
             mobile-ios: mobile
             mobile-android: mobile
             native-ios: ios
+            native-android: android
             frontend-paths: frontend_paths
             e2e-local: backend, frontend, cli
