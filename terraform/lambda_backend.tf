@@ -22,10 +22,11 @@ locals {
   }
 
   backend_environment = {
-    api      = merge([for name in local.backend_role_functions.api : local.lambda_domain_environment[name]]...)
-    events   = merge([for name in local.backend_worker_functions.events : local.lambda_domain_environment[name]]...)
-    jobs     = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
-    accounts = merge([for name in local.backend_worker_functions.accounts : local.lambda_domain_environment[name]]...)
+    api          = merge([for name in local.backend_role_functions.api : local.lambda_domain_environment[name]]...)
+    events       = merge([for name in local.backend_worker_functions.events : local.lambda_domain_environment[name]]...)
+    jobs         = merge([for name in local.backend_worker_functions.jobs : local.lambda_domain_environment[name]]...)
+    accounts     = merge([for name in local.backend_worker_functions.accounts : local.lambda_domain_environment[name]]...)
+    integrations = merge([for name in local.backend_role_functions.integrations : local.lambda_domain_environment[name]]...)
   }
 
   backend_worker_aliases = {
@@ -124,6 +125,17 @@ module "backend" {
       extra_aliases           = local.backend_worker_aliases.accounts
       role = {
         additional_policy_arns = local.backend_role_policy_arns.accounts
+      }
+    }
+    integrations = {
+      handler                 = "run_integrations.sh"
+      web_adapter             = true
+      timeout                 = 29
+      description             = "Standupless ${var.environment} integrations HTTP routes, Slack events included"
+      inherit_api_environment = false
+      environment_variables   = local.backend_environment.integrations
+      role = {
+        additional_policy_arns = local.backend_role_policy_arns.integrations
       }
     }
   }

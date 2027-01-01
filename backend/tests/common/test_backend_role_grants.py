@@ -107,12 +107,27 @@ def test_the_api_role_runs_no_integrations_code_beside_a_users_write() -> None:
     )
 
 
-def test_the_integrations_domain_keeps_its_own_function() -> None:
-    """Integrations stays a per-domain function, on neither backend role."""
+def test_the_integrations_routes_run_as_their_own_role() -> None:
+    """The integrations function hosts only the integrations image's routes, on a role of its own."""
     roles = _source("lambda_backend_roles.tf")
+    hosted = _local_list(roles, "backend_integrations_functions")
+    function = re.search(r"^    integrations = \{\n(.*?)^    \}", _source("lambda_backend.tf"), re.S | re.M)
 
     assert "integrations" not in _local_list(roles, "backend_api_domains")
-    assert "integrations" in _local_list(roles, "backend_standalone_functions")
+    assert hosted == ["integrations", "integrations-slack-events"]
+    assert not [name for name in hosted if "users" in _declared_write_tables()[name]]
+    assert function, "the backend declares no integrations function"
+    assert "additional_policy_arns = local.backend_role_policy_arns.integrations" in function.group(1)
+    assert re.search(r"inherit_api_environment\s+= false", function.group(1))
+
+
+def test_the_integrations_function_starts_from_its_own_script() -> None:
+    """The function execs the script that serves Slack before the application is built."""
+    function = re.search(r"^    integrations = \{\n(.*?)^    \}", _source("lambda_backend.tf"), re.S | re.M)
+
+    assert function, "the backend declares no integrations function"
+    assert re.search(r'handler\s+= "run_integrations.sh"', function.group(1))
+    assert re.search(r"web_adapter\s+= true", function.group(1))
 
 
 def test_the_worker_role_leaves_out_functions_it_does_not_run() -> None:
@@ -149,6 +164,8 @@ def test_integrations_may_invoke_only_the_agents_alias_of_the_accounts_worker() 
     domains = _source("lambda_domains.tf")
 
     assert re.findall(r'workers\["accounts"\]\.([^\s]+)\]', domains) == ['extra_alias_arns["workspaces-agents"]']
+    grants = re.findall(r"-accounts:([^\"]*)\"", _source("lambda_backend_roles.tf"))
+    assert grants == ["workspaces-agents"]
 
 
 def test_the_integrations_purge_writes_nothing_the_events_worker_does_not_already_write() -> None:
@@ -204,4 +221,4 @@ def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() 
     assert '["cloudfront:GetPublicKey"]' in grant.group(1)
     assert 'contains(names, "integrations-realtime-consumer")' in grant.group(2)
     assert "local.staging_gate_enabled" in grant.group(2)
-    assert "integrations-realtime-consumer" not in _local_list(roles, "backend_standalone_functions")
+    assert "integrations-realtime-consumer" not in _local_list(roles, "backend_integrations_functions")

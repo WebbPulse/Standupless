@@ -1,7 +1,7 @@
 locals {
   backend_api_domains = ["identity", "workspaces", "teams", "issues", "views", "discussion", "planning", "admin"]
 
-  backend_standalone_functions = ["integrations", "integrations-slack-events"]
+  backend_integrations_functions = ["integrations", "integrations-slack-events"]
 
   backend_account_functions = [
     "workspaces-agents-consumer",
@@ -14,9 +14,10 @@ locals {
   ]
 
   backend_role_functions = {
-    api      = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domain_catalog), name)]
-    accounts = [for name in local.backend_account_functions : name if contains(keys(local.lambda_domain_catalog), name)]
-    worker   = [for name in keys(local.lambda_domain_catalog) : name if !contains(local.backend_standalone_functions, name) && !contains(local.backend_account_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
+    api          = [for name in local.backend_api_domains : name if contains(keys(local.lambda_domain_catalog), name)]
+    accounts     = [for name in local.backend_account_functions : name if contains(keys(local.lambda_domain_catalog), name)]
+    integrations = [for name in local.backend_integrations_functions : name if contains(keys(local.lambda_domain_catalog), name)]
+    worker       = [for name in keys(local.lambda_domain_catalog) : name if !contains(local.backend_integrations_functions, name) && !contains(local.backend_account_functions, name) && (!contains(local.backend_api_domains, name) || name == "issues")]
   }
 
   backend_role_integrations_functions = {
@@ -210,6 +211,14 @@ locals {
             }
           },
         ] : item if length(setintersection(names, keys(local.icon_object_prefixes))) > 0],
+        [for item in [
+          {
+            Sid      = "InvokeTheWorkspacesAgentsConsumer"
+            Effect   = "Allow"
+            Action   = ["lambda:InvokeFunction"]
+            Resource = ["arn:aws:lambda:${var.aws_region}:${data.aws_caller_identity.current.account_id}:function:${local.prefix}-accounts:workspaces-agents"]
+          },
+        ] : item if contains(names, "integrations")],
         [for item in local.escalation_schedule_statements : item if length(setintersection(names, local.escalation_schedule_users)) > 0],
         [for item in [
           {
