@@ -20,6 +20,7 @@ from app.common.core.secret_key_check import (
     KNOWN_SECRET_KEY_LITERALS,
     MINIMUM_KEY_BYTES,
     STARTUP_CHECK_EVENT,
+    UnsafeSecretKeyError,
 )
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -152,6 +153,45 @@ def test_a_failing_check_reports_could_not_check_and_the_api_still_starts(
     assert record.__dict__["known_literal"] == COULD_NOT_CHECK
     _assert_nothing_derived(record, key)
     assert key not in caplog.text
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+@pytest.mark.parametrize("key", [*KNOWN_SECRET_KEY_LITERALS, "k" * (MINIMUM_KEY_BYTES - 1)])
+def test_a_deployed_environment_refuses_an_unsafe_key_after_reporting_it(
+    environment: str, key: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A published or short key stops startup, with the event logged first and no key in the error."""
+    monkeypatch.setenv("SECRET_KEY", key)
+    monkeypatch.setattr(settings, "environment", environment)
+
+    with (
+        caplog.at_level(logging.INFO),
+        pytest.raises(UnsafeSecretKeyError) as refused,
+        TestClient(build_domain_app("admin")),
+    ):
+        pass
+
+    assert len(_check_events(caplog)) == 1
+    assert key not in str(refused.value)
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_a_deployed_environment_starts_on_a_private_key(environment: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A private key of the minimum length starts normally."""
+    monkeypatch.setenv("SECRET_KEY", secrets.token_hex(MINIMUM_KEY_BYTES // 2))
+    monkeypatch.setattr(settings, "environment", environment)
+
+    with TestClient(build_domain_app("admin")):
+        pass
+
+
+def test_a_deployed_function_that_requires_no_secret_key_is_not_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A function that never reads the key starts whatever the key is."""
+    monkeypatch.setenv("SECRET_KEY", KNOWN_SECRET_KEY_LITERALS[0])
+    monkeypatch.setattr(settings, "environment", "production")
+
+    with TestClient(build_domain_app("workspaces")):
+        pass
 
 
 def test_every_key_committed_for_ci_and_tests_is_a_known_literal() -> None:

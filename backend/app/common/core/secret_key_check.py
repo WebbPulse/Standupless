@@ -103,3 +103,26 @@ def log_secret_key_check(read_secret_key: Callable[[], str]) -> None:
             "meets_minimum_length": _check(read_secret_key, meets_minimum_length),
         },
     )
+
+
+class UnsafeSecretKeyError(RuntimeError):
+    """A deployed application holds a `SECRET_KEY` that anyone could know or guess."""
+
+
+def refuse_unsafe_secret_key(read_secret_key: Callable[[], str]) -> None:
+    """Stop startup when the key is a published literal or shorter than the minimum.
+
+    Only a definite answer refuses. A key that could not be read is left to the missing
+    secret check, so a fault in this check alone cannot take a deployment down.
+
+    Args:
+        read_secret_key: Returns the configured secret, or `""` when none is set.
+
+    Raises:
+        UnsafeSecretKeyError: The key is published or too short. The message is fixed
+            and carries nothing from the key.
+    """
+    if _check(read_secret_key, is_known_secret_key) is True:
+        raise UnsafeSecretKeyError("SECRET_KEY is a value published in this repository")
+    if _check(read_secret_key, meets_minimum_length) is False:
+        raise UnsafeSecretKeyError("SECRET_KEY is shorter than the minimum length")

@@ -28,7 +28,7 @@ from webbpulse.http import DEFAULT_CORS_ALLOW_HEADERS
 from app.common.composition.logs import configure_logging
 from app.common.core.config import settings
 from app.common.core.health import HEALTH_VERSION, health_body
-from app.common.core.secret_key_check import log_secret_key_check
+from app.common.core.secret_key_check import log_secret_key_check, refuse_unsafe_secret_key
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ __all__ = [
     "configure_logging",
     "configure_tracing",
     "domain_entrypoint",
+    "refuse_secret_key",
     "report_secret_key",
     "scope_for",
     "warm_aws_clients",
@@ -126,6 +127,24 @@ def report_secret_key(domains: "Sequence[composition.Domain]") -> None:
     """
     if any("SECRET_KEY" in domain.requires_secrets for domain in domains):
         log_secret_key_check(lambda: settings.SECRET_KEY)
+
+
+def refuse_secret_key(domains: "Sequence[composition.Domain]") -> None:
+    """Stop a staging or production application from starting on an unsafe `SECRET_KEY`.
+
+    Local, test and CI environments run on published keys by design and are left alone,
+    as is a function whose domains never read the key.
+
+    Args:
+        domains: The domains the application serves.
+
+    Raises:
+        UnsafeSecretKeyError: The deployed key is published or too short.
+    """
+    if settings.environment in ("staging", "production") and any(
+        "SECRET_KEY" in domain.requires_secrets for domain in domains
+    ):
+        refuse_unsafe_secret_key(lambda: settings.SECRET_KEY)
 
 
 def warm_aws_clients() -> None:
@@ -339,9 +358,10 @@ def build_domain_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        """Verify the served domains' secrets resolve, report a published key, then warm the AWS clients."""
+        """Verify the served domains' secrets, report and refuse an unsafe key, then warm the AWS clients."""
         check_signing_key(resolved)
         report_secret_key(resolved)
+        refuse_secret_key(resolved)
         warm_aws_clients()
         yield
 
