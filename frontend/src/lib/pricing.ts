@@ -92,6 +92,7 @@ export const PRO_PLANS: PricedPlan[] = [
       'REST API, MCP server and CLI',
       '2 webhooks and 5 API keys',
       '500 MB of attachment storage',
+      '1 GB of file downloads a month',
     ],
   },
   {
@@ -104,10 +105,11 @@ export const PRO_PLANS: PricedPlan[] = [
     features: [
       'Up to 25 agents, which do not take a seat',
       'Unlimited issues',
-      '100,000 requests a month for each seat, shared by the workspace',
-      '25 GB of attachment storage for each seat, shared by the workspace',
+      '100,000 requests a month per seat, shared across the workspace',
+      '25 GB of attachment storage per seat, shared across the workspace',
+      '25 GB of file downloads a month per seat, shared across the workspace',
       'Up to 1,000 members and 250 teams',
-      'Guests, up to 5 for each paid seat',
+      'Guests, up to 5 per paid seat',
       'Triage, private teams and a public roadmap',
       'Insights, issue SLAs and the audit log',
       'Single sign-on and an authentication policy',

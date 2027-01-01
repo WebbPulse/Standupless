@@ -134,7 +134,12 @@ const PRO_QUESTIONS: Question[] = [
   {
     question: 'What counts as a request?',
     answer:
-      'Every call to Standupless from the web app, the API, the CLI and the MCP server, added up across the workspace. The count starts again at the beginning of each calendar month, in UTC. At the limit, requests are refused until then or until you upgrade. Signing in and billing do not count.',
+      'Requests from the web app, API, CLI and MCP server all count. Billing and sign in do not. At the limit, requests are refused until the next calendar month (UTC) or until you upgrade.',
+  },
+  {
+    question: 'What counts as a file download?',
+    answer:
+      'Images in issues and comments count, as well as files you download. At the limit, files stay safe and issues stay readable, but files and images do not load until the next calendar month (UTC). Workspace exports still work.',
   },
   {
     question: 'How many free workspaces can I have?',
@@ -145,7 +150,7 @@ const PRO_QUESTIONS: Question[] = [
 /** What the Free limits do to a workspace that is already over them. */
 const freeDataAnswer = (proOnSale: boolean): string =>
   proOnSale
-    ? 'Nothing is deleted when a workspace moves to Free. Everything over a Free limit stays and you can still read it, but you cannot add more until you are under the limit or upgrade.'
+    ? 'Nothing is deleted when a workspace moves to Free. A workspace over the Free limits for members, teams, agents, issues or storage keeps what it has, but cannot add more until it is under the limit or upgrades. The monthly request and download limits work as described below.'
     : 'Nothing is deleted when a workspace moves to Free. You can keep reading and editing everything; you only cannot add teams, members, webhooks or API keys past the Free limits.';
 
 /** The billing questions for the plans on sale. */
