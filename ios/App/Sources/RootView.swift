@@ -25,5 +25,3 @@ struct RootView: View {
         }
     }
 }
-
-func undocumented() {}
