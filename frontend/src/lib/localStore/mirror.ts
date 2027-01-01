@@ -205,6 +205,7 @@ export class LocalMirror {
         return change;
       case 'teams':
         for (const id of change.remove) this.teams.delete(id);
+        this.dropBodiesOfTeams(new Set(change.remove));
         for (const team of change.upsert) this.teams.set(team.team_id, team);
         return change;
       case 'bodies':
@@ -214,6 +215,19 @@ export class LocalMirror {
       case 'meta':
         this.meta = change.meta;
         return change;
+    }
+  }
+
+  /**
+   * Forgets every cached description of the teams removed, including one only
+   * this tab holds, which no broadcast names.
+   *
+   * @param teamIds - The teams removed.
+   */
+  private dropBodiesOfTeams(teamIds: ReadonlySet<string>): void {
+    if (teamIds.size === 0) return;
+    for (const [key, body] of this.bodies) {
+      if (teamIds.has(body.team_id)) this.bodies.delete(key);
     }
   }
 
