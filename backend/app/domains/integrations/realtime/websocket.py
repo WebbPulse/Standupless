@@ -7,9 +7,12 @@ way a stream batch arrives. What the route answers is the integration response:
 
 `$connect` takes the same identity access token the HTTP API does, verified
 against the issuer's published keys, and a workspace the token's subject is an
-unsuspended member of. A browser cannot set headers on a WebSocket, so the token
-comes in the `token` query parameter, or in `Authorization` for a client that can
-send one. A member may hold `MAX_CONNECTIONS_PER_MEMBER` sockets on a workspace,
+unsuspended member of. A browser can set no header on a WebSocket but the list of
+subprotocols it offers, so it offers `standupless.v1` and its token behind
+`standupless.bearer.`, which keeps the token out of the URL. The answer selects
+`standupless.v1` and never repeats the token. A client that can set headers may use
+`Authorization`, and the `token` query parameter still serves pages opened before the
+subprotocol existed. A member may hold `MAX_CONNECTIONS_PER_MEMBER` sockets on a workspace,
 generous enough for every tab and device a person keeps open and small enough
 that a runaway client cannot grow one partition without bound.
 
@@ -49,6 +52,15 @@ MAX_CONNECTIONS_PER_MEMBER = 50
 HEARTBEAT_ROUTE = "heartbeat"
 """The route key a client's `{"action": "heartbeat"}` message selects."""
 
+SUBPROTOCOL = "standupless.v1"
+"""The subprotocol a browser offers beside its token, and the only one the server selects."""
+
+BEARER_SUBPROTOCOL_PREFIX = "standupless.bearer."
+"""What a browser puts before its access token to offer it as a subprotocol."""
+
+SUBPROTOCOL_HEADER = "Sec-WebSocket-Protocol"
+"""The handshake header that carries the offered subprotocols and the selected one."""
+
 TokenVerifier = Callable[[str], Mapping[str, Any]]
 """Verifies an access token, answering its claims or raising."""
 
@@ -76,14 +88,34 @@ def _lowered(values: Any) -> dict[str, str]:
     return {str(name).lower(): str(value) for name, value in values.items() if value is not None}
 
 
+def _offered_subprotocols(event: Mapping[str, Any]) -> list[str]:
+    """The subprotocols a `$connect` offered, in order, empty when it offered none."""
+    offered = _lowered(event.get("headers")).get(SUBPROTOCOL_HEADER.lower(), "")
+    return [name.strip() for name in offered.split(",") if name.strip()]
+
+
 def _token(event: Mapping[str, Any]) -> str:
-    """The access token a `$connect` presented, from the query or a Bearer header."""
-    query = _lowered(event.get("queryStringParameters"))
-    if query.get("token"):
-        return query["token"].strip()
+    """The access token a `$connect` presented: a subprotocol, a Bearer header, then the query."""
+    for name in _offered_subprotocols(event):
+        if name.startswith(BEARER_SUBPROTOCOL_PREFIX):
+            return name.removeprefix(BEARER_SUBPROTOCOL_PREFIX)
     authorization = _lowered(event.get("headers")).get("authorization", "")
     scheme, _, credential = authorization.partition(" ")
-    return credential.strip() if scheme.lower() == "bearer" else ""
+    if scheme.lower() == "bearer" and credential.strip():
+        return credential.strip()
+    return _lowered(event.get("queryStringParameters")).get("token", "").strip()
+
+
+def _accepted(event: Mapping[str, Any]) -> dict[str, Any]:
+    """The 200 that opens a socket, selecting `SUBPROTOCOL` where the client offered it.
+
+    A browser drops a socket whose answer selects none of the subprotocols it offered, and
+    one that offered none must be answered without the header.
+    """
+    response = _status(200)
+    if SUBPROTOCOL in _offered_subprotocols(event):
+        response["headers"] = {SUBPROTOCOL_HEADER: SUBPROTOCOL}
+    return response
 
 
 def connect(
@@ -135,7 +167,7 @@ def connect(
         return _status(429)
 
     store.add(workspace_id, user_id, connection_id)
-    return _status(200)
+    return _accepted(event)
 
 
 def disconnect(

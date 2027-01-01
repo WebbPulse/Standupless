@@ -3096,15 +3096,16 @@ class _WebSocket:
     """The smallest WebSocket client these cases need, over the standard library alone.
 
     The e2e group installs no WebSocket package, and the cases need only the opening
-    handshake, masked text frames out and text, ping and close frames in. The URL
-    carries the access token, so nothing here ever puts the URL in a message.
+    handshake, masked text frames out and text, ping and close frames in. The URL or
+    the offered subprotocols carry the access token, so neither is ever put in a message.
     """
 
-    def __init__(self, url: str, timeout: float = 15.0, cookie: str = "") -> None:
-        """Open the TCP and TLS connection and send the upgrade, recording the status it answers.
+    def __init__(self, url: str, timeout: float = 15.0, cookie: str = "", subprotocols: "tuple[str, ...]" = ()) -> None:
+        """Open the TCP and TLS connection and send the upgrade, recording what it answers.
 
         `cookie` is sent as the `Cookie` header when set, the way a browser sends the
-        staging gate's session to every host under the staging apex.
+        staging gate's session to every host under the staging apex. `subprotocols` are
+        offered the way a browser offers them, and `subprotocol` is the one selected.
         """
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -3118,9 +3119,10 @@ class _WebSocket:
             target = f"{target}?{parts.query}"
         key = base64.b64encode(os.urandom(16)).decode()
         cookie_line = f"Cookie: {cookie}\r\n" if cookie else ""
+        protocol_line = f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}\r\n" if subprotocols else ""
         request = (
             f"GET {target} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{cookie_line}\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{cookie_line}{protocol_line}\r\n"
         )
         self._sock.sendall(request.encode())
         self._buffer = b""
@@ -3133,6 +3135,10 @@ class _WebSocket:
         status_line = head.split(b"\r\n", 1)[0].decode("latin-1")
         fields = status_line.split(" ")
         self.status = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else 0
+        answered = [line.decode("latin-1").partition(":") for line in head.split(b"\r\n")[1:]]
+        self.subprotocol = next(
+            (value.strip() for name, _, value in answered if name.strip().lower() == "sec-websocket-protocol"), ""
+        )
 
     def _read(self, size: int) -> bytes:
         """Exactly `size` bytes from the socket, after whatever the handshake read ahead."""
@@ -3258,6 +3264,39 @@ class TestRealtimeNotices:
         socket_ = _WebSocket(f"{url}?{query}", cookie=_gate_cookie(gate_cookies))
         try:
             assert socket_.status == 401, f"a bad token answered {socket_.status} on the WebSocket connect"
+        finally:
+            socket_.close()
+
+    def test_a_bad_token_offered_as_a_subprotocol_is_refused(self, e2e_env: Any, gate_cookies: Any) -> None:
+        """A bad token outside the URL answers 401 too, so the route read it from the handshake."""
+        url = _realtime_url(e2e_env)
+        socket_ = _WebSocket(
+            f"{url}?{urlencode({'workspace_id': ABSENT_ID})}",
+            cookie=_gate_cookie(gate_cookies),
+            subprotocols=("standupless.v1", "standupless.bearer.not-a-token"),
+        )
+        try:
+            assert socket_.status == 401, f"a bad subprotocol token answered {socket_.status}"
+        finally:
+            socket_.close()
+
+    @WRITES
+    def test_a_member_connects_with_the_token_outside_the_url(
+        self, api: Any, workspace: "dict[str, Any]", e2e_env: Any, gate_cookies: Any
+    ) -> None:
+        """The gateway opens the socket and hands back the one subprotocol a browser needs selected."""
+        url = _realtime_url(e2e_env)
+        socket_ = _WebSocket(
+            f"{url}?{urlencode({'workspace_id': workspace['id']})}",
+            cookie=_gate_cookie(gate_cookies),
+            subprotocols=("standupless.v1", f"standupless.bearer.{_bearer(api)}"),
+        )
+        try:
+            assert socket_.status == 101, f"the subprotocol connect answered {socket_.status}"
+            assert socket_.subprotocol == "standupless.v1", "the gateway did not select standupless.v1"
+            socket_.send_json({"action": "heartbeat"})
+            pong = socket_.receive_json(time.monotonic() + 15)
+            assert pong == {"action": "pong", "connected": True}, f"the heartbeat answered {pong}"
         finally:
             socket_.close()
 
