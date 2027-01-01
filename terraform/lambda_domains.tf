@@ -70,6 +70,13 @@ locals {
       tables      = ["comments", "reactions", "attachments", "subscriptions", "activity", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "issues", "api-keys", "planning"]
     }
+    discussion-sweep-consumer = {
+      secrets     = false
+      ses         = false
+      memory      = 512
+      tables      = []
+      read_tables = ["attachments"]
+    }
     planning = {
       secrets     = false
       ses         = false
@@ -145,6 +152,7 @@ locals {
     integrations-realtime-consumer = "integrations"
     integrations-slack-events      = "integrations"
     discussion-purge-consumer      = "discussion"
+    discussion-sweep-consumer      = "discussion"
     integrations-purge-consumer    = "integrations"
     views-purge-consumer           = "views"
     planning-purge-consumer        = "planning"
@@ -168,6 +176,7 @@ locals {
     integrations-realtime-consumer = ["python", "-m", "app.domains.integrations.consumers.realtime_entrypoint"]
     integrations-slack-events      = ["python", "-m", "app.domains.integrations.slack_events_entrypoint"]
     discussion-purge-consumer      = ["python", "-m", "app.domains.discussion.consumers.purge_entrypoint"]
+    discussion-sweep-consumer      = ["python", "-m", "app.domains.discussion.consumers.sweep_entrypoint"]
     integrations-purge-consumer    = ["python", "-m", "app.domains.integrations.consumers.purge_entrypoint"]
     views-purge-consumer           = ["python", "-m", "app.domains.views.consumers.purge_entrypoint"]
     planning-purge-consumer        = ["python", "-m", "app.domains.planning.consumers.purge_entrypoint"]
@@ -239,6 +248,7 @@ locals {
     workspaces-export-consumer   = 900
     integrations-import-consumer = 900
     integrations-email-consumer  = 120
+    discussion-sweep-consumer    = 900
   }
 
   lambda_domain_ephemeral_storage = {
@@ -339,7 +349,7 @@ locals {
         IDENTITY_E2E_USER_IDS    = jsonencode(var.identity_e2e_user_ids)
       } : {},
 
-      contains(concat(["discussion", "discussion-purge-consumer"], keys(local.icon_object_prefixes), local.workspace_export_object_users, local.issue_import_object_users, local.email_intake_users), name) ? { ATTACHMENTS_BUCKET = module.attachments_bucket.bucket_id } : {},
+      contains(concat(["discussion", "discussion-purge-consumer", "discussion-sweep-consumer"], keys(local.icon_object_prefixes), local.workspace_export_object_users, local.issue_import_object_users, local.email_intake_users), name) ? { ATTACHMENTS_BUCKET = module.attachments_bucket.bucket_id } : {},
 
       contains(["workspaces", "integrations"], name) ? {
         WORKSPACE_EXPORT_QUEUE_URL = local.workspace_export_enabled ? module.workspace_export_queue[0].queue_url : ""
@@ -356,6 +366,10 @@ locals {
 
       contains(["teams", "integrations"], name) ? {
         TEAM_PURGE_DISCUSSION_QUEUE_URL = local.team_purge_enabled ? module.team_purge_queue["discussion"].queue_url : ""
+      } : {},
+
+      name == "discussion-sweep-consumer" ? {
+        UPLOAD_SWEEP_QUEUE_URL = local.backend_enabled ? module.upload_sweep_queue[0].queue_url : ""
       } : {},
 
       contains(local.escalation_schedule_users, name) ? local.escalation_schedule_environment : {},
@@ -502,6 +516,13 @@ locals {
         } : name == "workspaces-export-consumer" && local.workspace_export_enabled ? {
         workspace-export = {
           queue_arn                       = module.workspace_export_queue[0].queue_arn
+          batch_size                      = 1
+          maximum_batching_window_seconds = 0
+          maximum_concurrency             = 2
+        }
+        } : name == "discussion-sweep-consumer" && local.backend_enabled ? {
+        upload-sweep = {
+          queue_arn                       = module.upload_sweep_queue[0].queue_arn
           batch_size                      = 1
           maximum_batching_window_seconds = 0
           maximum_concurrency             = 2
@@ -776,6 +797,14 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Action   = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
           Resource = ["${module.attachments_bucket.bucket_arn}/*"]
         },
+        {
+          Sid      = "ListAttachmentObjectVersions"
+          Effect   = "Allow"
+          Action   = ["s3:ListBucketVersions"]
+          Resource = [module.attachments_bucket.bucket_arn]
+        },
+      ] : [],
+      each.key == "discussion-sweep-consumer" ? [
         {
           Sid      = "ListAttachmentObjectVersions"
           Effect   = "Allow"

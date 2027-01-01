@@ -53,6 +53,7 @@ def test_staging_derives_every_name_from_its_prefix(monkeypatch: pytest.MonkeyPa
     assert built.GITHUB_EVENTS_QUEUE_URL == f"{queue_base}-github-events"
     assert built.WORKSPACE_EXPORT_QUEUE_URL == f"{queue_base}-workspace-export"
     assert built.ISSUE_IMPORT_QUEUE_URL == f"{queue_base}-issue-import"
+    assert built.UPLOAD_SWEEP_QUEUE_URL == f"{queue_base}-upload-sweep"
     assert built.TEAM_PURGE_DISCUSSION_QUEUE_URL == f"{queue_base}-team-purge-discussion"
     assert built.TEAM_PURGE_WORKSPACES_QUEUE_URL == f"{queue_base}-team-purge-workspaces"
     assert built.ATTACHMENTS_BUCKET == f"standupless-staging-attachments-{STAGING_ACCOUNT}"

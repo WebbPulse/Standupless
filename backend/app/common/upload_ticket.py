@@ -8,7 +8,7 @@ ticket stop working on its own rather than needing a sweep.
 
 A row would have been the other option and is strictly worse here. It would add a
 fourth table, a write on a call that stores nothing by design, and a second thing
-for the lifecycle rule to reconcile against the orphaned object.
+for the upload sweep to reconcile against the orphaned object.
 
 The ticket is not a credential for the bucket. The presigned PUT is, and it is
 already bounded by key, type and size. The ticket only says which key was signed.

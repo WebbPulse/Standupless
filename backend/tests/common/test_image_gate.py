@@ -38,6 +38,7 @@ STATEFUL_RESOURCES: "list[tuple[str, str, str]]" = [
     ("sqs.tf", "module", "team_purge_queue"),
     ("sqs.tf", "module", "workspace_export_queue"),
     ("sqs.tf", "module", "issue_import_queue"),
+    ("sqs.tf", "module", "upload_sweep_queue"),
     ("sqs.tf", "module", "email_intake_queue"),
     ("realtime.tf", "resource", "aws_apigatewayv2_api"),
     ("realtime.tf", "resource", "aws_apigatewayv2_stage"),

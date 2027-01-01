@@ -32,13 +32,13 @@ module "attachments_bucket" {
     },
   ]
 
-  # The contract fixes one object key for an upload and leaves a deleted
-  # attachment's object to the bucket, so there is no prefix that distinguishes a
-  # committed object from an abandoned one and no expiry that could sweep the
-  # second without eventually deleting the first. Orphans are therefore bounded by
-  # the 25 MiB per-object ceiling rather than collected on a timer, and a real
-  # sweep needs a reconciler that reads the `attachments` table, which is a
-  # separate piece of work rather than a lifecycle rule.
+  # An upload's key is fixed before it is committed, so no prefix distinguishes a
+  # committed object from an abandoned one and no expiry here could collect the
+  # second without eventually deleting the first. Deleting an attachment does
+  # delete its object, but the bucket is versioned and expire-superseded-objects
+  # keeps the newest superseded version, so those bytes stay too. Only the
+  # `attachments` table tells them apart: the daily upload sweep in
+  # sqs.tf reads it and reports both kinds, and deletes nothing.
   lifecycle_rules = {
     abort-stalled-uploads = {
       abort_incomplete_multipart_upload_days = 1

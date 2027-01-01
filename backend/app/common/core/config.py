@@ -76,6 +76,7 @@ QUEUE_SUFFIXES: Final[Mapping[str, str]] = {
     "WEBHOOK_DISPATCH_QUEUE_URL": "webhook-dispatch",
     "WORKSPACE_EXPORT_QUEUE_URL": "workspace-export",
     "ISSUE_IMPORT_QUEUE_URL": "issue-import",
+    "UPLOAD_SWEEP_QUEUE_URL": "upload-sweep",
     **{f"TEAM_PURGE_{stage.upper()}_QUEUE_URL": f"team-purge-{stage}" for stage in TEAM_PURGE_STAGES},
 }
 """Each queue URL setting and the name its queue carries after the resource prefix, as terraform/sqs.tf names it."""
@@ -460,6 +461,14 @@ class Settings(BaseServiceSettings):
         description=(
             "Queue the issue import consumer reads, one message per page of rows. Empty runs an "
             "import inline outside production and refuses one in production."
+        ),
+    )
+
+    UPLOAD_SWEEP_QUEUE_URL: str = Field(
+        default="",
+        description=(
+            "Queue the upload sweep consumer reads and sends its own next pass to. Empty makes a "
+            "sweep stop after one pass and report what it covered."
         ),
     )
 
