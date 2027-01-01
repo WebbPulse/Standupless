@@ -703,7 +703,11 @@ module "lambda_domain" {
     })
   }
 
-  sqs_event_sources = local.lambda_domain_sqs_sources[each.key]
+  sqs_event_sources = {
+    for key, source in local.lambda_domain_sqs_sources[each.key] : key => merge(source, {
+      function_name = lookup(local.backend_queue_targets, each.key, null)
+    })
+  }
 
   log_retention_days           = 7
   log_format                   = "JSON"
