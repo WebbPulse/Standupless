@@ -105,6 +105,11 @@ describe('Pricing once Pro is on sale', () => {
     expect(
       within(card('Pro')).getByRole('link', { name: 'Get started' })
     ).toHaveAttribute('href', '/register');
+    expect(
+      within(card('Pro')).getByText(
+        '100,000 requests a month for each seat, shared by the workspace'
+      )
+    ).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/Standard|Business/);
     expect(pricingDescription(true)).not.toMatch(/Standard|Business/);
   });
