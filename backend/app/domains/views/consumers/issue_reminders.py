@@ -14,9 +14,10 @@ Each marker is leased while it is delivered and deleted last, so overlapping tic
 deliver a reminder once and a tick killed part way is finished by a later one. The
 inbox row's id is a function of the subject and the moment, so repeating a
 delivery that had written its row is a no-op. A tick starts no reminder once its
-time is spent. A reminder whose subject is gone, whose workspace is being purged, or
-whose member can no longer see the subject is dropped rather than retried. Delivery
-is deterministic: no model is asked anything.
+time is spent. One that fails is tried again after a growing wait, and set aside with
+an error logged once it is out of attempts. A reminder whose subject is gone, whose
+workspace is being purged, or whose member can no longer see the subject is dropped
+rather than retried. Delivery is deterministic: no model is asked anything.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from app.common.db.dynamo.inbox import (
     notification_id,
 )
 from app.common.db.dynamo.issue_reminders import DueReminder
+from app.common.db.dynamo.leased_markers import MAX_ATTEMPTS
 from app.common.push import deliver_push
 from app.common.stream_deadline import Expiring, current_deadline
 from app.common.team_privacy import person_can_see_initiative
@@ -128,6 +130,19 @@ def _deliver(repositories: Repositories, due: DueReminder) -> bool:
     )
 
 
+def _give_up(repositories: Repositories, due: DueReminder, now: datetime) -> None:
+    """Set aside a reminder that is out of attempts, and log it for someone to look into."""
+    if repositories.inbox.reminders.set_aside(due, now):
+        _log.error(
+            "A reminder kept failing and was set aside.",
+            extra={
+                "event": "views.issue_reminders.set_aside",
+                "workspace_id": due.workspace_id,
+                "attempts": due.attempts,
+            },
+        )
+
+
 def run_issue_reminders(repositories: Repositories, now: datetime, *, deadline: Expiring | None = None) -> int:
     """Deliver every reminder due by `now`, up to one batch, answering how many rows were written.
 
@@ -138,15 +153,17 @@ def run_issue_reminders(repositories: Repositories, now: datetime, *, deadline: 
     for due in repositories.inbox.reminders.due(now, limit=DELIVERY_BATCH):
         if budget.expired():
             break
-        if not repositories.inbox.reminders.claim(due):
-            continue
         try:
+            if due.attempts >= MAX_ATTEMPTS:
+                _give_up(repositories, due, now)
+                continue
+            if not repositories.inbox.reminders.claim(due, now):
+                continue
             written += int(_deliver(repositories, due))
             repositories.inbox.reminders.finish(due)
         except Exception:
-            repositories.inbox.reminders.release(due)
             _log.exception(
-                "Failed to deliver a reminder; it is retried on the next tick.",
+                "Failed to deliver a reminder; it is retried after a wait.",
                 extra={"event": "views.issue_reminders.failed", "workspace_id": due.workspace_id},
             )
     if written:

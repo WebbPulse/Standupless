@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, model_validator
 from webbpulse.dynamodb import ConditionFailed, Repository
 
 from app.common.db.dynamo.base import as_item, utc_now
-from app.common.db.dynamo.leased_markers import LeasedMarkers
+from app.common.db.dynamo.leased_markers import LeasedMarkers, attempts_of
 
 DUE_PARTITION = "issue_reminder#due"
 
@@ -120,6 +120,7 @@ class DueReminder(BaseModel):
     entity_id: str
     remind_at: datetime
     marker: str
+    attempts: int = 0
     claim_token: str = Field(default_factory=lambda: uuid4().hex)
 
     @model_validator(mode="before")
@@ -234,11 +235,12 @@ class IssueReminderStore:
         return True
 
     def due(self, cutoff: datetime, *, limit: int) -> list[DueReminder]:
-        """The oldest reminders due at or before `cutoff`, at most `limit` of them."""
-        page = self._repository.query(
-            Key("ws_user").eq(DUE_PARTITION) & Key("notification_id").lte(f"{_stamp(cutoff)}~"),
-            limit=limit,
-            consistent=True,
+        """The oldest reminders due at or before `cutoff` and not claimed then, at most `limit` of them.
+
+        One waiting to be retried is passed over, so it never keeps a newer one out.
+        """
+        items = self._markers.ready(
+            Key("ws_user").eq(DUE_PARTITION) & Key("notification_id").lte(f"{_stamp(cutoff)}~"), cutoff, limit=limit
         )
         return [
             DueReminder.model_validate(
@@ -250,9 +252,10 @@ class IssueReminderStore:
                     "entity_id": str(item.get("entity_id") or ""),
                     "remind_at": datetime.fromisoformat(str(item["remind_at"])),
                     "marker": str(item["notification_id"]),
+                    "attempts": attempts_of(item),
                 }
             )
-            for item in page.items
+            for item in items
         ]
 
     def claim(self, due: DueReminder, now: datetime | None = None) -> bool:
@@ -262,11 +265,14 @@ class IssueReminderStore:
         twice. The marker stays until `finish`, so a tick killed in between is
         retried once the lease runs out.
         """
-        return self._markers.claim(self._marker_key(due), due.claim_token, now or utc_now())
+        return self._markers.claim(self._marker_key(due), due.claim_token, now or utc_now(), due.attempts)
 
-    def release(self, due: DueReminder) -> None:
-        """Give a claimed marker back, so a delivery that failed is retried on the next tick."""
-        self._markers.release(self._marker_key(due), due.claim_token)
+    def set_aside(self, due: DueReminder, now: datetime) -> bool:
+        """Stop retrying a reminder that is out of attempts, answering whether this call did so.
+
+        The pending row stays until its TTL, so the member still sees it and may set it again.
+        """
+        return self._markers.set_aside(self._marker_key(due), now)
 
     def _marker_key(self, due: DueReminder) -> dict[str, str]:
         """The primary key of one due marker."""

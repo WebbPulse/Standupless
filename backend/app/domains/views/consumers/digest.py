@@ -7,11 +7,13 @@ window that closed at least `FLUSH_GRACE` ago is claimed, rendered and mailed.
 
 Claiming leases the window's due marker, so two overlapping flushes never mail one
 window twice, and the marker is deleted only after the send, so a flush Lambda
-kills part way is retried once the lease runs out. A failure before the send gives
-the window back for the next run; the send itself never raises. A flush starts no
-window once its time is spent, so a kill between a send and its cleanup, the one
-way a window could be mailed again, takes a single window outlasting the
-reserve. The recipient's email preference and team visibility are checked again
+kills part way, or one that fails, is retried once the lease runs out. Each try
+waits longer than the last, a waiting window never holds up the ones behind it,
+and one out of attempts is set aside with an error logged. What was mailed is
+recorded before any of it is cleaned up, so a failed cleanup is finished later
+without mailing it again. A flush starts no window once its time is spent, so a
+kill between a send and that record, the one way a window could be mailed again,
+takes a single window outlasting the reserve. The recipient's email preference and team visibility are checked again
 here, so switching email off or losing access during the window is honoured, and
 so is each entry's inbox row: one read, archived or deleted before the flush is
 dropped from the email, and a window with nothing left sends nothing, as in
@@ -37,7 +39,8 @@ from webbpulse.email_layout import EmailLink
 from webbpulse.identity.email import EmailMessage
 
 from app.common.api.dependencies.repositories import Repositories
-from app.common.db.dynamo.notify_digests import DigestEntry, DueDigest
+from app.common.db.dynamo.leased_markers import MAX_ATTEMPTS
+from app.common.db.dynamo.notify_digests import DigestEntry, DigestStore, DueDigest
 from app.common.email import deliver, with_reply_to
 from app.common.email_replies import mint_reply_address
 from app.common.email_unsubscribe import unsubscribe_links
@@ -211,26 +214,40 @@ def send_immediately(repositories: Repositories, entry: DigestEntry) -> bool:
     return _send(_compose(repositories, entry.workspace_id, entry.recipient_id, [entry], check_inbox=False))
 
 
-def flush_window(repositories: Repositories, due: DueDigest) -> bool:
+def give_up(store: DigestStore, due: DueDigest, now: datetime) -> None:
+    """Set aside a window that is out of attempts, and log it for someone to look into.
+
+    Shared with the chat digest. The log names the workspace and never the recipient.
+    """
+    if store.set_aside(due, now):
+        _log.error(
+            "A notification digest kept failing and was set aside.",
+            extra={
+                "event": "views.notify.digest_set_aside",
+                "workspace_id": due.workspace_id,
+                "attempts": due.attempts,
+            },
+        )
+
+
+def flush_window(repositories: Repositories, due: DueDigest, now: datetime | None = None) -> bool:
     """Claim, mail and clear one due window, answering whether an email was handed to SES.
 
-    A window another flush already claimed is left alone. The entries are cleared
-    after the send and the marker after them, so an entry that arrives late in the
-    same window re-opens the marker and is mailed on its own rather than repeating
-    what already went.
+    A window another flush already claimed is left alone. One that fails keeps its
+    claim, so it is tried again when that runs out, and is set aside once it is out of
+    attempts. An entry that arrives late re-opens the marker and is mailed on its own
+    rather than repeating what already went.
     """
+    moment = now or datetime.now(timezone.utc)
     store = repositories.inbox.digests
-    if not store.claim(due):
+    if due.attempts >= MAX_ATTEMPTS:
+        give_up(store, due, moment)
         return False
-    try:
-        entries = store.entries(due)
-        message = _compose(repositories, due.workspace_id, due.recipient_id, entries)
-    except Exception:
-        store.release(due)
-        raise
-    sent = _send(message)
-    store.clear(due, entries)
-    store.finish(due)
+    if not store.claim(due, moment):
+        return False
+    entries = store.entries(due)
+    sent = _send(_compose(repositories, due.workspace_id, due.recipient_id, entries))
+    store.settle(due, entries, moment)
     return sent
 
 
@@ -240,7 +257,7 @@ def released(repositories: Repositories, now: datetime) -> list[DueDigest]:
     The people are read in one batch. Someone whose row is gone is released too,
     so the compose step drops their entries rather than leaving them held.
     """
-    held = repositories.inbox.digests.held()
+    held = repositories.inbox.digests.held(now)
     if not held:
         return []
     people = repositories.users.get_many(sorted({due.recipient_id for due in held}))
@@ -259,14 +276,14 @@ def flush_due(
     budget = deadline or current_deadline()
     moment = now or datetime.now(timezone.utc)
     summary = FlushSummary()
-    windows = repositories.inbox.digests.due(moment - FLUSH_GRACE, limit=FLUSH_BATCH)
+    windows = repositories.inbox.digests.due(moment - FLUSH_GRACE, limit=FLUSH_BATCH, now=moment)
     for due in [*windows, *released(repositories, moment)]:
         summary.windows += 1
         if budget.expired():
             summary.deferred += 1
             continue
         try:
-            if flush_window(repositories, due):
+            if flush_window(repositories, due, moment):
                 summary.sent += 1
             else:
                 summary.skipped += 1
