@@ -128,6 +128,7 @@ module "backend" {
       }
     }
     integrations = {
+      function_name           = "${local.prefix}-integrations-http"
       handler                 = "run_integrations.sh"
       web_adapter             = true
       timeout                 = 29

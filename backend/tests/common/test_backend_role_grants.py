@@ -130,6 +130,14 @@ def test_the_integrations_function_starts_from_its_own_script() -> None:
     assert re.search(r"web_adapter\s+= true", function.group(1))
 
 
+def test_the_integrations_function_does_not_take_the_image_functions_name() -> None:
+    """The image function still holds `<prefix>-integrations`, so the zip function needs another name."""
+    function = re.search(r"^    integrations = \{\n(.*?)^    \}", _source("lambda_backend.tf"), re.S | re.M)
+
+    assert function, "the backend declares no integrations function"
+    assert re.search(r'function_name\s+= "\$\{local\.prefix\}-integrations-http"', function.group(1))
+
+
 def test_the_worker_role_leaves_out_functions_it_does_not_run() -> None:
     """Every consumer that writes an account or access table is kept off the shared worker role."""
     roles = _local_block(_source("lambda_backend_roles.tf"), "backend_role_functions")
