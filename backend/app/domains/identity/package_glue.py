@@ -341,14 +341,14 @@ def build_email_sender(identity_settings: Any) -> Any:
     than several that answer 503. The client is built here, never at import. The
     sender sits behind the same per-recipient cap as product mail, with
     verification and reset counted as transactional so notifications cannot use up
-    their allowance.
+    their allowance, and uses the package's client, which gives up on SES before a
+    request runs out of time.
     """
     if not identity_settings.email_from:
         return None
 
-    import boto3
-    from webbpulse.identity.email import SesV2EmailSender
+    from webbpulse.identity.email import SesV2EmailSender, build_ses_client
 
     from app.common.email.cap import capped
 
-    return capped(SesV2EmailSender.from_settings(identity_settings, boto3.client("sesv2")))
+    return capped(SesV2EmailSender.from_settings(identity_settings, build_ses_client()))
