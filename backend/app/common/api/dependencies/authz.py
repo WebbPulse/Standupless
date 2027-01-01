@@ -137,6 +137,7 @@ SIGN_IN_METHOD_LABELS: dict[str, str] = {
     "password": "a password",
     "google": "Google",
     "github": "GitHub",
+    "apple": "Apple",
     "passkey": "a passkey",
 }
 """How a refusal names each sign-in method in a sentence."""
@@ -982,7 +983,7 @@ def policy_refusal(
     if policy.require_sso and role != "owner":
         return AuthPolicyRefusal(reason="sso")
     allowed = tuple(policy.allowed_methods)
-    if set(allowed) != set(SIGN_IN_METHODS) and sign_in_method_of(claims) not in allowed:
+    if policy.limits_methods and sign_in_method_of(claims) not in allowed:
         return AuthPolicyRefusal(reason="sign_in_method", allowed_methods=allowed)
     if policy.require_two_factor and not has_two_factor(claims):
         return AuthPolicyRefusal(reason="two_factor")

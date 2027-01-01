@@ -127,7 +127,7 @@ const user = (twoFactor: boolean): UserRead => ({
 /** The policy in the shape the contract answers with. */
 const policy = (over: Partial<AuthPolicyRead> = {}): AuthPolicyRead => ({
   require_two_factor: false,
-  allowed_methods: ['password', 'google', 'github', 'passkey'],
+  allowed_methods: ['password', 'google', 'github', 'apple', 'passkey'],
   updated_at: null,
   updated_by: null,
   available: true,
@@ -257,7 +257,7 @@ describe('the workspace security page', () => {
 describe('the allowed sign-in methods', () => {
   it('stops allowing a method the admin did not sign in with', async () => {
     updateAuthPolicy.mockResolvedValue(
-      policy({ allowed_methods: ['password', 'google', 'passkey'] })
+      policy({ allowed_methods: ['password', 'google', 'apple', 'passkey'] })
     );
     renderPage();
 
@@ -266,17 +266,32 @@ describe('the allowed sign-in methods', () => {
     expect(github).toBeEnabled();
 
     getAuthPolicy.mockResolvedValue(
-      policy({ allowed_methods: ['password', 'google', 'passkey'] })
+      policy({ allowed_methods: ['password', 'google', 'apple', 'passkey'] })
     );
     await userEvent.click(github);
 
     await waitFor(() => {
       expect(updateAuthPolicy).toHaveBeenCalledWith({
-        allowed_methods: ['password', 'google', 'passkey'],
+        allowed_methods: ['password', 'google', 'apple', 'passkey'],
       });
     });
     await waitFor(() => {
       expect(github).not.toBeChecked();
+    });
+  });
+
+  it('offers Apple and can refuse it alone', async () => {
+    updateAuthPolicy.mockResolvedValue(policy());
+    renderPage();
+
+    const apple = await screen.findByRole('checkbox', { name: 'Apple' });
+    expect(apple).toBeChecked();
+    await userEvent.click(apple);
+
+    await waitFor(() => {
+      expect(updateAuthPolicy).toHaveBeenCalledWith({
+        allowed_methods: ['password', 'google', 'github', 'passkey'],
+      });
     });
   });
 
@@ -308,7 +323,7 @@ describe('the allowed sign-in methods', () => {
     getAuthPolicy.mockResolvedValue(
       policy({
         available: false,
-        allowed_methods: ['password', 'google', 'passkey'],
+        allowed_methods: ['password', 'google', 'apple', 'passkey'],
       })
     );
     updateAuthPolicy.mockResolvedValue(policy({ available: false }));
@@ -321,7 +336,7 @@ describe('the allowed sign-in methods', () => {
 
     await waitFor(() => {
       expect(updateAuthPolicy).toHaveBeenCalledWith({
-        allowed_methods: ['password', 'google', 'github', 'passkey'],
+        allowed_methods: ['password', 'google', 'github', 'apple', 'passkey'],
       });
     });
   });

@@ -2935,6 +2935,7 @@
                 "password",
                 "google",
                 "github",
+                "apple",
                 "passkey"
               ],
               "type": "string"
@@ -2954,6 +2955,7 @@
                   "password",
                   "google",
                   "github",
+                  "apple",
                   "passkey"
                 ],
                 "type": "string"
@@ -3012,6 +3014,7 @@
                     "password",
                     "google",
                     "github",
+                    "apple",
                     "passkey"
                   ],
                   "type": "string"
