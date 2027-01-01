@@ -21,7 +21,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
 import { useInviteToken } from '../../hooks/useInviteToken';
 import { errorMessage, isEmailNotVerified } from '../../lib/errors';
-import { dropInviteToken } from '../../lib/inviteToken';
+import { dropInviteToken, isInviteTokenSpent } from '../../lib/inviteToken';
 import type { InviteLinkPreview } from '../../types/Api';
 
 /** The fallback wording for a link that opens no workspace. */
@@ -46,10 +46,13 @@ const JoinPanel: React.FC<{ token: string }> = ({ token }) => {
     let cancelled = false;
     previewInviteLink(token)
       .then((result) => {
-        if (!cancelled) setPreview(result);
+        if (cancelled) return;
+        if (result.already_member) dropInviteToken('join');
+        setPreview(result);
       })
       .catch((error: unknown) => {
         if (cancelled || isEmailNotVerified(error)) return;
+        if (isInviteTokenSpent(error)) dropInviteToken('join');
         setLoadError(errorMessage(error, DEAD_LINK));
       });
     return () => {
@@ -110,6 +113,7 @@ const JoinPanel: React.FC<{ token: string }> = ({ token }) => {
       })
       .catch((error: unknown) => {
         if (isEmailNotVerified(error)) return;
+        if (isInviteTokenSpent(error)) dropInviteToken('join');
         setJoinError(
           errorMessage(error, 'Could not join the workspace. Try again.')
         );
@@ -168,7 +172,7 @@ const JoinPanel: React.FC<{ token: string }> = ({ token }) => {
 };
 
 /** Finds the link's token, then offers the workspace it joins. */
-const JoinWorkspace: React.FC = () => {
+const InviteLink: React.FC = () => {
   const { token, moving } = useInviteToken('join');
 
   if (moving) return <Spinner label="Opening your invite" />;
@@ -187,5 +191,13 @@ const JoinWorkspace: React.FC = () => {
   }
   return <JoinPanel key={token} token={token} />;
 };
+
+/** The page, which asks the browser to send its address to no other site. */
+const JoinWorkspace: React.FC = () => (
+  <>
+    <meta name="referrer" content="no-referrer" />
+    <InviteLink />
+  </>
+);
 
 export default JoinWorkspace;

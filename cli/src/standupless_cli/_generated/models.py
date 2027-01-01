@@ -2996,11 +2996,11 @@ class ShareLinkRead(TypedDict):
     url: str
 
 
-class ShareTokenBody(TypedDict):
+class ShareTokenBody(TypedDict, closed=True):
     token: str
 
 
-class ShareViewBody(TypedDict):
+class ShareViewBody(TypedDict, closed=True):
     cursor: NotRequired[str | None]
     limit: NotRequired[int]
     token: str
