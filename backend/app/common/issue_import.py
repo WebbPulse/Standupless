@@ -70,6 +70,7 @@ from app.common.csv_import import (
     status_category,
 )
 from app.common.db.dynamo.base import utc_now
+from app.common.import_dates import SourceDates, stamp_new_issue
 from app.common.linear_import import LinearTeamMapping
 from app.common.trello_import import prepare_source
 
@@ -293,6 +294,7 @@ class ResolvedRow:
     created_at: Optional[datetime]
     problems: list[RowProblem]
     parent_row: Optional[int] = None
+    dates: SourceDates = field(default_factory=SourceDates)
 
     @property
     def importable(self) -> bool:
@@ -554,6 +556,7 @@ def resolve_row(repositories: Any, lookup: TeamLookup, workspace_id: str, raw: R
         external_ref=raw.source_key,
         created_at=raw.created_at,
         problems=problems,
+        dates=SourceDates(started_at=raw.started_at, finished_at=raw.finished_at, archived_at=raw.archived_at),
     )
 
 
@@ -774,7 +777,6 @@ def _write_issue(repositories: Any, job: ImportJob, lookup: TeamLookup, row: Res
     """Write one row as an issue unless an earlier run already did, answering whether it was new."""
     from app.common.db.dynamo.activity import build_activity
     from app.common.db.dynamo.issues import Issue, issue_key
-    from app.common.sla import apply_sla
 
     issue_id = row_issue_id(job.import_id, row.line)
     if repositories.issues.get(job.workspace_id, issue_id) is not None:
@@ -803,7 +805,7 @@ def _write_issue(repositories: Any, job: ImportJob, lookup: TeamLookup, row: Res
         external_ref=row.external_ref,
         import_batch_id=job.import_id,
     )
-    apply_sla(repositories, None, issue)
+    stamp_new_issue(repositories, issue, row.dates)
     try:
         created = issue_usage.create(repositories, issue)
     except ConditionFailed:

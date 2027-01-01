@@ -14,6 +14,7 @@ installation covers can be imported.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Iterator
 from urllib.parse import parse_qs, urlparse
 
@@ -424,6 +425,39 @@ def test_a_second_import_updates_instead_of_duplicating(
     assert after.title == "Renamed on GitHub"
     assert category_of(repositories, after.status_id) == "completed"
     assert [comment.body for comment in comments_of(repositories, after.issue_id)] == ["An edited comment"]
+
+
+CLOSED = "2025-03-04T09:00:00+00:00"
+
+
+def test_an_import_carries_the_day_an_issue_was_closed(
+    client: TestClient, repositories: Any, github: FakeGitHub
+) -> None:
+    """A closed issue is completed, or cancelled when not planned, on the day GitHub closed it."""
+    done = github_issue(1, state="closed", state_reason="completed", closed_at=CLOSED)
+    dropped = github_issue(2, state="closed", state_reason="not_planned", closed_at=CLOSED)
+    github.issues = [done, dropped]
+
+    start(client)
+
+    completed, cancelled = (imported(repositories, node) for node in (done, dropped))
+    assert (completed.completed_at, completed.cancelled_at) == (datetime.fromisoformat(CLOSED), None)
+    assert (cancelled.completed_at, cancelled.cancelled_at) == (None, datetime.fromisoformat(CLOSED))
+
+
+def test_a_second_import_corrects_a_date_an_earlier_one_stamped(
+    client: TestClient, repositories: Any, github: FakeGitHub
+) -> None:
+    """An issue stamped with the day of an earlier import takes the day GitHub closed it."""
+    node = github_issue(1, state="closed", state_reason="completed")
+    github.issues = [node]
+    start(client)
+    assert imported(repositories, node).completed_at > datetime.fromisoformat(CLOSED)
+    node["closed_at"] = CLOSED
+
+    start(client)
+
+    assert imported(repositories, node).completed_at == datetime.fromisoformat(CLOSED)
 
 
 def test_an_issue_the_sync_mirrors_is_left_to_the_sync(
