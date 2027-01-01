@@ -234,8 +234,35 @@ interface KnownTeam {
   key: string;
 }
 
+/** The key heads whose records mix teams in rows that may not name one. */
+const MIXED_TEAM_HEADS: ReadonlySet<string> = new Set([
+  'inbox',
+  'favorites',
+  'reviews',
+  'views',
+  'issue-context',
+]);
+
 /**
- * The teams a team list names.
+ * Whether a record mixes rows of several teams, some of which may not say
+ * which team they came from.
+ *
+ * @param key - The serialised query key.
+ * @returns True when losing any team makes the whole record suspect.
+ */
+const mixesTeams = (key: string): boolean => {
+  try {
+    const parts: unknown = JSON.parse(key);
+    const head: unknown = Array.isArray(parts) ? parts[0] : undefined;
+    return typeof head === 'string' && MIXED_TEAM_HEADS.has(head);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The teams in a team list whose issues the person can read. A private team
+ * they are not in can still be listed, and does not count.
  *
  * @param data - The data stored on the team list's key.
  * @returns The teams, or null when the data is not a team list.
@@ -248,6 +275,8 @@ const teamsIn = (data: unknown): KnownTeam[] | null => {
     const id: unknown = Reflect.get(each, 'team_id');
     const key: unknown = Reflect.get(each, 'key');
     if (typeof id !== 'string' || id === '') return null;
+    const isPrivate = Reflect.get(each, 'private') === true;
+    if (isPrivate && Reflect.get(each, 'is_member') !== true) continue;
     teams.push({ id, key: typeof key === 'string' ? key : '' });
   }
   return teams;
@@ -276,8 +305,8 @@ const mentionsTeam = (
 /**
  * Wraps a store so that one namespace never outlives the person's access to a
  * team. Each team list written is compared with the one held before it. When a
- * team is gone from it, every record mentioning that team is deleted first and
- * the list is written last, so a tab that stops halfway, or a device that was
+ * team is gone from it, or is now a private team they are not in, every record
+ * mentioning that team or mixing several teams is deleted first and the list is written last, so a tab that stops halfway, or a device that was
  * offline when access ended, finishes the job on its next successful read.
  * Records found with no team list to compare against are all deleted, since
  * nothing shows which teams they came from. Only a list the server answered is
@@ -318,14 +347,18 @@ export const withTeamAccessGuard = (
         return;
       }
       const live = teamsIn(queries.find((each) => each.key === listKey)?.data);
+      let losing = false;
+      const isStale = (record: { key: string; data: unknown }): boolean =>
+        isLost(record) || (losing && mixesTeams(record.key));
       if (live !== null) {
         const visible = new Set(live.map((team) => team.id));
         for (const id of visible) lost.delete(id);
         const gone = (known ?? []).filter((team) => !visible.has(team.id));
         for (const team of gone) lost.set(team.id, team);
-        if (gone.length > 0 || unattributed) {
+        losing = gone.length > 0;
+        if (losing || unattributed) {
           const doomed = (await base.load(ns))
-            .filter((record) => unattributed || isLost(record))
+            .filter((record) => unattributed || isStale(record))
             .map((record) => record.key);
           if (doomed.length > 0) await base.remove(ns, doomed);
           onLost();
@@ -333,7 +366,7 @@ export const withTeamAccessGuard = (
       }
       await base.save(
         ns,
-        queries.filter((query) => !isLost(query))
+        queries.filter((query) => !isStale(query))
       );
       if (live !== null) {
         known = live;

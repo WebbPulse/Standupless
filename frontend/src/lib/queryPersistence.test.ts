@@ -421,6 +421,47 @@ describe('queryPersistence', () => {
       );
     });
 
+    it('deletes a private team’s records once its owner or admin is no longer in it', async () => {
+      const inOps = { ...ops, private: true, is_member: true };
+      await seed();
+      await store.save(namespace, [record(teamList, Date.now(), [inOps, web])]);
+      await reopenWith([{ ...inOps, is_member: false }, web]);
+
+      expect((await keysIn(store, namespace)).sort()).toEqual(
+        [teamList, webList, issue('WEB-1')].sort()
+      );
+    });
+
+    it('deletes a team’s records when it is made private without the person', async () => {
+      await seed();
+      await reopenWith([{ ...ops, private: true, is_member: false }, web]);
+      expect(await keysIn(store, namespace)).not.toContain(opsList);
+    });
+
+    it('keeps the records of a private team the person is in', async () => {
+      await seed();
+      await reopenWith([{ ...ops, private: true, is_member: true }, web]);
+      expect(await keysIn(store, namespace)).toHaveLength(8);
+    });
+
+    it.each(['inbox', 'favorites', 'reviews', 'views', 'issue-context'])(
+      'deletes saved %s rows that name no team, and stores a later read',
+      async (head) => {
+        const key = [head, 'ws-1', 'all', ''];
+        const mixed = serializeQueryKey(key);
+        await seed();
+        await store.save(namespace, [
+          record(mixed, Date.now(), [{ team_id: '', summary: 'Secret' }]),
+        ]);
+        await reopenWith([web]);
+        expect(await keysIn(store, namespace)).not.toContain(mixed);
+
+        setPolledQueryData(key, [{ team_id: '', summary: 'Fresh' }]);
+        await startQueryPersistence('u-1', 'ws-1', store)?.flush();
+        expect(await keysIn(store, namespace)).toContain(mixed);
+      }
+    );
+
     it('drops the copies already painted into memory', async () => {
       await seed();
       await reopenWith([web]);
