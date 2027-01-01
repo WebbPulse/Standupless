@@ -506,13 +506,13 @@ describe('useIssueCollection closed group totals', () => {
     await waitFor(() => {
       expect(hook.result.current.issues).toHaveLength(3);
     });
-    listIssues.mockImplementation((_workspaceId, asked) =>
+    listIssues.mockImplementation(() =>
       Promise.resolve(
         page({
           issues: [
             {
               ...issue('z', '2026-09-17T02:00:00Z'),
-              status_id: asked.status_id ?? '',
+              status_id: 'st-done',
             },
           ],
           total: 1,
