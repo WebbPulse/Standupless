@@ -23,8 +23,8 @@
     "dist": "npm run build && electron-builder --config electron-builder.config.cjs"
   },
   "dependencies": {
-    "@webbpulse/api-client": "0.34.0",
-    "@webbpulse/auth": "0.45.1",
+    "@webbpulse/api-client": "0.38.0",
+    "@webbpulse/auth": "0.45.2",
     "electron-updater": "6.8.11"
   },
   "devDependencies": {
@@ -33,10 +33,10 @@
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "eslint": "10.17.0",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "prettier": "3.10.3",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0"
+    "typescript-eslint": "8.77.0"
   },
   "overrides": {
     "tar": "8.2.1",
