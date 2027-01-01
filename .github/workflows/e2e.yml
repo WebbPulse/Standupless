@@ -34,46 +34,57 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      contents: read
     steps:
-      - name: Dispatch this workflow for the staging head once every deploy on the branch has settled
+      - name: Dispatch this workflow for the commit staging holds once its deploys have settled
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          DEPLOY_WORKFLOWS: '["Deploy Backend", "Frontend Deploy"]'
+          DEPLOY_WORKFLOWS: deploy-backend.yml deploy-frontend.yml
         run: |
           set -euo pipefail
-          DEPLOYS=$(gh api "repos/${GH_REPO}/actions/runs?branch=staging&per_page=100" \
-            | jq -c --argjson names "$DEPLOY_WORKFLOWS" '[.workflow_runs[] | select(.name as $name | $names | index($name))]')
-          ACTIVE=$(jq -r '[.[] | select(.status != "completed") | "\(.name) run \(.id) on \(.head_sha[0:7])"] | join(", ")' <<<"$DEPLOYS")
+          RUNS=$(for workflow in $DEPLOY_WORKFLOWS; do
+            gh api "repos/${GH_REPO}/actions/workflows/${workflow}/runs?branch=staging&per_page=100" \
+              --jq '.workflow_runs[] | {id, name, head_sha, status, conclusion}'
+          done | jq -cs '.')
+          COMMITS=$(gh api "repos/${GH_REPO}/commits?sha=staging&per_page=100" --jq '[.[].sha]')
+          DEPLOYS=$(jq -c --argjson commits "$COMMITS" 'map(.head_sha as $sha | .age = ($commits | index($sha) // length))' <<<"$RUNS")
+          LIVE=$(jq -r --argjson commits "$COMMITS" '[.[] | select(.conclusion == "success") | .age] | min | if . == null then "" else $commits[.] // "" end' <<<"$DEPLOYS")
+          if [ -z "$LIVE" ]; then
+            echo "::warning::Not dispatching: none of the newest 100 commits on staging has a successful deploy."
+            exit 0
+          fi
+          SETTLING=$(jq -c --arg live "$LIVE" --argjson commits "$COMMITS" '($commits | index($live)) as $age | map(select(.age >= $age))' <<<"$DEPLOYS")
+          ACTIVE=$(jq -r 'map(select(.status != "completed") | "\(.name) run \(.id) on \(.head_sha[0:7])") | join(", ")' <<<"$SETTLING")
           if [ -n "$ACTIVE" ]; then
-            echo "::notice::Not dispatching for ${HEAD_SHA}: ${ACTIVE} is still deploying to staging. The last deploy to finish dispatches the suite for the branch head."
+            echo "::notice::Not dispatching for ${LIVE}: ${ACTIVE} is still deploying to staging. The last of these to finish dispatches the suite."
             exit 0
           fi
-          STALE=$(jq -r 'group_by(.name) | map(sort_by(.created_at, .id) | last) | map(select(.conclusion != "success")) | map("\(.name) run \(.id) on \(.head_sha[0:7]) concluded \(.conclusion)") | join(", ")' <<<"$DEPLOYS")
+          STALE=$(jq -r 'group_by(.name) | map(min_by([.age, -.id]) | select(.conclusion != "success") | "\(.name) run \(.id) on \(.head_sha[0:7]) concluded \(.conclusion)") | join(", ")' <<<"$SETTLING")
           if [ -n "$STALE" ]; then
-            echo "::warning::Not dispatching: ${STALE}, the latest run of that deploy on staging, so staging does not hold the branch head."
+            echo "::warning::Not dispatching: ${STALE}, the latest run of that deploy up to ${LIVE}, so staging does not hold all of ${LIVE}."
             exit 0
           fi
-          TARGET=$(gh api "repos/${GH_REPO}/branches/staging" --jq '.commit.sha')
-          if [ "$TARGET" != "$HEAD_SHA" ]; then
-            OWN_DEPLOYS=$(jq --arg sha "$TARGET" '[.[] | select(.head_sha == $sha)] | length' <<<"$DEPLOYS")
-            if [ "$OWN_DEPLOYS" -eq 0 ]; then
-              PUSH_RUN=$(gh api "repos/${GH_REPO}/actions/workflows/e2e.yml/runs?event=push&head_sha=${TARGET}&per_page=1" \
-                --jq '.workflow_runs | first | if . == null then "missing" else .status end')
-              if [ "$PUSH_RUN" != "completed" ]; then
-                echo "::notice::Not dispatching: staging moved on to ${TARGET}, which deploys nothing and whose push run is ${PUSH_RUN}, so its push run decides."
-                exit 0
-              fi
-              CHECKS=$(gh api "repos/${GH_REPO}/commits/${TARGET}/check-runs?check_name=e2e%20(staging)" --jq '.total_count')
-              if [ "$CHECKS" -gt 0 ]; then
-                echo "::notice::Not dispatching: ${TARGET} already has an e2e (staging) check run from its push run."
-                exit 0
-              fi
-              echo "${TARGET} deploys nothing, and its finished push run yielded to a deploy that has now settled, so the suite verifies it."
+          TARGET="$LIVE"
+          HEAD=$(jq -r 'first' <<<"$COMMITS")
+          NEWER=$(jq --argjson settling "$SETTLING" 'length - ($settling | length)' <<<"$DEPLOYS")
+          if [ "$NEWER" -eq 0 ] && [ "$HEAD" != "$LIVE" ]; then
+            PUSH_RUN=$(gh api "repos/${GH_REPO}/actions/workflows/e2e.yml/runs?event=push&head_sha=${HEAD}&per_page=1" \
+              --jq '.workflow_runs | first | if . == null then "missing" else .status end')
+            if [ "$PUSH_RUN" != "completed" ]; then
+              echo "::notice::Not dispatching: staging moved on to ${HEAD}, which deploys nothing and whose push run is ${PUSH_RUN}, so its push run decides."
+              exit 0
             fi
-            echo "staging moved on from ${HEAD_SHA} to ${TARGET}, so the suite verifies the branch head and ${HEAD_SHA} gets no check run of its own."
+            CHECKS=$(gh api "repos/${GH_REPO}/commits/${HEAD}/check-runs?check_name=e2e%20(staging)" --jq '.total_count')
+            if [ "$CHECKS" -gt 0 ]; then
+              echo "::notice::Not dispatching: ${HEAD} already has an e2e (staging) check run from its push run."
+              exit 0
+            fi
+            TARGET="$HEAD"
+            echo "${HEAD} deploys nothing, and its finished push run yielded to a deploy that has now settled, so the suite verifies it."
           fi
+          echo "Deploy of ${HEAD_SHA} settled. The suite verifies ${TARGET}; ${NEWER} deploy runs of newer commits are left out."
           gh workflow run e2e.yml --ref staging -f sha="$TARGET"
 
   staging:
@@ -88,7 +99,6 @@ jobs:
     with:
       sha: ${{ inputs.sha }}
       deploy-workflows: "Deploy Backend, Frontend Deploy"
-      newest-commit-only: true
       working-directory: backend
       install-command: uv sync --locked --group e2e && uv run --no-sync python -I scripts/write_page_budget_gate.py page-budget.json page-budget.gate.json
       browser-channel: chromium
