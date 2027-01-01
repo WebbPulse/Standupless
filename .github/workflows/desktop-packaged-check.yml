@@ -1,8 +1,8 @@
 name: Desktop packaged check
 
 on:
-  push:
-    branches: [tw/desktop-packaged-check]
+  pull_request:
+    branches: [staging]
 
 permissions:
   contents: read
@@ -14,6 +14,7 @@ concurrency:
 jobs:
   open:
     name: Build and open the packaged macOS app
+    if: github.head_ref == 'tw/desktop-packaged-check'
     runs-on: macos-latest
     timeout-minutes: 25
     permissions:
