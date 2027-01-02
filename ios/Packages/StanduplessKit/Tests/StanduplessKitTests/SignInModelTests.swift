@@ -178,6 +178,24 @@ struct SignInModelTests {
         #expect(model.problem == .browserFailed)
     }
 
+    /// A staging build adds the staging gate's cookies to what the session calls send.
+    @Test("Sends passkey calls the way the session's calls are sent")
+    func sharesSender() async throws {
+        let paths = OSAllocatedUnfairLock<[String?]>(initialState: [])
+        let server = try #require(APIServer(appHost: "standupless.dev"))
+        let sessions = SessionAPI(server: server) { request in
+            paths.withLock { $0.append(request.url?.lastPathComponent) }
+            throw URLError(.notConnectedToInternet)
+        }
+        let model = SignInModel(
+            services: SessionServices(api: sessions, vault: vault) { _ in }
+        )
+
+        #expect(await model.signInWithPasskey(FakeAuthorizer(.passkey)) == nil)
+        #expect(model.problem == .offline)
+        #expect(paths.withLock { $0 } == ["options"])
+    }
+
     /// The system checks the person only when it is told to.
     @Test("Insists on checking the person")
     func requiresVerification() async throws {

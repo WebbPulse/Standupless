@@ -27,7 +27,11 @@ struct SignInView: View {
         onSignedIn: @escaping (SignedInSession) -> Void
     ) {
         let browser = (try? AppEnvironment(bundle: .main)).map {
-            BrowserSignInFlow(environment: $0, web: SystemWebAuthenticator())
+            BrowserSignInFlow(
+                environment: $0,
+                web: SystemWebAuthenticator(),
+                send: services.api.send
+            )
         }
         _browser = State(initialValue: browser)
         _model = State(

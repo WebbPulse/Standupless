@@ -103,6 +103,32 @@ jobs:
             expect "$plist" StanduplessURLScheme "$url_scheme"
             expect "$plist" CFBundleURLTypes:0:CFBundleURLSchemes:0 "$url_scheme"
           }
+          staging_gate() {
+            local configuration=$1 expected=$2 app intermediates lists
+            app="build/Build/Products/${configuration}-iphonesimulator/Standupless.app"
+            intermediates="build/Build/Intermediates.noindex/Standupless.build"
+            intermediates+="/${configuration}-iphonesimulator/Standupless.build"
+            lists=$(find "$intermediates" -name 'Standupless.SwiftFileList')
+            if [ -z "$lists" ]; then
+              echo "::error::Found no list of the files that $configuration compiles"
+              exit 1
+            fi
+            found "$configuration compiles the staging gate" "$expected" \
+              "$(find "$intermediates" -name 'Standupless.SwiftFileList' \
+                -exec grep -l StagingGate {} +)"
+            found "The $configuration app contains the staging gate" "$expected" \
+              "$(grep -rlaE 'StagingGate|_auth/login' "$app" || true)"
+          }
+          found() {
+            local actual=no
+            if [ -n "$3" ]; then
+              actual=yes
+            fi
+            if [ "$actual" != "$2" ]; then
+              echo "::error::$1: $actual, expected $2"
+              exit 1
+            fi
+          }
           expect() {
             local actual
             actual=$(/usr/libexec/PlistBuddy -c "Print :$2" "$1")
@@ -113,8 +139,22 @@ jobs:
           }
           build "Standupless" "Production Debug" \
             dev.standupless.app standupless.dev standupless
+          staging_gate "Production Debug" no
           build "Standupless Staging" "Staging Debug" \
             dev.standupless.app.staging staging.standupless.dev standupless-staging
+          staging_gate "Staging Debug" yes
+          settings=$(xcodebuild -showBuildSettings \
+            -project Standupless.xcodeproj \
+            -scheme Standupless \
+            -configuration "Production Release" \
+            -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile)
+          if ! grep -q 'EXCLUDED_SOURCE_FILE_NAMES = StagingGate\*$' <<< "$settings" \
+            || grep -Eq 'INCLUDED_SOURCE_FILE_NAMES = .*StagingGate' <<< "$settings" \
+            || grep -Eq 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = .*STAGING' <<< "$settings"; then
+            echo "::error::Production Release does not leave the staging gate out"
+            exit 1
+          fi
 
       - name: Save the Swift package cache
         if: github.ref == 'refs/heads/staging' && steps.swiftpm-cache.outputs.cache-hit != 'true'
