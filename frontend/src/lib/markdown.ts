@@ -22,6 +22,7 @@ import {
   spendCells,
   type FillAllowance,
 } from './markdownLimits';
+import { closesFence, openingFence } from './codeFence';
 import { INLINE_MATH_SOURCE, MATH_FENCE, oneLineMath } from './math';
 import { isContentPath, isEmbeddableSrc, isVideoSrc } from './media';
 import { videoEmbedOfLine, type VideoEmbed } from './videoEmbeds';
@@ -211,7 +212,6 @@ export const parseInline = (source: string): InlineNode[] => {
   return out;
 };
 
-const FENCE = /^\s{0,3}(```|~~~)\s*(?:([\w+-]+)\s*)?$/;
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/s;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
@@ -335,10 +335,10 @@ export const collapsibleAt = (
   while (index < lines.length) {
     const line = lines[index] ?? '';
     if (fence !== null) {
-      if (line.trim().startsWith(fence)) fence = null;
+      if (closesFence(line, fence)) fence = null;
     } else {
-      const opened = FENCE.exec(line);
-      if (opened !== null) fence = opened[1] ?? '```';
+      const opened = openingFence(line);
+      if (opened !== null) fence = opened.mark;
       else if (DETAILS_OPEN.test(line)) {
         depth += 1;
         if (depth > MAX_NESTING) return null;
@@ -389,7 +389,7 @@ const mathBlockAt = (
 
 /** Whether a line starts a block other than a paragraph. */
 const startsBlock = (line: string): boolean =>
-  FENCE.test(line) ||
+  openingFence(line) !== null ||
   MATH_FENCE.test(line) ||
   oneLineMath(line) !== null ||
   DETAILS_OPEN.test(line) ||
@@ -629,14 +629,13 @@ const parseBlocks = (
       continue;
     }
 
-    const fence = FENCE.exec(line);
+    const fence = openingFence(line);
     if (fence !== null) {
-      const marker = fence[1] ?? '```';
       const body: string[] = [];
       index += 1;
       while (
         index < lines.length &&
-        !(lines[index] ?? '').trim().startsWith(marker)
+        !closesFence(lines[index] ?? '', fence.mark)
       ) {
         body.push(lines[index] ?? '');
         index += 1;
@@ -644,7 +643,7 @@ const parseBlocks = (
       index += 1;
       blocks.push({
         type: 'code',
-        language: fence[2] ?? '',
+        language: fence.language,
         value: body.join('\n'),
       });
       continue;

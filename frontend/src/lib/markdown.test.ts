@@ -255,6 +255,20 @@ describe('parseMarkdown', () => {
     ]);
   });
 
+  it('reads a fence with more than a plain language after it', () => {
+    expect(parseMarkdown('```ts title="x"\na\n```\n```c#\nb\n```')).toEqual([
+      { type: 'code', language: 'ts', value: 'a' },
+      { type: 'code', language: 'c#', value: 'b' },
+    ]);
+  });
+
+  it('closes a fence only at one as long', () => {
+    expect(parseMarkdown('````md\n```\nx\n```\n````\n\ny')).toEqual([
+      { type: 'code', language: 'md', value: '```\nx\n```' },
+      { type: 'paragraph', children: [{ type: 'text', value: 'y' }] },
+    ]);
+  });
+
   it('leaves an unclosed fence running to the end', () => {
     expect(parseMarkdown('```\nopen')).toEqual([
       { type: 'code', language: '', value: 'open' },

@@ -7,7 +7,9 @@
  * draws its diagram, with a Code and Preview toggle on the bar.
  *
  * Every code block the Markdown parser finds is read, whatever its fence is
- * indented by. Tiptap's own reader drops a block whose fence is indented.
+ * indented by. Tiptap's own reader drops a block whose fence is indented. A
+ * block is written with a fence longer than any run of backticks in its code,
+ * so code that holds a fence of its own stays in one piece.
  *
  * Tab and Shift+Tab indent and outdent inside the block rather than moving
  * focus. Pressing Enter three times at the end leaves the block, as does the
@@ -24,6 +26,7 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Selection } from '@tiptap/pm/state';
 import type { NodeView } from '@tiptap/pm/view';
 import { copyToClipboard } from '../../hooks/useCopy';
+import { fencedCode } from '../../lib/codeFence';
 import {
   CODE_LANGUAGES,
   codeLanguage,
@@ -299,6 +302,13 @@ export const HighlightedCodeBlock = CodeBlockLowlight.extend({
           typeof language === 'string' && language !== '' ? language : null,
       },
       text === '' ? [] : [helpers.createTextNode(text)]
+    );
+  },
+  renderMarkdown: (node, helpers) => {
+    const language: unknown = node.attrs?.['language'];
+    return fencedCode(
+      helpers.renderChildren(node.content ?? []),
+      typeof language === 'string' ? language : ''
     );
   },
   addNodeView() {
