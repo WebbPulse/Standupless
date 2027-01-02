@@ -169,7 +169,9 @@ alongside the switch. `views_notify_stream_enabled`, `views_search_stream_enable
 
 Alarms exist in production only: HTTP API 5xx, account wide Lambda errors, account wide Lambda
 throttles, and one per stream consumer that fires when its dead-letter queue holds a message
-(`stream_failures.tf`). Replay those the same day, because the stream keeps a record for 24 hours. The SNS topic and its subscriptions exist in both environments.
+(`stream_failures.tf`). Replay those the same day, because the stream keeps a record for 24 hours.
+The GitHub events and webhook dispatch queues each have the same alarm on their dead-letter queue
+(`sqs.tf`), which keeps a message for 14 days from when it was first queued. The SNS topic and its subscriptions exist in both environments.
 
 ## Configuration
 

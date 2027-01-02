@@ -395,3 +395,39 @@ resource "aws_sqs_queue_policy" "email_intake" {
     ]
   })
 }
+
+locals {
+  github_dead_letter_alarms = local.github_queues_enabled && local.production_alarms ? {
+    github-events = {
+      queue_name  = one(module.github_events_queue[*].dead_letter_queue_name)
+      description = "GitHub deliveries that failed five times and were parked. SQS drops each one 14 days after it was first queued, so find the cause and decide on a replay before then."
+    }
+    webhook-dispatch = {
+      queue_name  = one(module.webhook_dispatch_queue[*].dead_letter_queue_name)
+      description = "Webhook dispatch jobs, such as GitHub write backs and Slack events, that failed five times and were parked. SQS drops each one 14 days after it was first queued, so find the cause and decide on a replay before then."
+    }
+  } : {}
+}
+
+resource "aws_cloudwatch_metric_alarm" "github_dead_letters" {
+  for_each = local.github_dead_letter_alarms
+
+  alarm_name          = "${local.prefix}-${each.key}-dlq-depth"
+  alarm_description   = each.value.description
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [module.alarms.sns_topic_arn]
+  ok_actions          = [module.alarms.sns_topic_arn]
+
+  dimensions = {
+    QueueName = each.value.queue_name
+  }
+
+  tags = { Name = "${local.prefix}-${each.key}-dlq-depth" }
+}
