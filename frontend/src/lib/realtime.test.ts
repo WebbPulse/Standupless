@@ -93,7 +93,17 @@ describe('parseNotice', () => {
       action: 'updated',
       workspaceId: WS,
       teamId: 'team-1',
+      mayMoveTriage: true,
     });
+  });
+
+  it.each([
+    ['says nothing of triage', {}, true],
+    ['touched triage', { triage: true }, true],
+    ['did not touch triage', { triage: false }, false],
+    ['sends a value it cannot read', { triage: null }, true],
+  ])('reads a notice that %s', (_label, fields, expected) => {
+    expect(parseNotice(wire(fields))?.mayMoveTriage).toBe(expected);
   });
 
   it('reads a team config notice', () => {
@@ -146,6 +156,12 @@ describe('noticeTargets', () => {
     );
   });
 
+  it('leaves the triage summary alone when the change did not touch triage', () => {
+    const targets = noticeTargets(parseNotice(wire({ triage: false }))!);
+    expect(targets.delayedKeys).toEqual([['inbox-counts', WS]]);
+    expect(targets.prefixes).toContainEqual(['triage', WS]);
+  });
+
   it('reaches a comment through the comment and activity prefixes', () => {
     const targets = noticeTargets(parseNotice(wire({ kind: 'comment' }))!);
     expect(targets.keys).toEqual([]);
@@ -179,6 +195,17 @@ describe('noticeTargets', () => {
     expect(
       noticeTargets(parseNotice(wire({ kind: 'config', id: 'status#s1' }))!)
     ).toEqual({ keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] });
+  });
+
+  it('marks the triage summary when a team turns triage on or off', () => {
+    expect(
+      noticeTargets(parseNotice(wire({ kind: 'config', id: 'triage#t1' }))!)
+    ).toEqual({
+      keys: [],
+      prefixes: [],
+      delayedKeys: [['triage-summary', WS]],
+      delayedPrefixes: [],
+    });
   });
 });
 
@@ -326,6 +353,43 @@ describe('RealtimeConnection', () => {
       serialized(keys).includes(serializeQueryKey(['triage-summary', WS]))
     );
     expect(triageReads).toHaveLength(1);
+  });
+
+  it('reads the triage summary for a burst only when one of its notices touched triage', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ id: 'iss-1', triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+    expect(readsOf(['triage-summary', WS])).toBe(0);
+    latest().deliver(wire({ id: 'iss-2', triage: true }));
+    latest().deliver(wire({ id: 'iss-3', triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('reads the triage summary once when a team turns triage on, with no issue change', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ kind: 'config', id: 'triage#t1' }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('reads the triage summary on reconnect, whatever notices were missed', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(0);
+    latest().drop();
+    await vi.advanceTimersByTimeAsync(60000);
+    latest().open();
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
   });
 
   it('still reads the counts once the cap passes under an endless burst', async () => {
