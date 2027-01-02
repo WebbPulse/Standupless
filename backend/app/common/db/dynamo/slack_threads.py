@@ -142,6 +142,19 @@ class SlackThreadStore:
             return False
         return True
 
+    def is_pending(self, workspace_id: str, github_key: str) -> bool:
+        """Whether a crossing is claimed and its post is not recorded yet.
+
+        Args:
+            workspace_id: The workspace holding the claim.
+            github_key: The claim's key.
+
+        Returns:
+            True while the claim is `pending`, False when it is linked or gone.
+        """
+        item = self._repository.get(self._key(workspace_id, github_key), consistent=True)
+        return item is not None and item.get("state") == "pending"
+
     def save_claim(self, row: SlackMessageClaim) -> SlackMessageClaim:
         """Replace one crossing claim, stamping when it was written."""
         saved = row.model_copy(update={"synced_at": utc_now()})

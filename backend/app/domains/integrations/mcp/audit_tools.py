@@ -26,7 +26,7 @@ from app.domains.integrations.mcp.toolkit import (
 )
 from app.domains.integrations.mcp.transport import ToolError
 
-UNAVAILABLE = "The audit log is part of the Business plan; upgrade the workspace to read it"
+UNAVAILABLE = "The audit log is not included in this workspace's plan; an owner can upgrade it in billing settings"
 
 
 def _actor(call: ToolCall, value: Any) -> Optional[str]:
@@ -93,7 +93,7 @@ AUDIT_TOOLS: tuple[Tool, ...] = (
         "webhooks, Slack, Discord and webhook channels, GitHub sync, transition and pinned repository settings, "
         "and workspace creation, each with event_label, actor, client, IP, target and before and after values. "
         "Filter by actor, event and a date range. Needs "
-        "workspace owner or admin and the Business plan.",
+        "workspace owner or admin and a plan that includes the audit log.",
         scopes=("settings:read", "admin"),
         schema=object_schema(
             {

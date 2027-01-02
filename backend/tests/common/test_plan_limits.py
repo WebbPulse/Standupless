@@ -175,6 +175,19 @@ def test_free_drops_to_its_smaller_limits_only_while_pro_is_on_sale(monkeypatch:
     assert monthly_requests_of("free") == 50_000
 
 
+def test_a_comp_does_not_keep_the_seats_of_an_ended_subscription(pro_on: None) -> None:
+    """A Pro comp pools over one seat once the subscription it sat beside is no longer paid."""
+    ended = Workspace(name="Acme", slug="acme", plan="free", subscription_status="canceled", billed_seats=40)
+    ended.comp_plan = "pro"
+    assert monthly_requests_of(ended) == 100_000
+    assert storage_limit_of(ended) == 25 * 1024**3
+
+
+def test_nobody_is_capped_on_requests_while_pro_is_off_sale() -> None:
+    """A workspace already on Pro has no monthly cap with the switch off."""
+    assert monthly_requests_of(Workspace(name="Acme", slug="acme", plan="pro", billed_seats=2)) is None
+
+
 def test_pro_pools_storage_and_requests_over_its_paid_seats(pro_on: None) -> None:
     """Ten paid seats earn ten times the storage and requests, and an unknown count earns one seat's."""
     ten = Workspace(name="Acme", slug="acme", plan="pro", billed_seats=10)

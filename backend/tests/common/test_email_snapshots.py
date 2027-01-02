@@ -31,6 +31,7 @@ from webbpulse.identity.email import (
 from app.common.core.config import settings
 from app.common.db.dynamo.notify_digests import DigestEntry
 from app.common.email.brand import BRAND_ACCENT, BRAND_ACCENT_DARK, EMAIL_THEME, logo_url
+from app.common.email.content_report import ReportedContent, Reporter, render_content_report
 from app.common.email.invite import render_invite
 from app.common.standup import StandupDigest, StandupItem, StandupPerson, StandupProjectUpdate
 from app.domains.identity.email import render_account_deletion
@@ -171,6 +172,20 @@ def _cases() -> dict[str, Callable[[], EmailMessage]]:
         ),
         "workspace_deletion_cancelled": lambda: render_workspace_deletion(
             to=TO, workspace_name="Acme", slug="acme", actor_name="Olive Owner", purge_after=None, cancelled=True
+        ),
+        "content_report": lambda: render_content_report(
+            to=TO,
+            reporter=Reporter(user_id="u1", name="Mel Member", email="mel@example.com"),
+            target=ReportedContent(
+                kind="comment",
+                url=f"{ORIGIN}/w/acme/issues/ENG-12#comment-c1",
+                author_id="u2",
+                workspace_id="w1",
+                workspace_name="Acme",
+                target_id="c1",
+                text="Nobody wants you here.\nLeave, @u3.",
+            ),
+            reason="This comment insults a colleague.",
         ),
         "account_deleted": lambda: render_account_deletion(to=TO, workspaces_deleted=["Side project"]),
         "notification_project_update": lambda: render_project_update_notification(

@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [staging]
 
@@ -72,6 +73,7 @@ jobs:
             frontend_paths:
               - 'frontend/src/api/**'
               - 'backend/tests/common/test_frontend_paths.py'
+              - 'backend/tests/common/test_ci_draft_gate.py'
               - 'backend/tests/common/route_contract.json'
               - '.github/workflows/ci.yml'
             page_budget:
@@ -102,7 +104,10 @@ jobs:
         uv export --frozen --no-dev --no-emit-project --no-hashes --no-emit-package webbpulse -o /tmp/requirements-audit.txt && pip-audit --no-deps --ignore-vuln CVE-2026-116694 --ignore-vuln CVE-2026-137940 -r /tmp/requirements-audit.txt
       pytest-args: "--dist=loadfile"
       pytest-workers: auto
-      pytest-shard-target-seconds: "180"
+      pytest-shard-target-seconds: "240"
+      pytest-pool-domains: true
+      combine-static-checks: true
+      run-tests: ${{ !github.event.pull_request.draft }}
       coverage-source: app
       affected-domains: true
       summary-job: false
@@ -125,7 +130,7 @@ jobs:
   lambda-zip:
     name: Lambda zip (${{ matrix.function }})
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: needs.changes.outputs.backend == 'true' && !github.event.pull_request.draft
     permissions:
       contents: read
       id-token: write
@@ -170,10 +175,11 @@ jobs:
       lint-command: npm run lint
       format-check-command: npm run format:check
       typecheck-command: npm run type-check
-      test-command: npm run test:run -- --coverage
+      test-command: ${{ !github.event.pull_request.draft && 'npm run test:run -- --coverage' || '' }}
       vitest-shards: 3
       vitest-shard-target-seconds: "120"
-      affected-tests: report
+      vitest-max-shards: "4"
+      affected-tests: ${{ github.event.pull_request.draft && 'off' || 'report' }}
       build-command: npm run build && npm run check:csp-hashes
       audit-level: moderate
       circular-imports-path: src/
@@ -206,13 +212,15 @@ jobs:
         bandit -r src -ll
         uv export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/requirements-audit.txt && pip-audit --no-deps -r /tmp/requirements-audit.txt
       pytest-workers: auto
+      combine-static-checks: true
+      run-tests: ${{ !github.event.pull_request.draft }}
       coverage-source: standupless_cli
       summary-job: false
 
   desktop:
     name: Desktop
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: needs.changes.outputs.desktop == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -303,7 +311,7 @@ jobs:
   desktop-mac:
     name: Desktop macOS package
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
+    if: needs.changes.outputs.desktop == 'true' && !github.event.pull_request.draft
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
@@ -366,7 +374,7 @@ jobs:
   native-ios:
     name: Native iOS
     needs: changes
-    if: needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.ios == 'true' && !github.event.pull_request.draft
     permissions:
       contents: read
     uses: ./.github/workflows/native-ios.yml
@@ -382,7 +390,7 @@ jobs:
   mobile-ios:
     name: Mobile iOS (${{ matrix.environment }})
     needs: changes
-    if: needs.changes.outputs.mobile == 'true'
+    if: needs.changes.outputs.mobile == 'true' && !github.event.pull_request.draft
     runs-on: xcode-27
     timeout-minutes: 30
     permissions:
@@ -483,7 +491,7 @@ jobs:
   mobile-android:
     name: Mobile Android (${{ matrix.environment }})
     needs: changes
-    if: needs.changes.outputs.mobile == 'true'
+    if: needs.changes.outputs.mobile == 'true' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -606,6 +614,10 @@ jobs:
       - name: Check every frontend path against the route contract
         run: uv run --locked --only-group dev python -m pytest tests/common/test_frontend_paths.py --noconftest -p no:cacheprovider -o addopts= -q
 
+      - name: Check that only a draft can leave the tests out
+        if: ${{ !cancelled() }}
+        run: uv run --locked --only-group dev python -m pytest tests/common/test_ci_draft_gate.py --noconftest -p no:cacheprovider -o addopts= -q
+
   page-budget-ratchet:
     name: Page budget ceilings only ratchet down
     needs: changes
@@ -641,7 +653,7 @@ jobs:
   e2e-local:
     name: E2E on a local stack
     needs: changes
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.cli == 'true'
+    if: (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.cli == 'true') && !github.event.pull_request.draft
     permissions:
       contents: read
       id-token: write
@@ -657,6 +669,7 @@ jobs:
         uv run --no-sync python -m playwright install --with-deps webkit
       pytest-args: "-o addopts="
       page-budget-config: ""
+      visual-review: ${{ needs.changes.outputs.frontend == 'true' }}
       codeartifact-domain: webbpulse
       codeartifact-repository: npm
       codeartifact-namespace: "@webbpulse"
@@ -785,17 +798,17 @@ jobs:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
 
-  workflow-lint:
-    name: Workflow lint
+  visual-review:
+    name: Visual review
+    needs: [changes, e2e-local]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request'
+      && !github.event.pull_request.draft && needs.changes.outputs.frontend == 'true'
     permissions:
+      actions: read
       contents: read
-    uses: WebbPulse/.github/.github/workflows/workflow-lint.yml@v3
-
-  dependency-pins:
-    name: Dependency pins
-    permissions:
-      contents: read
-    uses: WebbPulse/.github/.github/workflows/dependency-pins.yml@v3
+      pull-requests: write
+    uses: WebbPulse/.github/.github/workflows/visual-review.yml@v3
 
   terraform-lint:
     name: Terraform lint
@@ -812,6 +825,9 @@ jobs:
     permissions:
       contents: read
     uses: WebbPulse/.github/.github/workflows/standards.yml@v3
+    with:
+      workflow-lint: true
+      dependency-pins: true
 
   release-freeze:
     name: Release freeze
@@ -840,13 +856,17 @@ jobs:
       - frontend-paths
       - page-budget-ratchet
       - e2e-local
-      - workflow-lint
-      - dependency-pins
       - terraform-lint
       - standards
       - release-freeze
     if: always()
     steps:
+      - name: Refuse a draft
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::This pull request is a draft, so only the quick checks ran. Mark it ready for review to run the full suite."
+          exit 1
+
       - name: Fail unless every upstream job passed
         uses: WebbPulse/.github/actions/all-needs-passed@v3
         with:

@@ -372,6 +372,7 @@ ROUTE_SCOPES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("DELETE", "/{workspace_id}/documents/{document_id}/comments/{comment_id}"): NO_KEY_ACCESS,
     ("PUT", "/{workspace_id}/documents/{document_id}/comments/{comment_id}/resolution"): COMMENTS_WRITE,
     ("DELETE", "/{workspace_id}/documents/{document_id}/comments/{comment_id}/resolution"): COMMENTS_WRITE,
+    ("POST", "/{workspace_id}/reports"): NO_KEY_ACCESS,
     ("GET", "/{workspace_id}/documents/{document_id}/subscribers"): PROJECTS_READ,
     ("PUT", "/{workspace_id}/documents/{document_id}/subscribers/{user_id}"): PROJECTS_WRITE,
     ("DELETE", "/{workspace_id}/documents/{document_id}/subscribers/{user_id}"): PROJECTS_WRITE,
