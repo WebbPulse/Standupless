@@ -10,6 +10,9 @@ struct SignInView: View {
     /// Signs in and remembers what went wrong.
     @State private var model: SignInModel
 
+    /// Signs in through the browser, unless the build does not say where to.
+    @State private var browser: BrowserSignInFlow?
+
     /// Shows the system's passkey sheet.
     @Environment(\.authorizationController)
     private var authorizationController
@@ -18,14 +21,21 @@ struct SignInView: View {
     ///
     /// - Parameters:
     ///   - services: What a new session runs on.
-    ///   - browser: Signs in through the browser. Leave it out while the app cannot.
     ///   - onSignedIn: Called with the session of somebody who just signed in.
     init(
         services: SessionServices,
-        browser: BrowserSignIn? = nil,
         onSignedIn: @escaping (SignedInSession) -> Void
     ) {
-        _model = State(initialValue: SignInModel(services: services, browser: browser))
+        let browser = (try? AppEnvironment(bundle: .main)).map {
+            BrowserSignInFlow(environment: $0, web: SystemWebAuthenticator())
+        }
+        _browser = State(initialValue: browser)
+        _model = State(
+            initialValue: SignInModel(
+                services: services,
+                browser: browser?.signIn
+            )
+        )
         self.onSignedIn = onSignedIn
     }
 
@@ -55,6 +65,7 @@ struct SignInView: View {
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center)
+        .task { browser?.discardLeftover() }
     }
 
     /// The buttons that work right now.
@@ -122,6 +133,8 @@ extension SignInProblem {
             "This account needs a second step that the app does not support yet."
         case .browserFailed:
             "The browser sign-in did not finish. Try again."
+        case .browserExpired:
+            "That browser sign-in expired or was already used. Start again."
         case .notSaved:
             "You are signed in, but this device could not save it. Try again."
         }
