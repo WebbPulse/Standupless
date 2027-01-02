@@ -12,6 +12,7 @@ Two teams fit the Free plan, so the cases run on every stage that accepts writes
 from __future__ import annotations
 
 import secrets
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -39,6 +40,15 @@ PAGE_SIZE: Final = 3
 
 MAX_PAGES: Final = 10
 """More pages than the list takes, so a cursor that never ends fails."""
+
+PERSON_FILTERS: Final = ("assignee_id", "creator_id", "subscriber_id")
+"""The filters that each name the caller as one person whose issues are listed."""
+
+LISTED_TIMEOUT_SECONDS: Final = 30.0
+"""How long the indexes behind a person's lists may take to hold every new issue."""
+
+LISTED_POLL_SECONDS: Final = 0.5
+"""How long to wait between two reads of a list that is still missing issues."""
 
 
 @dataclass(frozen=True)
@@ -106,6 +116,31 @@ def _status_ids(api: Any, base: str, team_id: str) -> dict[str, str]:
     return {str(row["name"]): str(row["id"]) for row in rows}
 
 
+def _wait_until_listed(api: Any, base: str, person: str, issue_ids: frozenset[str]) -> None:
+    """Wait until one of the caller's lists holds every filed issue.
+
+    A person's list is read from an index that can trail the writes. The wait reads
+    the list ungrouped, so a fault in the grouped read still fails the tests, and any
+    answer but a 200 fails at once.
+
+    Args:
+        api: The signed-in API client.
+        base: The workspace's API path.
+        person: The filter that names the caller.
+        issue_ids: Every issue the list should hold.
+    """
+    deadline = time.monotonic() + LISTED_TIMEOUT_SECONDS
+    while True:
+        response = api.get(f"{base}/issues", params={person: "me", "limit": len(issue_ids)})
+        assert response.status_code == 200, response.text[:400]
+        missing = issue_ids - {str(row["id"]) for row in response.json()["issues"]}
+        if not missing:
+            return
+        if time.monotonic() >= deadline:
+            pytest.fail(f"the {person} list still missed {len(missing)} issues after {LISTED_TIMEOUT_SECONDS:.0f}s")
+        time.sleep(LISTED_POLL_SECONDS)
+
+
 @pytest.fixture(scope="module")
 def two_team_workspace(
     api: Any, e2e_env: Any, schedule_workspace_deletion: Callable[[str], None]
@@ -113,7 +148,7 @@ def two_team_workspace(
     """A workspace with issues in two teams and two statuses, all filed by and assigned to the caller.
 
     The teams take turns, so neither the order of filing nor the team puts the
-    rows in group order by chance.
+    rows in group order by chance. The tests start once every list holds them all.
 
     Args:
         api: The signed-in API client.
@@ -145,12 +180,14 @@ def two_team_workspace(
                     }
                     issue = _created(api.post(f"{base}/issues", json=body), "issue")
                     issues.append(FiledIssue(str(issue["id"]), team_id, status_ids[group], group))
+        for person in PERSON_FILTERS:
+            _wait_until_listed(api, base, person, frozenset(issue.issue_id for issue in issues))
         yield TwoTeamWorkspace(workspace_id=workspace_id, slug=str(workspace["slug"]), issues=tuple(issues))
     finally:
         schedule_workspace_deletion(workspace_id)
 
 
-@pytest.mark.parametrize("person", ["assignee_id", "creator_id", "subscriber_id"])
+@pytest.mark.parametrize("person", PERSON_FILTERS)
 def test_a_persons_list_pages_by_status_group_across_teams(
     api: Any, two_team_workspace: TwoTeamWorkspace, person: str
 ) -> None:
