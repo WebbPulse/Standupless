@@ -1203,9 +1203,7 @@ def team_create(
         EstimateScaleChoice | None,
         typer.Option("--estimate-scale", help="How issues are estimated. A sub-team takes its parent's."),
     ] = None,
-    private: Annotated[
-        bool, typer.Option("--private", help="Only members see the team. Needs the Business plan.")
-    ] = False,
+    private: Annotated[bool, typer.Option("--private", help="Only members see the team. Needs a paid plan.")] = False,
     as_json: JsonFlag = False,
 ) -> None:
     """Create a team with you as its admin, nested under a parent team with --parent."""
@@ -1269,7 +1267,7 @@ def team_update(
         bool | None,
         typer.Option(
             "--private/--public",
-            help="Make the team private to its members, or open to the workspace. Private needs the Business plan.",
+            help="Make the team private to its members, or open to the workspace. Private needs a paid plan.",
         ),
     ] = None,
     estimate_scale: Annotated[
