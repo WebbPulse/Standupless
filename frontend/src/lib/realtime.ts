@@ -17,7 +17,8 @@
  * produces are written after the change itself. That later flush, which also
  * carries the triage summary, waits for a burst to go quiet before it fires,
  * so the counts every page polls are read once per burst rather than once per
- * window, though never later than a cap after the burst began.
+ * window, though never later than a cap after the burst began. An issue notice
+ * that says it did not touch triage leaves the triage summary alone.
  *
  * A hidden page holds what its notices marked and reads it once, the moment it
  * is shown, so a window left open behind others costs nothing while a busy
@@ -90,6 +91,8 @@ export interface ChangeNotice {
   action: NoticeAction;
   workspaceId: string;
   teamId: string | null;
+  /** False only when the server says the change did not touch triage. */
+  mayMoveTriage: boolean;
 }
 
 /** The keys one notice marks for a read. */
@@ -143,6 +146,7 @@ export const parseNotice = (data: unknown): ChangeNotice | null => {
     action: action as NoticeAction,
     workspaceId,
     teamId: typeof teamId === 'string' && teamId !== '' ? teamId : null,
+    mayMoveTriage: message['triage'] !== false,
   };
 };
 
@@ -175,7 +179,10 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
           ['cycleIssues', ws],
           ['projectIssues', ws],
         ],
-        delayedKeys: [inboxCountsKey(ws), triageSummaryKey(ws)],
+        delayedKeys: [
+          inboxCountsKey(ws),
+          ...(notice.mayMoveTriage ? [triageSummaryKey(ws)] : []),
+        ],
         delayedPrefixes: [['inbox', ws]],
       };
     case 'comment':
