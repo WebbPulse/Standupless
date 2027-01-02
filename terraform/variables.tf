@@ -304,6 +304,12 @@ variable "identity_e2e_user_ids" {
   }
 }
 
+variable "personal_request_cap_enabled" {
+  description = "Whether a person's API requests outside any workspace count on a daily quota. Sets PERSONAL_REQUEST_CAP_ENABLED on every function. Turning it off leaves only the limits per minute and needs no code deploy."
+  type        = bool
+  default     = true
+}
+
 variable "billing_pro_enabled" {
   description = "Whether Pro is the plan on sale. Sets BILLING_PRO_ENABLED on every function, because it also lowers the free plan's ceilings and takes Standard and Business off sale. Needs billing_enabled too. Off by default until the Pro prices exist in the environment's Stripe account. The frontend build reads the same line from the environment's tfvars for the public pricing page."
   type        = bool

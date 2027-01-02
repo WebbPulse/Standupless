@@ -317,7 +317,8 @@ locals {
         DYNAMODB_TABLE_PREFIX = local.prefix
         RESOURCE_PREFIX       = local.prefix
 
-        RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
+        RATE_LIMITS_TABLE            = module.dynamodb.table_names["rate-limits"]
+        PERSONAL_REQUEST_CAP_ENABLED = tostring(var.personal_request_cap_enabled)
 
         FRONTEND_URL = local.frontend_url
 
