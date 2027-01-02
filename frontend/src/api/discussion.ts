@@ -15,6 +15,7 @@ import type {
   CommentCreate,
   CommentListRead,
   CommentRead,
+  ContentReportCreate,
   FileAttachmentCreate,
   MediaTokensRead,
   ReactionGroup,
@@ -79,6 +80,10 @@ export const documentSubscribersPath = (
 /** The route every reaction read and write goes through. */
 export const reactionsPath = (workspaceId: string): string =>
   `/workspaces/${workspaceId}/reactions`;
+
+/** The route content is reported to support on. */
+export const reportsPath = (workspaceId: string): string =>
+  `/workspaces/${workspaceId}/reports`;
 
 /** The route attachments are listed and committed on. */
 export const attachmentsPath = (workspaceId: string): string =>
@@ -395,6 +400,17 @@ export const removeReaction = async (
       document_id: target.document_id,
     },
   });
+};
+
+/**
+ * Reports an issue or a comment to support. It resolves only when the report
+ * was accepted for delivery.
+ */
+export const reportContent = async (
+  workspaceId: string,
+  body: ContentReportCreate
+): Promise<void> => {
+  await apiClient.post(reportsPath(workspaceId), body);
 };
 
 /** Lists one issue's attachments, oldest first. */
