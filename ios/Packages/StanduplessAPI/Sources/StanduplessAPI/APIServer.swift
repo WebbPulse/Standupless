@@ -18,4 +18,14 @@ public struct APIServer: Equatable, Sendable {
         }
         baseURL = url
     }
+
+    /// Says whether a URL has the API's exact scheme, host and port.
+    ///
+    /// - Parameter url: The URL to compare.
+    /// - Returns: `true` when a request to it goes to this API.
+    func hasSameOrigin(as url: URL) -> Bool {
+        url.scheme?.lowercased() == baseURL.scheme
+            && url.host()?.lowercased() == baseURL.host()?.lowercased()
+            && (url.port ?? 443) == (baseURL.port ?? 443)
+    }
 }
