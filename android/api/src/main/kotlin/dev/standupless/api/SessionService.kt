@@ -15,7 +15,10 @@ public interface SessionService {
     public suspend fun refresh(token: RefreshToken, timeout: Duration): RefreshAnswer
 
     /**
-     * Asks the server to end a session, and ignores a failure to reach it.
+     * Asks the server once to end a session.
+     *
+     * It returns normally even when the server cannot be reached or answers with an error, so the
+     * session may then go on there until it runs out.
      *
      * @param token a refresh token of the session. One that is already used still ends it.
      */
