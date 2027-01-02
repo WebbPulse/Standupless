@@ -46,6 +46,9 @@ CHECK_NAME = "Standupless"
 _MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~@:])")
 """Characters that would let an issue title open a link, a mention or markup."""
 
+LINKED_ISSUES_HEADING = "Linked issues:"
+"""The first line of the write-back comment, which is how a retry finds one it already posted."""
+
 LEGACY_DELIVER_JOB = "webhook.deliver"
 """The job kind the first webhook release queued, which named an event rather than a delivery."""
 
@@ -125,7 +128,7 @@ def _linked_issues_body(
     issues = repositories.issues.get_many(workspace_id, list(issue_ids.values()))
     statuses = {} if show_titles else _status_names(repositories, workspace_id, issues.values())
 
-    lines = ["Linked issues:", ""]
+    lines = [LINKED_ISSUES_HEADING, ""]
     for key in sorted(keys):
         label = f"[{key}]({_issue_url(slug, key)})" if slug else f"`{key}`"
         issue = issues.get(issue_ids.get(key, ""))
@@ -295,11 +298,44 @@ def _announce_cycle(repositories: Repositories, job: Mapping[str, Any]) -> None:
     announce_cycle(repositories, workspace_id, team_id, cycle_id, event, day, counts)
 
 
+def _posted_write_back(comments: Iterable[Mapping[str, Any]]) -> str | None:
+    """The id of the linked issues comment the App already posted on a pull request, or `None`."""
+    from app.domains.integrations.issue_sync import posted_by_app
+
+    for comment in comments:
+        lines = str(comment.get("body") or "").splitlines()
+        if comment.get("id") and posted_by_app(comment) and lines and lines[0].strip() == LINKED_ISSUES_HEADING:
+            return str(comment["id"])
+    return None
+
+
+def _current_keys(keys: Iterable[str], links: Sequence[IssueLink]) -> list[str]:
+    """The issue keys a pull request names now, whatever it named when a write-back was queued.
+
+    Args:
+        keys: The keys the job was queued with.
+        links: Every link of the pull request, detached ones included.
+
+    Returns:
+        The job's keys without those a later delivery detached, and with those
+        the newest delivery names.
+    """
+    newest = max((link.pr_updated_ms for link in links), default=0)
+    detached = {link.issue_key for link in links if link.detached}
+    named = {link.issue_key for link in links if not link.detached and link.pr_updated_ms == newest}
+    return sorted((set(keys) - detached) | named)
+
+
 def _write_back(repositories: Repositories, job: Mapping[str, Any]) -> None:
     """Comment the linked issues on the pull request and set the check run.
 
     Skipped entirely when the link already carries this state, which is what keeps
-    a redelivery from posting a second identical comment. The check run is set by
+    a redelivery from posting a second identical comment. The comment's id is saved
+    before the check run is set, and a pull request with no saved id is searched
+    for the App's comment first, so a retry after a failure or a lost answer edits
+    that comment instead of posting another. The issues listed are the ones the
+    pull request names now, so a late job cannot put back one that was removed or
+    drop one that was added. The check run is set by
     `head_sha`, so GitHub itself replaces rather than duplicates it. The repository
     is addressed by id, so a rename between the delivery and the job changes
     nothing; a job queued before jobs carried the id is dropped, and the pull
@@ -318,7 +354,11 @@ def _write_back(repositories: Repositories, job: Mapping[str, Any]) -> None:
 
     links = [repositories.github.get_link(workspace_id, link_id) for link_id in link_ids]
     present = [link for link in links if link is not None]
-    if present and len(present) == len(link_ids) and all(link.comment_id and link.check_run_id for link in present):
+    if (
+        present
+        and len(present) == len(link_ids)
+        and all(link.detached or (link.comment_id and link.check_run_id) for link in present)
+    ):
         _log.info(
             "Skipped a write-back that is already current.",
             extra={"event": "integrations.writeback.skipped"},
@@ -334,19 +374,29 @@ def _write_back(repositories: Repositories, job: Mapping[str, Any]) -> None:
         )
         return
 
-    existing = next((link for link in present if link.comment_id), None)
+    linked = repositories.github.list_links_for_pr(workspace_id, str(job.get("pr_node_id", ""))) or present
+    keys = _current_keys(keys, linked)
+    if not keys:
+        return
+    existing = next((link for link in linked if link.comment_id), None)
     body = _linked_issues_body(
-        repositories, workspace_id, keys, present, show_titles=_shows_titles(repositories, workspace_id, job)
+        repositories, workspace_id, keys, linked, show_titles=_shows_titles(repositories, workspace_id, job)
     )
     head_sha = str(job.get("head_sha", ""))
 
     comment_id = existing.comment_id if existing is not None else None
     check_run_id = next((link.check_run_id for link in present if link.check_run_id), None)
     token = github_issues.installation_token(str(installation.installation_id))
+    if not comment_id:
+        comment_id = _posted_write_back(github_issues.list_comments(token, repository_id, pr_number))
     if comment_id:
         github_issues.update_comment(token, repository_id, comment_id, body)
     else:
         comment_id = str(github_issues.create_comment(token, repository_id, pr_number, body)["id"])
+    written = [link for link in present if not link.detached]
+    for link in written:
+        if link.comment_id != comment_id:
+            repositories.github.update_link(workspace_id, link.link_id, comment_id=comment_id)
 
     if head_sha:
         check_run = github_issues.create_check_run(
@@ -360,10 +410,10 @@ def _write_back(repositories: Repositories, job: Mapping[str, Any]) -> None:
         )
         check_run_id = str(check_run["id"])
 
-    for link_id in link_ids:
+    for link in written:
         repositories.github.update_link(
             workspace_id,
-            link_id,
+            link.link_id,
             comment_id=comment_id,
             check_run_id=check_run_id,
         )

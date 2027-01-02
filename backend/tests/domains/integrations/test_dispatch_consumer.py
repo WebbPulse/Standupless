@@ -16,6 +16,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import IssueLink, link_key
 from app.domains.integrations.consumers import dispatch
 from tests.domains.integrations.conftest import (
+    APP_SLUG,
     INSTALLATION_ID,
     REPOSITORY_FULL_NAME,
     REPOSITORY_ID,
@@ -40,6 +41,8 @@ class FakeGithub:
         self.updates: list[tuple[str, str, str]] = []
         self.check_runs: list[tuple[str, str]] = []
         self.summaries: list[str] = []
+        self.posted: list[dict[str, Any]] = []
+        self.failures: dict[str, Exception] = {}
 
     def installation_token(self, installation_id: str) -> str:
         """Count one token minted for a unit of work."""
@@ -50,12 +53,19 @@ class FakeGithub:
     def create_comment(self, token: str, repository_id: str, number: int, body: str) -> dict[str, Any]:
         """Record a posted comment."""
         self.comments.append((repository_id, number, body))
+        self.posted.append({"id": 501, "body": body, "user": {"login": f"{APP_SLUG}[bot]"}})
+        if "create_comment" in self.failures:
+            raise self.failures.pop("create_comment")
         return {"id": 501, "body": body}
 
     def update_comment(self, token: str, repository_id: str, comment_id: str, body: str) -> dict[str, Any]:
         """Record an edited comment."""
         self.updates.append((repository_id, comment_id, body))
         return {"id": 1, "body": body}
+
+    def list_comments(self, token: str, repository_id: str, number: int) -> list[dict[str, Any]]:
+        """The comments on the pull request."""
+        return list(self.posted)
 
     def create_check_run(
         self,
@@ -71,6 +81,8 @@ class FakeGithub:
         """Record a set check run."""
         assert name == "Standupless"
         assert conclusion == "success"
+        if "create_check_run" in self.failures:
+            raise self.failures.pop("create_check_run")
         self.check_runs.append((repository_id, head_sha))
         self.summaries.append(summary)
         return {"id": 601, "status": "completed", "conclusion": conclusion}
@@ -80,7 +92,7 @@ class FakeGithub:
 def github(monkeypatch: pytest.MonkeyPatch) -> FakeGithub:
     """Hand the dispatcher a fake wherever it would call GitHub."""
     fake = FakeGithub()
-    for name in ("installation_token", "create_comment", "update_comment", "create_check_run"):
+    for name in ("installation_token", "list_comments", "create_comment", "update_comment", "create_check_run"):
         monkeypatch.setattr(dispatch.github_issues, name, getattr(fake, name))
     return fake
 
@@ -107,6 +119,7 @@ def put_link(
     comment_id: str | None,
     check_run_id: str | None,
     issue_key: str = "ABC-1",
+    pr_updated_ms: int = 0,
 ) -> str:
     """Store one link row in the state a previous write-back would have left."""
     link_id = f"PR_node#{issue_id}"
@@ -122,11 +135,123 @@ def put_link(
             pr_number=7,
             comment_id=comment_id,
             check_run_id=check_run_id,
+            pr_updated_ms=pr_updated_ms,
             linked_at=utc_now(),
             updated_at=utc_now(),
         )
     )
     return link_id
+
+
+@pytest.mark.parametrize("failed", ["create_check_run", "create_comment"])
+def test_a_retried_write_back_never_comments_twice(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    github: FakeGithub,
+    github_env: None,
+    failed: str,
+) -> None:
+    """A retry after a failed check run or a lost comment answer edits the one comment."""
+    link_id = put_link(repositories, issue.issue_id, comment_id=None, check_run_id=None)
+    github.failures[failed] = dispatch.github_issues.GitHubUnavailable("no answer")
+    with pytest.raises(dispatch.github_issues.GitHubUnavailable):
+        dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+
+    dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+
+    assert len(github.comments) == 1
+    assert len(github.check_runs) == 1
+    link = repositories.github.get_link(WORKSPACE, link_id)
+    assert (link.comment_id, link.check_run_id) == ("501", "601")
+
+
+def test_a_write_back_saves_its_comment_before_the_check_run(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    github: FakeGithub,
+    github_env: None,
+) -> None:
+    """A failed check run leaves the comment's id on the link."""
+    link_id = put_link(repositories, issue.issue_id, comment_id=None, check_run_id=None)
+    github.failures["create_check_run"] = dispatch.github_issues.GitHubUnavailable("no answer")
+
+    with pytest.raises(dispatch.github_issues.GitHubUnavailable):
+        dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+
+    assert repositories.github.get_link(WORKSPACE, link_id).comment_id == "501"
+
+
+def test_a_write_back_ignores_a_persons_copy_of_its_comment(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    github: FakeGithub,
+    github_env: None,
+) -> None:
+    """Only the App's own comment is adopted."""
+    link_id = put_link(repositories, issue.issue_id, comment_id=None, check_run_id=None)
+    github.posted.append({"id": 9, "body": "Linked issues:\n\n- mine", "user": {"login": "someone"}})
+
+    dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+
+    assert len(github.comments) == 1
+    assert github.updates == []
+
+
+def test_a_late_write_back_lists_the_issues_the_pull_request_names_now(
+    repositories: Any, installed: str, github: FakeGithub, github_env: None
+) -> None:
+    """A job from before an edit neither puts back the removed issue nor drops the added one."""
+    kept = put_link(repositories, "kept", comment_id=None, check_run_id=None, pr_updated_ms=1)
+    removed = put_link(repositories, "removed", comment_id=None, check_run_id=None, issue_key="ABC-2", pr_updated_ms=1)
+    late = writeback_job([kept, removed], keys=["ABC-1", "ABC-2"])
+    put_link(repositories, "kept", comment_id=None, check_run_id=None, pr_updated_ms=2)
+    put_link(repositories, "added", comment_id="501", check_run_id="601", issue_key="ABC-3", pr_updated_ms=2)
+    assert repositories.github.detach_link(WORKSPACE, removed, 2)
+
+    dispatch.handle_record(repositories, sqs_record(late))
+
+    assert github.comments == []
+    assert [comment_id for _, comment_id, _ in github.updates] == ["501"]
+    body = github.updates[0][2]
+    assert "ABC-1" in body
+    assert "ABC-3" in body
+    assert "ABC-2" not in body
+    assert repositories.github.get_link(WORKSPACE, kept).comment_id == "501"
+    assert repositories.github.get_link(WORKSPACE, removed).comment_id is None
+
+
+@pytest.mark.parametrize("keeps_one", [True, False])
+def test_a_late_write_back_with_nothing_left_to_write_calls_nothing(
+    repositories: Any, installed: str, github: FakeGithub, github_env: None, keeps_one: bool
+) -> None:
+    """A job whose issues are each written back or removed leaves the newer comment alone."""
+    removed = put_link(repositories, "removed", comment_id=None, check_run_id=None, issue_key="ABC-2", pr_updated_ms=1)
+    link_ids, keys = [removed], ["ABC-2"]
+    if keeps_one:
+        link_ids.append(put_link(repositories, "kept", comment_id="501", check_run_id="601", pr_updated_ms=2))
+        keys.append("ABC-1")
+    assert repositories.github.detach_link(WORKSPACE, removed, 2)
+
+    dispatch.handle_record(repositories, sqs_record(writeback_job(link_ids, keys=keys)))
+
+    assert github.clients == 0
+    assert github.updates == []
+    assert github.comments == []
+
+
+def test_a_write_back_before_the_removed_issue_is_detached_leaves_it_out(
+    repositories: Any, installed: str, github: FakeGithub, github_env: None
+) -> None:
+    """The edit's own job may run before the removed issue's link is marked, and still does not list it."""
+    put_link(repositories, "removed", comment_id="501", check_run_id="601", issue_key="ABC-2", pr_updated_ms=1)
+    added = put_link(repositories, "added", comment_id=None, check_run_id=None, issue_key="ABC-3", pr_updated_ms=2)
+
+    dispatch.handle_record(repositories, sqs_record(writeback_job([added], keys=["ABC-3"])))
+
+    assert "ABC-2" not in github.updates[0][2]
 
 
 def test_a_write_back_comments_and_sets_the_check_run(
