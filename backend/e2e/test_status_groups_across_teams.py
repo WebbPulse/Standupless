@@ -20,8 +20,10 @@ from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from webbpulse.e2e.browser import sign_in
+from webbpulse.e2e.gate import GateCookies
 
 if TYPE_CHECKING:
+    from playwright._impl._api_structures import SetCookieParam
     from playwright.sync_api import Browser
 
 pytestmark = [pytest.mark.e2e_writes]
@@ -228,20 +230,53 @@ def test_a_persons_list_pages_by_status_group_across_teams(
     assert counts == Counter(issue.status_id for issue in two_team_workspace.issues)
 
 
+def _gate_cookie_params(gate_cookies: GateCookies) -> list[SetCookieParam]:
+    """The staging web gate cookies, typed as the parameters `BrowserContext.add_cookies` takes.
+
+    Args:
+        gate_cookies: The gate cookies the plugin minted.
+
+    Returns:
+        One cookie parameter per gate cookie, scoped to the gate's domain and the root path.
+    """
+    params: list[SetCookieParam] = []
+    for cookie in gate_cookies.as_playwright_cookies():
+        param: SetCookieParam = {
+            "name": str(cookie["name"]),
+            "value": str(cookie["value"]),
+            "domain": str(cookie["domain"]),
+            "path": str(cookie["path"]),
+            "expires": float(cookie["expires"]),
+            "httpOnly": True,
+            "secure": True,
+            "sameSite": "Lax",
+        }
+        params.append(param)
+    return params
+
+
 def test_my_issues_grouped_by_status_shows_rows_from_both_teams(
-    browser: Browser, e2e_env: Any, login_form: Any, credentials: Any, two_team_workspace: TwoTeamWorkspace
+    browser: Browser,
+    e2e_env: Any,
+    gate_cookies: GateCookies | None,
+    login_form: Any,
+    credentials: Any,
+    two_team_workspace: TwoTeamWorkspace,
 ) -> None:
     """My issues draws one group per status, holding both teams' issues.
 
     Args:
         browser: The run's browser.
         e2e_env: The run's environment.
+        gate_cookies: The staging web gate cookies, or None where there is no gate.
         login_form: The product's login form locators.
         credentials: The run user's credentials.
         two_team_workspace: The seeded workspace.
     """
     context = browser.new_context(base_url=e2e_env.web_base_url, service_workers="block")
     context.set_default_timeout(e2e_env.browser_timeout_ms)
+    if gate_cookies is not None:
+        context.add_cookies(_gate_cookie_params(gate_cookies))
     try:
         page = context.new_page()
         sign_in(page, login_form, e2e_env, credentials)

@@ -163,7 +163,7 @@ const ReplyItem: React.FC<ReplyItemProps> = ({
             <span className="text-xs text-text-faint">(edited)</span>
           )}
           {reply.can_edit && (
-            <div className="ml-auto opacity-0 transition-opacity duration-100 group-focus-within/reply:opacity-100 group-hover/reply:opacity-100 pointer-coarse:opacity-100">
+            <div className="ml-auto opacity-0 transition-opacity duration-100 group-focus-within/reply:opacity-100 group-hover/reply:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
               <Menu
                 label="Reply actions"
                 align="end"

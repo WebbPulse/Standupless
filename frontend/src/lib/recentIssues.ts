@@ -7,6 +7,7 @@
  */
 
 import { useEffect } from 'react';
+import { mayStoreFor } from './deviceSession';
 import { hasStatus, NOT_FOUND } from './errors';
 import { recordOpenedIssue } from './queryPersistence';
 
@@ -97,6 +98,7 @@ export const recordRecentIssue = (
 ): void => {
   const storageKey = recentIssuesStorageKey(workspaceId, viewerId);
   if (storageKey === null || issue.id === '') return;
+  if (!mayStoreFor(viewerId ?? '')) return;
   const entry: RecentIssue = {
     id: issue.id,
     key: issue.key,

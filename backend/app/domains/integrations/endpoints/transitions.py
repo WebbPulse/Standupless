@@ -24,6 +24,7 @@ from app.domains.integrations.schemas.integrations import (
     TransitionUpdate,
 )
 from app.domains.integrations.service import (
+    check_release_held_status,
     conflict,
     current_transitions,
     effective_transitions,
@@ -84,6 +85,8 @@ def create_transition(
     """Add the rule for one trigger and branch pattern, which must not already have one."""
     _require_team(repositories, context, team_id)
     _check_status(repositories, context, team_id, payload.status_id)
+    statuses = repositories.team_config.list_statuses(context.workspace_id, team_id)
+    check_release_held_status(payload.trigger, payload.status_id, statuses)
 
     stored = repositories.team_config.list_transitions(context.workspace_id, team_id)
     pattern = payload.branch_pattern or ""
@@ -128,6 +131,8 @@ def update_transition(
     current = repositories.team_config.get_transition(context.workspace_id, team_id, transition_id)
     if current is None:
         raise not_found()
+    statuses = repositories.team_config.list_statuses(context.workspace_id, team_id)
+    check_release_held_status(current.trigger, payload.status_id, statuses)
     attributes: dict[str, str] = {}
     if "status_id" in payload.model_fields_set:
         attributes["status_id"] = payload.status_id or ""

@@ -164,6 +164,65 @@ describe('parseMarkdown', () => {
     ]);
   });
 
+  it('keeps what follows the first paragraph of an item as its blocks', () => {
+    expect(parseMarkdown('- one\n\n  more\n  1. inner\n- two')).toEqual([
+      {
+        type: 'list',
+        ordered: false,
+        start: 1,
+        items: [
+          {
+            children: [{ type: 'text', value: 'one' }],
+            checked: null,
+            blocks: [
+              {
+                type: 'paragraph',
+                children: [{ type: 'text', value: 'more' }],
+              },
+              {
+                type: 'list',
+                ordered: true,
+                start: 1,
+                items: [
+                  {
+                    children: [{ type: 'text', value: 'inner' }],
+                    checked: null,
+                  },
+                ],
+              },
+            ],
+          },
+          { children: [{ type: 'text', value: 'two' }], checked: null },
+        ],
+      },
+    ]);
+  });
+
+  it('reads a table, fitting each row to its header', () => {
+    expect(
+      parseMarkdown('| a | b |\n| :-: | --- |\n| 1 |\n| 2 | 3 | 4 |')
+    ).toEqual([
+      {
+        type: 'table',
+        alignments: ['center', null],
+        header: [
+          [{ type: 'text', value: 'a' }],
+          [{ type: 'text', value: 'b' }],
+        ],
+        rows: [
+          [[{ type: 'text', value: '1' }], []],
+          [[{ type: 'text', value: '2' }], [{ type: 'text', value: '3' }]],
+        ],
+      },
+    ]);
+  });
+
+  it('leaves piped text without a matching rule as a paragraph', () => {
+    for (const source of ['a | b', 'a | b\n---', 'a | b\n| - | - | - |']) {
+      expect(parseMarkdown(source)[0]?.type).toBe('paragraph');
+    }
+  });
+
   it('reads bullet, ordered and task lists', () => {
     const [bullets, ordered, tasks] = parseMarkdown(
       '- a\n- b\n\n3. c\n4. d\n\n- [x] done\n- [ ] open'
@@ -412,5 +471,75 @@ describe('equations', () => {
 
   it('leaves a fence that never closes as text', () => {
     expect(parseMarkdown('$$\nx')[0]?.type).toBe('paragraph');
+  });
+});
+
+describe('hostile input', () => {
+  /** How long a source takes to parse, in milliseconds. */
+  const parseTime = (source: string): number => {
+    const start = performance.now();
+    parseMarkdown(source);
+    return performance.now() - start;
+  };
+
+  it.each([
+    ['a table rule', `a|b\n-${' '.repeat(60_000)}x`],
+    ['a list marker', `- ${' '.repeat(60_000)}a\u2028b`],
+    [
+      'a wide table of short rows',
+      `${'a|'.repeat(10_000)}a\n${'-|'.repeat(10_000)}-\n${'x\n'.repeat(10_000)}`,
+    ],
+  ])('parses %s the size of a full description quickly', (_, source) => {
+    expect(parseTime(source)).toBeLessThan(1_000);
+  });
+
+  it.each<[string, (table: string[]) => string[]]>([
+    ['one after another', (table) => table],
+    ['in quotes', (table) => table.map((line) => `> ${line}`)],
+    [
+      'in list items',
+      (table) => ['- item', '', ...table.map((line) => `  ${line}`)],
+    ],
+    ['in sections', (table) => ['<details>', '', ...table, '</details>']],
+    ['in callouts', (table) => ['[!NOTE]', ...table].map((l) => `> ${l}`)],
+  ])('shares one allowance between many wide tables %s', (_, held) => {
+    const copies = 40;
+    const table = held([
+      `${'a|'.repeat(150)}a`,
+      `${'-|'.repeat(150)}-`,
+      ...Array.from({ length: 66 }, () => 'x|'),
+    ]).join('\n');
+    const parsed = JSON.stringify(
+      parseMarkdown(Array.from({ length: copies }, () => table).join('\n\n'))
+    );
+
+    expect(parsed.split('"type":"table"')).toHaveLength(copies + 1);
+    const cells = parsed.split(/\[\]|"value":/).length - 1;
+    expect(cells).toBeGreaterThan(10_000);
+    expect(cells).toBeLessThan(10_000 + copies * (151 + 66 * 2));
+  });
+
+  it('spends none of the allowance on a paragraph above a table', () => {
+    const wide = [`${'a|'.repeat(150)}a`, `${'-|'.repeat(150)}-`];
+    const blocks = parseMarkdown(
+      ['text', ...wide, ...Array.from({ length: 66 }, () => 'x|')].join('\n')
+    );
+    const table = blocks[1];
+    if (table?.type !== 'table') throw new Error('expected a table');
+    expect(table.rows.every((row) => row.length === 151)).toBe(true);
+  });
+
+  it('keeps every cell written in a table too large to fill', () => {
+    const columns = 200;
+    const [table] = parseMarkdown(
+      `${'a|'.repeat(columns)}a\n${'-|'.repeat(columns)}-\n${'x|y\n'.repeat(200)}`
+    );
+    if (table?.type !== 'table') throw new Error('expected a table');
+    expect(table.rows).toHaveLength(200);
+    expect(table.rows[0]).toHaveLength(columns + 1);
+    expect(table.rows[199]).toEqual([
+      [{ type: 'text', value: 'x' }],
+      [{ type: 'text', value: 'y' }],
+    ]);
   });
 });

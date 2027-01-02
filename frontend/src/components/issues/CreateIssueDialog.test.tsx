@@ -24,6 +24,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from '../../lib/deviceSession';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import { WorkspaceContext } from '../../contexts/WorkspaceContextDefinition';
 import { ApiError } from '@webbpulse/api-client';
@@ -336,6 +337,8 @@ beforeEach(() => {
     counter += 1;
     return Promise.resolve(created(`ENG-${String(counter)}`, body));
   });
+  resetDeviceSession();
+  joinDeviceSession('user-1');
 });
 
 describe('filing an issue', () => {

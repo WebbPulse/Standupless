@@ -33,10 +33,25 @@ export type InlineNode =
   | { type: 'image' | 'video'; src: string; alt: string }
   | { type: 'break' };
 
-/** One list item, with its task state when it is a task. */
+/**
+ * One list item, with its task state when it is a task. `blocks` holds what
+ * follows its first paragraph, such as a nested list, when anything does.
+ */
 export interface ListItem {
   children: InlineNode[];
   checked: boolean | null;
+  blocks?: BlockNode[];
+}
+
+/** How a table column sets its cells, or null when the source does not say. */
+export type ColumnAlignment = 'left' | 'center' | 'right' | null;
+
+/** A table: one alignment and heading per column, and its rows of cells. */
+export interface TableNode {
+  type: 'table';
+  alignments: ColumnAlignment[];
+  header: InlineNode[][];
+  rows: InlineNode[][][];
 }
 
 /** One block. */
@@ -46,6 +61,7 @@ export type BlockNode =
   | { type: 'code'; language: string; value: string }
   | { type: 'quote'; children: BlockNode[] }
   | { type: 'list'; ordered: boolean; start: number; items: ListItem[] }
+  | TableNode
   | { type: 'details'; summary: string; children: BlockNode[] }
   | { type: 'callout'; kind: CalloutKind; children: BlockNode[] }
   | { type: 'embed'; embed: VideoEmbed }
@@ -191,6 +207,8 @@ const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
 const ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
+const LIST_MARKER = /^(\s{0,3})([-*+]|\d{1,9}[.)])(\s+)(.*)$/s;
+const TABLE_RULE = /^\s{0,3}\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*(?:\s*\|)?\s*$/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
 const DETAILS_OPEN = /^\s{0,3}<details(?:\s[^>]*)?>\s*(.*)$/i;
 const DETAILS_CLOSE = /^\s{0,3}<\/details>\s*$/i;
@@ -344,18 +362,221 @@ const startsBlock = (line: string): boolean =>
   BULLET.test(line) ||
   ORDERED.test(line);
 
-/** Builds one list item, reading a leading `[ ]` or `[x]` as a task. */
-const listItem = (content: string): ListItem => {
-  const task = TASK.exec(content);
-  if (task === null) return { children: parseInline(content), checked: null };
+/** A line with the tabs that indent it written as four spaces each. */
+const expandIndent = (line: string): string =>
+  line.replace(/^[ \t]+/, (indent) => indent.replace(/\t/g, '    '));
+
+/** How many spaces a line opens with. */
+const indentOf = (line: string): number =>
+  line.length - line.trimStart().length;
+
+/** The first line from `start` on that is not blank. */
+const nextFilled = (lines: string[], start: number): number => {
+  let index = start;
+  while (index < lines.length && isBlank(lines[index] ?? '')) index += 1;
+  return index;
+};
+
+/** A list marker read from a line. */
+interface ListMarker {
+  /** What items of one list share: the bullet, or the mark after the number. */
+  kind: string;
+  /** The number an ordered item names, or null for a bullet. */
+  number: number | null;
+  /** Where the item's text starts, which its other lines line up with. */
+  offset: number;
+  /** How far a line must be indented to belong to the item. */
+  reach: number;
+  isTask: boolean;
+  content: string;
+}
+
+/** The list marker a line opens with, or null. */
+const listMarkerAt = (line: string): ListMarker | null => {
+  if (RULE.test(line)) return null;
+  const match = LIST_MARKER.exec(line);
+  if (match === null) return null;
+  const [, indent = '', marker = '', gap = '', content = ''] = match;
+  const isOrdered = marker.length > 1;
+  const offset =
+    indent.length + marker.length + (gap.length > 4 ? 1 : gap.length);
   return {
-    children: parseInline(task[2] ?? ''),
-    checked: (task[1] ?? ' ') !== ' ',
+    kind: marker.slice(-1),
+    number: isOrdered ? Number(marker.slice(0, -1)) : null,
+    offset,
+    reach: isOrdered ? indent.length + 2 : offset,
+    isTask: TASK.test(content),
+    content,
   };
 };
 
-/** Parses a whole Markdown document into blocks. */
-export const parseMarkdown = (source: string): BlockNode[] => {
+/** How many empty cells one document's tables may be given in all. */
+const MAX_FILLED_CELLS = 10_000;
+
+/**
+ * The empty cells a parse may still add to short table rows. Every block of a
+ * document spends from the same one, so neither a wide table nor many of them
+ * can multiply short rows into far more cells than the text names.
+ */
+interface FillAllowance {
+  cells: number;
+}
+
+/**
+ * Builds one list item from its lines, reading a leading `[ ]` or `[x]` as a
+ * task and everything after its first paragraph as blocks.
+ */
+const listItem = (lines: string[], allowance: FillAllowance): ListItem => {
+  const first = lines[0] ?? '';
+  const task = TASK.exec(first);
+  let end = 1;
+  while (
+    end < lines.length &&
+    !isBlank(lines[end] ?? '') &&
+    !startsBlock(lines[end] ?? '')
+  ) {
+    end += 1;
+  }
+  const opening = [
+    task === null ? first : (task[2] ?? ''),
+    ...lines.slice(1, end).map((line) => line.trim()),
+  ].join('\n');
+  const blocks = parseBlocks(lines.slice(end).join('\n'), allowance);
+  return {
+    children: parseInline(opening),
+    checked: task === null ? null : (task[1] ?? ' ') !== ' ',
+    ...(blocks.length === 0 ? {} : { blocks }),
+  };
+};
+
+/**
+ * The list that starts at a line, with the line after it, or null. It ends
+ * where the editor ends it: blank lines between plain items keep them in one
+ * list, while a different marker, a change between plain items and tasks, or a
+ * blank line between two tasks starts another.
+ */
+const listAt = (
+  lines: string[],
+  start: number,
+  allowance: FillAllowance
+): { block: BlockNode; end: number } | null => {
+  const opening = listMarkerAt(expandIndent(lines[start] ?? ''));
+  if (opening === null) return null;
+  const items: string[][] = [[opening.content]];
+  let { offset, reach } = opening;
+  let index = start + 1;
+  while (index < lines.length) {
+    const filled = nextFilled(lines, index);
+    if (filled === lines.length) break;
+    const line = expandIndent(lines[filled] ?? '');
+    const item = items[items.length - 1] ?? [];
+    const marker = listMarkerAt(line);
+    const indent = indentOf(line);
+    if (indent >= reach) {
+      item.push(
+        ...Array<string>(filled - index).fill(''),
+        line.slice(Math.min(indent, offset))
+      );
+    } else if (marker !== null) {
+      const isApart = filled > index && marker.isTask;
+      if (
+        marker.kind !== opening.kind ||
+        marker.isTask !== opening.isTask ||
+        isApart
+      )
+        break;
+      items.push([marker.content]);
+      ({ offset, reach } = marker);
+    } else if (filled === index && !startsBlock(line)) {
+      item.push(line);
+    } else {
+      break;
+    }
+    index = filled + 1;
+  }
+  return {
+    block: {
+      type: 'list',
+      ordered: opening.number !== null,
+      start: opening.number ?? 1,
+      items: items.map((item) => listItem(item, allowance)),
+    },
+    end: index,
+  };
+};
+
+/** The cells of a table row, with each escaped pipe read as a pipe. */
+const tableCells = (line: string): string[] =>
+  line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replace(/\\\|/g, '|'));
+
+/** The alignment a cell of the rule under a table's header asks for. */
+const columnAlignment = (rule: string): ColumnAlignment => {
+  const left = rule.startsWith(':');
+  const right = rule.endsWith(':');
+  if (left && right) return 'center';
+  if (right) return 'right';
+  return left ? 'left' : null;
+};
+
+/** Whether a table's header and the rule under it start at a line. */
+const opensTable = (lines: string[], start: number): boolean => {
+  const header = lines[start] ?? '';
+  const rule = lines[start + 1] ?? '';
+  return (
+    header.includes('|') &&
+    TABLE_RULE.test(rule) &&
+    tableCells(header).length === tableCells(rule).length
+  );
+};
+
+/**
+ * The table whose header is at a line, with the line after it, or null. Every
+ * row is cut or filled to the header's width, as GitHub does. A row that needs
+ * more empty cells than the allowance has left keeps only the cells it names.
+ */
+const tableAt = (
+  lines: string[],
+  start: number,
+  allowance: FillAllowance
+): { block: TableNode; end: number } | null => {
+  if (!opensTable(lines, start)) return null;
+  const headings = tableCells(lines[start] ?? '');
+  const alignments = tableCells(lines[start + 1] ?? '').map(columnAlignment);
+  const rows: InlineNode[][][] = [];
+  let index = start + 2;
+  while (index < lines.length) {
+    const line = lines[index] ?? '';
+    if (isBlank(line) || startsBlock(line)) break;
+    const cells = tableCells(line).slice(0, headings.length);
+    const missing = headings.length - cells.length;
+    const fills = missing <= allowance.cells;
+    if (fills) allowance.cells -= missing;
+    const width = fills ? headings.length : cells.length;
+    rows.push(
+      Array.from({ length: width }, (_, column) =>
+        parseInline(cells[column] ?? '')
+      )
+    );
+    index += 1;
+  }
+  return {
+    block: {
+      type: 'table',
+      alignments,
+      header: headings.map((heading) => parseInline(heading)),
+      rows,
+    },
+    end: index,
+  };
+};
+
+/** Parses blocks that share one allowance of filled table cells. */
+const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: BlockNode[] = [];
   let index = 0;
@@ -408,7 +629,7 @@ export const parseMarkdown = (source: string): BlockNode[] => {
       blocks.push({
         type: 'details',
         summary: section.summary,
-        children: parseMarkdown(section.body),
+        children: parseBlocks(section.body, allowance),
       });
       index = section.end;
       continue;
@@ -442,58 +663,40 @@ export const parseMarkdown = (source: string): BlockNode[] => {
       const callout = calloutFromQuote(body);
       blocks.push(
         callout === null
-          ? { type: 'quote', children: parseMarkdown(body.join('\n')) }
+          ? { type: 'quote', children: parseBlocks(body.join('\n'), allowance) }
           : {
               type: 'callout',
               kind: callout.kind,
-              children: parseMarkdown(callout.body),
+              children: parseBlocks(callout.body, allowance),
             }
       );
       continue;
     }
 
-    const bullet = BULLET.exec(line);
-    const ordered = ORDERED.exec(line);
-    if (bullet !== null || ordered !== null) {
-      const isOrdered = bullet === null;
-      const marker = isOrdered ? ORDERED : BULLET;
-      const items: ListItem[] = [];
-      const pending: string[] = [];
-      const flush = (): void => {
-        if (pending.length > 0) items.push(listItem(pending.join('\n')));
-        pending.length = 0;
-      };
-      while (index < lines.length) {
-        const current = lines[index] ?? '';
-        const item = marker.exec(current);
-        if (item !== null) {
-          flush();
-          pending.push((isOrdered ? item[2] : item[1]) ?? '');
-        } else if (
-          !isBlank(current) &&
-          /^\s+/.test(current) &&
-          pending.length > 0
-        ) {
-          pending.push(current.trim());
-        } else {
-          break;
-        }
-        index += 1;
-      }
-      flush();
-      blocks.push({
-        type: 'list',
-        ordered: isOrdered,
-        start: isOrdered ? Number(ordered?.[1] ?? '1') : 1,
-        items,
-      });
+    const list = listAt(lines, index, allowance);
+    if (list !== null) {
+      blocks.push(list.block);
+      index = list.end;
+      continue;
+    }
+
+    const table = tableAt(lines, index, allowance);
+    if (table !== null) {
+      blocks.push(table.block);
+      index = table.end;
       continue;
     }
 
     const body: string[] = [];
     while (index < lines.length) {
       const current = lines[index] ?? '';
-      if (isBlank(current) || (body.length > 0 && startsBlock(current))) break;
+      if (isBlank(current)) break;
+      if (
+        body.length > 0 &&
+        (startsBlock(current) || opensTable(lines, index))
+      ) {
+        break;
+      }
       body.push(current);
       index += 1;
     }
@@ -510,3 +713,7 @@ export const parseMarkdown = (source: string): BlockNode[] => {
 
   return blocks;
 };
+
+/** Parses a whole Markdown document into blocks. */
+export const parseMarkdown = (source: string): BlockNode[] =>
+  parseBlocks(source, { cells: MAX_FILLED_CELLS });

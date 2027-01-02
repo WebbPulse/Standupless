@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+from typing import Self
 
 import pytest
-from webbpulse.identity.email import EmailMessage
+from botocore.config import Config
+from webbpulse.identity.email import SES_READ_TIMEOUT, EmailMessage
 
 from app.common.core.config import Settings
 from app.domains.identity.package_glue import build_email_sender, build_identity_settings, derived_identity_fields
@@ -66,6 +68,12 @@ class RecordingSesClient:
     def __init__(self) -> None:
         """Start with no requests."""
         self.requests: list[dict[str, object]] = []
+        self.read_timeouts: list[float] = []
+
+    def build(self, service: str, *, region_name: str | None = None, config: Config | None = None) -> Self:
+        """Stand in for `boto3.client`, keeping how long the client would wait for an answer."""
+        self.read_timeouts.append((config or Config()).read_timeout)
+        return self
 
     def send_email(self, **request: object) -> dict[str, str]:
         """Record one request and answer as SES does."""
@@ -156,7 +164,7 @@ def test_account_mail_goes_out_under_the_product_name(monkeypatch: pytest.Monkey
     settings = product_settings(monkeypatch, "staging")
     set_required_identity_variables(monkeypatch)
     client = RecordingSesClient()
-    monkeypatch.setattr("boto3.client", lambda *args, **kwargs: client)
+    monkeypatch.setattr("boto3.client", client.build)
     monkeypatch.setattr("app.common.email.cap.capped", lambda sender: sender)
 
     build_email_sender(build_identity_settings(settings)).send(
@@ -164,3 +172,4 @@ def test_account_mail_goes_out_under_the_product_name(monkeypatch: pytest.Monkey
     )
 
     assert [request["FromEmailAddress"] for request in client.requests] == ["Standupless <no-reply@staging.test>"]
+    assert client.read_timeouts == [SES_READ_TIMEOUT]

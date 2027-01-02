@@ -15,6 +15,7 @@ from webbpulse.dynamodb import Page
 from webbpulse.identity.oauth import OAuthLinkRecord
 
 from app.common.db.dynamo.base import utc_now
+from app.common.db.dynamo.issues import IssueWriteConflict
 from app.common.db.dynamo.team_config import (
     Status,
     Transition,
@@ -3369,6 +3370,230 @@ def test_new_work_merged_after_the_release_clears_the_flag_when_its_opening_was_
     assert release_hold(repositories, issue) is None
 
 
+def status_moves(repositories: Any, issue: Any) -> list[tuple[Any, Any]]:
+    """Each status change recorded on the issue as its old and new status ids, oldest first."""
+    rows = repositories.activity.list_for_issue(WORKSPACE, issue.issue_id).items
+    return [(row["from_value"], row["to_value"]) for row in reversed(rows) if row.get("field") == "status_id"]
+
+
+def test_a_release_moves_a_held_issue_to_the_status_its_team_chose(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """The issue goes back from On Staging, the entry still names the release, and the flag is answered."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+
+    release_refs_work(repositories, pr_commits)
+
+    assert status_of(repositories, issue.issue_id) == status_ids["unstarted"]
+    assert status_moves(repositories, issue)[-1] == (preset["On Staging"], status_ids["unstarted"])
+    assert release_holds(repositories, issue) == [f"{REPOSITORY_FULL_NAME}#90"]
+    assert release_hold(repositories, issue) is None
+    link = repositories.github.get_link(WORKSPACE, f"PR_node_promotion_90#{issue.issue_id}")
+    assert link.applied_status_id == status_ids["unstarted"]
+
+
+def test_a_release_held_rule_alone_moves_the_issue_of_a_team_on_the_default_rules(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """The optional rule sits beside the defaults, whose merge rule is what makes the merge a release."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    place(repositories, issue, status_ids["started"])
+
+    events.handle_record(repositories, sqs_record(merged_event("ABC-1: a change", base="main", body="Refs ABC-1")))
+
+    assert status_of(repositories, issue.issue_id) == status_ids["unstarted"]
+
+
+def test_a_held_issue_moves_only_for_a_release_into_the_branch_its_rule_names(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A rule for another branch leaves the issue flagged and where it was."""
+    add_rule(repositories, "release_held", status_ids["unstarted"], "release/*")
+
+    release_refs_work(repositories, pr_commits)
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    assert release_hold(repositories, issue) == f"{REPOSITORY_FULL_NAME}#90"
+
+
+def test_a_held_issue_waits_for_its_other_linked_pull_request_before_it_moves(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """Work still open on another pull request means nothing was held, so nothing moves."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    merge_into_staging(repositories, number=10, title="First slice", body="Refs ABC-1", branch="slice-10")
+    open_pull_request(repositories, number=11, title="Second slice", body="Refs ABC-1")
+
+    merge_promotion(repositories, pr_commits, ["First slice (#10)\n\nRefs ABC-1"])
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+
+def test_a_release_that_closes_an_issue_ignores_the_release_held_rule(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """`Fixes` in the same release takes the issue to Done."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    merge_into_staging(repositories, number=10, title="First slice", body="Refs ABC-1", branch="slice-10")
+    merge_into_staging(repositories, number=11, title="Last slice", body="Fixes ABC-1", branch="slice-11")
+
+    merge_promotion(repositories, pr_commits, ["First slice (#10)\n\nRefs ABC-1", "Last slice (#11)\n\nFixes ABC-1"])
+
+    assert status_of(repositories, issue.issue_id) == preset["Done"]
+
+
+def test_a_release_never_moves_an_issue_it_only_mentions_to_the_held_status(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A key named in passing carries no work to hold."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    place(repositories, issue, preset["On Staging"])
+    merge_into_staging(repositories, number=10, title="Tidy logging", body="Background in ABC-1.", branch="tidy")
+
+    merge_promotion(repositories, pr_commits, ["Tidy logging (#10)"], body="Also see ABC-1.")
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+
+
+def test_a_redelivered_release_never_moves_a_held_issue_twice(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A person who moves the issue back keeps it, even where the edit's stamp would let the event through."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    place(repositories, issue, preset["In Review"])
+    delivery = sqs_record(merged_event("ABC-1: a change", base="main", body="Refs ABC-1"))
+    events.handle_record(repositories, delivery)
+    assert status_of(repositories, issue.issue_id) == status_ids["unstarted"]
+    place(repositories, issue, preset["In Review"])
+
+    events.handle_record(repositories, delivery)
+
+    assert status_of(repositories, issue.issue_id) == preset["In Review"]
+    assert release_holds(repositories, issue) == [f"{REPOSITORY_FULL_NAME}#7"]
+
+
+def test_a_held_issue_reopened_after_an_earlier_fix_still_moves_back(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """An earlier closing merge holds other triggers to forward moves, but not the one that sends work back."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    place(repositories, issue, preset["In Review"])
+    deliver_to_main(repositories, number=10, title="Fix the thing", body="Fixes ABC-1", merged=True)
+    place(repositories, issue, preset["In Review"])
+
+    deliver_to_main(repositories, number=11, title="More work", body="Refs ABC-1", merged=True)
+
+    assert status_of(repositories, issue.issue_id) == status_ids["unstarted"]
+
+
+def test_a_release_held_rule_whose_status_became_cancelled_moves_nothing(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """A status recategorized after the rule was saved never finishes an issue the release left open."""
+    add_rule(repositories, "release_held", status_ids["cancelled"])
+
+    release_refs_work(repositories, pr_commits)
+
+    assert status_of(repositories, issue.issue_id) == preset["On Staging"]
+    assert release_hold(repositories, issue) == f"{REPOSITORY_FULL_NAME}#90"
+
+
+@pytest.mark.parametrize(("conflicts", "moves"), [(1, True), (events.HELD_MOVE_ATTEMPTS, False)])
+def test_a_held_move_that_loses_a_write_race_is_tried_again(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    preset: dict[str, str],
+    status_ids: dict[str, str],
+    pr_commits: PullRequestCommits,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    conflicts: int,
+    moves: bool,
+) -> None:
+    """One conflicting write delays the move; an issue that stays contended keeps its status and its flag."""
+    add_rule(repositories, "release_held", status_ids["unstarted"])
+    place(repositories, issue, preset["In Review"])
+    replace = repositories.issues.replace
+    remaining = [conflicts]
+
+    def contended(row: Any, **kwargs: Any) -> Any:
+        """Refuse the first writes as a concurrent edit would."""
+        if remaining[0]:
+            remaining[0] -= 1
+            raise IssueWriteConflict("The issue changed.")
+        return replace(row, **kwargs)
+
+    monkeypatch.setattr(repositories.issues, "replace", contended)
+    events.handle_record(repositories, sqs_record(merged_event("ABC-1: a change", base="main", body="Refs ABC-1")))
+
+    assert (status_of(repositories, issue.issue_id) == status_ids["unstarted"]) is moves
+    assert (release_hold(repositories, issue) is None) is moves
+
+
 def wait_in_triage(repositories: Any, issue: Any) -> None:
     """Put one issue in its team's triage inbox before the delivery under test was raised."""
     row = repositories.issues.get(WORKSPACE, issue.issue_id)
@@ -3469,6 +3694,39 @@ def test_a_triage_issue_its_team_would_refuse_takes_the_status_but_stays_in_tria
     assert moved.status_id == status_ids["started"]
     assert moved.in_triage is True
     assert triage_outcomes(repositories, issue) == []
+
+
+def test_a_merge_that_completes_a_triage_issue_takes_it_out_of_triage_without_its_required_fields(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """STUP-1467: an issue started in triage for want of a priority leaves it once a merge finishes it."""
+    repositories.team_config.put_triage_settings(
+        default_triage_settings(WORKSPACE, TEAM).model_copy(update={"enabled": True, "require_priority": True})
+    )
+    wait_in_triage(repositories, issue)
+    events.handle_record(repositories, sqs_record(pull_request_event(title="Fixes ABC-1")))
+    started = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert started is not None
+    assert started.in_triage is True
+
+    events.handle_record(
+        repositories,
+        sqs_record(pull_request_event(action="closed", merged=True, state="closed", title="Fixes ABC-1")),
+    )
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["completed"]
+    assert moved.in_triage is False
+    rows = repositories.activity.list_for_issue(WORKSPACE, issue.issue_id).items
+    [accepted] = [row for row in rows if row.get("field") == "triage"]
+    assert accepted["to_value"] == "accepted"
+    assert accepted["actor_kind"] == "github"
 
 
 @pytest.mark.parametrize(("body", "expected"), [("", None), ("Fixes ABC-1", "On Staging")])

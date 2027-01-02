@@ -10,17 +10,26 @@ let package = Package(
         .library(name: "StanduplessKit", targets: ["StanduplessKit"])
     ],
     dependencies: [
-        .package(path: "../StanduplessAPI")
+        .package(path: "../StanduplessAPI"),
+        .package(url: "https://github.com/apple/swift-http-types", exact: "1.9.0"),
+        .package(url: "https://github.com/apple/swift-openapi-runtime", exact: "1.13.4"),
     ],
     targets: [
         .target(
             name: "StanduplessKit",
-            dependencies: ["StanduplessAPI"],
+            dependencies: [
+                "StanduplessAPI",
+                .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
+            ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .testTarget(
             name: "StanduplessKitTests",
-            dependencies: ["StanduplessKit"],
+            dependencies: [
+                "StanduplessKit",
+                .product(name: "HTTPTypes", package: "swift-http-types"),
+                .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
+            ],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
     ]
