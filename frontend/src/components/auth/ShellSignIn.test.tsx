@@ -4,6 +4,7 @@
  * a sign-in did not finish.
  */
 
+import { AuthSessionEndedError } from '@webbpulse/auth';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -95,7 +96,11 @@ describe('ShellSignIn', () => {
   });
 
   it('says so when the page load could not restore the session', () => {
-    sessionError = new Error('The account is unknown.');
+    sessionError = new AuthSessionEndedError({
+      message: 'The account is unknown.',
+      reason: 'account-unknown',
+      cause: new Error('The account is unknown.'),
+    });
     renderScreen();
     expect(
       screen.getByText(
@@ -103,6 +108,14 @@ describe('ShellSignIn', () => {
       )
     ).toBeInTheDocument();
     fireEvent.click(openBrowserButton());
+    expect(
+      screen.queryByText(/We could not restore your session/)
+    ).not.toBeInTheDocument();
+  });
+
+  it('says nothing about the session when something else failed', () => {
+    sessionError = new Error('The request failed.');
+    renderScreen();
     expect(
       screen.queryByText(/We could not restore your session/)
     ).not.toBeInTheDocument();

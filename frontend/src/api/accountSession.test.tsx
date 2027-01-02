@@ -18,6 +18,7 @@ import {
   setPolledQueryData,
 } from '@webbpulse/api-client/react';
 import {
+  errorResponse,
   jsonResponse,
   mockFetch,
   stubAccessToken,
@@ -45,6 +46,11 @@ vi.mock('../lib/reloadPage', () => ({ reloadPage }));
 const REFRESH = 'POST /api/auth/refresh';
 const LOGIN = 'POST /api/auth/login';
 const LOGOUT = 'POST /api/auth/logout';
+const PASSKEYS = 'GET /api/auth/passkeys/availability';
+const PASSKEY_OPTIONS = 'POST /api/auth/login/passkey/options';
+
+/** What the login page says when the page load lost the session. */
+const NOT_RESTORED = 'We could not restore your session. Sign in to continue.';
 
 /** A cached key that names no user, as a team's statuses do. */
 const STATUSES_KEY = ['statuses', 'team-1'];
@@ -265,17 +271,85 @@ it('keeps a sign in as another account made while one is signed in', async () =>
   expect(reloadPage.mock.calls.length).toBeLessThanOrEqual(1);
 });
 
+describe('the passkey prompt the login page opens by itself', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis.navigator, 'credentials');
+  });
+
+  /** Mounts the page in a browser that offers passkeys as autofill. */
+  const openWithAutofill = async (): Promise<void> => {
+    vi.stubGlobal(
+      'PublicKeyCredential',
+      class {
+        /** Says autofill is offered, which arms the prompt on mount. */
+        static isConditionalMediationAvailable(): Promise<boolean> {
+          return Promise.resolve(true);
+        }
+      }
+    );
+    Object.defineProperty(globalThis.navigator, 'credentials', {
+      configurable: true,
+      value: {
+        get: () => Promise.reject(new DOMException('no', 'NotAllowedError')),
+        create: vi.fn(),
+      },
+    });
+    api.route(PASSKEYS, () =>
+      jsonResponse({ enabled: true, passwordless: true })
+    );
+    openPage();
+    await screen.findByTestId('login-email');
+    await waitFor(() => {
+      expect(sent(PASSKEY_OPTIONS)).toBe(1);
+    });
+    await waitFor(() => {
+      expect(client().getState().status).toBe('anonymous');
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  };
+
+  it('says nothing about a session to a visitor who never had one', async () => {
+    api.route(REFRESH, () => unauthorizedResponse());
+    api.route(PASSKEY_OPTIONS, () => errorResponse(503, 'down'));
+
+    await openWithAutofill();
+
+    expect(client().getState().error).not.toBeNull();
+    expect(screen.queryByText(NOT_RESTORED)).not.toBeInTheDocument();
+  });
+
+  it('keeps the reason the page load failed when the prompt fails', async () => {
+    api.route(REFRESH, () => signedInAs('u-1', 'opaque'));
+    api.route(PASSKEY_OPTIONS, () => errorResponse(503, 'down'));
+
+    await openWithAutofill();
+
+    expect(screen.getByText(NOT_RESTORED)).toBeInTheDocument();
+  });
+
+  it('keeps it when a refused prompt clears the error', async () => {
+    api.route(REFRESH, () => signedInAs('u-1', 'opaque'));
+    api.route(PASSKEY_OPTIONS, () =>
+      jsonResponse({
+        challenge_id: 'c-1',
+        publicKey: { challenge: 'AAAA' },
+      })
+    );
+
+    await openWithAutofill();
+
+    expect(client().getState().error).toBeNull();
+    expect(screen.getByText(NOT_RESTORED)).toBeInTheDocument();
+  });
+});
+
 describe('a token that names no account', () => {
   it('leads a page load to the login page with the reason and no loop', async () => {
     api.route(REFRESH, () => signedInAs('u-1', 'opaque'));
 
     openPage();
 
-    expect(
-      await screen.findByText(
-        'We could not restore your session. Sign in to continue.'
-      )
-    ).toBeInTheDocument();
+    expect(await screen.findByText(NOT_RESTORED)).toBeInTheDocument();
     expect(sent(REFRESH)).toBe(1);
     expect(reloadPage).not.toHaveBeenCalled();
   });
@@ -290,6 +364,7 @@ describe('a token that names no account', () => {
     expect(
       await screen.findByText('Sign-in could not be completed. Try again.')
     ).toBeInTheDocument();
+    expect(screen.queryByText(NOT_RESTORED)).not.toBeInTheDocument();
     expect(client().getState().status).toBe('anonymous');
     expect(reloadPage).not.toHaveBeenCalled();
   });

@@ -12,9 +12,10 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { isDesktopHandoffCallback } from '@webbpulse/auth';
-import { useAuthClient, useAuthState } from '@webbpulse/auth/react';
+import { useAuthClient } from '@webbpulse/auth/react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { desktopHandoffSchemes } from '../../config/app';
+import { useRestoreFailure } from '../../hooks/useRestoreFailure';
 import {
   describeDesktopHandoffFailure,
   desktopBridge,
@@ -50,7 +51,7 @@ export interface ShellSignInProps {
 /** Sends a signed out person to the browser and waits for them to come back. */
 const ShellSignIn: React.FC<ShellSignInProps> = ({ start }) => {
   const client = useAuthClient();
-  const { error: sessionError } = useAuthState();
+  const restore = useRestoreFailure();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [started, setStarted] = useState(false);
@@ -61,9 +62,7 @@ const ShellSignIn: React.FC<ShellSignInProps> = ({ start }) => {
     searchParams.get(DESKTOP_HANDOFF_FAILED_PARAM)
   );
   const message =
-    failure ??
-    localError ??
-    (sessionError === null || started ? null : SESSION_NOT_RESTORED);
+    failure ?? localError ?? (restore.failed ? SESSION_NOT_RESTORED : null);
   const waiting = started && message === null;
   const completeSignInLink = desktopBridge()?.completeSignInLink;
 
@@ -77,6 +76,7 @@ const ShellSignIn: React.FC<ShellSignInProps> = ({ start }) => {
   /** Opens the browser, then finishes when it answered with the callback. */
   const openBrowser = async () => {
     setLocalError(null);
+    restore.dismiss();
     setStarted(true);
     if (searchParams.has(DESKTOP_HANDOFF_FAILED_PARAM)) {
       const next = new URLSearchParams(searchParams);
