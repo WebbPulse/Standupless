@@ -152,9 +152,11 @@ export interface RowWindow {
 
 /**
  * Tracks which of a list's rows are near the viewport, measuring again on
- * every scroll of any scroller and every resize, at most once a frame. Draws
- * every row until the list has been measured a frame after it mounts, while
- * windowing is off, and where the page has no layout to measure.
+ * every scroll of any scroller and every resize, at most once a frame. The
+ * first measurement runs before the list is painted, and until it has run only
+ * the first rows are drawn, so regrouping a long list never builds every row.
+ * Draws every row while windowing is off and where the page has no layout to
+ * measure.
  *
  * @param count - How many rows the list holds.
  * @param enabled - False to draw every row, as during a drag.
@@ -162,7 +164,7 @@ export interface RowWindow {
  */
 export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
   const [node, setNode] = useState<HTMLElement | null>(null);
-  const [range, setRange] = useState<RowRange | null>(null);
+  const [range, setRange] = useState<RowRange | null | undefined>(undefined);
   const ref = useCallback((next: HTMLElement | null) => {
     setNode(next);
   }, []);
@@ -185,15 +187,14 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
         overscan: WINDOW_OVERSCAN_ROWS,
       });
       setRange((held) =>
-        held !== null && held.start === next.start && held.end === next.end
-          ? held
-          : next
+        held?.start === next.start && held.end === next.end ? held : next
       );
     };
     const schedule = (): void => {
       if (frame === 0) frame = requestAnimationFrame(measure);
     };
-    schedule();
+    // eslint-disable-next-line react-x/set-state-in-effect -- the list must be measured before it is painted, and only a layout effect can
+    measure();
     window.addEventListener('scroll', schedule, {
       capture: true,
       passive: true,
@@ -206,7 +207,11 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
     };
   }, [node, enabled, count]);
 
-  return { ref, range: enabled ? range : null, node };
+  const drawn =
+    range === undefined
+      ? { start: 0, end: Math.min(count, WINDOW_OVERSCAN_ROWS) }
+      : range;
+  return { ref, range: enabled ? drawn : null, node };
 };
 
 /** A subscription for a view with no focus store, which never changes. */

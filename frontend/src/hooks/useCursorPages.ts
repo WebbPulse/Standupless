@@ -2,8 +2,8 @@
  * Cursor paging on top of the shared polled query. The first page is the polled
  * read, so a filter change or a write re-reads it the way every other list in
  * this application does; the pages a person loaded after it are held beside it
- * and cleared when the key changes, because a cursor taken against the old
- * filters does not describe the new list.
+ * and cleared when the key or the first page changes, because a cursor taken
+ * against the old list does not describe the new one.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -110,6 +110,16 @@ interface LaterPages<T> {
 }
 
 /**
+ * The first page that later pages were read after. Every change of key or of
+ * first page makes a new one, so a read can tell by identity whether the list
+ * it started from is still the list on screen.
+ */
+interface PageAnchor<T> {
+  key: string;
+  first: CursorPage<T> | null;
+}
+
+/**
  * Reads the first page on a poll and appends later pages on request.
  *
  * `read` must change identity exactly when the read itself does, which the
@@ -119,8 +129,10 @@ interface LaterPages<T> {
  *
  * The later pages are dropped in the same render that changes the key or lands
  * a new first page, rather than a render later, so a cursor taken against the
- * old filters is never merged into the new list, and a page that lands after
- * the key changed is thrown away.
+ * old list is never merged into the new one. A page whose read started before
+ * the change is thrown away, whether it lands or fails. When only the first
+ * page changed, the same load reads on from the new one, so a page between the
+ * two is never skipped.
  *
  * Load more follows the cursor past empty pages, so it either adds rows or
  * reaches the end, and an empty first page that still carries a cursor loads
@@ -155,16 +167,14 @@ export const useCursorPages = <T>(
   useLiveQueryKey(options.queryKey, options.enabled);
 
   const serialisedKey = serializeQueryKey(options.queryKey);
-  const anchorRef = useRef<{ key: string; first: CursorPage<T> | null }>({
-    key: serialisedKey,
-    first: data,
-  });
-  const anchor = anchorRef.current;
-  const isReset = anchor.key !== serialisedKey || anchor.first !== data;
+  const anchorRef = useRef<PageAnchor<T>>({ key: serialisedKey, first: data });
+  const isReset =
+    anchorRef.current.key !== serialisedKey || anchorRef.current.first !== data;
 
   if (isReset) {
     anchorRef.current = { key: serialisedKey, first: data };
   }
+  const anchor = anchorRef.current;
 
   const held = isReset ? null : later;
   if (isReset && later !== null) setLater(null);
@@ -173,35 +183,55 @@ export const useCursorPages = <T>(
   const rows = held === null ? first.rows : merge(first.rows, held.rows);
   const cursor = held === null ? first.nextCursor : held.nextCursor;
 
-  const keyRef = useRef(serialisedKey);
-  useEffect(() => {
-    keyRef.current = serialisedKey;
-  }, [serialisedKey]);
+  const isReading = useRef(false);
+  const followed = useRef<CursorPage<T> | null>(null);
 
   const loadMore = useCallback(() => {
-    if (cursor === null || isPaging) return;
-    const startedOn = keyRef.current;
+    if (cursor === null || isReading.current) return;
+    isReading.current = true;
     setIsPaging(true);
     setFailure(null);
-    read(cursor)
-      .then((page) => followEmpty(read, page, MAX_EMPTY_FOLLOWS - 1))
-      .then((page) => {
-        if (keyRef.current !== startedOn) return;
-        setLater((held) => ({
-          rows: held === null ? page.rows : merge(held.rows, page.rows),
-          nextCursor: page.nextCursor,
-        }));
-      })
-      .catch((error: unknown) => {
-        if (keyRef.current !== startedOn) return;
-        setFailure({ key: startedOn, error });
-      })
-      .finally(() => {
-        setIsPaging(false);
-      });
-  }, [read, merge, cursor, isPaging]);
 
-  const followed = useRef<CursorPage<T> | null>(null);
+    /** Reads the page at `from`, and again from the new first page if the list changed meanwhile. */
+    const readAfter = async (
+      startedOn: PageAnchor<T>,
+      from: string
+    ): Promise<void> => {
+      let store: () => void;
+      try {
+        const page = await followEmpty(
+          read,
+          await read(from),
+          MAX_EMPTY_FOLLOWS - 1
+        );
+        store = () => {
+          setLater((held) => ({
+            rows: held === null ? page.rows : merge(held.rows, page.rows),
+            nextCursor: page.nextCursor,
+          }));
+        };
+      } catch (error: unknown) {
+        store = () => {
+          setFailure({ key: startedOn.key, error });
+        };
+      }
+      const current = anchorRef.current;
+      if (current === startedOn) {
+        store();
+        return;
+      }
+      const next = current.first?.nextCursor ?? null;
+      if (current.key !== startedOn.key || next === null) return;
+      followed.current = current.first;
+      await readAfter(current, next);
+    };
+
+    void readAfter(anchor, cursor).finally(() => {
+      isReading.current = false;
+      setIsPaging(false);
+    });
+  }, [read, merge, anchor, cursor]);
+
   const emptyFirst =
     data !== null &&
     data.rows.length === 0 &&

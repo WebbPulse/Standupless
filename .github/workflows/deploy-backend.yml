@@ -335,7 +335,7 @@ jobs:
                 RESULT="function error '${ERROR}', statusCode '${STATUS}': $(head -c 500 "$RESPONSE" 2>/dev/null || true)"
               else
                 RESULT="invoke failed: $(printf '%s' "$META" | tail -n 1)"
-                if printf '%s' "$META" | grep -q AccessDeniedException; then
+                if grep -q AccessDeniedException <<<"$META"; then
                   break
                 fi
               fi

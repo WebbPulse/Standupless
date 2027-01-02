@@ -3271,6 +3271,18 @@
             "title": "Has Billing Account",
             "type": "boolean"
           },
+          "issue_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many unarchived issues the plan allows, or null for no cap.",
+            "title": "Issue Limit"
+          },
           "limits": {
             "additionalProperties": {
               "type": "integer"
@@ -3278,9 +3290,27 @@
             "title": "Limits",
             "type": "object"
           },
+          "monthly_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many API requests the workspace may make in a UTC calendar month, or null for no cap.",
+            "title": "Monthly Requests"
+          },
           "plan": {
             "title": "Plan",
             "type": "string"
+          },
+          "pro_available": {
+            "default": false,
+            "description": "Whether Pro is on sale. While it is, Checkout refuses Standard and Business.",
+            "title": "Pro Available",
+            "type": "boolean"
           },
           "seats_in_use": {
             "title": "Seats In Use",
@@ -3877,6 +3907,7 @@
             "default": "standard",
             "enum": [
               "standard",
+              "pro",
               "business"
             ],
             "title": "Plan",

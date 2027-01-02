@@ -368,6 +368,12 @@
         "range_key": "project_id"
       },
       {
+        "hash_key": "project_id",
+        "name": "project_id-workspace_id-index",
+        "projection_type": "ALL",
+        "range_key": "workspace_id"
+      },
+      {
         "hash_key": "ws_parent",
         "name": "ws_parent-created_at-index",
         "projection_type": "ALL",

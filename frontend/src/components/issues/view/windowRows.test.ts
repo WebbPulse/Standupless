@@ -3,11 +3,14 @@
  * in gaps, covering every row exactly once.
  */
 
-import { describe, expect, it } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import {
   rowWindow,
+  useRowWindow,
   windowPieces,
   windowPiecesWith,
+  type RowRange,
   type WindowPiece,
 } from './windowRows';
 
@@ -111,5 +114,42 @@ describe('windowPiecesWith', () => {
       { kind: 'gap', rows: 9 },
     ]);
     expect(covered(pieces)).toBe(50);
+  });
+});
+
+describe('useRowWindow', () => {
+  /**
+   * Mounts the window of a 3,000 row list of the given height.
+   *
+   * @param height - The list's height, zero where the page has no layout.
+   * @returns Every window it asked to draw, in order.
+   */
+  const windowsOf = (height: number): (RowRange | null)[] => {
+    const list = document.createElement('ul');
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 800, height)
+    );
+    const asked: (RowRange | null)[] = [];
+    const hook = renderHook(() => {
+      const view = useRowWindow(3000, true);
+      asked.push(view.range);
+      return view;
+    });
+    act(() => {
+      hook.result.current.ref(list);
+    });
+    return asked;
+  };
+
+  it('never draws every row of a long list before measuring it', () => {
+    const asked = windowsOf(3000 * 36);
+
+    expect(asked[0]).toEqual({ start: 0, end: 20 });
+    expect(asked).not.toContain(null);
+    expect(asked.at(-1)?.end).toBeLessThan(100);
+  });
+
+  it('draws every row where the page has no layout', () => {
+    expect(windowsOf(0).at(-1)).toBeNull();
   });
 });

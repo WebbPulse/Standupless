@@ -7,7 +7,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-PaidPlanField = Literal["standard", "business"]
+PaidPlanField = Literal["standard", "pro", "business"]
 
 IntervalField = Literal["month", "year"]
 
@@ -32,10 +32,21 @@ class BillingRead(BaseModel):
     )
     billing_enabled: bool
     business_available: bool
+    pro_available: bool = Field(
+        default=False,
+        description="Whether Pro is on sale. While it is, Checkout refuses Standard and Business.",
+    )
     features: list[str] = Field(default_factory=list)
     limits: dict[str, int] = Field(default_factory=dict)
     storage_bytes: int
     guests_per_seat: int
+    issue_limit: Optional[int] = Field(
+        default=None, description="How many unarchived issues the plan allows, or null for no cap."
+    )
+    monthly_requests: Optional[int] = Field(
+        default=None,
+        description="How many API requests the workspace may make in a UTC calendar month, or null for no cap.",
+    )
 
 
 class CheckoutCreate(BaseModel):
