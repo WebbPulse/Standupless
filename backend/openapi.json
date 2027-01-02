@@ -4005,7 +4005,7 @@
             "title": "Author Id",
             "type": "string"
           },
-          "body": {
+          "text": {
             "title": "Body",
             "type": "string"
           },
@@ -4140,7 +4140,7 @@
           "issue_id",
           "workspace_id",
           "team_id",
-          "body",
+          "text",
           "author_id",
           "author",
           "created_at"
