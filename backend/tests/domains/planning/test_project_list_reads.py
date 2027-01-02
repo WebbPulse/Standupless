@@ -41,6 +41,7 @@ from app.common.db.dynamo.planning import (
     project_relation_key,
 )
 from scripts.backfill_project_blocked_by import run as run_blocked_by
+from scripts.backfill_project_blocked_by import settle
 from scripts.backfill_project_order_index import run
 from tests.domains.helpers import MEMBER, sign_in
 from tests.domains.planning.conftest import OTHER_TEAM, WORKSPACE, seed_project
@@ -481,6 +482,87 @@ def test_the_blocked_by_backfill_writes_missing_rows_and_switches_the_page_onto_
     assert planning._get(WORKSPACE, orphan) is None
     assert page[0]["blocked_by_project_ids"] == []
     assert [row["blocked_by_project_ids"] for row in page[1:]] == [[project_id] for project_id in ids[: PAGE - 1]]
+
+
+def _dependency(client: TestClient, workspace: str, repositories: Any) -> tuple[ProjectRelation, dict[str, str]]:
+    """Link two new projects and name the blocked-by row of the dependency.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace to seed.
+        repositories: The bundle holding the planning repository.
+
+    Returns:
+        The stored dependency and the key of its blocked-by row.
+    """
+    first = seed_project(client, workspace, name="First", target_date="2026-01-01")["project_id"]
+    later = seed_project(client, workspace, name="Later", target_date="2026-12-01")["project_id"]
+    relation = repositories.planning.create_project_relation(
+        ProjectRelation(
+            workspace_id=WORKSPACE,
+            planning_key=project_relation_key(first, later),
+            relation_id=new_ulid(),
+            project_id=first,
+            target_project_id=later,
+            created_by=MEMBER,
+        )
+    )
+    return relation, {"workspace_id": WORKSPACE, "planning_key": blocked_by_key(first, later)}
+
+
+def test_the_blocked_by_backfill_does_not_restore_a_dependency_removed_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A dependency deleted between the scan and the write gets no blocked-by row."""
+    planning = repositories.planning
+    sign_in(client, MEMBER)
+    relation, key = _dependency(client, workspace, repositories)
+    planning._repository.delete(key)
+    stored = list(planning._repository.iter_scan())
+    planning.delete_project_relation(relation)
+
+    tally = run_blocked_by(planning, stored, dry_run=False)
+
+    assert planning._repository.get(key) is None
+    assert (tally.written, tally.changed) == (0, 1)
+
+
+def test_the_blocked_by_backfill_keeps_a_dependency_added_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A dependency stored after the scan passed it keeps the blocked-by row that looked orphaned."""
+    planning = repositories.planning
+    sign_in(client, MEMBER)
+    relation, key = _dependency(client, workspace, repositories)
+    stored = [row for row in planning._repository.iter_scan() if row["planning_key"] != relation.planning_key]
+
+    tally = run_blocked_by(planning, stored, dry_run=False)
+
+    assert planning._repository.get(key) is not None
+    assert (tally.removed, tally.changed) == (0, 1)
+
+
+def test_the_blocked_by_backfill_scans_again_until_nothing_is_left(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A dependency row that goes after its blocked-by row was written is cleaned up by the next pass."""
+    planning = repositories.planning
+    sign_in(client, MEMBER)
+    relation, key = _dependency(client, workspace, repositories)
+    planning._repository.delete(key)
+    passes: list[int] = []
+
+    def scan() -> list[dict[str, Any]]:
+        """The stored rows, with the dependency's own row removed before the second pass."""
+        passes.append(1)
+        if len(passes) == 2:
+            planning.delete(WORKSPACE, relation.planning_key)
+        return list(planning._repository.iter_scan())
+
+    tally, settled = settle(planning, scan)
+
+    assert planning._repository.get(key) is None
+    assert (len(passes), tally.written, tally.removed, settled) == (3, 1, 1, True)
 
 
 def test_deleting_a_dependency_removes_its_blocked_by_row(client: TestClient, workspace: str) -> None:

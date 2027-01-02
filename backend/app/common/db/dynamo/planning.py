@@ -19,7 +19,7 @@ from datetime import date, datetime
 from functools import partial
 from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
-from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.conditions import Attr, ConditionBase, Key
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from webbpulse.dynamodb import ConditionFailed, Page, Repository, TransactionCanceled, gather_reads, new_ulid
 
@@ -2097,9 +2097,61 @@ class PlanningRepository:
         """Remove one dependency and its blocked-by row."""
         self._repository.delete_many(self._relation_keys(relation))
 
-    def put_blocked_by(self, relation: ProjectRelation) -> None:
-        """Write one dependency's blocked-by row, for the backfill; rewriting it is harmless."""
-        self._repository.put(as_blocked_by_item(relation))
+    def put_blocked_by(self, relation: ProjectRelation) -> bool:
+        """Write one dependency's blocked-by row while that dependency still stands, for the backfill.
+
+        Args:
+            relation: The dependency, as a scan read it.
+
+        Returns:
+            Whether the row was written, false when the dependency was removed or
+            replaced since it was read.
+        """
+        return self._write_while(
+            relation,
+            Attr("relation_id").eq(relation.relation_id),
+            self._repository.put_action(as_blocked_by_item(relation)),
+        )
+
+    def remove_orphaned_blocked_by(self, relation: ProjectRelation) -> bool:
+        """Remove one blocked-by row while its dependency is still missing, for the backfill.
+
+        Args:
+            relation: The dependency the blocked-by row files, as a scan read it.
+
+        Returns:
+            Whether the row was removed, false when the dependency was added since it was read.
+        """
+        return self._write_while(
+            relation,
+            Attr("planning_key").not_exists(),
+            self._repository.delete_action(
+                {
+                    "workspace_id": relation.workspace_id,
+                    "planning_key": blocked_by_key(relation.project_id, relation.target_project_id),
+                }
+            ),
+        )
+
+    def _write_while(self, relation: ProjectRelation, condition: ConditionBase, action: Mapping[str, Any]) -> bool:
+        """Apply one write in a transaction that also checks the dependency's own row.
+
+        Args:
+            relation: The dependency whose own row is checked.
+            condition: What its own row must meet.
+            action: The write to apply with the check.
+
+        Returns:
+            Whether the write was applied, false when the check refused it.
+        """
+        key = {"workspace_id": relation.workspace_id, "planning_key": relation.planning_key}
+        try:
+            self._repository.transact_write([self._repository.condition_check(key, condition=condition), action])
+        except TransactionCanceled as exc:
+            if exc.conditional_check_failed:
+                return False
+            raise
+        return True
 
     def blocked_by_ready(self) -> bool:
         """Whether every dependency has its blocked-by row, so per-project dependency reads are whole.
