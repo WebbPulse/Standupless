@@ -51,6 +51,7 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.csv_import import parse_priority, status_category
 from app.common.db.dynamo.base import utc_now
+from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
 from app.common.issue_import import JiraProjectMapping
 from app.common.linear_import import (
     KeyGone,
@@ -560,6 +561,20 @@ def _next_after(page: jira_api.JiraPage) -> Optional[str]:
     return last if last.isdigit() else None
 
 
+def _source_dates(fields: dict[str, Any]) -> SourceDates:
+    """When Jira says an issue was started and resolved, as it keeps no archive date on an issue.
+
+    Jira dates an issue's last move between status categories, which is when one
+    in progress was started, and when a done one with no resolution was finished.
+    """
+    category = _category_key(fields.get("status"))
+    moved = _instant(fields.get("statuscategorychangedate"))
+    return SourceDates(
+        started_at=moved if category == "indeterminate" else None,
+        finished_at=_instant(fields.get("resolutiondate")) or (moved if category == "done" else None),
+    )
+
+
 @dataclass
 class IssueWriter:
     """What writing one mapping's issues needs: the job, the mapping, the team and its statuses."""
@@ -670,7 +685,6 @@ class IssueWriter:
         from app.common.db.dynamo.activity import build_activity
         from app.common.db.dynamo.issues import Issue, issue_key
         from app.common.issue_import import _assignable
-        from app.common.sla import apply_sla
 
         repositories, job, context, result = self.repositories, self.job, self.context, self.result
         fields = _fields(issue)
@@ -722,6 +736,7 @@ class IssueWriter:
             updated = existing.model_copy(
                 update={**values, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
             )
+            stamp_reimport(repositories, existing, updated, _source_dates(fields))
             repositories.issues.replace(updated, keep_import_batch=True)
             result.add("issues_updated")
             return issue_id
@@ -742,7 +757,7 @@ class IssueWriter:
             updated_source=job.source,
             **values,
         )
-        apply_sla(repositories, None, row)
+        stamp_new_issue(repositories, row, _source_dates(fields))
         try:
             created = issue_usage.create(repositories, row)
         except ConditionFailed:

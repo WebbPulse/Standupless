@@ -12,8 +12,8 @@ const EXCERPT_LIMIT = 120;
  */
 export const commentExcerpt = (body: string): string => {
   const text = body
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^\]]{0,1000}\]\([^)]{0,4000}\)/g, '')
+    .replace(/\[([^\]]{0,1000})\]\([^)]{0,4000}\)/g, '$1')
     .replace(/```[\s\S]*?```/g, ' ')
     .split('\n')
     .map((line) =>

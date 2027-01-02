@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any, Iterator
 
 import pytest
@@ -592,6 +593,53 @@ def test_a_second_import_updates_instead_of_duplicating(
     assert len(repositories.planning.list_cycles(WORKSPACE, TEAM)[0]) == 1
     names = sorted(label.name for label in repositories.team_config.list_labels(WORKSPACE, TEAM))
     assert names == ["Bug", "Story", "Sub-task", "Task", "bug-bash", "payments"]
+
+
+STARTED = "2026-09-02T08:00:00.000+00:00"
+
+FINISHED = "2026-09-03T15:30:00.000+00:00"
+
+
+def moment(value: str) -> datetime:
+    """One of the source's timestamps as the aware datetime an issue stores."""
+    return datetime.fromisoformat(value)
+
+
+def date_the_site(fake: FakeJira) -> None:
+    """Give the recorded issues Jira's dates: one in progress, one resolved, one done with no resolution."""
+    fake.issue("ENG-2")["fields"]["statuscategorychangedate"] = STARTED
+    fake.issue("ENG-3")["fields"].update(resolutiondate=FINISHED, statuscategorychangedate=STARTED)
+    fake.issue("ENG-5")["fields"]["statuscategorychangedate"] = FINISHED
+
+
+def assert_jira_dates(repositories: Any, fake: FakeJira) -> None:
+    """Check the issues `date_the_site` dated carry those dates and nothing else."""
+    started, resolved, moved = (imported(repositories, fake, key) for key in ("ENG-2", "ENG-3", "ENG-5"))
+    assert (started.started_at, started.completed_at) == (moment(STARTED), None)
+    assert resolved.completed_at == moment(FINISHED)
+    assert moved.completed_at == moment(FINISHED)
+
+
+def test_an_import_carries_jiras_own_dates(client: TestClient, repositories: Any, bucket: str, jira: FakeJira) -> None:
+    """An issue is completed on its resolution date, or when it reached a done status if it has no resolution."""
+    date_the_site(jira)
+
+    assert start(client).json()["status"] == "completed"
+
+    assert_jira_dates(repositories, jira)
+
+
+def test_a_second_import_corrects_dates_an_earlier_one_stamped(
+    client: TestClient, repositories: Any, bucket: str, jira: FakeJira
+) -> None:
+    """Issues stamped with the day of an earlier import take Jira's dates."""
+    start(client)
+    assert imported(repositories, jira, "ENG-3").completed_at > moment(FINISHED)
+    date_the_site(jira)
+
+    start(client)
+
+    assert_jira_dates(repositories, jira)
 
 
 def test_issues_imported_into_another_team_are_left_there(

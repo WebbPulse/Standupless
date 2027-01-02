@@ -16,6 +16,7 @@ from a fixture export each, over the routes and over MCP.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -638,6 +639,27 @@ def test_an_issue_edited_before_the_link_pass_is_left_alone(
     assert (job.status, job.linked_count) == ("completed", 1)
     assert imported(repositories, import_id, 2).parent_id is None
     assert any(problem.row == 2 and problem.field == "parent" for problem in job.problems)
+
+
+def test_a_file_import_carries_the_dates_the_export_has(
+    client: TestClient, repositories: Any, workspace: str, bucket: str
+) -> None:
+    """Rows keep the days the export says they were started, finished and archived, not the day of the import."""
+    sign_in(client, ADMIN)
+    text = (
+        "ID,Title,Status,Started,Completed,Canceled,Archived\n"
+        "ENG-1,Shipped,Done,2026-09-02T08:00:00.000Z,2026-09-03T15:30:00.000Z,,2026-09-20T06:00:00.000Z\n"
+        "ENG-2,Dropped,Canceled,,,2026-09-04T10:00:00.000Z,\n"
+    )
+
+    job = client.post(f"/api/workspaces/{WORKSPACE}/imports", json=body(text, preset="linear")).json()
+
+    shipped, dropped = (imported(repositories, job["import_id"], line) for line in (2, 3))
+    assert shipped.started_at == datetime(2026, 9, 2, 8, 0, tzinfo=UTC)
+    assert shipped.completed_at == datetime(2026, 9, 3, 15, 30, tzinfo=UTC)
+    assert shipped.archived_at == datetime(2026, 9, 20, 6, 0, tzinfo=UTC)
+    assert (dropped.completed_at, dropped.cancelled_at) == (None, datetime(2026, 9, 4, 10, 0, tzinfo=UTC))
+    assert dropped.archived_at is None
 
 
 def test_an_asana_export_imports_with_completed_tasks_done(

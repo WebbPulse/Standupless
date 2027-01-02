@@ -29,7 +29,7 @@ import {
   cachedMath,
   INLINE_MATH,
   MATH_FENCE,
-  MATH_ONE_LINE,
+  oneLineMath,
   renderMath,
   writeBlockMath,
   writeInlineMath,
@@ -343,13 +343,13 @@ const editSelectedMath = new Plugin({
 const blockMathAt = (src: string): MathToken | undefined => {
   const lines = src.split('\n');
   const first = lines[0] ?? '';
-  const one = MATH_ONE_LINE.exec(first);
+  const one = oneLineMath(first);
   const tail = (end: number): string => (end < lines.length ? '\n' : '');
   if (one !== null) {
     return {
       type: BLOCK_MATH_NODE,
       raw: `${first}${tail(1)}`,
-      latex: (one[1] ?? '').trim(),
+      latex: one,
       tokens: [],
     };
   }

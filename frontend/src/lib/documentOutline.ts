@@ -14,14 +14,29 @@ export interface OutlineEntry {
   index: number;
 }
 
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(?![ \t])(.*)$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** Where a text ends once the given characters are dropped from its end. */
+const endBefore = (text: string, end: number, dropped: string): number => {
+  let at = end;
+  while (at > 0 && dropped.includes(text.charAt(at - 1))) at -= 1;
+  return at;
+};
+
+/** A heading's content without the spaced run of `#` that may close it. */
+const withoutClosing = (content: string): string => {
+  const end = endBefore(content, content.length, ' \t');
+  const hashes = endBefore(content, end, '#');
+  const text = endBefore(content, hashes, ' \t');
+  return content.slice(0, text < hashes ? text : end);
+};
 
 /** The text a heading line reads as, without links, emphasis or code marks. */
 const plain = (source: string): string =>
   source
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[\[([^\]]*)\]\]/g, '$1')
+    .replace(/!?\[([^\]]{0,1000})\]\([^)]{0,4000}\)/g, '$1')
+    .replace(/\[\[([^\]]{0,1000})\]\]/g, '$1')
     .replace(/(\*\*|__|~~|`)/g, '')
     .replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|$)/g, '$1$2')
     .trim();
@@ -43,7 +58,7 @@ export const outlineOf = (markdown: string): OutlineEntry[] => {
     if (match === null) continue;
     const level = (match[1] ?? '').length;
     if (level > 3) continue;
-    const text = plain(match[2] ?? '');
+    const text = plain(withoutClosing(match[2] ?? ''));
     if (text === '') continue;
     entries.push({ level, text, index: entries.length });
   }
