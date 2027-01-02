@@ -33,7 +33,7 @@ struct SignInView: View {
         _model = State(
             initialValue: SignInModel(
                 services: services,
-                browser: browser.map { flow in { try await flow.signIn() } }
+                browser: browser?.signIn
             )
         )
         self.onSignedIn = onSignedIn
