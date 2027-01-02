@@ -6,6 +6,9 @@
  * Without a language the highlighter detects one. A `mermaid` block also
  * draws its diagram, with a Code and Preview toggle on the bar.
  *
+ * Every code block the Markdown parser finds is read, whatever its fence is
+ * indented by. Tiptap's own reader drops a block whose fence is indented.
+ *
  * Tab and Shift+Tab indent and outdent inside the block rather than moving
  * focus. Pressing Enter three times at the end leaves the block, as does the
  * down arrow anywhere on its last line rather than only at its very end.
@@ -286,6 +289,18 @@ class CodeBlockView implements NodeView {
 
 /** The highlighted code block every rich Markdown surface uses. */
 export const HighlightedCodeBlock = CodeBlockLowlight.extend({
+  parseMarkdown: (token, helpers) => {
+    const language: unknown = token['lang'];
+    const text = token.text ?? '';
+    return helpers.createNode(
+      'codeBlock',
+      {
+        language:
+          typeof language === 'string' && language !== '' ? language : null,
+      },
+      text === '' ? [] : [helpers.createTextNode(text)]
+    );
+  },
   addNodeView() {
     return ({ node, editor, getPos }) =>
       new CodeBlockView(node, editor, getPos);
