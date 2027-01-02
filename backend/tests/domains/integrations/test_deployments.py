@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import pytest
-from webbpulse.integrations.github import GitHubRateLimited
+from webbpulse.integrations.github import GitHubError, GitHubForbidden, GitHubNotFound, GitHubRateLimited
 
 from app.common.api.schemas.releases import ReleaseBackfill
 from app.common.db.dynamo.github import IssueLink, link_key
@@ -1330,6 +1330,85 @@ def test_a_diverged_deployment_from_another_ref_keeps_the_stage_head(
     assert repositories.releases.get_head_ref(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == "staging"
     assert [row.sha for row in _releases(repositories)] == [FIRST]
     assert github.compares == []
+
+
+def _numbered(sha: str, deployment_id: int) -> dict[str, Any]:
+    """A staging delivery that carries the id GitHub gave its deployment."""
+    delivery = _delivery(sha, "staging", ref="staging")
+    delivery["deployment"]["id"] = deployment_id
+    return delivery
+
+
+@pytest.fixture(params=[GitHubForbidden, GitHubNotFound])
+def unreadable_compares(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, github: FakeGitHub
+) -> FakeGitHub:
+    """GitHub refusing to say how any two commits stand, as a 403 and as a 404."""
+    refusal: type[GitHubError] = request.param
+
+    def refused(token: str, repository_id: Any, base: str, head: str) -> str:
+        """Refuse the compare."""
+        raise refusal("unreadable")
+
+    monkeypatch.setattr(real_github_deployments, "compare_status", refused)
+    github.messages = {FIRST: "Older", SECOND: "Newer", THIRD: "Newest"}
+    return github
+
+
+def test_an_older_deployment_replayed_while_compares_are_unreadable_keeps_the_stage_head(
+    repositories: Any, installed: str, unreadable_compares: FakeGitHub
+) -> None:
+    """A late replay of a deployment never recorded neither releases it nor moves the stage back."""
+    _pin(repositories)
+    _staging_then_production(repositories)
+
+    handle_deployment_status(repositories, WORKSPACE, _numbered(SECOND, 20))
+    handle_deployment_status(repositories, WORKSPACE, _numbered(FIRST, 10))
+
+    assert repositories.releases.get_head(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == SECOND
+    assert [row.sha for row in _releases(repositories)] == [SECOND]
+
+
+def test_a_newer_deployment_moves_the_stage_while_compares_are_unreadable(
+    repositories: Any, installed: str, unreadable_compares: FakeGitHub
+) -> None:
+    """A stage whose head GitHub no longer shows still takes the next deployment."""
+    _pin(repositories)
+    _staging_then_production(repositories)
+
+    handle_deployment_status(repositories, WORKSPACE, _numbered(SECOND, 20))
+    handle_deployment_status(repositories, WORKSPACE, _numbered(THIRD, 30))
+
+    assert repositories.releases.get_head(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == THIRD
+    assert repositories.releases.get_head_deployment_id(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == 30
+
+
+def test_a_head_stored_without_its_deployment_moves_while_compares_are_unreadable(
+    repositories: Any, installed: str, unreadable_compares: FakeGitHub
+) -> None:
+    """A head recorded before deployment ids were kept takes the next deployment and learns its id."""
+    _pin(repositories)
+    _staging_then_production(repositories)
+    repositories.releases.set_head(WORKSPACE, TEAM, REPOSITORY_ID, "staging", SECOND, ref="staging")
+
+    handle_deployment_status(repositories, WORKSPACE, _numbered(THIRD, 30))
+
+    assert repositories.releases.get_head(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == THIRD
+    assert repositories.releases.get_head_deployment_id(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == 30
+
+
+def test_a_backfill_keeps_the_deployment_its_head_came_from(
+    repositories: Any, installed: str, unreadable_compares: FakeGitHub
+) -> None:
+    """A head a backfill sets is not moved back by an older deployment's late replay."""
+    _pin(repositories)
+    _staging_then_production(repositories)
+    unreadable_compares.deployments = [DeploymentRef(20, SECOND, _at(2), "staging")]
+    backfill(repositories, WORKSPACE, TEAM, ReleaseBackfill(environment="staging"))
+
+    handle_deployment_status(repositories, WORKSPACE, _numbered(FIRST, 10))
+
+    assert repositories.releases.get_head(WORKSPACE, TEAM, REPOSITORY_ID, "staging") == SECOND
 
 
 def test_a_head_stored_without_its_ref_recovers_on_a_diverged_deploy(

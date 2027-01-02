@@ -511,6 +511,7 @@ def handle_deployment_status(
             head_ref=head_ref,
             sha=sha,
             ref=ref,
+            deployment_id=deployment_id,
         ):
             continue
         if finished is None:
@@ -552,6 +553,7 @@ def handle_deployment_status(
             stage.stage_id,
             sha,
             ref=head_ref or ref,
+            deployment_id=deployment_id,
         )
     if attempt:
         repositories.idempotency.release(workspace_id, HOLD_SCOPE, f"{repository_id}:{sha}:{environment}")
@@ -583,6 +585,7 @@ def _off_the_stage(
     head_ref: str | None,
     sha: str,
     ref: str | None,
+    deployment_id: int | None,
 ) -> bool:
     """Whether a successful deployment is not the stage moving forward, so it records nothing and keeps the head.
 
@@ -594,6 +597,11 @@ def _off_the_stage(
     reached a later stage, and a commit from another ref that diverged from the
     head are passed over. A head stored without its ref accepts a diverged
     commit, which is how a head an earlier deployment misplaced recovers.
+
+    When GitHub will not show how the two commits stand, a deployment GitHub
+    created before the head's is passed over, so a late replay cannot move the
+    stage back. Any other is taken as moving forward, so a stage whose head was
+    rewritten away is not stuck.
     """
     release_id = repositories.releases.release_for_sha(workspace_id, team_id, github.repository_id, sha)
     if release_id is not None:
@@ -603,6 +611,11 @@ def _off_the_stage(
     standing = github.standing(previous, sha)
     if standing in ("behind", "identical"):
         return True
+    if standing is None:
+        newest = repositories.releases.get_head_deployment_id(
+            workspace_id, team_id, github.repository_id, stage.stage_id
+        )
+        return deployment_id is not None and newest is not None and deployment_id < newest
     return standing == "diverged" and bool(head_ref) and bool(ref) and ref != head_ref
 
 
@@ -1061,7 +1074,12 @@ def backfill(
             if before_id is None and batch:
                 if repositories.releases.get_head(workspace_id, team_id, target.repository_id, stage.stage_id) is None:
                     repositories.releases.set_head(
-                        workspace_id, team_id, target.repository_id, stage.stage_id, batch[0].sha
+                        workspace_id,
+                        team_id,
+                        target.repository_id,
+                        stage.stage_id,
+                        batch[0].sha,
+                        deployment_id=batch[0].deployment_id,
                     )
             for index, deployment in enumerate(batch):
                 if _recorded_at_stage(
