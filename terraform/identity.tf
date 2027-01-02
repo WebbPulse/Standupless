@@ -35,6 +35,13 @@ locals {
 
   identity_session_reader_domains = ["views", "views-notify-consumer", "integrations-events-consumer"]
 
+  identity_session_read_actions = ["dynamodb:GetItem", "dynamodb:Query"]
+
+  identity_session_read_arns = [
+    module.identity.table_arns["refresh-tokens"],
+    "${module.identity.table_arns["refresh-tokens"]}/index/family_id-generation-index",
+  ]
+
   identity_additional_table_grants = local.image_functions_enabled ? merge(
     {
       for name in local.identity_api_key_writer_domains :
@@ -73,14 +80,6 @@ locals {
         role_name = module.lambda_domain["workspaces"].role_id
         tables    = ["refresh-tokens"]
         actions   = local.dynamodb_domain_write_actions
-      }
-    },
-    {
-      for name in local.identity_session_reader_domains :
-      "refresh-tokens-read-${name}" => {
-        role_name = module.lambda_domain[name].role_id
-        tables    = ["refresh-tokens"]
-        actions   = ["dynamodb:GetItem", "dynamodb:Query"]
       }
     },
     {

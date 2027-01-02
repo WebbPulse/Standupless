@@ -753,6 +753,14 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Resource = local.lambda_domain_read_arns[each.key]
         },
       ] : [],
+      contains(local.identity_session_reader_domains, each.key) ? [
+        {
+          Sid      = "ReadSessionsBeforeAPush"
+          Effect   = "Allow"
+          Action   = local.identity_session_read_actions
+          Resource = local.identity_session_read_arns
+        },
+      ] : [],
       contains(local.identity_session_ender_domains, each.key) ? [
         {
           Sid      = "RemovePhonesOfEndedSessions"

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.common import push as push_module
 from app.common.core.config import settings
 from app.common.db.dynamo.inbox import Notification, inbox_partition, instant
-from app.common.db.dynamo.push_devices import MAX_DEVICES_PER_USER, device_id_for
+from app.common.db.dynamo.push_devices import MAX_DEVICES_PER_USER, device_id_for, device_partition
 from app.common.push import SESSION_SETTLE, deliver_push, sync_push_badge, wants_push
 from app.common.push_senders import PushMessage, PushOutcome
 from app.common.session_audit import refresh_token_store
@@ -553,3 +553,14 @@ def test_a_credential_that_is_not_a_sign_in_cannot_register(
 
     assert response.status_code == 403
     assert repositories.inbox.push_devices.for_user(MEMBER) == []
+
+
+def test_a_phone_row_reads_back_with_a_field_this_code_does_not_know(repositories: Any, workspace: str) -> None:
+    """A release can be reverted, so older code has to read the rows newer code wrote."""
+    _register(repositories, workspace)
+    store = repositories.inbox.push_devices
+    [device] = store.for_user(MEMBER)
+    key = {"ws_user": device_partition(MEMBER), "notification_id": device.device_id}
+    store._repository.put({**store._repository.get(key), "written_later": "a value"})
+
+    assert store.for_user(MEMBER) == [device]

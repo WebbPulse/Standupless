@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
+from webbpulse.identity import REFRESH_FAMILY_INDEX
 
 from app.common.db.dynamo.push_devices import device_partition
 
@@ -138,13 +139,28 @@ def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -
 
 def test_every_function_that_pushes_reads_the_sessions_it_checks() -> None:
     """Push reads a phone's session before each send, so a sender without the grant sends nothing."""
-    identity = _source("identity.tf")
-    readers = _local_list(identity, "identity_session_reader_domains")
-    role_reads = _source("lambda_backend_roles.tf")
+    readers = _local_list(_source("identity.tf"), "identity_session_reader_domains")
 
     assert set(readers) == {"views", "views-notify-consumer", "integrations-events-consumer"}
-    assert '"refresh-tokens-read-${name}"' in identity
-    assert 'setintersection(names, local.identity_session_reader_domains)) > 0 ? "refresh-tokens"' in role_reads
+    for name in ("lambda_domains.tf", "lambda_backend_roles.tf"):
+        statement = _source(name).split('"ReadSessionsBeforeAPush"')[1].split("}")[0]
+        assert "local.identity_session_read_actions" in statement
+        assert "local.identity_session_read_arns" in statement
+
+
+def test_senders_read_one_session_at_a_time() -> None:
+    """Session rows hold addresses and devices, so no sender may scan them or reach another index."""
+    identity = _source("identity.tf")
+    roles = _source("lambda_backend_roles.tf")
+    arns = identity.split("identity_session_read_arns = [")[1].split("\n  ]")[0]
+
+    assert _local_list(identity, "identity_session_read_actions") == ["dynamodb:GetItem", "dynamodb:Query"]
+    assert re.findall(r"/index/([^\"]+)", arns) == [REFRESH_FAMILY_INDEX]
+    assert "refresh-tokens-read-" not in identity
+    assert (
+        "refresh-tokens"
+        not in roles.split("backend_identity_table_grants = {")[1].split("backend_dynamodb_chunk_size")[0]
+    )
 
 
 def test_every_function_that_ends_sessions_may_remove_their_phones_and_nothing_else() -> None:

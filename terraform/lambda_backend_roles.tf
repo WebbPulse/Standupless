@@ -43,7 +43,6 @@ locals {
         concat(
           compact([length(setintersection(names, local.identity_api_key_reader_domains)) > 0 ? "api-keys" : ""]),
           compact([length(setintersection(names, local.identity_oauth_link_reader_domains)) > 0 ? "oauth-links" : ""]),
-          compact([length(setintersection(names, local.identity_session_reader_domains)) > 0 ? "refresh-tokens" : ""]),
         ),
         local.backend_identity_write_tables[role],
       ))
@@ -86,6 +85,14 @@ locals {
           sid     = "ReadIdentityTables"
           actions = local.dynamodb_domain_read_actions
           arns    = flatten([for table in local.backend_identity_table_grants[role].read : [module.identity.table_arns[table], "${module.identity.table_arns[table]}/index/*"]])
+        }
+      } : {},
+      length(setintersection(local.backend_role_functions[role], local.identity_session_reader_domains)) > 0 && !contains(local.backend_identity_write_tables[role], "refresh-tokens") ? {
+        "${role}-session-read" = {
+          role    = role
+          sid     = "ReadSessionsBeforeAPush"
+          actions = local.identity_session_read_actions
+          arns    = local.identity_session_read_arns
         }
       } : {},
     )
