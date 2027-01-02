@@ -24,11 +24,14 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 
 import httpx
 import pytest
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser
 
 WRITES = pytest.mark.e2e_writes
 
@@ -240,16 +243,21 @@ def sso_workspace(api: Any, e2e_env: Any, schedule_workspace_deletion: Any) -> I
     schedule_workspace_deletion(workspace["id"])
 
 
-@WRITES
-def test_oidc_sign_in_joins_tests_and_requires_sso(
-    api: Any, e2e_env: Any, keycloak: str, sso_workspace: dict[str, Any]
-) -> None:
-    """A first sign-in through Keycloak joins the workspace, and an admin's own test unlocks requiring it."""
-    api_base = e2e_env.api_base_url.rstrip("/")
-    workspace_id = sso_workspace["id"]
-    base = f"/api/workspaces/{workspace_id}/sso"
-    domain = f"{secrets.token_hex(5)}.sso-e2e.test"
+@contextlib.contextmanager
+def _connected_provider(api: Any, api_base: str, keycloak: str, workspace_id: str, domain: str) -> Iterator[Provider]:
+    """Connect a workspace to a throwaway provider over OIDC, and undo both afterwards.
 
+    Args:
+        api: The workspace owner's API client.
+        api_base: The API origin the callback lives on.
+        keycloak: The local provider's base URL.
+        workspace_id: The workspace to connect.
+        domain: The email domain to verify for it.
+
+    Yields:
+        The provider, with its domain verified and its connection saved.
+    """
+    base = f"/api/workspaces/{workspace_id}/sso"
     settings = api.get(base)
     assert settings.status_code == 200, settings.text[:300]
     redirect_uri = settings.json()["service_provider"]["oidc_redirect_uri"]
@@ -279,74 +287,148 @@ def test_oidc_sign_in_joins_tests_and_requires_sso(
         assert provider.client_secret not in saved.text
         assert saved.json()["connection"]["has_client_secret"] is True
         assert saved.json()["can_require"] is False
-
-        too_early = api.put(f"{base}/policy", json={"require_sso": True})
-        assert too_early.status_code == 409
-
-        browser = _sign_in_through_provider(api_base, provider, workspace_id)
-        with contextlib.closing(browser):
-            token = _access_token(browser, api_base)
-            alice = httpx.Client(base_url=api_base, headers={"Authorization": f"Bearer {token}"}, timeout=30)
-            with alice:
-                joined = alice.post("/api/workspaces/sso/join")
-                assert joined.status_code == 201, joined.text[:300]
-                assert joined.json()["workspace_id"] == workspace_id
-                again = alice.post("/api/workspaces/sso/join")
-                assert again.status_code == 200
-                assert again.json()["created"] is False
-
-                me = alice.get("/api/users/me")
-                assert me.status_code == 200
-                alice_id = str(me.json()["id"])
-                assert me.json()["display_name"] == "Alice Example"
-
-                promoted = api.patch(f"/api/workspaces/{workspace_id}/members/{alice_id}", json={"role": "admin"})
-                assert promoted.status_code == 200, promoted.text[:300]
-
-                tested = alice.post(f"{base}/connection/test-result")
-                assert tested.status_code == 200, tested.text[:300]
-                assert tested.json()["connection"]["tested"] is True
-                assert tested.json()["current_session_sso"] is True
-                assert tested.json()["can_require"] is True
-
-                owner_test = api.post(f"{base}/connection/test-result")
-                assert owner_test.status_code == 409
-
-                discovered = httpx.post(
-                    f"{api_base}/api/auth/sso/start",
-                    json={"email": f"bob@{domain}", "return_to": "/"},
-                    headers={"Origin": FRONTEND_ORIGIN},
-                    timeout=30,
-                )
-                assert discovered.status_code == 200, discovered.text[:300]
-                assert discovered.json()["connection_id"] == workspace_id
-                unknown = httpx.post(
-                    f"{api_base}/api/auth/sso/start",
-                    json={"email": f"bob@unlisted-{domain}", "return_to": "/"},
-                    headers={"Origin": FRONTEND_ORIGIN},
-                    timeout=30,
-                )
-                assert unknown.status_code == 404
-                assert unknown.json().get("error_code") == "SSO_CONNECTION_NOT_FOUND"
-
-                required = alice.put(f"{base}/policy", json={"require_sso": True})
-                assert required.status_code == 200, required.text[:300]
-                assert required.json()["require_sso"] is True
-
-                assert alice.get(f"/api/workspaces/{workspace_id}").status_code == 200
-                assert api.get(f"/api/workspaces/{workspace_id}").status_code == 200
-
-                assert api.delete(f"{base}/domains/{domain}").status_code == 409
-                assert api.delete(f"{base}/connection").status_code == 409
-
-                lifted = alice.put(f"{base}/policy", json={"require_sso": False})
-                assert lifted.status_code == 200
-                assert lifted.json()["require_sso"] is False
+        yield provider
     finally:
         api.put(f"{base}/policy", json={"require_sso": False})
         api.delete(f"{base}/connection")
         api.delete(f"{base}/domains/{domain}")
         provider.delete()
+
+
+@contextlib.contextmanager
+def _tested_by_an_admin(api: Any, api_base: str, provider: Provider, workspace_id: str) -> Iterator[httpx.Client]:
+    """Sign the provider's user in, make them an admin and record their test of the connection.
+
+    Signing in by email finds only a tested connection, so a test that starts from an
+    address needs this first.
+
+    Args:
+        api: The workspace owner's API client.
+        api_base: The API origin the callback lives on.
+        provider: The connected provider.
+        workspace_id: The workspace it is connected to.
+
+    Yields:
+        The new admin's API client, signed in through the provider.
+    """
+    base = f"/api/workspaces/{workspace_id}/sso"
+    browser = _sign_in_through_provider(api_base, provider, workspace_id)
+    with contextlib.closing(browser):
+        token = _access_token(browser, api_base)
+        alice = httpx.Client(base_url=api_base, headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        with alice:
+            joined = alice.post("/api/workspaces/sso/join")
+            assert joined.status_code == 201, joined.text[:300]
+            assert joined.json()["workspace_id"] == workspace_id
+            again = alice.post("/api/workspaces/sso/join")
+            assert again.status_code == 200
+            assert again.json()["created"] is False
+
+            me = alice.get("/api/users/me")
+            assert me.status_code == 200
+            alice_id = str(me.json()["id"])
+            assert me.json()["display_name"] == "Alice Example"
+
+            promoted = api.patch(f"/api/workspaces/{workspace_id}/members/{alice_id}", json={"role": "admin"})
+            assert promoted.status_code == 200, promoted.text[:300]
+
+            tested = alice.post(f"{base}/connection/test-result")
+            assert tested.status_code == 200, tested.text[:300]
+            assert tested.json()["connection"]["tested"] is True
+            assert tested.json()["current_session_sso"] is True
+            assert tested.json()["can_require"] is True
+            yield alice
+
+
+@WRITES
+def test_oidc_sign_in_joins_tests_and_requires_sso(
+    api: Any, e2e_env: Any, keycloak: str, sso_workspace: dict[str, Any]
+) -> None:
+    """A first sign-in through Keycloak joins the workspace, and an admin's own test unlocks requiring it."""
+    api_base = e2e_env.api_base_url.rstrip("/")
+    workspace_id = sso_workspace["id"]
+    base = f"/api/workspaces/{workspace_id}/sso"
+    domain = f"{secrets.token_hex(5)}.sso-e2e.test"
+
+    with _connected_provider(api, api_base, keycloak, workspace_id, domain) as provider:
+        too_early = api.put(f"{base}/policy", json={"require_sso": True})
+        assert too_early.status_code == 409
+
+        with _tested_by_an_admin(api, api_base, provider, workspace_id) as alice:
+            owner_test = api.post(f"{base}/connection/test-result")
+            assert owner_test.status_code == 409
+
+            discovered = httpx.post(
+                f"{api_base}/api/auth/sso/start",
+                json={"email": f"bob@{domain}", "return_to": "/"},
+                headers={"Origin": FRONTEND_ORIGIN},
+                timeout=30,
+            )
+            assert discovered.status_code == 200, discovered.text[:300]
+            assert discovered.json()["connection_id"] == workspace_id
+            unknown = httpx.post(
+                f"{api_base}/api/auth/sso/start",
+                json={"email": f"bob@unlisted-{domain}", "return_to": "/"},
+                headers={"Origin": FRONTEND_ORIGIN},
+                timeout=30,
+            )
+            assert unknown.status_code == 404
+            assert unknown.json().get("error_code") == "SSO_CONNECTION_NOT_FOUND"
+
+            required = alice.put(f"{base}/policy", json={"require_sso": True})
+            assert required.status_code == 200, required.text[:300]
+            assert required.json()["require_sso"] is True
+
+            assert alice.get(f"/api/workspaces/{workspace_id}").status_code == 200
+            assert api.get(f"/api/workspaces/{workspace_id}").status_code == 200
+
+            assert api.delete(f"{base}/domains/{domain}").status_code == 409
+            assert api.delete(f"{base}/connection").status_code == 409
+
+            lifted = alice.put(f"{base}/policy", json={"require_sso": False})
+            assert lifted.status_code == 200
+            assert lifted.json()["require_sso"] is False
+
+
+@WRITES
+def test_sso_from_the_web_app_starts_on_the_api_host_and_signs_in(
+    api: Any, browser: Browser, e2e_env: Any, keycloak: str, sso_workspace: dict[str, Any]
+) -> None:
+    """The sign-in page starts at the API host, whose state cookie the provider's callback reads.
+
+    The web app sends its other calls to its own origin. Cookies on localhost ignore the
+    port, so this stack would accept a start sent there; the request's host is the proof.
+    """
+    api_base = e2e_env.api_base_url.rstrip("/")
+    workspace_id = sso_workspace["id"]
+    domain = f"{secrets.token_hex(5)}.sso-e2e.test"
+    with _connected_provider(api, api_base, keycloak, workspace_id, domain) as provider:
+        with _tested_by_an_admin(api, api_base, provider, workspace_id):
+            pass
+        context = browser.new_context(base_url=e2e_env.web_base_url)
+        context.set_default_timeout(e2e_env.browser_timeout_ms)
+        with contextlib.closing(context):
+            page = context.new_page()
+            sent: list[str] = []
+            page.on("request", lambda request: sent.append(f"{request.method} {request.url}"))
+            page.goto("/login")
+            page.get_by_test_id("login-sso").click()
+            page.get_by_test_id("login-email").fill(provider.email)
+            with page.expect_response(re.compile(r"/auth/sso/start$")) as answered:
+                page.get_by_test_id("login-submit").click()
+            assert answered.value.status == 200, f"starting single sign-on answered {answered.value.status}"
+
+            page.wait_for_url(f"{provider.issuer}/**")
+            page.locator("#kc-form-login input[name=username]").fill(provider.email)
+            page.locator("#kc-form-login input[name=password]").fill(provider.password)
+            page.locator("#kc-form-login [type=submit]").click()
+            page.wait_for_url(re.compile(rf"/w/{re.escape(sso_workspace['slug'])}(/|$|\?)"))
+
+            starts = [entry for entry in sent if entry.endswith("/auth/sso/start")]
+            assert starts == [f"POST {api_base}/api/auth/sso/start"]
+            assert any(f" {e2e_env.web_base_url.rstrip('/')}/api/" in entry for entry in sent), (
+                "the web app made no same-origin API call, so this stack does not serve it that way"
+            )
 
 
 @WRITES
