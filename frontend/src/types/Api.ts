@@ -4437,6 +4437,8 @@ export interface TransitionRead {
   status_id: string | null;
   is_default: boolean;
   branch_pattern?: string | null;
+  wait_environment?: string | null;
+  wait_check?: string | null;
 }
 
 /** What creating a transition rule takes. */
@@ -4444,12 +4446,16 @@ export interface TransitionCreate {
   trigger: string;
   status_id?: string | null;
   branch_pattern?: string | null;
+  wait_environment?: string | null;
+  wait_check?: string | null;
 }
 
 /** What editing a transition rule takes; an empty pattern means any branch. */
 export interface TransitionUpdate {
   status_id?: string | null;
   branch_pattern?: string | null;
+  wait_environment?: string | null;
+  wait_check?: string | null;
 }
 
 /** A team's whole rule set, replaced at once; empty restores the defaults. */

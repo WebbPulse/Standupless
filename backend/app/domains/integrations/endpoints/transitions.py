@@ -125,7 +125,7 @@ def update_transition(
     context: Annotated[AuthzContext, Depends(require(Capability.TEAM_ADMIN))],
     repositories: Annotated[Repositories, Depends(get_repositories)],
 ) -> TransitionRead:
-    """Repoint one rule at another status or at none, or change its branch pattern."""
+    """Repoint one rule at another status or at none, or change its branch pattern or what it waits for."""
     _require_team(repositories, context, team_id)
     _check_status(repositories, context, team_id, payload.status_id)
     current = repositories.team_config.get_transition(context.workspace_id, team_id, transition_id)
@@ -145,6 +145,12 @@ def update_transition(
         ):
             raise conflict("That trigger already has a rule for that branch pattern.")
         attributes["branch_pattern"] = pattern
+    if "wait_environment" in payload.model_fields_set:
+        attributes["wait_environment"] = payload.wait_environment or ""
+    if "wait_check" in payload.model_fields_set:
+        attributes["wait_check"] = payload.wait_check or ""
+    if current.trigger != "pr_merged" and (attributes.get("wait_environment") or attributes.get("wait_check")):
+        raise unprocessable("Only a pr_merged rule can wait for an environment or a check.")
     if not attributes:
         return transition_read(current)
     before = current_transitions(repositories, context.workspace_id, team_id)

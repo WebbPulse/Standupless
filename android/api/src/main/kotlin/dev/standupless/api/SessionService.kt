@@ -2,8 +2,19 @@ package dev.standupless.api
 
 import kotlin.time.Duration
 
-/** Keeps sessions going and ends them on the server. */
+/** Starts sessions, keeps them going and ends them on the server. */
 public interface SessionService {
+    /**
+     * Trades the code of a browser sign-in for the tokens of a new session.
+     *
+     * The server takes each code only once, so never call this again with the same one.
+     *
+     * @param handoff the code and what proves that this app asked for it.
+     * @return the tokens.
+     * @throws HandoffException when there is no session.
+     */
+    public suspend fun redeem(handoff: Handoff): SignInTokens
+
     /**
      * Trades a refresh token for new tokens. The server accepts each one only once.
      *
@@ -15,9 +26,13 @@ public interface SessionService {
     public suspend fun refresh(token: RefreshToken, timeout: Duration): RefreshAnswer
 
     /**
-     * Asks the server to end a session, and ignores a failure to reach it.
+     * Asks the server once to end a session.
+     *
+     * When that fails the session may go on there until it runs out, so ask again. Repeating it is
+     * safe.
      *
      * @param token a refresh token of the session. One that is already used still ends it.
+     * @return whether the server confirmed it.
      */
-    public suspend fun signOut(token: RefreshToken)
+    public suspend fun signOut(token: RefreshToken): Boolean
 }

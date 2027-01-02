@@ -53,11 +53,12 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   retries = true,
   quiet = false,
 }) => {
-  const { hasMore, isFetching, error, fetchNext } = load;
+  const { hasMore, isFetching, loadedCount, error, fetchNext } = load;
   const failed = error !== null;
   const trigger = useListEndTrigger({
     hasMore: hasMore && !failed,
     loading: isFetching,
+    pageCount: loadedCount,
     onLoadMore: fetchNext,
     rootMargin: LIST_END_REACH,
   });

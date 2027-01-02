@@ -4,6 +4,8 @@ import android.content.Context
 import dev.standupless.core.environment.AppEnvironment
 import dev.standupless.core.environment.EnvironmentName
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,5 +34,13 @@ class ProductionEnvironmentTest {
         val context: Context = RuntimeEnvironment.getApplication()
         assertEquals("dev.standupless.app", context.packageName)
         assertEquals("Standupless", context.getString(R.string.app_name))
+    }
+
+    /** The staging gate's code is not in production builds, and nor are its cookies. */
+    @Test
+    fun containsNoStagingGate() {
+        assertThrows(ClassNotFoundException::class.java) { Class.forName(STAGING_GATE_CLASS) }
+        addGateCookies()
+        assertNull(accessCookies.headerFor(buildEnvironment.apiHost))
     }
 }

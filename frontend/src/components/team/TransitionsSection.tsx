@@ -11,7 +11,8 @@
  * A branch rule holds only for pull requests into a branch matching its glob,
  * and beats the any-branch rule for the same trigger. The recommended preset
  * replaces the whole set in one call: review on open or ready, On Staging on a
- * merge into staging and Done on a merge into main.
+ * merge into staging and Done on a merge into main. It keeps what the current
+ * rule for main waits for, so applying it never drops a verified deploy.
  */
 
 import type React from 'react';
@@ -38,12 +39,18 @@ import {
   type TransitionCreate,
   type TransitionRead,
   type TransitionTrigger,
+  type TransitionUpdate,
 } from '../../types/Api';
 import { ErrorAlert } from '../ui/alert';
 import Button from '../ui/button';
 import { Input } from '@webbpulse/ui';
 import { Select } from '../ui/select';
 import Spinner from '../ui/spinner';
+import {
+  TransitionWait,
+  TransitionWaitInputs,
+  type TransitionWaitValue,
+} from './TransitionWait';
 import {
   StatusReadArraySchema,
   TransitionReadArraySchema,
@@ -85,16 +92,30 @@ const mayLandOn = (trigger: string, status: StatusRead): boolean =>
   trigger !== 'release_held' ||
   (status.category !== 'completed' && status.category !== 'cancelled');
 
+/** A rule that waits for nothing. */
+const NO_WAIT: TransitionWaitValue = { environment: '', check: '' };
+
+/** The fields that carry a wait, leaving out each name that is empty. */
+const waitFields = (
+  environment: string | null | undefined,
+  check: string | null | undefined
+): Pick<TransitionCreate, 'wait_environment' | 'wait_check'> => ({
+  ...(environment ? { wait_environment: environment } : {}),
+  ...(check ? { wait_check: check } : {}),
+});
+
 /** The status named `name`, ignoring case. */
 const named = (statuses: StatusRead[], name: string): StatusRead | undefined =>
   statuses.find((status) => status.name.toLowerCase() === name.toLowerCase());
 
 /**
  * The recommended rule set, or null when the team lacks a status it needs.
- * Done falls back to the first completed status when none is named Done.
+ * Done falls back to the first completed status when none is named Done, and
+ * the rule for main keeps waiting for what the team's current one does.
  */
 const recommendedPreset = (
-  statuses: StatusRead[]
+  statuses: StatusRead[],
+  current: TransitionRead[]
 ): TransitionCreate[] | null => {
   const review = named(statuses, 'In Review');
   const staging = named(statuses, 'On Staging');
@@ -104,11 +125,19 @@ const recommendedPreset = (
   if (review === undefined || staging === undefined || done === undefined) {
     return null;
   }
+  const main = current.find(
+    (rule) => rule.trigger === 'pr_merged' && rule.branch_pattern === 'main'
+  );
   return [
     { trigger: 'pr_opened', status_id: review.id },
     { trigger: 'pr_ready_for_review', status_id: review.id },
     { trigger: 'pr_merged', branch_pattern: 'staging', status_id: staging.id },
-    { trigger: 'pr_merged', branch_pattern: 'main', status_id: done.id },
+    {
+      trigger: 'pr_merged',
+      branch_pattern: 'main',
+      status_id: done.id,
+      ...waitFields(main?.wait_environment, main?.wait_check),
+    },
   ];
 };
 
@@ -124,6 +153,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
   const [newTrigger, setNewTrigger] = useState<TransitionTrigger>('pr_merged');
   const [newPattern, setNewPattern] = useState('');
   const [newStatus, setNewStatus] = useState('');
+  const [newWait, setNewWait] = useState<TransitionWaitValue>(NO_WAIT);
 
   const { data, error, isLoading } = usePolledQuery(
     ({ signal }) => listTransitions(workspaceId, teamId, signal),
@@ -145,6 +175,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
       trigger: string;
       statusId: string | null;
       branchPattern?: string;
+      wait?: TransitionWaitValue;
     }) =>
       createTransition(workspaceId, teamId, {
         trigger: input.trigger,
@@ -152,6 +183,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
         ...(input.branchPattern === undefined
           ? {}
           : { branch_pattern: input.branchPattern }),
+        ...waitFields(input.wait?.environment, input.wait?.check),
       }),
     queryKey
   );
@@ -163,10 +195,8 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
   );
 
   const { mutate: change, error: changeError } = useMutationWithRefetch(
-    (input: { transitionId: string; statusId: string | null }) =>
-      updateTransition(workspaceId, teamId, input.transitionId, {
-        status_id: input.statusId,
-      }),
+    (input: { transitionId: string; body: TransitionUpdate }) =>
+      updateTransition(workspaceId, teamId, input.transitionId, input.body),
     queryKey
   );
 
@@ -182,7 +212,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
       .map((rule) => [rule.trigger, rule])
   );
   const branchRules = (data ?? []).filter((rule) => rule.branch_pattern);
-  const preset = recommendedPreset(statuses ?? []);
+  const preset = recommendedPreset(statuses ?? [], data ?? []);
 
   const onAddBranchRule = (event: React.FormEvent): void => {
     event.preventDefault();
@@ -198,8 +228,17 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
       trigger: newTrigger,
       statusId: newStatus === '' ? null : newStatus,
       branchPattern: pattern,
+      ...(newTrigger === 'pr_merged'
+        ? {
+            wait: {
+              environment: newWait.environment.trim(),
+              check: newWait.check.trim(),
+            },
+          }
+        : {}),
     }).then(() => {
       setNewPattern('');
+      setNewWait(NO_WAIT);
       done();
     }, done);
   };
@@ -239,11 +278,34 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
       void add({ trigger, statusId }).then(done, done);
       return;
     }
-    void change({ transitionId: rule.transition_id, statusId }).then(
-      done,
-      done
-    );
+    void change({
+      transitionId: rule.transition_id,
+      body: { status_id: statusId },
+    }).then(done, done);
   };
+
+  const waitOf = (rule: TransitionRead, label: string): React.ReactElement => (
+    <TransitionWait
+      key={`${rule.wait_environment ?? ''}|${rule.wait_check ?? ''}`}
+      rule={rule}
+      label={label}
+      canEdit={canEdit}
+      saving={pending === `wait-${rule.transition_id}`}
+      onSave={(wait) => {
+        setPending(`wait-${rule.transition_id}`);
+        const done = (): void => {
+          setPending(null);
+        };
+        void change({
+          transitionId: rule.transition_id,
+          body: {
+            wait_environment: wait.environment || null,
+            wait_check: wait.check || null,
+          },
+        }).then(done, done);
+      }}
+    />
+  );
 
   return (
     <section className="space-y-4">
@@ -348,6 +410,10 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                     </Button>
                   )}
                 </div>
+                {trigger === 'pr_merged' &&
+                  rule !== undefined &&
+                  !rule.is_default &&
+                  waitOf(rule, TRIGGER_LABELS[trigger])}
               </li>
             );
           })}
@@ -362,7 +428,10 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
               <p className="text-sm text-text-muted">
                 A branch rule applies only to pull requests into a matching
                 branch, such as main or release/*, and wins over the rule above
-                for the same event.
+                for the same event. A merge rule can wait for a GitHub
+                environment to deploy, a check to pass, or both, and moves the
+                issue only then. If the deploy fails, the issue stays where it
+                is with a comment.
               </p>
             </div>
             {canEdit && (
@@ -418,7 +487,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                           };
                           void change({
                             transitionId: rule.transition_id,
-                            statusId: value === '' ? null : value,
+                            body: { status_id: value === '' ? null : value },
                           }).then(done, done);
                         }}
                       >
@@ -439,6 +508,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                         </Button>
                       )}
                     </div>
+                    {trigger === 'pr_merged' && waitOf(rule, label)}
                   </li>
                 );
               })}
@@ -491,6 +561,13 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
               >
                 {statusOptions(newTrigger)}
               </Select>
+              {newTrigger === 'pr_merged' && (
+                <TransitionWaitInputs
+                  label="New rule"
+                  value={newWait}
+                  onChange={setNewWait}
+                />
+              )}
               <Button
                 type="submit"
                 size="sm"

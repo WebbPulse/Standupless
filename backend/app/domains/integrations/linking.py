@@ -163,6 +163,22 @@ def normalize_branch_pattern(value: str | None) -> str:
     return pattern
 
 
+WAIT_NAME_MAX = 255
+"""The longest environment or check name a rule may wait on, which is GitHub's limit on an environment."""
+
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def normalize_wait_name(value: str | None) -> str:
+    """An environment or check name as stored, empty for none, raising `ValueError` on one GitHub could not have."""
+    name = (value or "").strip()
+    if len(name) > WAIT_NAME_MAX:
+        raise ValueError(f"An environment or check name is at most {WAIT_NAME_MAX} characters.")
+    if _CONTROL_CHARACTERS.search(name):
+        raise ValueError("An environment or check name may not contain control characters.")
+    return name
+
+
 def branch_matches(pattern: str, branch: str) -> bool:
     """Whether a rule's glob matches the branch a pull request targets, case sensitively as git is."""
     return bool(pattern) and bool(branch) and fnmatch.fnmatchcase(branch, pattern)
@@ -196,37 +212,6 @@ def pr_state(*, state: str, merged: bool, draft: bool) -> str:
     if state == "closed":
         return "closed"
     return "draft" if draft else "open"
-
-
-def resolve_status(
-    trigger: str,
-    stored: Sequence[Any],
-    statuses: Sequence[Any],
-) -> str | None:
-    """Which status a trigger moves an issue to, or `None` for no move.
-
-    A team with stored rules uses them alone. A team with none falls back to
-    the design section 4 defaults, which name a status category rather than an id so
-    the rule still means something in a team whose statuses were renamed. The
-    lowest `position` status of the category wins, which is the one a person reading
-    the board would call the first "in progress" or "done" column.
-    """
-    for rule in stored:
-        if rule.trigger == trigger:
-            return rule.status_id or None
-    if stored:
-        return None
-
-    from app.common.db.dynamo.team_config import DEFAULT_TRANSITIONS
-
-    for default_trigger, category, _position in DEFAULT_TRANSITIONS:
-        if default_trigger != trigger:
-            continue
-        candidates = [status for status in statuses if status.category == category]
-        if not candidates:
-            return None
-        return sorted(candidates, key=lambda row: (row.position, row.status_id))[0].status_id
-    return None
 
 
 def may_apply(issue_updated_at: datetime | None, event_at: datetime | None) -> bool:

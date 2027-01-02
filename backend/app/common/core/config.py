@@ -348,6 +348,13 @@ class Settings(BaseServiceSettings):
     RATE_LIMIT_GET_REQUESTS_PER_MINUTE: int = 200
     RATE_LIMIT_AUTH_REQUESTS_PER_MINUTE: int = 10
     RATE_LIMITS_TABLE: str = ""
+    PERSONAL_REQUEST_CAP_ENABLED: bool = Field(
+        default=True,
+        description=(
+            "Whether a person's requests outside any workspace count on a daily quota. Off, "
+            "only the limits per minute apply to them."
+        ),
+    )
 
     GITHUB_APP_SLUG: str = Field(
         default="",

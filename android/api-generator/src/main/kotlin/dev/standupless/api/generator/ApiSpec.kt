@@ -1,5 +1,7 @@
 package dev.standupless.api.generator
 
+private val SECRET_NAME: Regex = Regex("(.+_)?(token|secret|api_key)|linear_key")
+
 /**
  * Everything the client needs, in Kotlin's terms.
  *
@@ -42,9 +44,9 @@ internal data class Property(
     val type: String,
     val default: String?,
 ) {
-    /** Whether it holds a token, which must not show up when its model is logged. */
+    /** Whether its name is one for a credential, which must not show up in a log. */
     val isSecret: Boolean
-        get() = jsonName == "token" || jsonName.endsWith("_token")
+        get() = SECRET_NAME.matches(jsonName)
 }
 
 /**

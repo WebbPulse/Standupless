@@ -197,10 +197,11 @@ const ActivityPager: React.FC<{ feed: MemberActivity; capped: boolean }> = ({
   feed,
   capped,
 }) => {
-  const { hasMore, isPaging, loadMore } = feed;
+  const { activity, hasMore, isPaging, loadMore, pageError } = feed;
   const trigger = useListEndTrigger({
-    hasMore: hasMore && !capped,
+    hasMore: hasMore && !capped && pageError === null,
     loading: isPaging,
+    pageCount: activity.length,
     onLoadMore: loadMore,
     rootMargin: ACTIVITY_PAGER_REACH,
   });

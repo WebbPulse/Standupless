@@ -4,6 +4,7 @@ import dev.standupless.api.model.PushDeviceRemove
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
@@ -28,6 +29,8 @@ class SessionApiTest {
     private val api: SessionApi by lazy { SessionApi(ApiServer(server.url("/"))) }
     private val token: RefreshToken = checkNotNull(RefreshToken.parse(OLD_COOKIE))
 
+    private val handoff: Handoff = Handoff("code-secret", "proof-secret", "app")
+
     /** Starts the server. */
     @Before
     fun startServer() {
@@ -38,6 +41,73 @@ class SessionApiTest {
     @After
     fun stopServer() {
         server.close()
+    }
+
+    /** A sign-in sends the code with its proof, and no other credential. */
+    @Test
+    fun redeemsACode() {
+        server.enqueue(renewal())
+        val tokens = redeem()
+        assertEquals("access-secret", tokens.accessToken)
+        assertEquals(NEW_COOKIE, tokens.refreshToken.cookie)
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/auth/desktop-handoff/exchange", request.target)
+        assertNull(request.headers["Cookie"])
+        assertNull(request.headers["Authorization"])
+        val body = checkNotNull(request.body).utf8()
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"code": "code-secret", "code_verifier": "proof-secret", "scheme": "app"}""",
+            ),
+            Json.parseToJsonElement(body),
+        )
+    }
+
+    /** A code is sent only once, and no failure shows it. */
+    @Test
+    fun neverRepeatsACode() {
+        val answers =
+            listOf(
+                MockResponse(code = 400, body = """{"error_code": "HANDOFF_INVALID"}"""),
+                MockResponse(code = 307, headers = headersOf("Location", "/elsewhere")),
+                MockResponse(code = 503, headers = headersOf("Retry-After", "0")),
+                MockResponse(body = TOKENS),
+                MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
+            )
+        val failures =
+            answers.mapIndexed { index, answer ->
+                server.enqueue(answer)
+                val failure = assertFails<HandoffException> { redeem() }
+                assertFalse(failure.toString().contains("secret"))
+                assertEquals(index + 1, server.requestCount)
+                failure.javaClass
+            }
+        val expected =
+            listOf(
+                HandoffException.CodeRefused::class.java,
+                HandoffException.Refused::class.java,
+                HandoffException.Refused::class.java,
+                HandoffException.UnusableAnswer::class.java,
+                HandoffException.NoAnswer::class.java,
+            )
+        assertEquals(expected, failures)
+    }
+
+    /** The environment's cookies go next to the session's own. */
+    @Test
+    fun addsTheEnvironmentsCookies() {
+        val cookies = ExtraCookies { host -> "gate=$host" }
+        val gated = SessionApi(ApiServer(server.url("/"), cookies))
+        repeat(2) { server.enqueue(renewal()) }
+        runBlocking {
+            gated.redeem(handoff)
+            gated.refresh(token, 5.seconds)
+        }
+        val gate = "gate=${server.hostName}"
+        assertEquals(gate, server.takeRequest().headers["Cookie"])
+        assertEquals("$OLD_COOKIE; $gate", server.takeRequest().headers["Cookie"])
     }
 
     /** The server tells current apps from old pages by the version in the query. */
@@ -118,20 +188,25 @@ class SessionApiTest {
         assertFails<RefreshException.NoAnswer> { api.refresh(token, 200.milliseconds) }
     }
 
-    /** Signing out names the session, and a failure to reach the server is no error. */
+    /** Signing out names the session, and says whether the server confirmed it. */
     @Test
     fun signsOut() {
         server.enqueue(MockResponse(code = 204))
-        runBlocking { api.signOut(token) }
+        assertTrue(runBlocking { api.signOut(token) })
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/api/auth/logout", request.target)
         assertEquals(OLD_COOKIE, request.headers["Cookie"])
 
-        server.enqueue(
-            MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
-        )
-        runBlocking { api.signOut(token) }
+        val failures =
+            listOf(
+                MockResponse(code = 503, body = """{"error_code": "SIGN_OUT_INCOMPLETE"}"""),
+                MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
+            )
+        failures.forEach { answer ->
+            server.enqueue(answer)
+            assertFalse(runBlocking { api.signOut(token) })
+        }
     }
 
     /** Only the refresh cookie is a token, and only with characters a header can carry. */
@@ -148,10 +223,18 @@ class SessionApiTest {
     fun neverShowsAToken() {
         server.enqueue(renewal())
         val device = PushDeviceRemove(token = "push-secret")
-        listOf(token, refresh(), device).forEach { value ->
+        server.enqueue(renewal())
+        listOf(token, refresh(), device, handoff, redeem()).forEach { value ->
             assertFalse(value.toString().contains("secret"))
         }
     }
+
+    /**
+     * Redeems the code.
+     *
+     * @return the new session's tokens.
+     */
+    private fun redeem(): SignInTokens = runBlocking { api.redeem(handoff) }
 
     /**
      * Refreshes with the old token.

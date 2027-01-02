@@ -2133,9 +2133,8 @@ class TestWorkspaceAdministration:
     def test_an_invite_round_trips(self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]") -> None:
         """An invite is created, lists and is then revoked.
 
-        Redeeming it is not driven here: acceptance needs a second account, and
-        `POST /api/invites/accept` is reachable through no gateway prefix today, so a
-        run that tried would fail on a known edge gap rather than on this flow.
+        Redeeming one needs a second person with a verified address, which
+        `test_email_intake.py` drives.
         """
         path = f"/api/workspaces/{workspace['id']}/invites"
         email = run_scope.name("invitee@example.com")

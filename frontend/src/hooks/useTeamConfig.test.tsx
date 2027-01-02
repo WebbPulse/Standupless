@@ -176,6 +176,12 @@ describe('useTeamConfig', () => {
     await waitFor(() => {
       expect(screen.getByTestId('read')).toHaveTextContent('error');
     });
+    await waitFor(() => {
+      expect(reports).not.toHaveLength(0);
+    });
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
     expect(reports).toEqual([
       { read: 'teams-config', message: 'Not Found', status: 404 },
     ]);

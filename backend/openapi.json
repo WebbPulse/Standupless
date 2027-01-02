@@ -30808,7 +30808,7 @@
       },
       "TransitionCreate": {
         "additionalProperties": false,
-        "description": "Add a rule for a trigger and target branch pattern that has none.",
+        "description": "Add a rule for a trigger and target branch pattern that has none.\n\nOnly a `pr_merged` rule may wait for an environment or a check, since only a\nmerge has a commit that deploys.",
         "properties": {
           "branch_pattern": {
             "anyOf": [
@@ -30835,6 +30835,28 @@
           "trigger": {
             "title": "Trigger",
             "type": "string"
+          },
+          "wait_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Check"
+          },
+          "wait_environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Environment"
           }
         },
         "required": [
@@ -30844,7 +30866,7 @@
         "type": "object"
       },
       "TransitionRead": {
-        "description": "One rule moving an issue when a pull request event happens.\n\n`is_default` says the rule is not stored but computed from the design defaults,\nso the frontend can show it as inherited rather than as something a person set.\n`branch_pattern` is the glob the pull request's target branch must match, or\n`None` for a rule that holds on any branch.",
+        "description": "One rule moving an issue when a pull request event happens.\n\n`is_default` says the rule is not stored but computed from the design defaults,\nso the frontend can show it as inherited rather than as something a person set.\n`branch_pattern` is the glob the pull request's target branch must match, or\n`None` for a rule that holds on any branch. `wait_environment` and `wait_check`\nare the GitHub environment and check a merge waits on before its issue moves,\nboth `None` for a rule that moves it on the merge.",
         "properties": {
           "branch_pattern": {
             "anyOf": [
@@ -30884,6 +30906,28 @@
           "trigger": {
             "title": "Trigger",
             "type": "string"
+          },
+          "wait_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Check"
+          },
+          "wait_environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Environment"
           }
         },
         "required": [
@@ -30913,7 +30957,7 @@
       },
       "TransitionUpdate": {
         "additionalProperties": false,
-        "description": "Repoint a rule at another status or none, or change the branch it holds on.",
+        "description": "Repoint a rule at another status or none, or change the branch it holds on or what it waits for.",
         "properties": {
           "branch_pattern": {
             "anyOf": [
@@ -30936,6 +30980,28 @@
               }
             ],
             "title": "Status Id"
+          },
+          "wait_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Check"
+          },
+          "wait_environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wait Environment"
           }
         },
         "title": "TransitionUpdate",
@@ -69897,7 +69963,7 @@
         ]
       },
       "patch": {
-        "description": "Repoint one rule at another status or at none, or change its branch pattern.",
+        "description": "Repoint one rule at another status or at none, or change its branch pattern or what it waits for.",
         "operationId": "update_transition_api_workspaces__workspace_id__teams__team_id__github_transitions__transition_id__patch",
         "parameters": [
           {
