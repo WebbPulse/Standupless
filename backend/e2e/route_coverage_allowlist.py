@@ -59,9 +59,9 @@ UNCOVERED_BY_DESIGN: Final[dict[tuple[str, str], str]] = {
         "a link is written by the webhook consumer from a real pull request event, which this run cannot produce."
     ),
     ("POST", "/api/invites/accept"): (
-        "redeeming an invite needs a second account to accept it, and this run holds one "
-        "user. The route is reachable at the edge as of #4; this entry is now only about "
-        "the second account, which an ephemeral user fixture could supply later."
+        "driven by test_email_intake.py through an unrecorded client while that test is "
+        "report-only, so this check cannot see it. STUP-1536 makes the test blocking and "
+        "removes this entry."
     ),
     ("DELETE", "/api/workspaces/{workspace_id}/teams/{team_id}"): _TEARDOWN,
 }
