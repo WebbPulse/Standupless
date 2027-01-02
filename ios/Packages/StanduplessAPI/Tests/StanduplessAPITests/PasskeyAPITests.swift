@@ -1,8 +1,33 @@
 import Foundation
 import Testing
-import os
+
+import struct os.OSAllocatedUnfairLock
 
 @testable import StanduplessAPI
+
+/// An answer to a passkey that signs nobody in.
+struct PasskeyRefusal: Sendable {
+    /// The status code.
+    let status: Int
+
+    /// The body.
+    let body: String
+
+    /// The error it has to become.
+    let error: PasskeyError
+
+    /// Creates an answer.
+    ///
+    /// - Parameters:
+    ///   - status: The status code.
+    ///   - body: The body.
+    ///   - error: The error it has to become.
+    init(_ status: Int, _ body: String, _ error: PasskeyError) {
+        self.status = status
+        self.body = body
+        self.error = error
+    }
+}
 
 /// Covers the calls that sign somebody in with a passkey.
 @Suite("Passkey API")
@@ -123,22 +148,24 @@ struct PasskeyAPITests {
     @Test(
         "Tells a sign-in from every other answer",
         arguments: [
-            (
+            PasskeyRefusal(
                 200, #"{"mfa_required":true,"mfa_ticket":"t","factors":["totp"]}"#,
                 .secondFactorNeeded
             ),
-            (200, #"{"access_token":"a1"}"#, .unusableAnswer),
-            (200, "<html>", .unusableAnswer),
-            (302, "", .refused(status: 302)),
-            (401, #"{"error_code":"PASSKEY_REJECTED"}"#, .refused(status: 401)),
-            (429, "{}", .refused(status: 429)),
-            (503, "{}", .refused(status: 503)),
-        ] as [(Int, String, PasskeyError)]
+            PasskeyRefusal(200, #"{"access_token":"a1"}"#, .unusableAnswer),
+            PasskeyRefusal(200, "<html>", .unusableAnswer),
+            PasskeyRefusal(302, "", .refused(status: 302)),
+            PasskeyRefusal(401, #"{"error_code":"PASSKEY_REJECTED"}"#, .refused(status: 401)),
+            PasskeyRefusal(429, "{}", .refused(status: 429)),
+            PasskeyRefusal(503, "{}", .refused(status: 503)),
+        ]
     )
-    func readsRefusals(status: Int, body: String, error: PasskeyError) async throws {
-        let api = PasskeyAPI(server: try .production()) { try Self.answer($0, status, body) }
+    func readsRefusals(refusal: PasskeyRefusal) async throws {
+        let api = PasskeyAPI(server: try .production()) {
+            try Self.answer($0, refusal.status, refusal.body)
+        }
 
-        await #expect(throws: error) {
+        await #expect(throws: refusal.error) {
             try await api.signIn(with: Self.assertion, for: Self.issued)
         }
     }

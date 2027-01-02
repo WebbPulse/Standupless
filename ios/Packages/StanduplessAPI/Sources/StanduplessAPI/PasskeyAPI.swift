@@ -110,7 +110,7 @@ public struct PasskeyAPI: Sendable {
             throw .unusableAnswer
         }
         let (data, response) = try await post("/api/auth/login/passkey/verify", body: body)
-        let result = try? JSONDecoder().decode(Result.self, from: data)
+        let result = try? JSONDecoder().decode(SignInResult.self, from: data)
         if result?.needsSecondFactor == true {
             throw .secondFactorNeeded
         }
@@ -159,117 +159,115 @@ public struct PasskeyAPI: Sendable {
     }
 }
 
-extension PasskeyAPI {
-    /// The parts of the options that are read.
-    private struct Options: Decodable {
-        /// Names the challenge.
-        let challengeID: String
-
-        /// What the passkey is asked for.
-        let publicKey: PublicKey
-
-        /// The names the server uses.
-        enum CodingKeys: String, CodingKey {
-            /// The challenge name's key.
-            case challengeID = "challenge_id"
-
-            /// The request's key.
-            case publicKey
-        }
-    }
+/// The parts of the options that are read.
+private struct Options: Decodable {
+    /// Names the challenge.
+    let challengeID: String
 
     /// What the passkey is asked for.
-    private struct PublicKey: Decodable {
-        /// The bytes to sign, in base64url.
-        let challenge: String
+    let publicKey: PublicKey
 
-        /// The site the passkey must belong to.
-        let rpId: String
+    /// The names the server uses.
+    enum CodingKeys: String, CodingKey {
+        /// The challenge name's key.
+        case challengeID = "challenge_id"
+
+        /// The request's key.
+        case publicKey
+    }
+}
+
+/// What the passkey is asked for.
+private struct PublicKey: Decodable {
+    /// The bytes to sign, in base64url.
+    let challenge: String
+
+    /// The site the passkey must belong to.
+    let rpId: String
+}
+
+/// The parts of a sign-in's result that are read.
+private struct SignInResult: Decodable {
+    /// The access token, when somebody was signed in.
+    let accessToken: String?
+
+    /// Whether the server wants a second proof instead.
+    let needsSecondFactor: Bool?
+
+    /// The names the server uses.
+    enum CodingKeys: String, CodingKey {
+        /// The access token's key.
+        case accessToken = "access_token"
+
+        /// The second proof's key.
+        case needsSecondFactor = "mfa_required"
+    }
+}
+
+/// The body that answers a challenge.
+private struct Answer: Encodable {
+    /// Names the challenge.
+    let challengeID: String
+
+    /// The passkey's answer.
+    let credential: Credential
+
+    /// The names the server uses.
+    enum CodingKeys: String, CodingKey {
+        /// The challenge name's key.
+        case challengeID = "challenge_id"
+
+        /// The answer's key.
+        case credential
     }
 
-    /// The parts of a sign-in's result that are read.
-    private struct Result: Decodable {
-        /// The access token, when somebody was signed in.
-        let accessToken: String?
-
-        /// Whether the server wants a second proof instead.
-        let needsSecondFactor: Bool?
-
-        /// The names the server uses.
-        enum CodingKeys: String, CodingKey {
-            /// The access token's key.
-            case accessToken = "access_token"
-
-            /// The second proof's key.
-            case needsSecondFactor = "mfa_required"
-        }
-    }
-
-    /// The body that answers a challenge.
-    private struct Answer: Encodable {
-        /// Names the challenge.
-        let challengeID: String
-
-        /// The passkey's answer.
-        let credential: Credential
-
-        /// The names the server uses.
-        enum CodingKeys: String, CodingKey {
-            /// The challenge name's key.
-            case challengeID = "challenge_id"
-
-            /// The answer's key.
-            case credential
-        }
-
-        /// Puts an answer in the server's form.
-        ///
-        /// - Parameters:
-        ///   - challenge: The challenge.
-        ///   - assertion: The passkey's answer to it.
-        init(challenge: PasskeyChallenge, assertion: PasskeyAssertion) {
-            challengeID = challenge.id.value
-            credential = Credential(
-                id: assertion.credentialID.value,
-                rawId: assertion.credentialID.value,
-                type: "public-key",
-                response: Response(
-                    clientDataJSON: assertion.clientData.value,
-                    authenticatorData: assertion.authenticatorData.value,
-                    signature: assertion.signature.value,
-                    userHandle: assertion.userHandle?.value
-                )
+    /// Puts an answer in the server's form.
+    ///
+    /// - Parameters:
+    ///   - challenge: The challenge.
+    ///   - assertion: The passkey's answer to it.
+    init(challenge: PasskeyChallenge, assertion: PasskeyAssertion) {
+        challengeID = challenge.id.value
+        credential = Credential(
+            id: assertion.credentialID.value,
+            rawId: assertion.credentialID.value,
+            type: "public-key",
+            response: Response(
+                clientDataJSON: assertion.clientData.value,
+                authenticatorData: assertion.authenticatorData.value,
+                signature: assertion.signature.value,
+                userHandle: assertion.userHandle?.value
             )
-        }
+        )
     }
+}
 
-    /// A passkey's answer, under the names of the WebAuthn standard.
-    private struct Credential: Encodable {
-        /// Which passkey answered.
-        let id: String
+/// A passkey's answer, under the names of the WebAuthn standard.
+private struct Credential: Encodable {
+    /// Which passkey answered.
+    let id: String
 
-        /// The same identifier, which the standard asks for twice.
-        let rawId: String
+    /// The same identifier, which the standard asks for twice.
+    let rawId: String
 
-        /// The kind of credential.
-        let type: String
+    /// The kind of credential.
+    let type: String
 
-        /// The signed parts.
-        let response: Response
-    }
+    /// The signed parts.
+    let response: Response
+}
 
-    /// The signed parts of a passkey's answer, under the names of the WebAuthn standard.
-    private struct Response: Encodable {
-        /// What the system says was signed.
-        let clientDataJSON: String
+/// The signed parts of a passkey's answer, under the names of the WebAuthn standard.
+private struct Response: Encodable {
+    /// What the system says was signed.
+    let clientDataJSON: String
 
-        /// What the authenticator says.
-        let authenticatorData: String
+    /// What the authenticator says.
+    let authenticatorData: String
 
-        /// The signature.
-        let signature: String
+    /// The signature.
+    let signature: String
 
-        /// The account, which is left out when the authenticator does not name it.
-        let userHandle: String?
-    }
+    /// The account, which is left out when the authenticator does not name it.
+    let userHandle: String?
 }

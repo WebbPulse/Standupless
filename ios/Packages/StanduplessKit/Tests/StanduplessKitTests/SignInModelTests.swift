@@ -2,9 +2,32 @@ import AuthenticationServices
 import Foundation
 import StanduplessAPI
 import Testing
-import os
 
 @testable import StanduplessKit
+
+/// An answer that signs nobody in, and what the person is told.
+struct SortedAnswer: Sendable {
+    /// The status code, or `nil` when no answer comes.
+    let status: Int?
+
+    /// The body.
+    let body: String
+
+    /// The problem it has to become.
+    let problem: SignInProblem
+
+    /// Creates an answer.
+    ///
+    /// - Parameters:
+    ///   - status: The status code, or `nil` when no answer comes.
+    ///   - body: The body.
+    ///   - problem: The problem it has to become.
+    init(_ status: Int?, _ body: String, _ problem: SignInProblem) {
+        self.status = status
+        self.body = body
+        self.problem = problem
+    }
+}
 
 /// Covers what the sign-in screen does with each way a sign-in can go.
 @MainActor
@@ -57,21 +80,21 @@ struct SignInModelTests {
     @Test(
         "Sorts the server's answers",
         arguments: [
-            (200, #"{"mfa_required":true}"#, .secondFactorNeeded),
-            (200, "<html>", .serverBusy),
-            (401, "{}", .passkeyNotAccepted),
-            (403, "{}", .passkeyNotAccepted),
-            (429, "{}", .serverBusy),
-            (503, "{}", .serverBusy),
-            (nil, "", .offline),
-        ] as [(Int?, String, SignInProblem)]
+            SortedAnswer(200, #"{"mfa_required":true}"#, .secondFactorNeeded),
+            SortedAnswer(200, "<html>", .serverBusy),
+            SortedAnswer(401, "{}", .passkeyNotAccepted),
+            SortedAnswer(403, "{}", .passkeyNotAccepted),
+            SortedAnswer(429, "{}", .serverBusy),
+            SortedAnswer(503, "{}", .serverBusy),
+            SortedAnswer(nil, "", .offline),
+        ]
     )
-    func sortsAnswers(status: Int?, body: String, problem: SignInProblem) async throws {
-        let model = try model(verify: (status, body))
+    func sortsAnswers(answer: SortedAnswer) async throws {
+        let model = try model(verify: (answer.status, answer.body))
 
         #expect(await model.signInWithPasskey(FakeAuthorizer(.passkey)) == nil)
 
-        #expect(model.problem == problem)
+        #expect(model.problem == answer.problem)
         #expect(vault.stored == nil)
     }
 

@@ -24,9 +24,7 @@ public struct PasskeyChallenge: Sendable {
     }
 }
 
-extension PasskeyChallenge: CustomStringConvertible, CustomDebugStringConvertible,
-    CustomReflectable
-{
+extension PasskeyChallenge: CustomStringConvertible, CustomDebugStringConvertible {
     /// The site alone, without the challenge.
     public var description: String {
         "<passkey challenge for \(relyingParty)>"
@@ -36,7 +34,9 @@ extension PasskeyChallenge: CustomStringConvertible, CustomDebugStringConvertibl
     public var debugDescription: String {
         description
     }
+}
 
+extension PasskeyChallenge: CustomReflectable {
     /// A mirror with no children, so that `dump` does not show the bytes either.
     public var customMirror: Mirror {
         Mirror(self, children: [:])
