@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.common import issue_usage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.change_source import SYSTEM
 from app.common.db.dynamo.issues import Issue
@@ -38,7 +39,7 @@ def purge_issue(repositories: Repositories, workspace_id: str, team_id: str, iss
     delete_relations(repositories, workspace_id, issue_id)
     repositories.activity.delete_for_issue(workspace_id, issue_id)
     repositories.subscriptions.delete_for_issue(workspace_id, issue_id)
-    repositories.issues.delete(workspace_id, issue_id)
+    issue_usage.delete(repositories, workspace_id, issue_id)
 
 
 def step(repositories: Repositories, job: PurgeJob, deadline: Deadline) -> int | None:

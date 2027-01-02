@@ -33,6 +33,7 @@ from webbpulse.integrations.stripe import (
     load_stripe_settings,
 )
 
+from app.common import issue_usage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.core.config import settings
 from app.common.db.dynamo.memberships import APP_ROLE, UNBILLED_PERSON_ROLES
@@ -281,7 +282,7 @@ def _sync_subscription(
     customer_id = _object_id(subscription.get("customer"))
     if customer_id and customer_id != workspace.stripe_customer_id:
         changes["stripe_customer_id"] = customer_id
-    repositories.workspaces.set_billing(workspace.id, **changes)
+    issue_usage.clear_when_uncapped(repositories, repositories.workspaces.set_billing(workspace.id, **changes))
     if changes["plan"] != workspace.plan:
         from app.common import audit
 

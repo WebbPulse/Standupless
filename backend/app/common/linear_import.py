@@ -49,6 +49,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common import issue_usage
 from app.common.cell_excerpt import cell_excerpt
 from app.common.core.config import settings
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
@@ -1380,7 +1381,7 @@ def _write_issue(
     )
     stamp_new_issue(repositories, issue, _source_dates(node))
     try:
-        created = repositories.issues.create(issue)
+        created = issue_usage.create(repositories, issue)
     except ConditionFailed:
         return issue_id
     repositories.activity.record(

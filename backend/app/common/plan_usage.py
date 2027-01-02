@@ -16,6 +16,10 @@ A refusal therefore recounts once before it stands, pinned to the version it
 read, so a drifted row heals the moment it would wrongly refuse. A recount never
 lowers a row past a write it did not see.
 
+Issues are counted only where the plan caps them. `commit` reads the workspace on
+each attempt, and a delta on a resource the plan does not cap is left out, so a
+workspace that moved to an uncapped plan meanwhile just writes its row.
+
 Guests are counted on the members row, with pending guest invites on the invites
 row. A write adding a guest pins both rows it judged the allowance against, so a
 racing change to either reruns the check.
@@ -23,6 +27,7 @@ racing change to either reruns the check.
 
 from __future__ import annotations
 
+import random
 import time
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
@@ -35,7 +40,19 @@ from app.common.db.dynamo.counters import PlanUsage
 from app.common.db.dynamo.invites import Invite
 from app.common.db.dynamo.memberships import UNBILLED_PERSON_ROLES, Membership
 from app.common.db.dynamo.workspaces import Workspace
-from app.common.plan_limits import LimitedResource, check_guests, check_limit, guest_allowance, limit_for
+from app.common.plan_limits import (
+    IssueResource,
+    LimitedResource,
+    check_guests,
+    check_limit,
+    guest_allowance,
+    issue_limit_of,
+    issue_limit_reached,
+    limit_for,
+)
+
+CountedResource = LimitedResource | IssueResource
+"""Everything a usage row can count."""
 
 GUEST = "guest"
 
@@ -45,7 +62,14 @@ ATTEMPTS = 4
 SETTLE_SECONDS = 5
 """How long a usage row counted from an index must sit unchanged before a recount may replace it."""
 
-INDEX_COUNTED: frozenset[LimitedResource] = frozenset({LimitedResource.API_KEYS})
+IDLE_SECONDS = 24 * 60 * 60
+"""How long an issue count may sit unchanged before the next issue added recounts it first.
+
+Issues are not counted while nothing caps them, so a row left from an earlier
+capped spell can read low, which no refusal would ever correct.
+"""
+
+INDEX_COUNTED: frozenset[CountedResource] = frozenset({LimitedResource.API_KEYS})
 """Resources whose recount reads a global secondary index, which can lag a write just made."""
 
 RETRYABLE_CODES = frozenset({"ConditionalCheckFailed", "TransactionConflict"})
@@ -57,7 +81,7 @@ BUSY = {"error_code": "CONFLICT", "message": "The workspace is busy with another
 class Delta:
     """How far one write moves one resource's usage, and its guest share."""
 
-    resource: LimitedResource
+    resource: CountedResource
     used: int
     guests: int = 0
 
@@ -75,8 +99,15 @@ def busy() -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BUSY)
 
 
-def count(repositories: Repositories, workspace_id: str, resource: LimitedResource) -> tuple[int, int]:
+def is_busy(exc: HTTPException) -> bool:
+    """Whether an error is that 409, which a caller with no person waiting should try again later."""
+    return exc.status_code == status.HTTP_409_CONFLICT and exc.detail == BUSY
+
+
+def count(repositories: Repositories, workspace_id: str, resource: CountedResource) -> tuple[int, int]:
     """The live rows of one resource and their guest share, counted from the rows themselves."""
+    if resource is IssueResource.ISSUES:
+        return repositories.issues.count_live(workspace_id), 0
     if resource is LimitedResource.TEAMS:
         return repositories.teams.count_live(workspace_id), 0
     if resource is LimitedResource.MEMBERS:
@@ -90,7 +121,7 @@ def count(repositories: Repositories, workspace_id: str, resource: LimitedResour
     return repositories.api_keys.count_live_for_tenant(workspace_id), 0
 
 
-def usage(repositories: Repositories, workspace_id: str, resource: LimitedResource) -> PlanUsage:
+def usage(repositories: Repositories, workspace_id: str, resource: CountedResource) -> PlanUsage:
     """One resource's usage row, seeding it from a row count when this workspace has none yet."""
     counters = repositories.counters
     current = counters.plan_usage(workspace_id, resource.value)
@@ -105,7 +136,7 @@ def usage(repositories: Repositories, workspace_id: str, resource: LimitedResour
 
 
 def reconcile(
-    repositories: Repositories, workspace_id: str, resource: LimitedResource, seen: PlanUsage
+    repositories: Repositories, workspace_id: str, resource: CountedResource, seen: PlanUsage
 ) -> PlanUsage | None:
     """Recount one resource and replace its row if nothing moved it since `seen`, answering the row after.
 
@@ -123,33 +154,52 @@ def reconcile(
     return counters.plan_usage(workspace_id, resource.value)
 
 
+def _ceiling(workspace: Workspace | None, resource: CountedResource) -> int | None:
+    """How many of `resource` the workspace's plan allows right now, or `None` when the plan does not cap it."""
+    return issue_limit_of(workspace) if isinstance(resource, IssueResource) else limit_for(workspace, resource)
+
+
+def _refuse(
+    workspace: Workspace | None, resource: CountedResource, limit: int, used: int, adding: int
+) -> HTTPException:
+    """The plan's 403 for `adding` more of `resource` on top of the `used` it holds."""
+    if isinstance(resource, IssueResource):
+        return issue_limit_reached(workspace, limit, used, adding)
+    check_limit(workspace, resource, limit)
+    return busy()
+
+
 def _room(
     repositories: Repositories,
     workspace: Workspace | None,
     workspace_id: str,
-    resource: LimitedResource,
+    resource: CountedResource,
     current: PlanUsage,
     adding: int,
 ) -> PlanUsage:
     """The usage row once `adding` more is known to fit, recounting once before refusing with the plan's 403."""
-    limit = limit_for(workspace, resource)
-    if current.used + adding <= limit:
+    limit = _ceiling(workspace, resource)
+    if limit is None:
+        return current
+    idle = isinstance(resource, IssueResource) and time.time() - current.changed_at > IDLE_SECONDS
+    if not idle and current.used + adding <= limit:
         return current
     fresh = reconcile(repositories, workspace_id, resource, current)
     if fresh is not None and fresh.used + adding <= limit:
         return fresh
-    check_limit(workspace, resource, limit)
-    raise busy()
+    raise _refuse(workspace, resource, limit, (fresh or current).used, adding)
 
 
-def ensure_room(repositories: Repositories, workspace_id: str, resource: LimitedResource) -> None:
-    """Refuse up front when the workspace holds its plan's limit of `resource`, without taking a slot.
+def ensure_room(repositories: Repositories, workspace_id: str, resource: CountedResource, adding: int = 1) -> None:
+    """Refuse up front when `adding` more of `resource` would pass the workspace's plan, without taking a slot.
 
     For a write that only leads to a create later, such as an invite, whose
     acceptance is what takes the member slot under the conditional counter.
     """
     workspace = repositories.workspaces.get(workspace_id)
-    _room(repositories, workspace, workspace_id, resource, usage(repositories, workspace_id, resource), 1)
+    if _ceiling(workspace, resource) is None:
+        return
+    _room(repositories, workspace, workspace_id, resource, usage(repositories, workspace_id, resource), adding)
 
 
 def _guest_room(
@@ -157,7 +207,7 @@ def _guest_room(
     workspace: Workspace | None,
     workspace_id: str,
     rule: GuestRule,
-    rows: dict[LimitedResource, PlanUsage],
+    rows: dict[CountedResource, PlanUsage],
 ) -> None:
     """Refuse one more guest past the allowance the seats earn, recounting once before refusing."""
 
@@ -186,7 +236,7 @@ def _counter_writes(
     rule: GuestRule | None,
 ) -> list[dict[str, Any]]:
     """The usage row actions one attempt adds to the transaction, after every cap check passes."""
-    pinned: set[LimitedResource] = set()
+    pinned: set[CountedResource] = set()
     if rule is not None:
         pinned.add(LimitedResource.MEMBERS)
         if rule.pending:
@@ -214,7 +264,7 @@ def _counter_writes(
                 delta.resource.value,
                 used=used,
                 guests=guests,
-                ceiling=limit_for(workspace, delta.resource) if used > 0 else None,
+                ceiling=_ceiling(workspace, delta.resource) if used > 0 else None,
                 version=current.version if delta.resource in pinned else None,
             )
         )
@@ -241,17 +291,23 @@ def commit(
     deltas: Sequence[Delta],
     *,
     guests: GuestRule | None = None,
+    attempts: int = ATTEMPTS,
+    pause: float = 0,
 ) -> None:
     """Write `actions` and move the usage rows by `deltas` in one transaction, within the plan.
 
     Raises the plan's 403 when a delta would pass a cap. Re-raises
     `TransactionCanceled` when one of `actions` failed its own condition, so a
     caller keeps its own conflict handling, and answers a 409 after losing every
-    retry to concurrent changes.
+    retry to concurrent changes. `pause` is the longest wait, in seconds, before
+    the first retry, doubling after each, for a row many callers write at once.
     """
-    workspace = repositories.workspaces.get(workspace_id)
-    for _ in range(ATTEMPTS):
-        writes = _counter_writes(repositories, workspace, workspace_id, deltas, guests)
+    for attempt in range(attempts):
+        if attempt and pause:
+            time.sleep(random.uniform(0, pause * 2 ** (attempt - 1)))  # nosec B311
+        workspace = repositories.workspaces.get(workspace_id)
+        capped = [delta for delta in deltas if _ceiling(workspace, delta.resource) is not None]
+        writes = _counter_writes(repositories, workspace, workspace_id, capped, guests)
         try:
             repositories.counters.transact_write([*actions, *writes])
         except TransactionCanceled as exc:

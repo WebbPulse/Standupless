@@ -320,6 +320,10 @@ class CounterRepository:
             return False
         return True
 
+    def clear_plan_usage(self, workspace_id: str, resource: str) -> None:
+        """Forget one resource's usage row, so the next write that needs it seeds it from a fresh count."""
+        self._repository.delete(self._usage_key(workspace_id, resource))
+
     def reconcile_plan_usage(self, workspace_id: str, resource: str, seen: PlanUsage, used: int, guests: int) -> bool:
         """Replace a usage row with a fresh row count, only if nothing changed it since `seen`.
 
