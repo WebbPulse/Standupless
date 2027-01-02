@@ -9,11 +9,13 @@ import type { IssueListFilters, OrderedIssueRead } from '../api/issues';
 import type { IssueListRead, StatusRead } from '../types/Api';
 import { countedKeysOf, listGroupCount } from './groupTotals';
 import {
+  deltaEffect,
   foldGroupDelta,
   readClosedTotals,
   readGroupRun,
   readGroups,
   readPageRun,
+  recountUnread,
   withGroupRun,
   type GroupedRows,
   type GroupsRead,
@@ -294,6 +296,110 @@ describe('readClosedTotals', () => {
 
     expect(totals).toEqual({ done: { total: 240, totalIsLowerBound: false } });
     listIssues.mockReset();
+  });
+});
+
+describe('deltaEffect', () => {
+  const more = {
+    cursor: 'c1',
+    pages: 1,
+    total: 9,
+    totalIsLowerBound: false,
+    unread: { todo: 8 },
+  };
+  const held = { issues: [issue('a', 'todo')], more };
+
+  it('folds in a change to rows held', () => {
+    expect(deltaEffect(held, [issue('a', 'doing')], [])).toBe('fold');
+    expect(deltaEffect(held, [], ['a'])).toBe('fold');
+  });
+
+  it('recounts for an id that left and is not held', () => {
+    expect(deltaEffect(held, [issue('a', 'doing')], ['z'])).toBe('recount');
+  });
+
+  it('reads again for a changed issue that is not held', () => {
+    expect(deltaEffect(held, [issue('b', 'todo')], ['z'])).toBe('reread');
+  });
+
+  it('folds in anything once the list is whole or holds no group counts', () => {
+    const whole = { ...held, more: { ...more, cursor: null } };
+    const uncounted = { ...held, more: { ...more, unread: null } };
+    expect(deltaEffect(whole, [issue('b', 'todo')], ['z'])).toBe('fold');
+    expect(deltaEffect(uncounted, [issue('b', 'todo')], ['z'])).toBe('fold');
+  });
+});
+
+describe('recountUnread', () => {
+  const more = {
+    cursor: 'c5',
+    pages: 5,
+    total: 9,
+    totalIsLowerBound: false,
+    unread: { todo: 7 },
+  };
+
+  it('takes the rows held off fresh counts and keeps the paging', async () => {
+    listIssues.mockResolvedValueOnce({
+      issues: [issue('a', 'todo')],
+      next_cursor: 'c1',
+      total: 8,
+      total_is_lower_bound: false,
+      status_totals: { todo: 5, doing: 3 },
+    });
+
+    const counted = await recountUnread(
+      'ws-1',
+      QUERY,
+      [issue('a', 'todo'), issue('b', 'doing')],
+      more,
+      signal
+    );
+
+    expect(listIssues.mock.calls).toEqual([['ws-1', { ...QUERY, limit: 1 }]]);
+    expect(counted).toEqual({
+      ...more,
+      total: 8,
+      unread: { todo: 4, doing: 2 },
+    });
+  });
+
+  it('asks for a full read when the list is no longer counted by group', async () => {
+    listIssues.mockResolvedValueOnce({ issues: [], next_cursor: null });
+
+    expect(await recountUnread('ws-1', QUERY, [], more, signal)).toBeNull();
+  });
+
+  it('keeps a Focus list whose counts stand and reads it again when they moved', async () => {
+    const focus: IssueListFilters = { assignee_id: 'me', totals_by: 'focus' };
+    const first = {
+      issues: [issue('a', 'todo')],
+      next_cursor: 'c1',
+      total: 9,
+      group_totals: { urgent: 1, active: 8 },
+      focus_sections: { a: 'urgent' },
+    };
+    listIssues.mockResolvedValue(first);
+    const { issues, paging } = await readPageRun(
+      'ws-1',
+      focus,
+      null,
+      1,
+      1,
+      signal
+    );
+
+    expect(await recountUnread('ws-1', focus, issues, paging, signal)).toBe(
+      paging
+    );
+
+    listIssues.mockResolvedValue({
+      ...first,
+      group_totals: { urgent: 2, active: 7 },
+    });
+    expect(
+      await recountUnread('ws-1', focus, issues, paging, signal)
+    ).toBeNull();
   });
 });
 
