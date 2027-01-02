@@ -41,6 +41,7 @@ from urllib.parse import quote
 
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common import issue_usage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.change_source import GITHUB
 from app.common.comment_anchors import quoted_passage
@@ -378,7 +379,7 @@ def import_issue(
         created_by=created_by,
     )
     apply_sla(repositories, None, issue)
-    repositories.issues.create(issue)
+    issue_usage.create(repositories, issue)
     repositories.activity.record(
         build_activity(workspace_id, config.team_id, issue.issue_id, created_by, "created", actor_kind="github")
     )

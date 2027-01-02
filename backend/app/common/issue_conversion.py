@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from app.common import issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.issues import TEMPLATE_SUB_ISSUE_KEYS_MAX, TITLE_MAX, IssueCreate, PriorityField
@@ -101,9 +102,12 @@ def duplicate_issue(
     there, as their own new issue would. With `include_sub_issues` every live
     sub-issue is copied under the copy in the same order, keeping its own title.
     A copy is the original's fields, so it never takes a parent's cycle or
-    assignee the way a new sub-issue does.
+    assignee the way a new sub-issue does. A capped workspace without room for the
+    whole copy is refused before any of it is written.
     """
     children = sub_issues_to_copy(repositories, context.workspace_id, issue) if include_sub_issues else []
+    if children:
+        issue_usage.require_room(repositories, context.workspace_id, 1 + len(children))
     payload = _copy_payload(issue, title=duplicate_title(issue.title), parent_id=issue.parent_id, sort_order=None)
     copy = create_issue(repositories, context, payload, inherit=False)
     for child in children:

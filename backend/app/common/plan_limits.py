@@ -11,9 +11,9 @@ Storage and guests are checked here too but are not `LimitedResource`s: storage
 is a byte total the discussion domain keeps as a counter, and the guest ceiling
 scales with the paid seats, so each has its own check with the same refusal.
 
-Issues are not limited here. Nothing holds a live issue count: the per-team
-counter only ever grows, so it counts deleted issues and allocation gaps, and a
-true count means reading every issue row.
+Issues are an `IssueResource` of their own because most plans have no issue cap at
+all: `issue_limit_of` answers `None` for them, and only a capped workspace keeps
+an issue count. `app.common.issue_usage` is the one place that adds or frees one.
 
 Until `BILLING_ENABLED` is on there is no way to upgrade, so the free plan keeps
 the generous `PREVIEW_FREE_LIMITS` and the launch numbers wait in `PLAN_LIMITS`.
@@ -51,6 +51,12 @@ class LimitedResource(StrEnum):
     WEBHOOKS = "webhooks"
     API_KEYS = "api_keys"
     AGENTS = "agents"
+
+
+class IssueResource(StrEnum):
+    """The unarchived issue count, capped only where `issue_limit_of` answers a number."""
+
+    ISSUES = "issues"
 
 
 RESOURCE_NOUNS: Mapping[LimitedResource, str] = {
@@ -354,6 +360,40 @@ def check_limit(workspace: Workspace | str | None, resource: LimitedResource, cu
         limit,
         f"This workspace has reached its {plan} plan limit of {_counted(limit, resource)}. Remove one to make room.",
     )
+
+
+def issue_limit_message(limit: int, used: int, adding: int = 1) -> str:
+    """The sentence a refused issue carries, which every client shows as it is.
+
+    A write adding several issues at once can be refused with some room left, so
+    it names how many were asked for and how many fit.
+    """
+    left = limit - used
+    if left <= 0:
+        return f"This workspace has reached its limit of {limit} issues. Archive or delete issues to make room."
+    return (
+        f"This needs room for {adding} issues and this workspace has room for {left}. "
+        f"Its limit is {limit} issues. Archive or delete issues to make room."
+    )
+
+
+def issue_limit_reached(workspace: Workspace | str | None, limit: int, used: int, adding: int = 1) -> HTTPException:
+    """The 403 for `adding` issues to a workspace holding `used` of its plan's limit."""
+    message = issue_limit_message(limit, used, adding)
+    return plan_limit_reached(plan_of(workspace), IssueResource.ISSUES.value, limit, message)
+
+
+def is_plan_limit(exc: HTTPException) -> bool:
+    """Whether an error is a plan ceiling's refusal rather than a permission or validation one."""
+    detail: object = exc.detail
+    return isinstance(detail, dict) and detail.get("error_code") == PLAN_LIMIT_REACHED
+
+
+def refusal_text(exc: HTTPException, otherwise: str) -> str:
+    """A plan ceiling's own sentence for a reply that is not HTTP, or `otherwise` for any other error."""
+    detail: object = exc.detail
+    message = detail.get("message") if isinstance(detail, dict) and is_plan_limit(exc) else None
+    return message if isinstance(message, str) else otherwise
 
 
 def check_storage(workspace: Workspace | str | None, used_bytes: int, adding_bytes: int) -> None:
