@@ -46,7 +46,7 @@ from typing import Any, Callable, Optional
 from fastapi import HTTPException
 from webbpulse.dynamodb import ConditionFailed, new_ulid
 
-from app.common import issue_import
+from app.common import issue_import, issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.csv_import import parse_priority, status_category
@@ -744,7 +744,7 @@ class IssueWriter:
         )
         apply_sla(repositories, None, row)
         try:
-            created = repositories.issues.create(row)
+            created = issue_usage.create(repositories, row)
         except ConditionFailed:
             return issue_id
         repositories.activity.record(

@@ -41,7 +41,7 @@ from webbpulse.integrations.github import (
     GitHubUnauthorized,
 )
 
-from app.common import issue_import
+from app.common import issue_import, issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
@@ -322,7 +322,7 @@ def _write_issue(
     )
     apply_sla(repositories, None, issue)
     try:
-        created = repositories.issues.create(issue)
+        created = issue_usage.create(repositories, issue)
     except ConditionFailed:
         return issue_id
     repositories.activity.record(

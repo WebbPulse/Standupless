@@ -82,6 +82,9 @@ def grant(
     updated = repositories.workspaces.set_comp_grant(workspace.id, plan=plan, reason=reason, expires_at=expires_at)
     if updated is None:
         return NOT_FOUND
+    from app.common import issue_usage
+
+    issue_usage.clear_on_plan_change(repositories, workspace, updated)
     _audit(repositories, workspace, before, updated.effective_plan(), True)
     return GRANTED
 
@@ -99,6 +102,9 @@ def revoke(repositories: Any, slug: str, *, dry_run: bool) -> str:
     updated = repositories.workspaces.clear_comp_grant(workspace.id)
     if updated is None:
         return NOT_FOUND
+    from app.common import issue_usage
+
+    issue_usage.clear_on_plan_change(repositories, workspace, updated)
     _audit(repositories, workspace, before, updated.effective_plan(), False)
     return REVOKED
 

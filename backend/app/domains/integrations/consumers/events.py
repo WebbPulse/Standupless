@@ -488,6 +488,8 @@ def _handle_pull_request(
     if not found:
         _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=False)
         pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, [])
+        if repositories.github.list_links_for_pr(workspace_id, node_id, limit=1):
+            _enqueue_writeback(workspace_id, repository, pull_request, [], [])
         refresh_for_pr(repositories, workspace_id, node_id)
         return True
 
@@ -500,6 +502,8 @@ def _handle_pull_request(
     if not issues:
         _record_pull_request(repositories, workspace_id, body, node_id, pr_updated_ms, create=False)
         pr_labels.after_delivery(repositories, workspace_id, body, node_id, pr_updated_ms, [])
+        if repositories.github.list_links_for_pr(workspace_id, node_id, limit=1):
+            _enqueue_writeback(workspace_id, repository, pull_request, [], [])
         refresh_for_pr(repositories, workspace_id, node_id)
         return True
 
@@ -1601,7 +1605,8 @@ def _enqueue_writeback(
 
     Enqueued rather than called here so that a GitHub outage retries the write-back
     alone, without replaying the linking and the transitions that already
-    succeeded.
+    succeeded. A pull request that no longer names an issue is queued with no keys,
+    after its links are detached, so its comment stops listing them.
     """
     from webbpulse.events import EventEnvelope, enqueue
 

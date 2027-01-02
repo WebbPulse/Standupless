@@ -203,6 +203,12 @@ THREAD_GITHUB_PREFIX = "thrgh#"
 WRITE_BACK_CLAIM_RETENTION_SECONDS = 24 * 3600
 """How long a claim whose job died is kept before the table's TTL removes it."""
 
+WRITE_BACK_RETENTION_SECONDS = 90 * 24 * 3600
+"""How long a pull request's last write-back is remembered after it was written."""
+
+WRITE_BACK_CHECKS_MAX = 20
+"""How many of a pull request's commits are remembered as carrying the check run."""
+
 DISPATCH_SLOTS_KEY = "dispatch#slots"
 """The one row per workspace holding the leases on its in-flight webhook attempts."""
 
@@ -278,6 +284,11 @@ def backlink_key(issue_id: str) -> str:
 def write_back_key(repository_id: str, number: int) -> str:
     """The sort key of the claim on one pull request's linked issues comment."""
     return f"{WRITE_BACK_PREFIX}{repository_id}#{number}"
+
+
+def written_back_key(repository_id: str, number: int) -> str:
+    """The sort key of what was last written back to one pull request."""
+    return f"{write_back_key(repository_id, number)}#written"
 
 
 def label_sync_prefix(repository_id: str) -> str:
@@ -400,9 +411,9 @@ LINK_FLAGS: tuple[Literal["release_noted", "close_deferred"], ...] = ("release_n
 class IssueLink(BaseModel):
     """One pull request linked to one issue.
 
-    `applied_status_id` and `comment_id` are what make the write-back skippable on
-    a retry: a job that finds the state it was about to set already recorded does
-    nothing rather than posting a second comment.
+    `comment_id` and `check_run_id` were saved by write-backs before `WriteBack`
+    rows existed. Only `comment_id` is still read, to edit the comment of a pull
+    request that has no such row yet.
 
     `pr_updated_ms` is the pull request's own `updated_at` as of the delivery that
     wrote the row, in epoch milliseconds. It is what `put_link` orders on, so a late
@@ -479,6 +490,47 @@ class IssueLink(BaseModel):
     ci_state: str = "none"
     linked_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class WrittenCheck(BaseModel):
+    """One commit the check run was set on, and the issue keys it lists.
+
+    `keys` is `None` from just before GitHub is asked to set the check run until its
+    answer is saved, so a lost answer is never taken for a finished write.
+    """
+
+    head_sha: str
+    keys: list[str] | None
+
+
+class WriteBack(BaseModel):
+    """What was last written back to one pull request, which is what a later job compares with.
+
+    `keys` are the issues the comment lists, or `None` when that is not known: for a
+    comment posted before this row existed, and from just before a write to GitHub
+    until its answer is saved. An empty list with no `comment_id` means the pull
+    request was searched and has no comment. `checks` holds the commits that
+    carry the check run, oldest first, because a check run belongs to one commit
+    and a push leaves the new head without one.
+    """
+
+    workspace_id: str
+    github_key: str
+    comment_id: str | None = None
+    keys: list[str] | None = None
+    checks: list[WrittenCheck] = Field(default_factory=list)
+    updated_at: datetime = Field(default_factory=utc_now)
+    expires_at: int = 0
+
+    def check_on(self, head_sha: str) -> WrittenCheck | None:
+        """The check run remembered for one commit, or `None` when there is none."""
+        return next((check for check in self.checks if check.head_sha == head_sha), None)
+
+    def with_check(self, head_sha: str, keys: Sequence[str] | None) -> "WriteBack":
+        """This row with one commit's check run recorded, forgetting the oldest commits past the limit."""
+        others = [check for check in self.checks if check.head_sha != head_sha]
+        checks = [*others, WrittenCheck(head_sha=head_sha, keys=None if keys is None else list(keys))]
+        return self.model_copy(update={"checks": checks[-WRITE_BACK_CHECKS_MAX:]})
 
 
 class ReviewEntry(BaseModel):
@@ -1105,30 +1157,20 @@ class GithubRepository:
             return None
         return IssueLink.model_validate(dict(item)) if item is not None else None
 
-    def save_write_back(self, workspace_id: str, link_id: str, **ids: str | None) -> bool:
-        """Save the ids of what a write-back wrote on one link, unless the link was detached meanwhile.
+    def get_write_back(self, workspace_id: str, repository_id: str, number: int) -> WriteBack | None:
+        """What was last written back to one pull request, read strongly consistent, or `None`."""
+        key = {"workspace_id": workspace_id, "github_key": written_back_key(repository_id, number)}
+        item = self._repository.get(key, consistent=True)
+        return WriteBack.model_validate(dict(item)) if item is not None else None
 
-        A detached link that carried the ids would look written back if its issue
-        were named again.
-
-        Args:
-            workspace_id: The workspace the link belongs to.
-            link_id: The link, as `<pr node id>#<issue id>`.
-            ids: The `comment_id` and `check_run_id` to save.
-
-        Returns:
-            Whether the link was still attached and now carries the ids.
-        """
-        attached = Attr("detached").not_exists() | Attr("detached").eq(False)
-        try:
-            self._repository.set_attributes(
-                {"workspace_id": workspace_id, "github_key": link_key(link_id)},
-                {**ids, "updated_at": utc_now().isoformat()},
-                condition=Attr("link_id").exists() & attached,
-            )
-        except ConditionFailed:
-            return False
-        return True
+    def save_write_back(self, row: WriteBack) -> WriteBack:
+        """Store what a write-back wrote, called only while its claim on the pull request is held."""
+        now = utc_now()
+        saved = row.model_copy(
+            update={"updated_at": now, "expires_at": int(now.timestamp()) + WRITE_BACK_RETENTION_SECONDS}
+        )
+        self._repository.put(as_item(saved))
+        return saved
 
     def claim_write_back(
         self, workspace_id: str, repository_id: str, number: int, *, stale_before: datetime
@@ -1258,6 +1300,61 @@ class GithubRepository:
         except ConditionFailed:
             return False
         return True
+
+    def merge_pr_check(
+        self, state: PullRequestState, sha: str, name: str, entry: CheckEntry
+    ) -> PullRequestState | None:
+        """Write one check of one tracked commit without replacing the rest of the row.
+
+        Checks of different names never conflict, so a burst of them on one pull
+        request needs no retry between them. The version still moves, so a racing
+        `save_pr_state` loses and folds the check in rather than erasing it.
+
+        Args:
+            state: The row the check belongs to, read for its key only.
+            sha: The commit the check ran on, which the stored row must already track.
+            name: The check's name.
+            entry: The run to record.
+
+        Returns:
+            The row as stored after the write, or `None` when the stored row does not
+            track the commit or already holds a newer run of the check.
+        """
+        item_key = {"workspace_id": state.workspace_id, "github_key": state.github_key}
+        newer = "#checks.#sha.#name.#run < :run"
+        same_run = (
+            "#checks.#sha.#name.#run = :run AND (#checks.#sha.#name.#status <> :completed OR :status = :completed)"
+        )
+        try:
+            item = self._repository.update(
+                item_key,
+                update_expression="SET #checks.#sha.#name = :entry, #updated = :updated ADD #version :one",
+                expression_names={
+                    "#checks": "checks",
+                    "#sha": sha,
+                    "#name": name,
+                    "#run": "check_run_id",
+                    "#status": "status",
+                    "#updated": "updated_at",
+                    "#version": "version",
+                },
+                expression_values={
+                    ":entry": entry.model_dump(mode="json"),
+                    ":run": entry.check_run_id,
+                    ":status": entry.status,
+                    ":completed": "completed",
+                    ":updated": utc_now().isoformat(),
+                    ":one": 1,
+                },
+                condition=(
+                    "attribute_exists(#checks.#sha) AND "
+                    f"(attribute_not_exists(#checks.#sha.#name) OR {newer} OR ({same_run}))"
+                ),
+                return_values="ALL_NEW",
+            )
+        except ConditionFailed:
+            return None
+        return PullRequestState.model_validate(dict(item)) if item is not None else None
 
     def get_pr_states(self, workspace_id: str, keys: Sequence[tuple[str, int]]) -> list[PullRequestState]:
         """The named pull requests' state rows that exist, by repository id and number."""

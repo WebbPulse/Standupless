@@ -28,6 +28,7 @@ from app.common.api.schemas.issues import TITLE_MAX, IssueCreate
 from app.common.db.dynamo.slack import SlackInstallation
 from app.common.issue_privacy import can_see_issue
 from app.common.issue_writes import create_issue
+from app.common.plan_limits import refusal_text
 from app.domains.integrations.channels.messages import clip, slack_escape
 from app.domains.integrations.chat import issues as chat_issues
 from app.domains.integrations.slack import install, people, threads
@@ -362,8 +363,8 @@ def submit_create(repositories: Repositories, installation: SlackInstallation, p
         return _errors({TITLE_BLOCK: f"A title is 1 to {TITLE_MAX} characters."})
     try:
         issue = create_issue(repositories, context, payload_in)
-    except HTTPException:
-        return _errors({TEAM_BLOCK: "You cannot create issues in this team."})
+    except HTTPException as exc:
+        return _errors({TEAM_BLOCK: refusal_text(exc, "You cannot create issues in this team.")})
     _log.info("Created an issue from Slack.", extra={"event": "integrations.slack.issue_created"})
     if isinstance(metadata, Mapping):
         threads.pair(

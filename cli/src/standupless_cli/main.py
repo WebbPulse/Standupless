@@ -1204,7 +1204,7 @@ def team_create(
         typer.Option("--estimate-scale", help="How issues are estimated. A sub-team takes its parent's."),
     ] = None,
     private: Annotated[
-        bool, typer.Option("--private", help="Only members see the team. Needs the Business plan.")
+        bool, typer.Option("--private", help="Only members see the team. Needs a plan with private teams.")
     ] = False,
     as_json: JsonFlag = False,
 ) -> None:
@@ -1269,7 +1269,7 @@ def team_update(
         bool | None,
         typer.Option(
             "--private/--public",
-            help="Make the team private to its members, or open to the workspace. Private needs the Business plan.",
+            help="Make the team private, which needs a plan with private teams, or open to the workspace.",
         ),
     ] = None,
     estimate_scale: Annotated[

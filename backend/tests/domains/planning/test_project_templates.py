@@ -17,8 +17,10 @@ from typing import Any, Iterator
 import pytest
 from fastapi.testclient import TestClient
 
+from app.common import plan_limits
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
+from app.common.core.config import settings
 from tests.domains.helpers import ADMIN, MEMBER, OWNER, sign_in
 from tests.domains.planning.conftest import OTHER_TEAM, TEAM
 
@@ -279,6 +281,30 @@ def test_a_template_issue_the_rules_refuse_is_reported_in_the_answer(
     project_id = response.json()["project_id"]
     titles = {row.title for row in repositories.issues.iter_for_project(workspace, TEAM, project_id)}
     assert titles == {"Top", "Child"}
+
+
+def test_template_issues_past_the_issue_limit_are_named_and_the_project_is_kept(
+    client: TestClient, teams: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capped workspace gets the project and the issues that fit, and every one left out is named."""
+    sign_in(teams, OWNER)
+    template = _save(teams, workspace, project=BLUEPRINT)
+    sign_in(client, OWNER)
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    monkeypatch.setattr(plan_limits, "PRO_ERA_FREE_ISSUES", repositories.issues.count_live(workspace) + 1)
+
+    response = client.post(
+        f"{_base(workspace)}/projects", json={"team_ids": [TEAM], "name": "Launch", "template_id": template["id"]}
+    )
+
+    assert response.status_code == 201, response.text
+    skipped = response.json()["skipped_template_issues"]
+    assert [row["title"] for row in skipped] == ["Review the plan", "Announce"]
+    assert all("limit" in row["reason"] for row in skipped)
+    project_id = response.json()["project_id"]
+    titles = {row.title for row in repositories.issues.iter_for_project(workspace, TEAM, project_id)}
+    assert titles == {"Write the plan"}
 
 
 def test_a_project_created_without_a_template_reports_no_skipped_issues(client: TestClient, workspace: str) -> None:

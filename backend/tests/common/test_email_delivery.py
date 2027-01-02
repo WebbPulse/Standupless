@@ -129,3 +129,34 @@ def test_a_refused_send_logs_the_error_code_and_never_the_address(caplog: pytest
     assert record.error_code == "MessageRejected"
     assert not hasattr(record, "detail")
     assert "allowed@example.com" not in caplog.text
+
+
+class _RecordingSesClient:
+    """An SES client stand-in that keeps each request it is sent."""
+
+    def __init__(self) -> None:
+        """Start with no requests."""
+        self.requests: list[dict[str, object]] = []
+
+    def send_email(self, **request: object) -> dict[str, str]:
+        """Keep the request and answer as SES does."""
+        self.requests.append(request)
+        return {"MessageId": "message-1"}
+
+
+def test_mail_goes_out_under_the_product_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mail client shows the product beside the address, not the bare mailbox name."""
+    client = _RecordingSesClient()
+    monkeypatch.setattr(settings, "EMAIL_ENABLED", True)
+    monkeypatch.setattr(settings, "EMAIL_FROM", "no-reply@example.com")
+    monkeypatch.setattr("boto3.client", lambda *args, **kwargs: client)
+    monkeypatch.setattr("app.common.email.delivery.capped", lambda sender: sender)
+    reset_email_sender(None)
+    try:
+        assert deliver(message(), event="tests.email") is True
+    finally:
+        reset_email_sender(None)
+
+    assert [request["FromEmailAddress"] for request in client.requests] == [
+        f"{settings.PROJECT_NAME} <no-reply@example.com>"
+    ]
