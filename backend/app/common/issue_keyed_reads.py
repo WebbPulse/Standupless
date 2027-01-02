@@ -7,9 +7,9 @@ read by those ids directly. Reading it touches only that person's issues, where 
 to fan out across every visible team, and the workspace being the index range key
 keeps another tenant's rows out of the read itself.
 
-A list scoped to named projects, as the project page asks for, reads each team's
-partition of the sparse project index for those projects, so it touches only the
-projects' own issues rather than merging every team's whole updated order.
+A list scoped to named projects, as the project page asks for, reads each project's
+issues whole with one key read a project, and keeps those of the teams the caller
+may list, so its cost does not grow with the number of teams in the workspace.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ a project the walk could list whole is still listed whole.
 PROJECT_READ_MAX_PROJECTS = 10
 """The most projects a list may name and still be read through the project index.
 
-Each named project costs one query a team, so a wider filter fans out as before.
+Each named project is read whole, so a wider filter walks the teams instead.
 """
 
 
@@ -166,10 +166,10 @@ def project_rows(
     Only a filter whose every condition must hold and whose project values are all
     concrete projects qualifies: `none` lists issues outside every project, which
     the sparse index does not hold, and a filter matching `any` condition reaches
-    past the projects. Each team and project is one key read of the project index,
-    run concurrently, so the cost follows the projects' issues and the team count
-    rather than every team's whole history. The remaining filters still run on
-    the rows afterwards.
+    past the projects. Each project is one key read, run concurrently, so the cost
+    follows the projects' issues alone. An issue whose team has since left the
+    project is still listed, and one in a team the caller may not list is dropped
+    before anything is capped. The remaining filters still run on the rows afterwards.
 
     Args:
         repositories: The request's repository bundle.
@@ -190,8 +190,9 @@ def project_rows(
     ):
         return None
     reads = [
-        partial(repositories.issues.iter_for_project, workspace_id, team_id, project_id, max_items=PROJECT_READ_CAP)
-        for team_id in teams
+        partial(
+            repositories.issues.iter_for_project_in_teams, workspace_id, project_id, teams, max_items=PROJECT_READ_CAP
+        )
         for project_id in projects
     ]
     rows = [issue for found in gather_reads(reads) for issue in found][:PROJECT_READ_CAP]

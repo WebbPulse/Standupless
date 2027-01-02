@@ -15,6 +15,7 @@ index sparse: an unassigned issue costs nothing in `ws_assignee-updated_at-index
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any, Callable, Collection, Iterable, Iterator, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
@@ -40,6 +41,10 @@ PARENT_CREATED_INDEX = "ws_parent-created_at-index"
 CREATOR_INDEX = "created_by-workspace_id-index"
 
 PROJECT_INDEX = "ws_team-project_id-index"
+
+PROJECT_WORKSPACE_INDEX = "project_id-workspace_id-index"
+"""Every issue of one project, across its teams and deleted ones included."""
+
 CYCLE_INDEX = "ws_team-cycle_id-index"
 
 CHANGED_INDEX = "ws_team-changed_at-index"
@@ -1493,6 +1498,41 @@ class IssueRepository:
             max_items=max_items,
         )
         return [as_issue(item) for item in items]
+
+    def iter_for_project_in_teams(
+        self, workspace_id: str, project_id: str, team_ids: Collection[str], *, max_items: int
+    ) -> list[Issue]:
+        """Up to `max_items` live or archived issues of one project that sit in the named teams.
+
+        One key read of the whole project, whatever the number of teams, matched to
+        the workspace by the key. The index also holds deleted issues and issues of
+        teams not named, so both are dropped here, and only the issues kept count
+        towards `max_items`: rows the caller may not see never crowd out ones it may.
+
+        Args:
+            workspace_id: The workspace read.
+            project_id: The project whose issues are read.
+            team_ids: The teams whose issues are kept, those the caller may list.
+            max_items: The most issues to answer.
+
+        Returns:
+            The issues kept, in index order.
+        """
+        allowed = frozenset(team_ids)
+        if not workspace_id or not project_id or not allowed or max_items <= 0:
+            return []
+        source = page_source(
+            self._repository.table.query,
+            KeyConditionExpression=Key("project_id").eq(project_id) & Key("workspace_id").eq(workspace_id),
+            IndexName=PROJECT_WORKSPACE_INDEX,
+            Limit=TEAM_READ_PAGE,
+        )
+        kept = (
+            item
+            for item in iter_all(source, reason="lookup-without-index")
+            if item.get("team_id") in allowed and item.get("deleted_at") is None
+        )
+        return [as_issue(item) for item in islice(kept, max_items)]
 
     def iter_with_any_project(self, workspace_id: str, team_id: str, *, max_items: int) -> list[Issue]:
         """Up to `max_items` issues of one team attached to any project.
