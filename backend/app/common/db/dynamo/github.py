@@ -193,12 +193,16 @@ GITHUB_ISSUE_PREFIX = "ghissue#"
 COMMENT_SYNC_PREFIX = "cmtsync#"
 GITHUB_COMMENT_PREFIX = "ghcomment#"
 BACKLINK_PREFIX = "backlink#"
+WRITE_BACK_PREFIX = "writeback#"
 LABEL_SYNC_PREFIX = "labelsync#"
 LABEL_SET_KEY = "labelset#settings"
 """The one row per workspace holding its workspace label set opt-in."""
 THREAD_TARGET_PREFIX = "thrtarget#"
 THREAD_COMMENT_PREFIX = "thrcmt#"
 THREAD_GITHUB_PREFIX = "thrgh#"
+WRITE_BACK_CLAIM_RETENTION_SECONDS = 24 * 3600
+"""How long a claim whose job died is kept before the table's TTL removes it."""
+
 DISPATCH_SLOTS_KEY = "dispatch#slots"
 """The one row per workspace holding the leases on its in-flight webhook attempts."""
 
@@ -221,6 +225,7 @@ SYNC_PREFIXES: tuple[str, ...] = (
     COMMENT_SYNC_PREFIX,
     GITHUB_COMMENT_PREFIX,
     BACKLINK_PREFIX,
+    WRITE_BACK_PREFIX,
     LABEL_SYNC_PREFIX,
     THREAD_TARGET_PREFIX,
     THREAD_COMMENT_PREFIX,
@@ -268,6 +273,11 @@ def github_comment_key(github_comment_id: str) -> str:
 def backlink_key(issue_id: str) -> str:
     """The sort key of the App's backlink comment on the GitHub issue one issue syncs with."""
     return f"{BACKLINK_PREFIX}{issue_id}"
+
+
+def write_back_key(repository_id: str, number: int) -> str:
+    """The sort key of the claim on one pull request's linked issues comment."""
+    return f"{WRITE_BACK_PREFIX}{repository_id}#{number}"
 
 
 def label_sync_prefix(repository_id: str) -> str:
@@ -1094,6 +1104,73 @@ class GithubRepository:
         except ConditionFailed:
             return None
         return IssueLink.model_validate(dict(item)) if item is not None else None
+
+    def save_write_back(self, workspace_id: str, link_id: str, **ids: str | None) -> bool:
+        """Save the ids of what a write-back wrote on one link, unless the link was detached meanwhile.
+
+        A detached link that carried the ids would look written back if its issue
+        were named again.
+
+        Args:
+            workspace_id: The workspace the link belongs to.
+            link_id: The link, as `<pr node id>#<issue id>`.
+            ids: The `comment_id` and `check_run_id` to save.
+
+        Returns:
+            Whether the link was still attached and now carries the ids.
+        """
+        attached = Attr("detached").not_exists() | Attr("detached").eq(False)
+        try:
+            self._repository.set_attributes(
+                {"workspace_id": workspace_id, "github_key": link_key(link_id)},
+                {**ids, "updated_at": utc_now().isoformat()},
+                condition=Attr("link_id").exists() & attached,
+            )
+        except ConditionFailed:
+            return False
+        return True
+
+    def claim_write_back(
+        self, workspace_id: str, repository_id: str, number: int, *, stale_before: datetime
+    ) -> str | None:
+        """Take the right to write one pull request's linked issues comment and check run.
+
+        Args:
+            workspace_id: The workspace writing back.
+            repository_id: GitHub's id of the repository.
+            number: The pull request's number.
+            stale_before: A claim taken before this moment is taken over, so a job
+                that died does not hold the pull request forever.
+
+        Returns:
+            The token `release_write_back` needs, or `None` while another job holds the claim.
+        """
+        now = utc_now()
+        token = new_ulid()
+        try:
+            self._repository.put(
+                {
+                    "workspace_id": workspace_id,
+                    "github_key": write_back_key(repository_id, number),
+                    "token": token,
+                    "claimed_at": _stored_time(now),
+                    "expires_at": int(now.timestamp()) + WRITE_BACK_CLAIM_RETENTION_SECONDS,
+                },
+                condition=Attr("github_key").not_exists() | Attr("claimed_at").lt(_stored_time(stale_before)),
+            )
+        except ConditionFailed:
+            return None
+        return token
+
+    def release_write_back(self, workspace_id: str, repository_id: str, number: int, token: str) -> None:
+        """Free a claim this caller took, leaving it alone when another job has taken it over."""
+        try:
+            self._repository.delete(
+                {"workspace_id": workspace_id, "github_key": write_back_key(repository_id, number)},
+                condition=Attr("token").eq(token),
+            )
+        except ConditionFailed:
+            return
 
     def claim_release_note(self, workspace_id: str, link_id: str) -> bool:
         """Mark one link as having recorded its release hold, unless it already has.
