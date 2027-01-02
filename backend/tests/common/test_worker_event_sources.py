@@ -1,7 +1,8 @@
-"""Every queue moved onto the backend workers names an alias that serves it.
+"""Every queue and stream moved onto the backend workers names an alias that serves it.
 
 An event source mapping moves from a per-domain image function to a worker alias by
-listing its consumer in `backend_queue_consumers` (`terraform/lambda_backend.tf`). A name
+listing its consumer in `backend_queue_consumers` or `backend_stream_consumers`
+(`terraform/lambda_backend.tf`). A name
 the worker does not route, or a worker that can outlive the queue's visibility timeout,
 would only show up once messages fail or are delivered twice. The Terraform is read as
 text, the way `test_backend_role_grants.py` reads it, so nothing here needs the terraform
@@ -163,7 +164,11 @@ def test_the_mappings_are_retargeted_in_place() -> None:
     """The mappings keep their address on the image function's module and change only the target."""
     source = _source("lambda_domains.tf")
 
-    assert "function_name = lookup(local.backend_queue_targets, each.key, null)" in source
+    assert (
+        len(re.findall(r"function_name\s+= lookup\(local\.backend_event_source_targets, each\.key, null\)", source))
+        == 2
+    )
+    assert "local.lambda_domain_stream_sources[each.key] : key => merge(source, {" in source
     assert "local.lambda_domain_sqs_sources[each.key] : key => merge(source, {" in source
 
 
@@ -176,3 +181,32 @@ def test_the_worker_role_reads_the_moved_queues() -> None:
     for action in ("sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"):
         assert f'"{action}"' in statement.group(1)
     assert "local.backend_queue_source_arns" in statement.group(1)
+
+
+def test_every_consumer_with_a_stream_is_moved_to_a_routed_alias() -> None:
+    """The moved list is every stream consumer the catalog declares, and each alias has a route.
+
+    A consumer added to `lambda_domain_stream_sources` but left off the list would keep
+    its mapping on an image function that STUP-1211 deletes.
+    """
+    consumers = _list(_source("lambda_backend.tf"), "backend_stream_consumers")
+    sources = re.search(r"^  lambda_domain_stream_sources = \{(.*?)^  \}", _source("lambda_domains.tf"), re.S | re.M)
+
+    assert sources, "lambda_domains.tf declares no lambda_domain_stream_sources"
+    assert sorted(consumers) == sorted(set(re.findall(r'name == "([^"]+)"', sources.group(1))))
+    aliases = {"issues-rollup" if name == "issues" else name.removesuffix("-consumer") for name in consumers}
+    assert aliases <= set(WORKER_ROUTES)
+
+
+def test_the_worker_role_reads_the_moved_streams_and_parks_their_failures() -> None:
+    """The worker role can poll the streams and send a given-up batch to its dead letter queue."""
+    source = _source("lambda_backend_roles.tf")
+    read = re.search(r'Sid\s+= "ReadTheConsumedStreams"(.*?)\},', source, re.S)
+    park = re.search(r'Sid\s+= "ParkFailedStreamRecords"(.*?)\},', source, re.S)
+
+    assert read, "the worker role has no grant on the consumed streams"
+    assert park, "the worker role cannot park failed stream records"
+    for action in ("DescribeStream", "GetRecords", "GetShardIterator", "ListStreams"):
+        assert f'"dynamodb:{action}"' in read.group(1)
+    assert "local.backend_stream_source_arns" in read.group(1)
+    assert "local.backend_stream_failure_arns" in park.group(1)

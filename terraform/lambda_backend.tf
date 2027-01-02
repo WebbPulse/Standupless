@@ -46,10 +46,26 @@ locals {
     for name in local.backend_queue_consumers : [for source in values(lookup(local.lambda_domain_sqs_sources, name, {})) : source.queue_arn]
   ]))) : []
 
-  backend_queue_targets = local.backend_enabled ? merge([
+  backend_stream_consumers = [
+    "issues",
+    "planning-rollup-consumer",
+    "views-notify-consumer",
+    "views-search-consumer",
+    "integrations-stream-consumer",
+  ]
+
+  backend_stream_source_arns = local.backend_enabled ? sort(distinct(flatten([
+    for name in local.backend_stream_consumers : [for source in values(lookup(local.lambda_domain_stream_sources, name, {})) : source.stream_arn]
+  ]))) : []
+
+  backend_stream_failure_arns = local.backend_enabled ? [
+    for name in sort(local.backend_stream_consumers) : aws_sqs_queue.stream_failures[name].arn if contains(local.stream_consumers, name)
+  ] : []
+
+  backend_event_source_targets = local.backend_enabled ? merge([
     for worker, names in local.backend_worker_functions : {
       for name in names : name => module.backend[0].workers[worker].extra_alias_arns[lookup(local.backend_worker_alias_overrides, name, trimsuffix(name, "-consumer"))]
-      if contains(local.backend_queue_consumers, name)
+      if contains(concat(local.backend_queue_consumers, local.backend_stream_consumers), name)
     }
   ]...) : {}
 }
