@@ -13,6 +13,7 @@ describe('openingFence', () => {
     ['````ts', '````', 'ts'],
     ['  ~~~~~ objective-c ', '~~~~~', 'objective-c'],
     ['```c#', '```', 'c#'],
+    ['\t```ts', '```', 'ts'],
     ['```ts title="a b"', '```', 'ts'],
     ['~~~a`b', '~~~', 'a`b'],
   ])('reads %s', (line, mark, language) => {
@@ -28,6 +29,7 @@ describe('closesFence', () => {
   it.each([
     ['````', '````', true],
     ['  ````` ', '````', true],
+    ['\t````', '````', true],
     ['```', '````', false],
     ['~~~~', '````', false],
     ['````ts', '````', false],

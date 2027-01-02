@@ -269,6 +269,13 @@ describe('parseMarkdown', () => {
     ]);
   });
 
+  it('closes a fence indented by a tab', () => {
+    expect(parseMarkdown('\t```\nx\n\t```\n\ny')).toEqual([
+      { type: 'code', language: '', value: 'x' },
+      { type: 'paragraph', children: [{ type: 'text', value: 'y' }] },
+    ]);
+  });
+
   it('leaves an unclosed fence running to the end', () => {
     expect(parseMarkdown('```\nopen')).toEqual([
       { type: 'code', language: '', value: 'open' },

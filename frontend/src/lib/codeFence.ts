@@ -15,7 +15,7 @@ export interface OpeningFence {
 }
 
 const OPENING = /^\s{0,3}(`{3,}|~{3,})\s*(.*)$/s;
-const CLOSING = /^ {0,3}(`{3,}|~{3,})\s*$/;
+const CLOSING = /^\s{0,3}(`{3,}|~{3,})\s*$/;
 
 /**
  * The fence a line opens a code block with, or null. Backticks with another
