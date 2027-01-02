@@ -3,6 +3,7 @@ package dev.standupless.api.http
 import dev.standupless.api.AccessToken
 import dev.standupless.api.AccessTokenSource
 import dev.standupless.api.ApiException
+import dev.standupless.api.RefreshException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -97,7 +98,8 @@ internal class SessionTokens(
                 read()
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                throw ApiException.TokenUnavailable(error.javaClass.name)
+                val isOffline = error is RefreshException.NoAnswer
+                throw ApiException.TokenUnavailable(error.javaClass.name, isOffline)
             }
         if (token != null && token.sessionId != sessionId) throw ApiException.SessionReplaced()
         return token

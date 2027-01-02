@@ -61,6 +61,12 @@ class RenderingTest {
         assertTrue(source.contains(""""state" to state.orEmpty().map { item -> item.value },"""))
         assertTrue(source.contains(""""limit" to listOfNotNull(limit?.toString()),"""))
         assertTrue(source.contains("return transport.read(request, serializer<IssueList>())"))
+
+        val parameters = "        teamId: String,\n        state: List<State>?%s,\n"
+        val declared = "    public suspend fun listIssues(\n${parameters.format(" = null")}"
+        val sent = "    override suspend fun listIssues(\n${parameters.format("")}"
+        assertTrue(source.contains(declared))
+        assertTrue(source.contains(sent))
     }
 
     /** Names follow Kotlin's rules, including its reserved words. */

@@ -2,6 +2,7 @@ package dev.standupless.api.http
 
 import dev.standupless.api.AccessToken
 import dev.standupless.api.ApiException
+import dev.standupless.api.RefreshException
 import dev.standupless.api.SESSION_ID
 import dev.standupless.api.StubTokens
 import dev.standupless.api.assertFails
@@ -55,6 +56,23 @@ class SessionTokensTest {
         val source = StubTokens(ownToken("old")) { withTimeout(1) { awaitCancellation() } }
         val tokens = SessionTokens(SESSION_ID, source)
         assertFails<ApiException.TokenUnavailable> { tokens.replacing(ownToken("old")) }
+    }
+
+    /** A refresh without an answer tells the app that it is offline, and other failures do not. */
+    @Test
+    fun tellsWhetherTheDeviceIsOffline() {
+        val failures =
+            mapOf(
+                RefreshException.NoAnswer("Timeout") to true,
+                RefreshException.ServerFailure(503) to false,
+                RefreshException.Refused(403) to false,
+            )
+        failures.forEach { (error, isOffline) ->
+            val tokens = SessionTokens(SESSION_ID, StubTokens(ownToken("old")) { throw error })
+            val failure =
+                assertFails<ApiException.TokenUnavailable> { tokens.replacing(ownToken("old")) }
+            assertEquals(isOffline, failure.isOffline)
+        }
     }
 
     /** A failed refresh is not remembered, so the next request can try again. */

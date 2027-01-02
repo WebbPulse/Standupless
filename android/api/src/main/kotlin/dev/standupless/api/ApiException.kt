@@ -62,8 +62,9 @@ public sealed class ApiException(message: String, cause: Throwable? = null) :
      * The token source's own error is left out, because it may quote an answer with a token in it.
      *
      * @param reason the class of the token source's error.
+     * @property isOffline whether the server could not be reached, as when the device is offline.
      */
-    public class TokenUnavailable(reason: String) :
+    public class TokenUnavailable(reason: String, public val isOffline: Boolean) :
         ApiException("Could not get an access token: $reason")
 
     /** Another session took the place of the one this client belongs to. */

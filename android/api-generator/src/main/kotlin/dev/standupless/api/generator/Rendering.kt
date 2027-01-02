@@ -30,7 +30,7 @@ internal fun renderModels(spec: ApiSpec): String = buildString {
 }
 
 /**
- * Writes the source file with the client and its calls.
+ * Writes the source file with the client's interface, and what calls the API behind it.
  *
  * @param spec the client's contents.
  * @return the Kotlin source.
@@ -53,21 +53,28 @@ internal fun renderClient(spec: ApiSpec): String = buildString {
     appendLine(" * Every call throws an [ApiException] when it does not get its answer, and an")
     appendLine(" * [IllegalArgumentException] when an id cannot be part of a path.")
     appendLine(" */")
-    appendLine("public class StanduplessApi internal constructor(")
+    appendLine("public interface StanduplessApi {")
+    spec.operations.forEach { operation -> appendDeclaration(operation) }
+    appendLine("}")
+    appendLine()
+    appendLine("/**")
+    appendLine(" * Creates a client for one session.")
+    appendLine(" *")
+    appendLine(" * @param server the API to call, and the only server that receives the token.")
+    appendLine(" * @param sessionId the session whose tokens may be used, as in [AccessToken].")
+    appendLine(" * @param tokens where access tokens come from.")
+    appendLine(" * @return the client.")
+    appendLine(" */")
+    appendLine("public fun StanduplessApi(")
+    appendLine("    server: ApiServer,")
+    appendLine("    sessionId: String,")
+    appendLine("    tokens: AccessTokenSource,")
+    appendLine("): StanduplessApi = HttpStanduplessApi(ApiTransport(server, sessionId, tokens))")
+    appendLine()
+    appendLine("/** Sends each call to the API. */")
+    appendLine("private class HttpStanduplessApi(")
     appendLine("    private val transport: ApiTransport,")
-    appendLine(") {")
-    appendLine("    /**")
-    appendLine("     * Creates a client for one session.")
-    appendLine("     *")
-    appendLine("     * @param server the API to call, and the only server that receives the token.")
-    appendLine("     * @param sessionId the session whose tokens may be used, as in [AccessToken].")
-    appendLine("     * @param tokens where access tokens come from.")
-    appendLine("     */")
-    appendLine("    public constructor(")
-    appendLine("        server: ApiServer,")
-    appendLine("        sessionId: String,")
-    appendLine("        tokens: AccessTokenSource,")
-    appendLine("    ) : this(ApiTransport(server, sessionId, tokens))")
+    appendLine(") : StanduplessApi {")
     spec.operations.forEach { operation -> appendOperation(operation) }
     appendLine("}")
 }
@@ -179,32 +186,70 @@ private fun StringBuilder.appendChoice(choice: Choice) {
 }
 
 /**
- * Adds the function for one call.
+ * Finds a call's path parameters.
+ *
+ * @param operation the call.
+ * @return the parameters, in the order of the path.
+ */
+private fun pathParameters(operation: Operation): List<Parameter> =
+    PLACEHOLDER.findAll(operation.path).map { match -> match.groupValues[1] }.toList().map { name ->
+        requireNotNull(operation.parameters.find { it.inPath && it.wireName == name }) {
+            "No parameter for $name in ${operation.path}"
+        }
+    }
+
+/**
+ * Finds a call's query parameters.
+ *
+ * @param operation the call.
+ * @return the parameters, with the required ones first.
+ */
+private fun queryParameters(operation: Operation): List<Parameter> =
+    operation.parameters.filterNot(Parameter::inPath).sortedByDescending { it.required }
+
+/**
+ * Adds a call to the interface.
+ *
+ * @param operation the call to add.
+ */
+private fun StringBuilder.appendDeclaration(operation: Operation) {
+    appendLine()
+    appendDoc(operation.description ?: "Calls `${operation.path}`.", "    ")
+    appendLine("    public suspend fun ${signature(operation, " = null")}")
+}
+
+/**
+ * Writes a call's name, parameters and result.
  *
  * Path parameters come first, in the order of the path, then the body, then the query.
+ *
+ * @param operation the call.
+ * @param default what follows the type of an optional parameter.
+ * @return the Kotlin source.
+ */
+private fun signature(operation: Operation, default: String): String = buildString {
+    appendLine("${operation.name}(")
+    pathParameters(operation).forEach { parameter ->
+        appendLine("        ${memberName(parameter.wireName)}: ${parameter.type},")
+    }
+    operation.body?.let { type -> appendLine("        body: $type,") }
+    queryParameters(operation).forEach { parameter ->
+        val suffix = if (parameter.required) "" else "?$default"
+        appendLine("        ${memberName(parameter.wireName)}: ${parameter.type}$suffix,")
+    }
+    append("    )${operation.result?.let { type -> ": $type" }.orEmpty()}")
+}
+
+/**
+ * Adds the function that sends one call.
  *
  * @param operation the call to add.
  */
 private fun StringBuilder.appendOperation(operation: Operation) {
-    val placeholders = PLACEHOLDER.findAll(operation.path).map { match -> match.groupValues[1] }
-    val path =
-        placeholders.toList().map { name ->
-            requireNotNull(operation.parameters.find { it.inPath && it.wireName == name }) {
-                "No parameter for $name in ${operation.path}"
-            }
-        }
-    val query = operation.parameters.filterNot(Parameter::inPath).sortedByDescending { it.required }
-
+    val path = pathParameters(operation)
+    val query = queryParameters(operation)
     appendLine()
-    appendDoc(operation.description ?: "Calls `${operation.path}`.", "    ")
-    appendLine("    public suspend fun ${operation.name}(")
-    path.forEach { appendLine("        ${memberName(it.wireName)}: ${it.type},") }
-    operation.body?.let { type -> appendLine("        body: $type,") }
-    query.forEach { parameter ->
-        val suffix = if (parameter.required) "" else "? = null"
-        appendLine("        ${memberName(parameter.wireName)}: ${parameter.type}$suffix,")
-    }
-    appendLine("    )${operation.result?.let { type -> ": $type" }.orEmpty()} {")
+    appendLine("    override suspend fun ${signature(operation, "")} {")
     appendLine("        val request = ApiRequest(")
     appendLine("            method = ${quoted(operation.method)},")
     appendLine("            path = listOf(${pathSegments(operation.path, path)}),")
