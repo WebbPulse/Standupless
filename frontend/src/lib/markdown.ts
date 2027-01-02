@@ -410,11 +410,23 @@ const listMarkerAt = (line: string): ListMarker | null => {
   };
 };
 
+/** How many empty cells one document's tables may be given in all. */
+const MAX_FILLED_CELLS = 10_000;
+
+/**
+ * The empty cells a parse may still add to short table rows. Every block of a
+ * document spends from the same one, so neither a wide table nor many of them
+ * can multiply short rows into far more cells than the text names.
+ */
+interface FillAllowance {
+  cells: number;
+}
+
 /**
  * Builds one list item from its lines, reading a leading `[ ]` or `[x]` as a
  * task and everything after its first paragraph as blocks.
  */
-const listItem = (lines: string[]): ListItem => {
+const listItem = (lines: string[], allowance: FillAllowance): ListItem => {
   const first = lines[0] ?? '';
   const task = TASK.exec(first);
   let end = 1;
@@ -429,7 +441,7 @@ const listItem = (lines: string[]): ListItem => {
     task === null ? first : (task[2] ?? ''),
     ...lines.slice(1, end).map((line) => line.trim()),
   ].join('\n');
-  const blocks = parseMarkdown(lines.slice(end).join('\n'));
+  const blocks = parseBlocks(lines.slice(end).join('\n'), allowance);
   return {
     children: parseInline(opening),
     checked: task === null ? null : (task[1] ?? ' ') !== ' ',
@@ -445,7 +457,8 @@ const listItem = (lines: string[]): ListItem => {
  */
 const listAt = (
   lines: string[],
-  start: number
+  start: number,
+  allowance: FillAllowance
 ): { block: BlockNode; end: number } | null => {
   const opening = listMarkerAt(expandIndent(lines[start] ?? ''));
   if (opening === null) return null;
@@ -486,7 +499,7 @@ const listAt = (
       type: 'list',
       ordered: opening.number !== null,
       start: opening.number ?? 1,
-      items: items.map(listItem),
+      items: items.map((item) => listItem(item, allowance)),
     },
     end: index,
   };
@@ -510,39 +523,45 @@ const columnAlignment = (rule: string): ColumnAlignment => {
   return left ? 'left' : null;
 };
 
-/** How many cells a table may hold before its short rows stop being filled. */
-const MAX_FILLED_CELLS = 10_000;
+/** Whether a table's header and the rule under it start at a line. */
+const opensTable = (lines: string[], start: number): boolean => {
+  const header = lines[start] ?? '';
+  const rule = lines[start + 1] ?? '';
+  return (
+    header.includes('|') &&
+    TABLE_RULE.test(rule) &&
+    tableCells(header).length === tableCells(rule).length
+  );
+};
 
 /**
  * The table whose header is at a line, with the line after it, or null. Every
- * row is cut or filled to the header's width, as GitHub does. Past
- * `MAX_FILLED_CELLS` rows keep only the cells they name, so a wide header over
- * many short rows cannot multiply into millions of cells.
+ * row is cut or filled to the header's width, as GitHub does. A row that needs
+ * more empty cells than the allowance has left keeps only the cells it names.
  */
 const tableAt = (
   lines: string[],
-  start: number
+  start: number,
+  allowance: FillAllowance
 ): { block: TableNode; end: number } | null => {
-  const header = lines[start] ?? '';
-  const rule = lines[start + 1] ?? '';
-  if (!header.includes('|') || !TABLE_RULE.test(rule)) return null;
-  const headings = tableCells(header);
-  const alignments = tableCells(rule).map(columnAlignment);
-  if (headings.length !== alignments.length) return null;
+  if (!opensTable(lines, start)) return null;
+  const headings = tableCells(lines[start] ?? '');
+  const alignments = tableCells(lines[start + 1] ?? '').map(columnAlignment);
   const rows: InlineNode[][][] = [];
-  let cellCount = 0;
   let index = start + 2;
   while (index < lines.length) {
     const line = lines[index] ?? '';
     if (isBlank(line) || startsBlock(line)) break;
     const cells = tableCells(line).slice(0, headings.length);
-    const width = cellCount < MAX_FILLED_CELLS ? headings.length : cells.length;
+    const missing = headings.length - cells.length;
+    const fills = missing <= allowance.cells;
+    if (fills) allowance.cells -= missing;
+    const width = fills ? headings.length : cells.length;
     rows.push(
       Array.from({ length: width }, (_, column) =>
         parseInline(cells[column] ?? '')
       )
     );
-    cellCount += width;
     index += 1;
   }
   return {
@@ -556,8 +575,8 @@ const tableAt = (
   };
 };
 
-/** Parses a whole Markdown document into blocks. */
-export const parseMarkdown = (source: string): BlockNode[] => {
+/** Parses blocks that share one allowance of filled table cells. */
+const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: BlockNode[] = [];
   let index = 0;
@@ -610,7 +629,7 @@ export const parseMarkdown = (source: string): BlockNode[] => {
       blocks.push({
         type: 'details',
         summary: section.summary,
-        children: parseMarkdown(section.body),
+        children: parseBlocks(section.body, allowance),
       });
       index = section.end;
       continue;
@@ -644,24 +663,24 @@ export const parseMarkdown = (source: string): BlockNode[] => {
       const callout = calloutFromQuote(body);
       blocks.push(
         callout === null
-          ? { type: 'quote', children: parseMarkdown(body.join('\n')) }
+          ? { type: 'quote', children: parseBlocks(body.join('\n'), allowance) }
           : {
               type: 'callout',
               kind: callout.kind,
-              children: parseMarkdown(callout.body),
+              children: parseBlocks(callout.body, allowance),
             }
       );
       continue;
     }
 
-    const list = listAt(lines, index);
+    const list = listAt(lines, index, allowance);
     if (list !== null) {
       blocks.push(list.block);
       index = list.end;
       continue;
     }
 
-    const table = tableAt(lines, index);
+    const table = tableAt(lines, index, allowance);
     if (table !== null) {
       blocks.push(table.block);
       index = table.end;
@@ -674,7 +693,7 @@ export const parseMarkdown = (source: string): BlockNode[] => {
       if (isBlank(current)) break;
       if (
         body.length > 0 &&
-        (startsBlock(current) || tableAt(lines, index) !== null)
+        (startsBlock(current) || opensTable(lines, index))
       ) {
         break;
       }
@@ -694,3 +713,7 @@ export const parseMarkdown = (source: string): BlockNode[] => {
 
   return blocks;
 };
+
+/** Parses a whole Markdown document into blocks. */
+export const parseMarkdown = (source: string): BlockNode[] =>
+  parseBlocks(source, { cells: MAX_FILLED_CELLS });
