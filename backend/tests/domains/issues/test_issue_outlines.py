@@ -100,6 +100,15 @@ def _issue() -> Issue:
     )
 
 
+NULLABLE_FIELDS = sorted(name for name, field in Issue.model_fields.items() if field.default is None)
+
+
+def _issues() -> list[Issue]:
+    """The full issue, and one copy for each optional field left empty, so a fallback to another field is read too."""
+    full = _issue()
+    return [full, *(full.model_copy(update={name: None}) for name in NULLABLE_FIELDS)]
+
+
 def _value(name: str) -> Any:
     """A value that sets one filter field, by the type of its default."""
     if name in {"relation_ids", "subscribed_issue_ids"}:
@@ -119,11 +128,12 @@ def test_a_condition_reads_only_what_its_outline_carries(name: str, watched: set
     """Every outlined condition looks at no attribute the table does not name for it."""
     values: dict[str, Any] = {"cycle_starts": STARTS, name: _value(name)}
     wanted = IssueFilter(**values)
-    issue = _issue()
+    issues = _issues()
     watched.clear()
 
-    wanted.matches(issue, {"status": "completed"})
-    wanted.conditions_hold(issue, {"status": "completed"})
+    for issue in issues:
+        wanted.matches(issue, {"status": "completed"})
+        wanted.conditions_hold(issue, {"status": "completed"})
 
     allowed = outline_attributes(wanted, "key_asc", 1)
     assert allowed is not None
@@ -136,18 +146,20 @@ def test_a_condition_reads_only_what_its_outline_carries(name: str, watched: set
 @pytest.mark.parametrize("sort", sorted(SORT_ATTRIBUTES))
 def test_a_sort_reads_only_what_its_outline_carries(sort: str, watched: set[str]) -> None:
     """Every outlined sort, its unset test and the completed by recency order look at nothing else."""
-    issue = _issue()
+    issues = _issues()
     watched.clear()
 
-    sort_key(sort, {})(issue)
     missing = unset_value(sort)
-    if missing is not None:
-        missing(issue)
-    private_ask_people(issue)
+    for issue in issues:
+        sort_key(sort, {})(issue)
+        if missing is not None:
+            missing(issue)
+        private_ask_people(issue)
     searched = search_attributes(IssueFilter(), sort, 1)
     assert searched is not None
     assert watched <= searched
-    closed_at(issue)
+    for issue in issues:
+        closed_at(issue)
 
     allowed = outline_attributes(IssueFilter(), sort, 1)
     assert allowed is not None

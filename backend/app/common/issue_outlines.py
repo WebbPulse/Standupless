@@ -135,8 +135,8 @@ _SEARCH_CONDITIONS: Mapping[str, frozenset[str]] = CONDITION_ATTRIBUTES | {
     "priorities_not": frozenset({"priority"}),
     "updated_before": frozenset({"updated_at"}),
     "updated_after": frozenset({"updated_at"}),
-    "completed_before": frozenset({"completed_at"}),
-    "completed_after": frozenset({"completed_at"}),
+    "completed_before": frozenset({"completed_at", "updated_at"}),
+    "completed_after": frozenset({"completed_at", "updated_at"}),
 }
 
 _SEARCH_SORTS: Mapping[str, frozenset[str]] = SORT_ATTRIBUTES | {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -33,9 +34,8 @@ def _put(repositories: Any, workspace: str, number: int, title: str, team_id: st
         key=f"{prefix}-{number}",
         number=number,
         title=title,
-        status_id=statuses[0].status_id,
         created_by=OWNER,
-        **values,
+        **{"status_id": statuses[0].status_id, **values},
     )
     repositories.issues.create(issue)
     return issue.issue_id
@@ -114,6 +114,38 @@ def test_a_narrow_walk_answers_what_a_whole_one_does(
 
     assert narrow == whole
     assert any(page["issues"] for page in whole)
+
+
+@pytest.mark.parametrize(
+    ("bound", "found"), [({"completed_before": "2026-06-01"}, [1]), ({"completed_after": "2026-06-01"}, [2, 3])]
+)
+def test_a_completed_issue_with_no_completion_time_is_weighed_by_its_last_change(
+    client: TestClient,
+    workspace: str,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    bound: dict[str, str],
+    found: list[int],
+) -> None:
+    """A completion filter falls back to `updated_at`, so the narrow walk reads it and fills the page as a whole one.
+
+    Sorted by key, because the default sort reads `updated_at` for itself.
+    """
+    statuses = repositories.team_config.list_statuses(workspace, TEAM)
+    done = next(row.status_id for row in statuses if row.category == "completed")
+    old = datetime(2026, 1, 5, tzinfo=UTC)
+    recent = datetime(2026, 9, 1, tzinfo=UTC)
+    numbered = {_put(repositories, workspace, 1, "Zebra audit", status_id=done, updated_at=old): 1}
+    for number in (2, 3):
+        numbered[_put(repositories, workspace, number, "Zebra", status_id=done, completed_at=recent)] = number
+    secret = mint(repositories, MEMBER, ("issues:read",))
+    arguments = {"query": "zebra", "sort": "key_asc", **bound}
+
+    narrow = _pages(client, secret, arguments)
+    monkeypatch.setattr(issue_tools, "search_attributes", lambda *_: None)
+
+    assert narrow == _pages(client, secret, arguments)
+    assert [numbered[row["issue_id"]] for page in narrow for row in page["issues"]] == found
 
 
 def test_a_match_past_the_indexed_opening_of_a_body_is_found(
