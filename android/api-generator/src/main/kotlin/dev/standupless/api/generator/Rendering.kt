@@ -248,7 +248,9 @@ private fun queryValues(parameter: Parameter): String {
             val items = if (parameter.required) name else "$name.orEmpty()"
             "$items.map { item -> item${textAccess(parameter.itemType, ".")} }"
         }
+
         parameter.required -> "listOf($name${textAccess(parameter.type, ".")})"
+
         else -> "listOfNotNull($name${textAccess(parameter.type, "?.")})"
     }
 }

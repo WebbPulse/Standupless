@@ -106,11 +106,13 @@ internal class SpecReader(private val document: JsonObject) {
     private fun noteSent(element: JsonElement) {
         when (element) {
             is JsonArray -> element.forEach(::noteSent)
+
             is JsonObject -> {
                 val key = element.text("\$ref")?.let(::schemaKey)
                 if (key != null && sent.add(key)) noteSent(schemas.child(key, "schemas"))
                 element.values.forEach(::noteSent)
             }
+
             is JsonPrimitive -> Unit
         }
     }
@@ -289,13 +291,18 @@ internal class SpecReader(private val document: JsonObject) {
         val text = primitive?.contentOrNull.orEmpty()
         return when {
             primitive == null -> null
+
             type in choices -> {
                 require(text in choices.getValue(type).values) { "Not a value of $type: $place" }
                 "$type.${constantName(text)}"
             }
+
             type == "String" && primitive.isString -> quoted(text)
+
             type == "Boolean" -> primitive.booleanOrNull?.toString()
+
             type == "Long" -> primitive.longOrNull?.toString()
+
             else -> null
         } ?: throw IllegalArgumentException("Default not supported: $value in $place")
     }
@@ -344,16 +351,22 @@ internal class SpecReader(private val document: JsonObject) {
     private fun plainType(schema: JsonObject, name: String): String =
         when (val type = schema.text("type")) {
             "string" -> if (schema.text("format") == "date-time") "Instant" else "String"
+
             "integer" -> "Long"
+
             "number" -> "Double"
+
             "boolean" -> "Boolean"
+
             "array" -> "List<${typeOf(schema.child("items", name), name)}>"
+
             "object" -> {
                 require("properties" !in schema) { "Inline object not supported: $name" }
                 val values = schema["additionalProperties"]
                 val value = if (values is JsonObject) typeOf(values, name) else "JsonElement"
                 "Map<String, $value>"
             }
+
             else -> throw IllegalArgumentException("Type not supported: $type in $name")
         }
 

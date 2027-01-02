@@ -19,7 +19,6 @@ import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -149,9 +148,8 @@ class StanduplessApiTest {
     @Test
     fun neverWritesAnUnchangedField() {
         val serializer = ChangeSerializer(String.serializer())
-        assertThrows(SerializationException::class.java) {
-            apiJson.encodeToString(serializer, Change.Unchanged)
-        }
+        val result = runCatching { apiJson.encodeToString(serializer, Change.Unchanged) }
+        assertTrue(result.exceptionOrNull() is SerializationException)
         assertEquals(Change.Clear, apiJson.decodeFromString(serializer, "null"))
         assertEquals(Change.Set("a"), apiJson.decodeFromString(serializer, "\"a\""))
     }

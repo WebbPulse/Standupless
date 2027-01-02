@@ -41,7 +41,7 @@ class ApiServerTest {
             "https://api.standupless.dev/",
             "https://api.standupless.dev/v1",
             "https://api.standupless.dev?a=b",
-            "https://user:secret@api.standupless.dev",
+            "https://user@api.standupless.dev",
         ).forEach { origin ->
             assertThrows(IllegalArgumentException::class.java) { ApiServer.fromOrigin(origin) }
         }
