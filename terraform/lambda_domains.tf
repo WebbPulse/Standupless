@@ -327,6 +327,7 @@ locals {
         IDENTITY_AUDIENCE = local.identity_audience
 
         BILLING_ENABLED          = tostring(var.billing_enabled)
+        BILLING_PRO_ENABLED      = tostring(var.billing_pro_enabled)
         PLAN_LIMIT_E2E_EXEMPTION = tostring(var.plan_limit_e2e_exemption_enabled)
       },
       local.lambda_domain_hosts_derived ? {} : {

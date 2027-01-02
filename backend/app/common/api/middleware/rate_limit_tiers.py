@@ -9,7 +9,7 @@ Every number is an abuse ceiling rather than a product cap. A person or a
 credential gets the same allowance on every plan, set well above what a browser,
 the CLI or an agent does in normal use. Only the workspace aggregate scales with
 the plan, because it tracks the plan's seat ceiling: ten members on Free, a
-thousand on Standard, more on Business. While billing is off nobody can upgrade,
+thousand on Standard and Pro, more on Business. While billing is off nobody can upgrade,
 so Free gets Standard's aggregate, as `plan_limits` does for its preview limits.
 
 The resolver names only identities that are already verified. A session's `sub`
@@ -57,11 +57,13 @@ TOKEN_LIMITS = ScopeLimits(read=Quota(per_minute=1200), write=Quota(per_minute=6
 
 FREE_TENANT_PER_MINUTE = 3_000
 STANDARD_TENANT_PER_MINUTE = 30_000
+PRO_TENANT_PER_MINUTE = STANDARD_TENANT_PER_MINUTE
 BUSINESS_TENANT_PER_MINUTE = 60_000
 
 TENANT_PER_MINUTE: dict[str, int] = {
     Plan.FREE: FREE_TENANT_PER_MINUTE,
     Plan.STANDARD: STANDARD_TENANT_PER_MINUTE,
+    Plan.PRO: PRO_TENANT_PER_MINUTE,
     Plan.BUSINESS: BUSINESS_TENANT_PER_MINUTE,
 }
 """Each plan's workspace aggregate, reads and writes together, scaled to its seat ceiling."""

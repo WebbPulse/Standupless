@@ -108,8 +108,15 @@ def test_stripe_error_is_the_sdk_base_error() -> None:
 
 
 def test_lookup_keys_cover_every_paid_plan_and_interval() -> None:
-    """The four keys the Stripe account must carry."""
-    assert set(billing.LOOKUP_KEYS) == {"standard_monthly", "standard_annual", "business_monthly", "business_annual"}
+    """Every key that resolves to a plan, including the older plans' while Pro is on sale."""
+    assert set(billing.LOOKUP_KEYS) == {
+        "standard_monthly",
+        "standard_annual",
+        "pro_monthly",
+        "pro_annual",
+        "business_monthly",
+        "business_annual",
+    }
 
 
 @pytest.mark.parametrize("status", ["active", "trialing"])
