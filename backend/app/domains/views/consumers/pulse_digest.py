@@ -25,7 +25,7 @@ from datetime import datetime, time, timedelta, timezone, tzinfo
 from app.common import pulse
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.users import User
-from app.common.email import deliver
+from app.common.email import attempt_delivery
 from app.common.email_unsubscribe import PULSE_DIGEST_KIND, unsubscribe_links
 from app.common.stream_deadline import Expiring
 from app.domains.views.consumers.due_reminders import zone_named
@@ -60,6 +60,7 @@ class PulseDigestSummary:
     due: int = 0
     sent: int = 0
     empty: int = 0
+    refused: int = 0
 
 
 def sweep(repositories: Repositories, now: datetime, deadline: Expiring | None = None) -> bool:
@@ -118,7 +119,11 @@ def deliver_digest(
     now: datetime,
     cache: dict[str, User | None],
 ) -> str | None:
-    """Send one person's digest for one workspace when it is owed, answering `sent`, `empty` or `None`."""
+    """Send one person's digest for one workspace when it is owed, answering `sent`, `empty`, `refused` or `None`.
+
+    One the provider turned away for now is `refused` and left unmarked, so the next
+    hourly pass tries it again while its send window is open.
+    """
     moment = send_moment(user.pulse_digest, now, zone_named(user.timezone) or timezone.utc)
     if moment is None:
         return None
@@ -151,7 +156,7 @@ def deliver_digest(
         )
         for entry in entries
     ]
-    deliver(
+    outcome = attempt_delivery(
         render_pulse_digest(
             lines,
             total=total,
@@ -164,6 +169,8 @@ def deliver_digest(
         ),
         event=f"views.notify.email.{PULSE_DIGEST}",
     )
+    if outcome == "refused_for_now":
+        return "refused"
     repositories.inbox.mark_reminded(workspace_id, subject, moment, now)
     return "sent"
 
@@ -227,6 +234,7 @@ def run_pulse_digests(
                 summary.due += 1
                 summary.sent += int(result == "sent")
                 summary.empty += int(result == "empty")
+                summary.refused += int(result == "refused")
     if summary.due:
         _log.info(
             "Ran the Pulse digests.",
@@ -235,6 +243,7 @@ def run_pulse_digests(
                 "due": summary.due,
                 "sent": summary.sent,
                 "empty": summary.empty,
+                "refused": summary.refused,
             },
         )
     return summary

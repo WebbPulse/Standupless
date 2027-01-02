@@ -249,7 +249,7 @@ def test_a_pulse_digest_killed_before_its_email_is_sent_by_the_next_pass(
     )
     pulse_cases._opt_in(repositories, MEMBER, "daily")
     with monkeypatch.context() as patch:
-        patch.setattr(pulse_module, "deliver", kill)
+        patch.setattr(pulse_module, "attempt_delivery", kill)
         with pytest.raises(Killed):
             run_pulse_digests(repositories, pulse_cases.TUESDAY_SEND)
 
