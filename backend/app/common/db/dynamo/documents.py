@@ -307,13 +307,16 @@ class DocumentRepository:
         )
         return [Document.model_validate(dict(item)) for item in items if item.get("kind") == DOCUMENT]
 
-    def list_for_workspace(self, workspace_id: str, *, max_items: int = LIST_MAX) -> list[Document]:
-        """Every document of the workspace, grouped by parent."""
+    def list_for_workspace(
+        self, workspace_id: str, *, max_items: int = LIST_MAX, consistent: bool = False
+    ) -> list[Document]:
+        """Every document of the workspace, grouped by parent, read strongly consistently when `consistent`."""
         if not workspace_id:
             return []
         items = self._repository.iter_query(
             Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(DOCUMENT_KEY_PREFIX),
             max_items=max_items,
+            consistent=consistent,
         )
         return [Document.model_validate(dict(item)) for item in items if item.get("kind") == DOCUMENT]
 

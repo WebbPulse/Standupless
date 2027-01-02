@@ -15,6 +15,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from app.common.code_fence import code_fence
+
 MAX_DEPTH = 40
 """How deep the walk follows nesting, so a malformed tree cannot recurse without end."""
 
@@ -84,7 +86,7 @@ def _block(node: dict[str, Any], depth: int) -> str:
     if kind == "codeBlock":
         language = str(attrs.get("language") or "").strip()
         text = "".join(str(child.get("text") or "") for child in children)
-        fence = "````" if "```" in text else "```"
+        fence = code_fence(text)
         return f"{fence}{language}\n{text}\n{fence}"
     if kind == "blockquote":
         return _quote(_blocks(children, depth + 1))

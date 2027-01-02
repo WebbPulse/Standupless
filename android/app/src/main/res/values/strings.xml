@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sign_in">Sign in</string>
+    <string name="try_again">Try again</string>
+    <string name="problem_not_read">Your saved sign-in could not be opened. Try again, or sign in.</string>
+    <string name="problem_no_browser">Signing in needs a web browser. Install or turn on one, then try again.</string>
+    <string name="problem_offline">Standupless could not be reached. Check your connection, then sign in again.</string>
+    <string name="problem_server">Standupless could not sign you in. Try again in a few minutes.</string>
+    <string name="problem_expired">That sign-in expired or was already used. Sign in again.</string>
+    <string name="problem_not_saved">This device could not save your sign-in, so you were signed out. Sign in again.</string>
+</resources>

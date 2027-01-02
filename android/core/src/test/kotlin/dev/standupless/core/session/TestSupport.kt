@@ -1,9 +1,13 @@
 package dev.standupless.core.session
 
+import dev.standupless.api.Handoff
 import dev.standupless.api.RefreshAnswer
 import dev.standupless.api.RefreshToken
 import dev.standupless.api.SessionService
+import dev.standupless.api.SignInTokens
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.time.Duration
@@ -48,15 +52,35 @@ internal class FakeKeys : SessionKeys {
     @Volatile
     var failure: Exception? = null
 
+    /** What making a key throws, if anything. */
+    @Volatile
+    var creationFailure: Exception? = null
+
     override fun find(): SecretKey? {
         failure?.let { error -> throw error }
         return key
     }
 
     override fun create(): SecretKey {
+        creationFailure?.let { error -> throw error }
         val generator = KeyGenerator.getInstance("AES")
         generator.init(256)
         return generator.generateKey().also { created -> key = created }
+    }
+}
+
+/** Counts the refreshes that keep the app running. */
+internal class FakeGuard : RefreshGuard {
+    private val holds: AtomicInteger = AtomicInteger()
+
+    /** How many refreshes keep the app running now. */
+    val held: Int
+        get() = holds.get()
+
+    override fun hold(): AutoCloseable {
+        holds.incrementAndGet()
+        val isHeld = AtomicBoolean(true)
+        return AutoCloseable { if (isHeld.getAndSet(false)) holds.decrementAndGet() }
     }
 }
 
@@ -68,6 +92,9 @@ internal class FakeKeys : SessionKeys {
 internal class FakeServer(
     private val answer: suspend (Int) -> RefreshAnswer = { error("Unexpected refresh") },
 ) : SessionService {
+    /** The codes that were redeemed. */
+    val redeemed: MutableList<Handoff> = CopyOnWriteArrayList()
+
     /** The cookies that refreshes were asked with. */
     val refreshed: MutableList<String> = CopyOnWriteArrayList()
 
@@ -77,6 +104,15 @@ internal class FakeServer(
     /** Answers a sign-out, after it was written down, with whether it worked. */
     @Volatile
     var onSignOut: suspend () -> Boolean = { true }
+
+    /** Answers a sign-in, after its code was written down. */
+    @Volatile
+    var onRedeem: suspend () -> SignInTokens = { error("Unexpected sign-in") }
+
+    override suspend fun redeem(handoff: Handoff): SignInTokens {
+        redeemed += handoff
+        return onRedeem()
+    }
 
     override suspend fun refresh(token: RefreshToken, timeout: Duration): RefreshAnswer {
         refreshed += token.cookie

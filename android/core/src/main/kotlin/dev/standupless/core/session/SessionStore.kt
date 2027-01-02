@@ -29,6 +29,11 @@ private val FIRST_TRY_TIMEOUT: Duration = 5.seconds
 /** How long the second try waits, which is as long as the server may take. */
 private val SECOND_TRY_TIMEOUT: Duration = 30.seconds
 
+/**
+ * The longest that a refresh keeps the app running. Both tries fit in it, with time left to save.
+ */
+private val HOLD_LIMIT: Duration = 40.seconds
+
 /** The longest that signing out waits for the server. */
 private val SIGN_OUT_LIMIT: Duration = 1500.milliseconds
 
@@ -47,6 +52,8 @@ private val SIGN_OUT_PAUSES: List<Duration> = listOf(1.seconds, 5.seconds, 15.se
  * ever in memory.
  * @param service refreshes and ends the session on the server.
  * @param vault where the session is kept between launches.
+ * @param guard keeps the app running while a refresh is under way.
+ * @param holdLimit the longest that one refresh keeps it running.
  * @param onEnd called once when the session is over.
  */
 internal class SessionStore(
@@ -54,6 +61,8 @@ internal class SessionStore(
     private var accessToken: String?,
     private val service: SessionService,
     private val vault: SessionVault,
+    private val guard: RefreshGuard,
+    private val holdLimit: Duration = HOLD_LIMIT,
     private val onEnd: () -> Unit,
 ) : AccessTokenSource {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -93,7 +102,7 @@ internal class SessionStore(
         val running =
             state.withLock {
                 if (isOver) return null
-                val running = refresh?.takeIf { it.isActive } ?: scope.async { renew() }
+                val running = refresh?.takeIf { it.isActive } ?: scope.async { renewWhileHeld() }
                 refresh = running
                 running
             }
@@ -123,6 +132,29 @@ internal class SessionStore(
                 failure
             }
         goodbye.await()?.let { failure -> throw failure }
+    }
+
+    /**
+     * Renews the tokens, and keeps the app running until the new one is saved.
+     *
+     * If Android froze the app in between, the server would take the next refresh for a stolen
+     * token and end the session.
+     *
+     * @return the new access token, or `null` when the server ended the session.
+     */
+    private suspend fun renewWhileHeld(): String? {
+        val hold = guard.hold()
+        val limit =
+            scope.launch {
+                delay(holdLimit)
+                hold.close()
+            }
+        return try {
+            renew()
+        } finally {
+            limit.cancel()
+            hold.close()
+        }
     }
 
     /**

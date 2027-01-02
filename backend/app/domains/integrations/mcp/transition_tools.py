@@ -43,6 +43,8 @@ def _rules_json(call: ToolCall, team_id: str, rules: list[TransitionRead]) -> di
             {
                 "trigger": rule.trigger,
                 "branch": rule.branch_pattern,
+                "wait_environment": rule.wait_environment,
+                "wait_check": rule.wait_check,
                 "status_id": rule.status_id,
                 "status": names.get(rule.status_id) if rule.status_id else None,
             }
@@ -92,6 +94,8 @@ def _set_github_transitions(call: ToolCall) -> Any:
                 {
                     "trigger": entry.get("trigger"),
                     "branch_pattern": entry.get("branch"),
+                    "wait_environment": entry.get("wait_environment"),
+                    "wait_check": entry.get("wait_check"),
                     "status_id": _status_id(call, statuses, entry.get("status")),
                 }
             )
@@ -117,7 +121,9 @@ TRANSITION_TOOLS: tuple[Tool, ...] = (
         description=(
             "Replace a team's GitHub transition rules. Each rule has a trigger, an optional branch glob "
             "such as main or release/*, and a status by id or name, null to move nothing. A branch rule "
-            "beats one without a branch for the same trigger. An empty list restores the defaults. "
+            "beats one without a branch for the same trigger. A pr_merged rule with "
+            "wait_environment or wait_check moves the issue only once the merge commit, or a later one "
+            "containing it, deploys and passes there. An empty list restores the defaults. "
             "The optional release_held trigger fires once when a release ships the last linked pull request "
             "of an issue that Refs keeps open; its status can't be a completed or cancelled one. "
             "Needs team admin."
@@ -137,6 +143,15 @@ TRANSITION_TOOLS: tuple[Tool, ...] = (
                             "branch": {
                                 "type": ["string", "null"],
                                 "description": "Target branch glob, or null for any branch",
+                            },
+                            "wait_environment": {
+                                "type": ["string", "null"],
+                                "description": "pr_merged only: GitHub environment whose deploy must finish, "
+                                "such as production",
+                            },
+                            "wait_check": {
+                                "type": ["string", "null"],
+                                "description": "pr_merged only: check that must pass, such as e2e (production)",
                             },
                             "status": {
                                 "type": ["string", "null"],

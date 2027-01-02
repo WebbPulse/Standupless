@@ -284,6 +284,104 @@ describe('the transitions section', () => {
     });
   });
 
+  it('saves what a merge rule waits for, and clears it when emptied', async () => {
+    listTransitions.mockResolvedValue([
+      rule({ branch_pattern: 'main', wait_check: 'e2e' }),
+    ]);
+    renderSection();
+
+    const environment = await screen.findByLabelText(
+      'Merges into main: wait for environment'
+    );
+    const check = screen.getByLabelText('Merges into main: wait for check');
+    expect(check).toHaveValue('e2e');
+    expect(
+      screen.queryByRole('button', { name: 'Save' })
+    ).not.toBeInTheDocument();
+
+    await userEvent.type(environment, ' production ');
+    await userEvent.clear(check);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(updateTransition).toHaveBeenCalledWith('tr-1', {
+        wait_environment: 'production',
+        wait_check: null,
+      });
+    });
+  });
+
+  it('adds a merge rule that waits, and offers no wait on other events', async () => {
+    renderSection();
+
+    await userEvent.type(await screen.findByLabelText('Target branch'), 'main');
+    await userEvent.type(
+      screen.getByLabelText('New rule: wait for check'),
+      'e2e'
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add branch rule' })
+    );
+
+    await waitFor(() => {
+      expect(createTransition).toHaveBeenCalledWith({
+        trigger: 'pr_merged',
+        status_id: null,
+        branch_pattern: 'main',
+        wait_check: 'e2e',
+      });
+    });
+
+    await userEvent.selectOptions(screen.getByLabelText('Event'), 'pr_opened');
+    expect(
+      screen.queryByLabelText('New rule: wait for check')
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps what the main rule waits for when applying the recommended rules', async () => {
+    listTransitions.mockResolvedValue([
+      rule({ branch_pattern: 'main', wait_environment: 'production' }),
+    ]);
+    listStatuses.mockResolvedValue([
+      ...statuses,
+      { id: 'st-4', name: 'In Review', category: 'started', position: 3 },
+      { id: 'st-5', name: 'On Staging', category: 'started', position: 4 },
+    ]);
+    renderSection();
+
+    const button = await screen.findByRole('button', {
+      name: 'Use recommended rules',
+    });
+    await waitFor(() => {
+      expect(button).toBeEnabled();
+    });
+    await userEvent.click(button);
+
+    await waitFor(() => {
+      expect(replaceTransitions).toHaveBeenCalledWith({
+        rules: expect.arrayContaining([
+          {
+            trigger: 'pr_merged',
+            branch_pattern: 'main',
+            status_id: 'st-3',
+            wait_environment: 'production',
+          },
+        ]) as unknown,
+      });
+    });
+  });
+
+  it('shows a reader what a rule waits for without letting them change it', async () => {
+    listTransitions.mockResolvedValue([
+      rule({ branch_pattern: 'main', wait_check: 'e2e' }),
+    ]);
+    renderSection(false);
+
+    expect(
+      await screen.findByLabelText('Merges into main: wait for check')
+    ).toBeDisabled();
+  });
+
   it('holds the recommended rules back without their statuses', async () => {
     renderSection();
 

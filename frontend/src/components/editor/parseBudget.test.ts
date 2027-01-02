@@ -7,8 +7,8 @@ import { markdownExtensions } from './markdownExtensions';
 const LONGEST = 65_536;
 
 /**
- * How long opening and saving a text of any length may take. Alone each takes well under a
- * second; the rest is room for a busy machine.
+ * How long reading and writing the Markdown of a text of any length may take. Alone each
+ * takes well under a second, and took many before the reading was bounded.
  */
 const PROMPT_MS = 4_000;
 
@@ -16,18 +16,21 @@ const PROMPT_MS = 4_000;
 const fill = (piece: string): string =>
   piece.repeat(Math.floor(LONGEST / piece.length));
 
-/** Opens a text, and reports its blocks, its saved form and the time taken. */
+/**
+ * Opens a text, and reports its blocks, its saved form and the time its Markdown took to
+ * read and write. Building the page is left out, as it is far slower here than in a browser.
+ */
 const openAndSave = (
   content: string
 ): { kinds: Set<string>; saved: string; took: number } => {
-  const before = performance.now();
-  const editor = new Editor({
-    extensions: markdownExtensions(),
-    content,
-    contentType: 'markdown',
-  });
+  const editor = new Editor({ extensions: markdownExtensions() });
+  const opening = performance.now();
+  const parsed = editor.markdown?.parse(content) ?? {};
+  const read = performance.now() - opening;
+  editor.commands.setContent(parsed);
+  const saving = performance.now();
   const saved = readMarkdown(editor);
-  const took = performance.now() - before;
+  const took = read + performance.now() - saving;
   const kinds = new Set<string>();
   editor.state.doc.forEach((node) => kinds.add(node.type.name));
   editor.destroy();

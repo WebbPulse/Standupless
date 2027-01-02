@@ -13,8 +13,9 @@ limits `rate_limit_tiers` defines, by token, person and workspace, instead of th
 GET and default classes. Anonymous callers and the `auth` class stay per IP. The
 `invite_link` class holds the invite link routes to the `auth` cap per caller, so
 nobody can spend a generous tier allowance guessing at link tokens. A spent monthly
-quota answers `MONTHLY_REQUEST_LIMIT_REACHED`, so a client can tell it from a burst that
-clears within the minute. The API Gateway
+quota answers `MONTHLY_REQUEST_LIMIT_REACHED` and a person's spent daily quota answers
+`DAILY_REQUEST_LIMIT_REACHED`, so a client can tell either from a burst that clears within
+the minute. The API Gateway
 stage throttle stays as the backstop above both.
 
 Staging is never rate limited, by the shared `webbpulse` convention that
@@ -48,6 +49,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 MONTHLY_REQUEST_LIMIT_REACHED = "MONTHLY_REQUEST_LIMIT_REACHED"
 """The `error_code` of a 429 for a workspace that has spent its month of API requests."""
+
+DAILY_REQUEST_LIMIT_REACHED = "DAILY_REQUEST_LIMIT_REACHED"
+"""The `error_code` of a 429 for a person who has spent their day of requests outside any workspace."""
 
 RATE_LIMIT_EXEMPT_EXACT: Tuple[str, ...] = ("/", "/health", "/ready", "/openapi.json")
 
@@ -207,22 +211,52 @@ def render_spent_month(decision: RateLimitDecision, subject: RateLimitSubject) -
         else f"This workspace has used its {decision.limit:,} API requests for this month. {restart} "
         "Upgrading or adding seats in billing raises the limit, and workspace exports still work."
     )
+    resource = "essential_requests" if essential else "requests"
+    return _spent_quota(
+        decision,
+        MONTHLY_REQUEST_LIMIT_REACHED,
+        message,
+        {"resource": resource, "limit": decision.limit, "plan": plan, "resets_at": _iso(resets_at)},
+    )
+
+
+def render_spent_day(decision: RateLimitDecision) -> Response:
+    """The 429 for a person's spent daily quota, in the product's flat error envelope.
+
+    Args:
+        decision: The refusal, whose `window` is the day.
+
+    Returns:
+        The refusal, with the limit and the moment the count starts again in `details`.
+    """
+    near = datetime.now(UTC) + timedelta(seconds=decision.reset_after, hours=1)
+    resets_at = near.replace(hour=0, minute=0, second=0, microsecond=0)
+    message = (
+        f"You have made {decision.limit:,} requests to your own account today, such as your profile, "
+        f"preferences and list of workspaces, which is the daily limit. The count starts again on "
+        f"{resets_at.day} {resets_at:%B} at 00:00 UTC. You are still signed in, and your security "
+        "settings and account deletion still work."
+    )
+    return _spent_quota(
+        decision,
+        DAILY_REQUEST_LIMIT_REACHED,
+        message,
+        {"resource": "personal_requests", "limit": decision.limit, "resets_at": _iso(resets_at)},
+    )
+
+
+def _spent_quota(decision: RateLimitDecision, code: str, message: str, details: dict[str, str | int]) -> Response:
+    """A 429 in the product's flat error envelope, with the headers every refusal carries."""
     return JSONResponse(
         status_code=429,
-        content={
-            "success": False,
-            "status": 429,
-            "error_code": MONTHLY_REQUEST_LIMIT_REACHED,
-            "message": message,
-            "details": {
-                "resource": "essential_requests" if essential else "requests",
-                "limit": decision.limit,
-                "plan": plan,
-                "resets_at": resets_at.isoformat().replace("+00:00", "Z"),
-            },
-        },
+        content={"success": False, "status": 429, "error_code": code, "message": message, "details": details},
         headers={**rate_limit_headers(decision), "Retry-After": str(decision.reset_after)},
     )
+
+
+def _iso(moment: datetime) -> str:
+    """A UTC moment as ISO 8601 with a `Z`."""
+    return moment.isoformat().replace("+00:00", "Z")
 
 
 def _month_start_near(moment: datetime) -> datetime:
@@ -254,15 +288,19 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     )
 
     async def middleware(request: Request, call_next: Any) -> Response:
-        """Pass batches and signed deliveries straight through, count the rest and explain a spent month."""
+        """Pass batches and signed deliveries straight through, count the rest and explain a spent quota."""
         if is_event_source_batch(request) or is_signed_delivery(request.scope):
             return await call_next(request)
         response = await limited(request, call_next)
         decision: RateLimitDecision | None = getattr(request.state, "rate_limit_decision", None)
         subject: RateLimitSubject | None = getattr(request.state, "rate_limit_subject", None)
-        if decision is None or subject is None or decision.allowed or decision.window != "month":
+        if decision is None or subject is None or decision.allowed:
             return response
-        return render_spent_month(decision, subject)
+        if decision.window == "month":
+            return render_spent_month(decision, subject)
+        if decision.window == "day":
+            return render_spent_day(decision)
+        return response
 
     return middleware
 

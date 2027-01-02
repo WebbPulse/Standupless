@@ -26,6 +26,13 @@ and one per paid seat, pooled, on Pro. Once it is spent, the routes in
 the workspace, export it or delete it. Each owner and admin signed in has their own essential
 quota. Everyone else shares one, API keys and MCP grants included whoever made them, so
 nobody can spend an owner's and making more keys adds nothing.
+
+A signed-in request that counts on no workspace, such as a profile, preferences or the list
+of workspaces, counts on a daily quota of the person's own on every plan. A day rather than
+a month, so one runaway script costs its owner the rest of a day at most. The routes in
+`PROTECTED_ROUTES` never count on it: signing in and out, reading the account, its security
+settings and deleting it are held only to an allowance per minute. Refreshing a session and
+signing out of it, `SESSION_ROUTES`, do not count on that one either.
 """
 
 from __future__ import annotations
@@ -64,6 +71,26 @@ ESSENTIAL_SHARED = "shared"
 
 ESSENTIAL_MONTHLY_REQUESTS = 10_000
 """How many `ESSENTIAL_ROUTES` requests one essential quota allows in a month, so they are not free of any cap."""
+
+PERSONAL_LIMITS = "personal"
+"""The limits of a signed-in request that counts on no workspace."""
+
+PROTECTED_LIMITS = "personal-protected"
+"""The limits of `PROTECTED_ROUTES`, which have no daily quota."""
+
+PROTECTED_ROUTES = re.compile(r"^/api/(?:auth/.*|users/me(?:/deletion|/deletion-plan|/connected-apps(?:/.*)?)?/?)$")
+"""What a person can always reach: signing out, their account, its security settings and deleting it."""
+
+SESSION_ROUTES = re.compile(r"^/api/auth/(?:refresh|logout)/?$")
+"""Refreshing a session and signing out of it, which no personal quota may hold up."""
+
+PERSONAL_DAILY_REQUESTS = 20_000
+"""How many requests outside any workspace one person may make in a UTC day."""
+
+PERSONAL_PER_MINUTE = 600
+
+PROTECTED_PER_MINUTE = 120
+"""The only cap on `PROTECTED_ROUTES`, low because nothing longer holds them."""
 
 UNCAPPED_FREE_LIMITS = "free-uncapped"
 """The free plan's limits without a month, for the e2e workspaces that plan limits exempt."""
@@ -175,8 +202,9 @@ def plan_limits() -> dict[str, PlanLimits]:
     """Every plan's limits as they apply right now, the preview aggregate included.
 
     Returns:
-        The limits by plan, plus `UNCAPPED_FREE_LIMITS` and each of `ESSENTIAL_LIMITS`. Free and Pro
-        carry a monthly quota only while Pro is on sale.
+        The limits by plan, plus `UNCAPPED_FREE_LIMITS`, each of `ESSENTIAL_LIMITS` and the two
+        personal ones. Free and Pro carry a monthly quota only while Pro is on sale, and a
+        person's daily quota always applies.
     """
     from app.common.plan_limits import PRO_ERA_FREE_MONTHLY_REQUESTS, PRO_MONTHLY_REQUESTS_PER_SEAT
 
@@ -194,15 +222,17 @@ def plan_limits() -> dict[str, PlanLimits]:
     limits[UNCAPPED_FREE_LIMITS] = _workspace_limits(free_per_minute)
     for essential in ESSENTIAL_LIMITS.values():
         limits[essential] = _workspace_limits(free_per_minute, per_month=ESSENTIAL_MONTHLY_REQUESTS)
+    limits[PERSONAL_LIMITS] = _workspace_limits(PERSONAL_PER_MINUTE, per_day=PERSONAL_DAILY_REQUESTS)
+    limits[PROTECTED_LIMITS] = _workspace_limits(PROTECTED_PER_MINUTE)
     return limits
 
 
-def _workspace_limits(per_minute: int, *, per_month: int | None = None) -> PlanLimits:
-    """One plan's limits: the shared per-caller allowances and its own workspace aggregate."""
+def _workspace_limits(per_minute: int, *, per_day: int | None = None, per_month: int | None = None) -> PlanLimits:
+    """One plan's limits: the shared per-caller allowances and its own aggregate."""
     return PlanLimits(
         token=TOKEN_LIMITS,
         user=USER_LIMITS,
-        tenant=ScopeLimits.combined(Quota(per_minute=per_minute, per_month=per_month)),
+        tenant=ScopeLimits.combined(Quota(per_minute=per_minute, per_day=per_day, per_month=per_month)),
     )
 
 
@@ -287,9 +317,10 @@ def _resolve_subject(request: Request) -> RateLimitSubject | None:
 
 
 def _session_subject(repositories: Any, user_id: str, path: str) -> RateLimitSubject:
-    """A signed-in person, counted against the path's workspace only when they belong to it.
+    """A signed-in person, counted against the path's workspace when they belong to it, else their own day.
 
-    A function without the membership or workspace grant counts the person alone.
+    A function without the membership or workspace grant cannot tell whose traffic a
+    workspace path is, so it counts the person by the minute and leaves their day alone.
     """
     from app.common.api.dependencies.repositories import RepositoryNotInBundle
 
@@ -301,8 +332,21 @@ def _session_subject(repositories: Any, user_id: str, path: str) -> RateLimitSub
                 _allowance(repositories, workspace_id), workspace_id, path, user=user_id, admin=standing == "admin"
             )
     except RepositoryNotInBundle:
-        pass
-    return RateLimitSubject(plan=DEFAULT_PLAN, user=user_id)
+        return RateLimitSubject(plan=DEFAULT_PLAN, user=user_id)
+    return _personal_subject(user_id, path)
+
+
+def _personal_subject(user_id: str, path: str) -> RateLimitSubject:
+    """Count a request outside any workspace on the person's day, or apart from it for `PROTECTED_ROUTES`.
+
+    With `PERSONAL_REQUEST_CAP_ENABLED` off, or on `SESSION_ROUTES`, only the person's allowance
+    per minute counts.
+    """
+    if not settings.PERSONAL_REQUEST_CAP_ENABLED or SESSION_ROUTES.match(path):
+        return RateLimitSubject(plan=DEFAULT_PLAN, user=user_id)
+    if PROTECTED_ROUTES.match(path):
+        return RateLimitSubject(plan=PROTECTED_LIMITS, tenant=f"person:{user_id}:protected", user=user_id)
+    return RateLimitSubject(plan=PERSONAL_LIMITS, tenant=f"person:{user_id}", user=user_id)
 
 
 def _bound_subject(repositories: Any, token: str, tenant_id: str, path: str) -> RateLimitSubject:

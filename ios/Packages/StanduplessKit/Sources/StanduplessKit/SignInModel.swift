@@ -3,7 +3,7 @@ import StanduplessAPI
 
 /// Signs in through the browser and answers the tokens, or `nil` when the person closed it.
 ///
-/// STUP-807 supplies this. Until then there is none, and the sign-in screen has no button for it.
+/// ``BrowserSignInFlow`` does this. Without one, the sign-in screen has no button for it.
 public typealias BrowserSignIn = @MainActor @Sendable () async throws -> SignInTokens?
 
 /// Why somebody is still on the sign-in screen after trying.
@@ -22,6 +22,9 @@ public enum SignInProblem: Error, Equatable {
 
     /// The browser sign-in did not finish.
     case browserFailed
+
+    /// The browser sign-in took too long, or its code was already used.
+    case browserExpired
 
     /// The sign-in worked, and the device could not save it.
     case notSaved
@@ -188,6 +191,13 @@ public final class SignInModel {
             .secondFactorNeeded
         case is PasskeyError:
             .passkeyNotAccepted
+        case BrowserSignInError.noAnswer:
+            .offline
+        case BrowserSignInError.codeNotAccepted:
+            .browserExpired
+        case BrowserSignInError.refused(status: 429), BrowserSignInError.refused(status: 500...),
+            BrowserSignInError.unusableAnswer:
+            .serverBusy
         default:
             .browserFailed
         }
