@@ -53,14 +53,18 @@ public enum Route: Equatable, Sendable {
     /// Reads the path and query that links and notifications share.
     ///
     /// The path is split before it is decoded, so an encoded slash cannot add a segment, and each
-    /// segment is decoded once.
+    /// segment is decoded once. One slash at the end is ignored, because the site's universal links
+    /// match such an address too.
     ///
     /// - Parameter parts: The address, whose origin has been checked.
     private init?(parts: URLComponents) {
-        let encoded = parts.percentEncodedPath.split(
+        var encoded = parts.percentEncodedPath.split(
             separator: "/",
             omittingEmptySubsequences: false
         )
+        if encoded.count > 4, encoded.last?.isEmpty == true {
+            encoded.removeLast()
+        }
         let segments = encoded.compactMap { String($0).removingPercentEncoding }
         guard
             segments.count == encoded.count,

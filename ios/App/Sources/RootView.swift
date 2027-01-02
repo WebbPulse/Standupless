@@ -22,16 +22,9 @@ struct RootView: View {
                     await model.open(url)
                 }
             }
-            .alert("Sign-out did not finish", isPresented: hasLeftover) {
-                Button("Try again") {
-                    model.removeLeftoverSession()
-                }
-            } message: {
-                Text("Your sign-in could not be removed from this device.")
-            }
     }
 
-    /// The screen without the sign-out alert.
+    /// The screen without its event handlers.
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .starting:
@@ -46,6 +39,16 @@ struct RootView: View {
                     model.start()
                 }
             }
+        case .signedOut where model.leftoverSession != nil:
+            ContentUnavailableView {
+                Label("Sign-out did not finish", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("Your sign-in could not be removed from this device.")
+            } actions: {
+                Button("Try again") {
+                    model.removeLeftoverSession()
+                }
+            }
         case .signedOut:
             SignInView(services: model.services) { session in
                 model.signedIn(session)
@@ -57,14 +60,6 @@ struct RootView: View {
                 }
             }
             .id(account.id)
-        }
-    }
-
-    /// Whether a signed-out session may still be stored on the device.
-    private var hasLeftover: Binding<Bool> {
-        Binding {
-            model.leftoverSession != nil
-        } set: { _ in
         }
     }
 }
