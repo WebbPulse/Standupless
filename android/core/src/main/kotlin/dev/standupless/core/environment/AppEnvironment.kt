@@ -25,6 +25,10 @@ public data class AppEnvironment(
         require(ORIGIN_PATTERN.matches(apiBaseUrl)) { "Not an HTTPS origin: $apiBaseUrl" }
     }
 
+    /** The bare host that serves the API. */
+    public val apiHost: String
+        get() = apiBaseUrl.removePrefix("https://")
+
     /** The address the browser returns to when sign-in finishes, without its query. */
     public val signInReturnUrl: String
         get() = "$urlScheme://auth/handoff"
