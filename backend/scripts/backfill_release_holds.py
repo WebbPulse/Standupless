@@ -11,12 +11,15 @@ The stored links do not say which pull requests a release branch carried. A
 release the webhook already noted on its link is taken at its word, and any other
 issue that hangs on it is listed as unsure and never written.
 
-It is a dry run unless `--write` is given, and prints each issue's key and the
-release it would record. Idempotent: an issue that already has a flag is passed
-over, so a second run writes nothing.
+It is a dry run unless `--write` is given, and a dry run reads through
+repositories that refuse every write. Idempotent: an issue that already has a
+flag is passed over, so a second run writes nothing.
+
+It prints counts. `--list-keys <id>` also prints each issue's key and release
+for that workspace, so a run over everyone's issues names only the ones asked for.
 
 Usage, from backend/:
-    python scripts/backfill_release_holds.py --stage staging
+    python scripts/backfill_release_holds.py --stage staging --list-keys <id>
     python scripts/backfill_release_holds.py --stage staging --write
 
 `--workspace <id>` limits the run.
@@ -28,7 +31,7 @@ import argparse
 import os
 import sys
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -202,13 +205,28 @@ def workspace_findings(repositories: Repositories, workspace_id: str) -> Iterato
             yield found
 
 
-def run(repositories: Repositories, workspaces: Sequence[str], *, write: bool) -> Counter[str]:
-    """Judge each named workspace's issues, print each finding and flag the certain ones when told to write.
+def open_repositories(*, write: bool) -> Repositories:
+    """The four repositories the run reads, of which only `issues` accepts a write, and only with `write`."""
+    from app.common.api.dependencies.repositories import build_bundle
+
+    read_only = ("github", "teams", "team_config")
+    return build_bundle(
+        (*read_only, "issues"),
+        name="backfill-release-holds",
+        read_only=read_only if write else (*read_only, "issues"),
+    )
+
+
+def run(
+    repositories: Repositories, workspaces: Sequence[str], *, write: bool, listed: Collection[str] = ()
+) -> Counter[str]:
+    """Judge each named workspace's issues and flag the certain ones when told to write.
 
     Args:
         repositories: The repositories for the stage.
         workspaces: The workspace ids to read.
-        write: Whether to write the flags rather than only list them.
+        write: Whether to write the flags rather than only count them.
+        listed: The workspace ids whose issue keys and releases are printed.
 
     Returns:
         How many issues had each outcome, and how many were `written`.
@@ -217,10 +235,11 @@ def run(repositories: Repositories, workspaces: Sequence[str], *, write: bool) -
     for workspace_id in workspaces:
         for found in workspace_findings(repositories, workspace_id):
             counts[found.outcome] += 1
-            print(
-                f"{found.outcome} workspace={workspace_id} issue={found.issue.key} "
-                f"release={found.release} released_at={found.released_at.isoformat()}"
-            )
+            if workspace_id in listed:
+                print(
+                    f"{found.outcome} issue={found.issue.key} release={found.release} "
+                    f"released_at={found.released_at.isoformat()}"
+                )
             if write and found.outcome == "flag":
                 counts["written"] += repositories.issues.hold_release(found.issue, found.release, found.released_at)
     return counts
@@ -239,14 +258,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, help="The environment whose tables to read, such as staging")
     parser.add_argument("--workspace", action="append", default=[], help="Limit the run to this workspace id")
+    parser.add_argument(
+        "--list-keys", action="append", default=[], help="Print issue keys and releases for this workspace id"
+    )
     parser.add_argument("--write", action="store_true", help="Write the flags; without it nothing is written")
     arguments = parser.parse_args(argv)
     os.environ["DYNAMODB_TABLE_PREFIX"] = f"standupless-{arguments.stage}"
-    from app.common.api.dependencies.repositories import ALL_REPOSITORY_NAMES, build_bundle
-
-    repositories = build_bundle(ALL_REPOSITORY_NAMES, name="backfill-release-holds")
+    repositories = open_repositories(write=arguments.write)
     workspaces = arguments.workspace or workspace_ids()
-    counts = run(repositories, workspaces, write=arguments.write)
+    counts = run(repositories, workspaces, write=arguments.write, listed=arguments.list_keys)
     print(
         ("" if arguments.write else "dry-run ") + f"workspaces={len(workspaces)} to_flag={counts['flag']} "
         f"moved_since={counts['moved']} unsure={counts['unsure']} written={counts['written']}"

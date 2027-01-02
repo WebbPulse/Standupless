@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
+from webbpulse.dynamodb import ReadOnlyTable
 
-from scripts.backfill_release_holds import main, run
+from scripts.backfill_release_holds import main, open_repositories, run
 from tests.domains.integrations.conftest import REPOSITORY_FULL_NAME, WORKSPACE, PullRequestCommits
 from tests.domains.integrations.test_events_consumer import (
     merge_into_staging,
@@ -75,16 +76,51 @@ def test_a_dry_run_lists_the_issue_and_its_release_and_writes_nothing(
     before = row(repositories)
 
     stage = settings.dynamodb_table_prefix.removeprefix("standupless-")
-    assert main(["--stage", stage, "--workspace", WORKSPACE]) == 0
+    assert main(["--stage", stage, "--workspace", WORKSPACE, "--list-keys", WORKSPACE]) == 0
 
     listed, total = capsys.readouterr().out.strip().splitlines()
     assert listed == (
-        f"flag workspace={WORKSPACE} issue={before.key} "
-        f"release={REPOSITORY_FULL_NAME}#90 released_at=2026-12-01T10:00:00+00:00"
+        f"flag issue={before.key} release={REPOSITORY_FULL_NAME}#90 released_at=2026-12-01T10:00:00+00:00"
     )
     assert total == "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0"
     assert row(repositories) == before
     assert row(repositories).read_revision() == before.read_revision()
+
+
+def test_a_workspace_nobody_asked_to_list_is_only_counted(
+    repositories: Any, staged: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without `--list-keys` the output names no issue, release or workspace."""
+    from app.common.core.config import settings
+
+    store(repositories, 10, hour=1)
+    release(repositories)
+
+    assert main(["--stage", settings.dynamodb_table_prefix.removeprefix("standupless-")]) == 0
+
+    assert capsys.readouterr().out == "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0\n"
+
+
+def test_a_dry_run_holds_no_repository_that_can_write(repositories: Any, staged: dict[str, str]) -> None:
+    """Even told to write, a dry run's repositories refuse, so no path through it can change a row."""
+    store(repositories, 10, hour=1)
+    release(repositories)
+
+    with pytest.raises(ReadOnlyTable):
+        run(open_repositories(write=False), [WORKSPACE], write=True)
+
+    assert row(repositories).release_held_by is None
+
+
+def test_a_real_run_can_write_issues_and_nothing_else(repositories: Any, staged: dict[str, str]) -> None:
+    """The flag is written through the real run's repositories, whose links stay read only."""
+    store(repositories, 10, hour=1)
+    release(repositories)
+    opened = open_repositories(write=True)
+
+    assert run(opened, [WORKSPACE], write=True)["written"] == 1
+    with pytest.raises(ReadOnlyTable):
+        opened.github.put_link(link(12, "slice-12"))
 
 
 def test_a_real_run_flags_once_and_moves_no_status(repositories: Any, staged: dict[str, str]) -> None:
