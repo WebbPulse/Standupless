@@ -479,7 +479,10 @@ describe('the sub-issue keyboard', () => {
     await user.keyboard('p');
     const row = first.closest('li') as HTMLElement;
     expect(
-      await within(row).findByRole('dialog', { name: 'Priority' })
+      await screen.findByRole('dialog', { name: 'Priority' })
+    ).toBeInTheDocument();
+    expect(
+      within(row).getByRole('button', { name: /Priority/, expanded: true })
     ).toBeInTheDocument();
   });
 });

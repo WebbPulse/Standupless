@@ -64,6 +64,7 @@ import UpdateDueBadge from './UpdateDueBadge';
 import PlanningDatePicker from './PlanningDatePicker';
 import { PriorityPicker } from '../issues/PropertyPickers';
 import { IconButton } from '../ui/button';
+import { containsFloating } from '../ui/floating';
 import { Menu, MenuItem } from '../ui/menu';
 import { useTruncationTooltip } from '../ui/truncated-text';
 import type { PopoverTriggerProps } from '../ui/popover';
@@ -270,7 +271,7 @@ const BoardCard: React.FC<BoardCardProps> = ({
       }}
       onBlur={(event) => {
         if (forced === null) return;
-        if (event.currentTarget.contains(event.relatedTarget)) return;
+        if (containsFloating(event.currentTarget, event.relatedTarget)) return;
         onForcedDone();
       }}
       className={cn(
@@ -957,7 +958,7 @@ export const ProjectsBoard: React.FC<ProjectsBoardProps> = ({
         <span className="text-xs text-text-faint tabular-nums">
           {String(column.rows.length)}
         </span>
-        <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 pointer-coarse:opacity-100">
+        <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
           <Menu
             label={`${column.label} column`}
             align="end"
