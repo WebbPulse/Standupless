@@ -16,6 +16,19 @@ class RenderingTest {
         assertTrue(source.contains("public val assigneeId: Change<String> = Change.Unchanged,"))
     }
 
+    /** A model with a token in it does not show it when it is logged. */
+    @Test
+    fun hidesTokens() {
+        val models =
+            listOf("token", "device_token", "title").map { name ->
+                Model("Has_$name", null, listOf(Property(name, null, "String", null)))
+            }
+        val source = renderModels(spec(models = models))
+        assertTrue(source.contains("""toString(): String = "Has_token(redacted)""""))
+        assertTrue(source.contains("""toString(): String = "Has_device_token(redacted)""""))
+        assertFalse(source.contains("Has_title(redacted)"))
+    }
+
     /** Text from the schema cannot end the comment it is put in. */
     @Test
     fun keepsDescriptionsInsideTheirComment() {

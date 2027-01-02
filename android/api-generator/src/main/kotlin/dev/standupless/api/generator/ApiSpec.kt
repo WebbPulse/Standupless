@@ -41,7 +41,11 @@ internal data class Property(
     val description: String?,
     val type: String,
     val default: String?,
-)
+) {
+    /** Whether it holds a token, which must not show up when its model is logged. */
+    val isSecret: Boolean
+        get() = jsonName == "token" || jsonName.endsWith("_token")
+}
 
 /**
  * A string with a known set of values, to which the server may add.
