@@ -2,7 +2,8 @@
 
 The central property is walked from the OpenAPI document rather than listed by
 hand, so a route added tomorrow is covered the day it lands: every mutating
-operation under a workspace answers a viewer 403 `READ_ONLY_ROLE`, and every
+operation under a workspace answers a viewer 403 `READ_ONLY_ROLE` unless
+`OPEN_TO_A_VIEWER` names it, and every
 mutating operation outside one has to be named in `OUTSIDE_A_WORKSPACE` with the
 reason a viewer's role does not reach it.
 """
@@ -90,6 +91,9 @@ WORKSPACE_PREFIX = "/api/workspaces/{workspace_id}"
 UNGUARDED_WORKSPACE_ROUTES = frozenset({("POST", "/api/gitlab/webhooks/{workspace_id}/{connection_id}")})
 """Workspace-scoped mutating routes no person calls, signed by the sender instead."""
 
+OPEN_TO_A_VIEWER = frozenset({("POST", "/api/workspaces/{workspace_id}/reports")})
+"""Workspace writes a viewer may make, since reporting content to support changes nothing in the workspace."""
+
 
 @pytest.fixture
 def app() -> Any:
@@ -146,7 +150,7 @@ def test_every_mutating_workspace_route_refuses_a_viewer(client: TestClient, app
     workspace_routes = [
         (method, path)
         for method, path in mutating_operations(app)
-        if "{workspace_id}" in path and (method, path) not in UNGUARDED_WORKSPACE_ROUTES
+        if "{workspace_id}" in path and (method, path) not in UNGUARDED_WORKSPACE_ROUTES | OPEN_TO_A_VIEWER
     ]
     assert len(workspace_routes) > 300
 

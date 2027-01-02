@@ -278,3 +278,25 @@ def test_the_backfill_stamps_old_rows_and_switches_the_list_onto_the_index(
     assert again.skipped == 4
     assert all(DOCUMENT_RECENCY_ATTRIBUTE not in item for item in table.iter_scan() if item.get("kind") != "document")
     assert _walk(client, workspace) == list(reversed(ids))
+
+
+def test_the_backfill_keeps_a_document_edited_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A document saved between the scan and its stamp keeps the recency that save wrote."""
+    sign_in(client, MEMBER)
+    document_id = _seed(client, workspace, _parents(client, workspace), 1, "Plan")[0]
+    table = repositories.documents._repository
+    summary = next(item for item in table.iter_scan() if item.get("kind") == "document")
+    key = {"workspace_id": WORKSPACE, "planning_key": summary["planning_key"]}
+    table.remove_attributes(key, [DOCUMENT_RECENCY_ATTRIBUTE])
+    stored = list(table.iter_scan())
+    edited = client.patch(f"{_base(workspace)}/documents/{document_id}", json={"title": "Renamed"})
+    saved = table.get(key)[DOCUMENT_RECENCY_ATTRIBUTE]
+
+    tally = run(repositories.documents, stored, dry_run=False)
+
+    assert edited.status_code == 200, edited.text
+    assert saved != summary[DOCUMENT_RECENCY_ATTRIBUTE]
+    assert table.get(key)[DOCUMENT_RECENCY_ATTRIBUTE] == saved
+    assert (tally.stamped, tally.changed, tally.unstamped) == (0, 1, 0)

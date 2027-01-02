@@ -25,6 +25,7 @@ from app.common.issue_rules import unprocessable
 from app.common.issue_templates import blueprint_values, find_template
 from app.common.issue_writes import FreshRows, create_issue
 from app.common.milestone_writes import sort_order_after
+from app.common.plan_limits import is_plan_limit
 
 PROJECT_FIELDS: tuple[str, ...] = ("description", "lead_id", "member_ids", "status", "priority", "icon", "color")
 """The project fields a template fills as they are stored."""
@@ -101,7 +102,8 @@ def add_template_rows(
     parents were written moments ago, so each issue is checked against them as
     written rather than through reads that can lag the writes. One the issue
     rules still refuse, such as a sub-issue too deep, is left out rather than
-    failing the rest, and named in the answer.
+    failing the rest, and named in the answer. At the workspace's issue
+    cap the rest are left out the same way.
     """
     blueprint = template.project
     if blueprint is None:
@@ -139,7 +141,7 @@ def add_template_rows(
         ]
     issues: dict[str, Issue] = {}
     skipped: list[SkippedTemplateIssueRead] = []
-    for item in blueprint.issues:
+    for position, item in enumerate(blueprint.issues):
         parent = issues.get(item.parent_key or "")
         payload = IssueCreate.model_validate(
             {
@@ -158,6 +160,15 @@ def add_template_rows(
         try:
             created = create_issue(repositories, context, payload, fresh=fresh, inherit=False, required=False)
         except HTTPException as exc:
+            if is_plan_limit(exc):
+                reason = skip_reason(exc)
+                return [
+                    *skipped,
+                    *(
+                        SkippedTemplateIssueRead(key=left.key, title=left.title, reason=reason)
+                        for left in blueprint.issues[position:]
+                    ),
+                ]
             if exc.status_code != status.HTTP_422_UNPROCESSABLE_ENTITY:
                 raise
             skipped.append(SkippedTemplateIssueRead(key=item.key, title=item.title, reason=skip_reason(exc)))

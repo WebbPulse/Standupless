@@ -240,6 +240,7 @@ def add_root_routes(app: FastAPI, domains: "Sequence[composition.Domain]" = ()) 
     """
     del domains
 
+    from app.common.db.dynamo.backfills import pending_backfills
     from app.common.db.dynamo.client import check_db_ready
 
     @app.get("/", include_in_schema=False)
@@ -263,10 +264,12 @@ def add_root_routes(app: FastAPI, domains: "Sequence[composition.Domain]" = ()) 
         """Return 200 when DynamoDB is reachable and 503 otherwise.
 
         Lets a load balancer or the frontend hold traffic back until the backend
-        can reach its tables.
+        can reach its tables. `pending_backfills` lists the backfills this
+        environment still lacks, or is null when the function cannot read them,
+        and never changes the status.
         """
         if check_db_ready():
-            return {"status": "ready", "database": "up"}
+            return {"status": "ready", "database": "up", "pending_backfills": pending_backfills()}
         return JSONResponse(
             status_code=503,
             content={

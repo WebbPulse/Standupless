@@ -9,6 +9,7 @@ each test runs the routing a deployed function runs.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.base import as_item
 from app.common.db.dynamo.issues import Issue
+from app.domains.integrations.claims import ClaimHeld
 from app.domains.integrations.consumers import dispatch, stream
 from app.domains.integrations.slack import status_posts
 from app.domains.integrations.slack.api import SlackError
@@ -126,6 +128,70 @@ def test_a_burst_of_changes_posts_once_and_a_redelivery_posts_nothing(
     since = len(slack.calls)
     _run(repositories, jobs[0])
     assert _posts(slack, since) == []
+
+
+def test_a_post_whose_first_job_died_stays_queued_until_its_claim_is_stale(
+    paired: Issue,
+    repositories: Any,
+    slack: ThreadSlack,
+    enqueued: list[tuple[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A redelivery raises while the dead job's claim holds, then takes it over and posts."""
+    _issue, started = _move(repositories, paired, status_id=statuses(repositories)["started"])
+    assert stream.queue_slack_status_post(repositories, started)
+    job = _jobs(enqueued)[-1]
+    since = len(slack.calls)
+
+    def die(*_args: Any, **_kwargs: Any) -> Any:
+        """Stand in for a run Lambda kills before Slack answers."""
+        raise RuntimeError("killed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(status_posts.install, "call", die)
+        with pytest.raises(RuntimeError, match="killed"):
+            _run(repositories, job)
+
+    with pytest.raises(ClaimHeld):
+        _run(repositories, job)
+    assert _posts(slack, since) == []
+
+    monkeypatch.setattr(status_posts, "PENDING_STALE", timedelta(0))
+    _run(repositories, job)
+    assert len(_posts(slack, since)) == 1
+
+
+def test_two_messages_for_one_post_post_once_and_both_leave_the_queue(
+    paired: Issue,
+    repositories: Any,
+    slack: ThreadSlack,
+    enqueued: list[tuple[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second message arriving mid post waits for its redelivery, which finds the change posted and ends."""
+    _issue, started = _move(repositories, paired, status_id=statuses(repositories)["started"])
+    assert stream.queue_slack_status_post(repositories, started)
+    job = _jobs(enqueued)[-1]
+    since = len(slack.calls)
+    call = status_posts.install.call
+    held: list[bool] = []
+
+    def overlap(*args: Any, **kwargs: Any) -> Any:
+        """Deliver the second message while the first is still posting."""
+        if not held:
+            held.append(False)
+            with pytest.raises(ClaimHeld):
+                _run(repositories, job)
+            held[0] = True
+        return call(*args, **kwargs)
+
+    monkeypatch.setattr(status_posts.install, "call", overlap)
+
+    _run(repositories, job)
+    _run(repositories, job)
+
+    assert held == [True]
+    assert len(_posts(slack, since)) == 1
 
 
 def test_a_flip_back_to_what_the_thread_was_told_stays_quiet(

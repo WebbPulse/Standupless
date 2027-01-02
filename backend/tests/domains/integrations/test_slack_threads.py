@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import timedelta
 from typing import Any, Iterator, Mapping
 
 import pytest
@@ -19,6 +20,7 @@ from app.common.db.dynamo.base import as_item
 from app.common.db.dynamo.comments import Comment, build_comment
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.slack import SlackInstallation
+from app.domains.integrations.claims import ClaimHeld
 from app.domains.integrations.consumers import dispatch
 from app.domains.integrations.slack import api, commands, install, threads
 from app.domains.integrations.slack.api import SlackError
@@ -311,6 +313,58 @@ def test_a_standupless_reply_is_posted_to_the_thread_once(
 
     _push(repositories, reply)
     assert len(_thread_posts(slack)) == 2
+
+
+def test_a_reply_whose_first_job_died_stays_queued_until_its_claim_is_stale(
+    paired: Issue, repositories: Any, slack: ThreadSlack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A redelivery raises while the dead job's claim holds, then takes it over and posts."""
+    reply = _member_reply(repositories, paired, _root(repositories, paired))
+    before = len(_thread_posts(slack))
+
+    def die(*_args: Any, **_kwargs: Any) -> Any:
+        """Stand in for a run Lambda kills before Slack answers."""
+        raise RuntimeError("killed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threads.install, "call", die)
+        with pytest.raises(RuntimeError, match="killed"):
+            _push(repositories, reply)
+
+    with pytest.raises(ClaimHeld):
+        _push(repositories, reply)
+    assert len(_thread_posts(slack)) == before
+
+    monkeypatch.setattr(threads, "PENDING_STALE", timedelta(0))
+    _push(repositories, reply)
+    assert len(_thread_posts(slack)) == before + 1
+
+
+def test_two_messages_for_one_reply_post_once_and_both_leave_the_queue(
+    paired: Issue, repositories: Any, slack: ThreadSlack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second message arriving mid post waits for its redelivery, which finds the reply posted and ends."""
+    reply = _member_reply(repositories, paired, _root(repositories, paired))
+    before = len(_thread_posts(slack))
+    call = threads.install.call
+    held: list[bool] = []
+
+    def overlap(*args: Any, **kwargs: Any) -> Any:
+        """Deliver the second message while the first is still posting."""
+        if not held:
+            held.append(False)
+            with pytest.raises(ClaimHeld):
+                _push(repositories, reply)
+            held[0] = True
+        return call(*args, **kwargs)
+
+    monkeypatch.setattr(threads.install, "call", overlap)
+
+    _push(repositories, reply)
+    _push(repositories, reply)
+
+    assert held == [True]
+    assert len(_thread_posts(slack)) == before + 1
 
 
 def test_a_reply_from_slack_and_a_reply_elsewhere_are_never_posted(

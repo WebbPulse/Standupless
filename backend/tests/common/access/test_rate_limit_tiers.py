@@ -24,7 +24,9 @@ from starlette.requests import Request
 from webbpulse.ratelimit import Quota, ScopeLimits
 from webbpulse.testing import make_request_context_headers
 
+from app.common import plan_limits
 from app.common.api.middleware import rate_limit_tiers, rate_limiter
+from app.common.core.config import settings
 from app.common.db.dynamo.workspaces import Plan, Workspace
 from tests.domains.helpers import GUEST, MEMBER, OUTSIDER, OWNER, add_member, make_team, make_workspace, unexpired_exp
 
@@ -151,7 +153,7 @@ def test_every_plan_has_the_same_per_person_and_per_credential_allowance(monkeyp
 
     monkeypatch.setattr(settings, "BILLING_ENABLED", True)
     limits = rate_limit_tiers.plan_limits()
-    assert set(limits) == {Plan.FREE, Plan.STANDARD, Plan.PRO, Plan.BUSINESS}
+    assert set(limits) >= set(Plan)
     assert {plan.user for plan in limits.values()} == {rate_limit_tiers.USER_LIMITS}
     assert {plan.token for plan in limits.values()} == {rate_limit_tiers.TOKEN_LIMITS}
     aggregates = [_aggregate(limits[plan]) for plan in (Plan.FREE, Plan.STANDARD, Plan.BUSINESS)]
@@ -322,3 +324,143 @@ def test_the_allowance_returns_in_the_next_minute(client: TestClient, clock: Fro
     assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 429
     clock.advance(60.0)
     assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+
+
+@pytest.fixture
+def pro_on_sale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put Pro on sale with a Free month of two requests and an essential month of one."""
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    monkeypatch.setattr(plan_limits, "PRO_ERA_FREE_MONTHLY_REQUESTS", 2)
+    monkeypatch.setattr(rate_limit_tiers, "ESSENTIAL_MONTHLY_REQUESTS", 1)
+
+
+def test_only_free_and_pro_have_a_month_and_only_while_pro_is_on_sale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody is capped before the switch, and the older paid plans never are."""
+
+    def months() -> dict[str, int | None]:
+        """The monthly quota of each plan's workspace aggregate."""
+        limits = rate_limit_tiers.plan_limits()
+        return {plan: limits[plan].tenant.read.per_month for plan in Plan}
+
+    assert set(months().values()) == {None}
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    assert months() == {Plan.FREE: 50_000, Plan.STANDARD: None, Plan.BUSINESS: None, Plan.PRO: 100_000}
+
+
+def test_pro_pools_its_month_over_the_paid_seats(pro_on_sale: None) -> None:
+    """Ten paid seats multiply the month by ten, and a comped Business workspace has none."""
+    pro = Workspace(id=WORKSPACE, name="Pro", slug="pro", plan=Plan.PRO.value, billed_seats=10)
+    allowance = rate_limit_tiers.allowance_of(pro)
+    assert (allowance.limits, allowance.seats, allowance.capped) == (Plan.PRO, 10, True)
+    business = Workspace(id=WORKSPACE, name="Big", slug="big", plan=Plan.BUSINESS.value)
+    assert not rate_limit_tiers.allowance_of(business).capped
+
+
+def test_a_spent_month_names_itself_and_says_when_it_ends(
+    client: TestClient, clock: FrozenClock, pro_on_sale: None
+) -> None:
+    """The refusal carries its own code, and another minute does not clear it."""
+    path = f"/api/workspaces/{WORKSPACE}/teams"
+    for _ in range(2):
+        assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+    clock.advance(60)
+    refused = client.get(path, headers=_headers(sub=OWNER))
+    assert refused.status_code == 429
+    body = refused.json()
+    assert body["error_code"] == rate_limiter.MONTHLY_REQUEST_LIMIT_REACHED
+    assert body["message"].startswith("This workspace has used its 2 API requests for this month.")
+    assert body["details"]["resource"] == "requests"
+    assert body["details"]["limit"] == 2
+    assert body["details"]["plan"] == "free"
+    assert body["details"]["resets_at"].endswith("-01T00:00:00Z")
+    assert int(refused.headers["retry-after"]) > 60
+
+
+def test_billing_and_exports_answer_after_the_month_is_spent(
+    client: TestClient, clock: FrozenClock, pro_on_sale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An owner can still open billing, on a small month of its own."""
+    monkeypatch.setattr(rate_limit_tiers, "ESSENTIAL_MONTHLY_REQUESTS", 2)
+    for _ in range(3):
+        client.get(f"/api/workspaces/{WORKSPACE}/teams", headers=_headers(sub=MEMBER))
+    clock.advance(60)
+    assert client.get(f"/api/workspaces/{WORKSPACE}/billing", headers=_headers(sub=OWNER)).status_code != 429
+    assert client.get(f"/api/workspaces/{WORKSPACE}/exports", headers=_headers(sub=OWNER)).status_code != 429
+    clock.advance(60)
+    refused = client.get(f"/api/workspaces/{WORKSPACE}/billing", headers=_headers(sub=OWNER))
+    assert refused.status_code == 429
+    body = refused.json()
+    assert body["message"].startswith("The 2 requests set aside this month for billing, exports and deletion")
+    assert body["details"] == {
+        "resource": "essential_requests",
+        "limit": 2,
+        "plan": "free",
+        "resets_at": body["details"]["resets_at"],
+    }
+
+
+def test_members_guests_and_keys_cannot_lock_the_owner_out(
+    client: TestClient, workspace: Any, clock: FrozenClock, pro_on_sale: None
+) -> None:
+    """They spend one shared allowance between them, the owner's own key included, and the owner's is untouched."""
+    path = f"/api/workspaces/{WORKSPACE}/billing"
+    spenders = [
+        _headers(sub=MEMBER),
+        _headers(sub=GUEST),
+        _headers(bearer=_key(workspace)),
+        _headers(bearer=_key(workspace, user_id=OWNER)),
+    ]
+    assert client.get(path, headers=spenders[0]).status_code != 429
+    for headers in spenders * 2:
+        clock.advance(60)
+        assert client.get(path, headers=headers).status_code == 429
+    assert client.get(path, headers=_headers(sub=OWNER)).status_code != 429
+
+
+def test_making_more_keys_does_not_raise_the_essential_total(
+    client: TestClient, workspace: Any, clock: FrozenClock, pro_on_sale: None
+) -> None:
+    """Ten new keys serve one request between them, which is the whole shared allowance."""
+    served = 0
+    for _ in range(10):
+        clock.advance(60)
+        response = client.get(
+            f"/api/workspaces/{WORKSPACE}/exports", headers=_headers(bearer=_key(workspace, user_id=OWNER))
+        )
+        served += response.status_code != 429
+    assert served == 1
+
+
+def test_each_admin_has_an_essential_allowance_until_suspended(workspace: Any, pro_on_sale: None) -> None:
+    """Two admins count apart, and a suspended one joins the shared allowance."""
+    path = f"/api/workspaces/{WORKSPACE}/billing"
+    add_member(workspace, WORKSPACE, OUTSIDER, "admin")
+    owner = _resolve(workspace, path, _headers(sub=OWNER)).tenant
+    admin = _resolve(workspace, path, _headers(sub=OUTSIDER)).tenant
+    shared = _resolve(workspace, path, _headers(sub=MEMBER)).tenant
+    assert len({owner, admin, shared, WORKSPACE}) == 4
+    workspace.memberships.set_suspended(WORKSPACE, OUTSIDER, suspended_by=OWNER)
+    rate_limit_tiers.reset_caches()
+    assert _resolve(workspace, path, _headers(sub=OUTSIDER)).tenant == shared
+
+
+@pytest.mark.parametrize(
+    ("suffix", "essential"),
+    [
+        ("", False),
+        ("/", False),
+        ("/billing", True),
+        ("/billing/checkout-session", True),
+        ("/exports/01JB", True),
+        ("/deletion", True),
+        ("/attachments/usage", True),
+        ("/attachments", False),
+        ("/teams", False),
+        ("/billing-notes", False),
+    ],
+)
+def test_essential_routes_are_the_way_out_of_a_spent_month(suffix: str, essential: bool) -> None:
+    """Only billing, exports, deletion and the storage reading are essential."""
+    assert bool(rate_limit_tiers.ESSENTIAL_ROUTES.match(f"/api/workspaces/{WORKSPACE}{suffix}")) is essential

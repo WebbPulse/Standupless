@@ -329,3 +329,24 @@ def test_a_comped_workspace_reads_its_comp_plan(client: TestClient, workspace: s
     assert "issue_slas" in body["features"]
     assert "Internal dogfooding" not in json.dumps(body)
     assert client.get(f"/api/workspaces/{workspace}").json()["plan"] == "business"
+
+
+def test_an_upgrade_forgets_the_issue_count_so_a_later_cap_counts_afresh(
+    client: TestClient,
+    workspace: str,
+    stripe_on: None,
+    gateway: FakeStripeGateway,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing is counted on a paid plan, so the free plan's count goes when the workspace leaves it."""
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    repositories.counters.seed_plan_usage(workspace, "issues", 7)
+    assert repositories.counters.plan_usage(workspace, "issues") is not None
+    gateway.subscriptions["sub_1"] = subscription()
+    payload = delivery("customer.subscription.created", {"id": "sub_1"})
+
+    assert client.post(WEBHOOK, content=payload, headers=signed(payload)).status_code == 200
+
+    assert repositories.workspaces.get(workspace).plan == "standard"
+    assert repositories.counters.plan_usage(workspace, "issues") is None

@@ -53,6 +53,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from webbpulse.dynamodb import ConditionFailed, new_ulid
 
+from app.common import issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.cell_excerpt import cell_excerpt
 from app.common.core.config import settings
@@ -804,7 +805,7 @@ def _write_issue(repositories: Any, job: ImportJob, lookup: TeamLookup, row: Res
     )
     apply_sla(repositories, None, issue)
     try:
-        created = repositories.issues.create(issue)
+        created = issue_usage.create(repositories, issue)
     except ConditionFailed:
         return False
     repositories.activity.record(
