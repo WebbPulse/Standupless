@@ -521,6 +521,26 @@ describe('ListRows scroll anchoring below a longer group', () => {
     expect(scrolled).toHaveBeenCalledWith(0, -ROW * 15);
   });
 
+  it('looks for what scrolls the list once, and again only after a resize', () => {
+    const doing = { ...lower, issues: all.slice(140, 160) };
+    const view = render(treeOf([upper(40), doing], null));
+    const styles = vi.spyOn(window, 'getComputedStyle');
+    const walks = (): number =>
+      styles.mock.calls.filter(([element]) => element === document.body).length;
+
+    view.rerender(treeOf([upper(60), doing], null));
+    view.rerender(treeOf([upper(80), doing], null));
+    expect(walks()).toBe(0);
+
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    view.rerender(treeOf([upper(100), doing], null));
+    view.rerender(treeOf([upper(120), doing], null));
+    expect(walks()).toBe(1);
+    styles.mockRestore();
+  });
+
   it('leaves the view where it is when the reader folds a group', () => {
     const doing = { ...lower, issues: all.slice(140, 160) };
     const loadOf = (): StatusGroupLoad => upperLoad;

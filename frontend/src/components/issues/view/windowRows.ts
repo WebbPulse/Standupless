@@ -314,6 +314,40 @@ const scrollerOf = (node: HTMLElement): Element => {
   return document.scrollingElement ?? document.documentElement;
 };
 
+/**
+ * Reads {@link scrollerOf} for a list, walking its ancestors once and again
+ * only after the window resizes, where a breakpoint can change what scrolls.
+ * A list changes layout far more often than that, and each walk reads the
+ * computed style of every ancestor.
+ *
+ * @param node - The list, or null before it is attached.
+ * @returns A function that answers what scrolls the given node.
+ */
+const useScroller = (
+  node: HTMLElement | null
+): ((of: HTMLElement) => Element) => {
+  const held = useRef<{ node: HTMLElement; scroller: Element } | null>(null);
+
+  useEffect(() => {
+    if (node === null) return undefined;
+    const forget = (): void => {
+      held.current = null;
+    };
+    window.addEventListener('resize', forget);
+    return () => {
+      forget();
+      window.removeEventListener('resize', forget);
+    };
+  }, [node]);
+
+  return useCallback((of: HTMLElement): Element => {
+    if (held.current?.node !== of) {
+      held.current = { node: of, scroller: scrollerOf(of) };
+    }
+    return held.current.scroller;
+  }, []);
+};
+
 /** A row the reader can see, where its top sat, and how far down the list was scrolled. */
 interface Anchor {
   id: string;
@@ -390,14 +424,14 @@ export const useScrollAnchor = (
 ): void => {
   const anchor = useRef<Anchor | null>(null);
   const chosen = useRef(choices);
+  const scrollerFor = useScroller(node);
 
   useEffect(() => {
     if (node === null) return undefined;
-    const scroller = scrollerOf(node);
     let frame = 0;
     const record = (): void => {
       frame = 0;
-      anchor.current = anchorIn(node, scroller);
+      anchor.current = anchorIn(node, scrollerFor(node));
     };
     const schedule = (): void => {
       if (frame === 0) frame = requestAnimationFrame(record);
@@ -414,13 +448,13 @@ export const useScrollAnchor = (
       drawn.disconnect();
       window.removeEventListener('scroll', schedule, { capture: true });
     };
-  }, [node]);
+  }, [node, scrollerFor]);
 
   useLayoutEffect(() => {
     const kept = chosen.current === choices;
     chosen.current = choices;
     if (node === null) return;
-    const scroller = scrollerOf(node);
+    const scroller = scrollerFor(node);
     const last = anchor.current;
     if (kept && last !== null && scroller.scrollTop > 0) {
       const row = node.querySelector<HTMLElement>(
@@ -437,5 +471,5 @@ export const useScrollAnchor = (
       }
     }
     anchor.current = anchorIn(node, scroller);
-  }, [node, layout, choices]);
+  }, [node, layout, choices, scrollerFor]);
 };
