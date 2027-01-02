@@ -16,6 +16,12 @@
 
 import { calloutFromQuote, type CalloutKind } from './callouts';
 import { isChipDate } from './dateChips';
+import {
+  fullAllowance,
+  MAX_NESTING,
+  spendCells,
+  type FillAllowance,
+} from './markdownLimits';
 import { INLINE_MATH_SOURCE, MATH_FENCE, oneLineMath } from './math';
 import { isContentPath, isEmbeddableSrc, isVideoSrc } from './media';
 import { videoEmbedOfLine, type VideoEmbed } from './videoEmbeds';
@@ -217,9 +223,6 @@ const TASK = /^\[([ xX])\]\s+(.*)$/s;
 const DETAILS_OPEN = /^\s{0,3}<details(?:\s[^>]*)?>\s*(.*)$/is;
 const DETAILS_CLOSE = /^\s{0,3}<\/details>\s*$/i;
 const SUMMARY = /^\s*<summary(?:\s[^>]*)?>(.*?)<\/summary>\s*$/i;
-
-/** How deep quotes, lists and sections may nest before the rest reads as text. */
-const MAX_NESTING = 100;
 
 /** A heading's text without the run of `#` that may close it. */
 const headingText = (content: string): string => {
@@ -444,18 +447,6 @@ const listMarkerAt = (line: string): ListMarker | null => {
   };
 };
 
-/** How many empty cells one document's tables may be given in all. */
-const MAX_FILLED_CELLS = 10_000;
-
-/**
- * The empty cells a parse may still add to short table rows. Every block of a
- * document spends from the same one, so neither a wide table nor many of them
- * can multiply short rows into far more cells than the text names.
- */
-interface FillAllowance {
-  cells: number;
-}
-
 /**
  * Builds one list item from its lines, reading a leading `[ ]` or `[x]` as a
  * task and everything after its first paragraph as blocks.
@@ -593,9 +584,9 @@ const tableAt = (
     if (isBlank(line) || startsBlock(line)) break;
     const cells = tableCells(line).slice(0, headings.length);
     const missing = headings.length - cells.length;
-    const fills = missing <= allowance.cells;
-    if (fills) allowance.cells -= missing;
-    const width = fills ? headings.length : cells.length;
+    const width = spendCells(allowance, missing)
+      ? headings.length
+      : cells.length;
     rows.push(
       Array.from({ length: width }, (_, column) =>
         parseInline(cells[column] ?? '')
@@ -768,4 +759,4 @@ const parseBlocks = (
 
 /** Parses a whole Markdown document into blocks. */
 export const parseMarkdown = (source: string): BlockNode[] =>
-  parseBlocks(source, { cells: MAX_FILLED_CELLS }, 0);
+  parseBlocks(source, fullAllowance(), 0);
