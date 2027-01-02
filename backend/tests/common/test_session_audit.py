@@ -263,6 +263,49 @@ def test_signing_out_other_sessions_records_each_with_its_reason(
         assert event.after["reason"] == "sign_out_others"
 
 
+@pytest.mark.parametrize(
+    ("path", "reason", "keeps_the_caller"),
+    [
+        ("/api/auth/password", "password_changed", True),
+        ("/api/auth/reset/confirm", "password_reset", False),
+        ("/api/auth/logout-all", "signed_out_everywhere", False),
+    ],
+)
+def test_a_password_change_reset_or_sign_out_everywhere_ends_every_session_it_should(
+    workspace: str,
+    sessions: SessionService,
+    repositories: Any,
+    path: str,
+    reason: str,
+    keeps_the_caller: bool,
+) -> None:
+    """The product's store finds them all, connected MCP clients included, and each gets its row."""
+    caller = sessions.start_family(MEMBER, device="desktop", ip="203.0.113.7")
+    phone = sessions.start_family(MEMBER, device="mobile", ip="203.0.113.8")
+    connected = sessions.start_family(MEMBER, device=f"mcp:client-1:{WORKSPACE}", ip="203.0.113.9")
+    someone_else = sessions.start_family(ADMIN, device="desktop", ip="203.0.113.10")
+
+    token = _request.set(CapturedRequest(path=path, ip="203.0.113.7", user_agent=CHROME_ON_MAC))
+    try:
+        ended = sessions.sign_out_everywhere(MEMBER, except_family_id=caller.family_id if keeps_the_caller else "")
+    finally:
+        _request.reset(token)
+
+    assert ended.complete
+    for other in (phone, connected):
+        assert sessions.rotate(other.token).outcome == "revoked"
+    assert (sessions.rotate(caller.token).outcome == "rotated") is keeps_the_caller
+    assert sessions.rotate(someone_else.token).outcome == "rotated"
+
+    events = rows(repositories, event="session.revoked")
+    expected = {phone.family_id, connected.family_id} | (set() if keeps_the_caller else {caller.family_id})
+    assert {event.target_id for event in events} == expected
+    assert len(events) == len(expected)
+    for event in events:
+        assert event.after is not None
+        assert event.after["reason"] == reason
+
+
 def test_a_directory_revocation_lands_in_a_workspace_the_person_has_left(
     workspace: str, sessions: SessionService, repositories: Any
 ) -> None:

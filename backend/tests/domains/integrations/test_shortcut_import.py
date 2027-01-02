@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any, Iterator
 
 import pytest
@@ -492,6 +493,55 @@ def test_a_second_import_updates_instead_of_duplicating(
     assert len(repositories.planning.list_projects(WORKSPACE)) == 1
     names = [label.name for label in repositories.team_config.list_labels(WORKSPACE, TEAM)]
     assert sorted(names) == ["Bug", "Chore", "Feature", "Frontend"]
+
+
+STARTED = "2026-09-02T08:00:00+00:00"
+
+FINISHED = "2026-09-03T15:30:00+00:00"
+
+OVERRIDDEN = "2026-09-01T12:00:00+00:00"
+
+
+def moment(value: str) -> datetime:
+    """One of the source's timestamps as the aware datetime an issue stores."""
+    return datetime.fromisoformat(value)
+
+
+def date_the_stories(fake: FakeShortcut) -> None:
+    """Give one story a recorded start and another a recorded completion with its start set by hand."""
+    fake.story(101)["started_at"] = STARTED
+    fake.story(103).update(started_at=STARTED, started_at_override=OVERRIDDEN, completed_at=FINISHED)
+
+
+def assert_shortcut_dates(repositories: Any, fake: FakeShortcut) -> None:
+    """Check the stories `date_the_stories` dated carry those dates and nothing else."""
+    started, shipped = (imported_story(repositories, fake, number) for number in (101, 103))
+    assert (started.started_at, started.completed_at) == (moment(STARTED), None)
+    assert (shipped.started_at, shipped.completed_at) == (moment(OVERRIDDEN), moment(FINISHED))
+
+
+def test_an_import_carries_shortcuts_own_dates(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, shortcut: FakeShortcut
+) -> None:
+    """A story keeps the days Shortcut says it was started and completed, one set by hand first."""
+    date_the_stories(shortcut)
+
+    assert start(client).json()["status"] == "completed"
+
+    assert_shortcut_dates(repositories, shortcut)
+
+
+def test_a_second_import_corrects_dates_an_earlier_one_stamped(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, shortcut: FakeShortcut
+) -> None:
+    """Stories stamped with the day of an earlier import take Shortcut's dates."""
+    start(client)
+    assert imported_story(repositories, shortcut, 103).completed_at > moment(FINISHED)
+    date_the_stories(shortcut)
+
+    start(client)
+
+    assert_shortcut_dates(repositories, shortcut)
 
 
 def test_the_queue_runs_a_shortcut_import_a_step_at_a_time(

@@ -85,7 +85,8 @@ def held_free_workspace(repositories: Repositories, user_id: str, claimed: str |
     The claimed workspace is read strongly consistently, which is what a creation that
     lost a race relies on. Every other workspace they own is found through the
     memberships index, which covers workspaces older than the claim and ownership
-    received from someone else. Workspaces they only belong to never count.
+    received from someone else. Workspaces they only belong to never count. One scheduled
+    for deletion counts, and is named only when they own no other.
 
     Args:
         repositories: The serving repository bundle.
@@ -93,30 +94,48 @@ def held_free_workspace(repositories: Repositories, user_id: str, claimed: str |
         claimed: The workspace id their user row names, or `None`.
 
     Returns:
-        One Free workspace they own that is not deleted, or `None`.
+        One Free workspace they own whose purge has not started, or `None`.
     """
+    held: list[Workspace] = []
     if claimed:
         membership = repositories.memberships.get(claimed, user_id, consistent=True)
         workspace = repositories.workspaces.get(claimed, consistent=True)
         if workspace is not None and membership is not None and membership.role == OWNER_ROLE:
             if takes_free_slot(workspace):
-                return workspace
+                held.append(workspace)
     owned = [
         membership.workspace_id
         for membership in repositories.memberships.list_workspaces_for_user(user_id)
         if membership.role == OWNER_ROLE
     ]
-    if not owned:
-        return None
-    found = repositories.workspaces.get_many(owned)
-    return next((workspace for _, workspace in sorted(found.items()) if takes_free_slot(workspace)), None)
+    if owned:
+        found = repositories.workspaces.get_many(owned)
+        held.extend(workspace for _, workspace in sorted(found.items()) if takes_free_slot(workspace))
+    return min(held, key=lambda workspace: workspace.purge_after is not None, default=None)
 
 
 def free_workspace_refusal(held: Workspace) -> HTTPException:
-    """The 403 a second Free workspace answers, naming the one already held and what to do about it."""
+    """The 403 a second Free workspace answers, naming the one already held and what to do about it.
+
+    Args:
+        held: The Free workspace the person already owns.
+
+    Returns:
+        A 403 whose message gives the purge date when `held` is scheduled for deletion.
+    """
+    if held.purge_after is not None:
+        message = (
+            f"Your Free workspace {held.name} is scheduled for deletion on {held.purge_after:%d %B %Y}. "
+            "You can create another one once it has been deleted, or cancel the deletion and keep using it."
+        )
+    else:
+        message = (
+            f"You already own a Free workspace, {held.name}. Upgrade it to Pro to create another one. "
+            "If you delete it instead, you can create another once the deletion is complete."
+        )
     return plan_limit_reached(
         DEFAULT_PLAN,
         FREE_WORKSPACES_RESOURCE,
         FREE_WORKSPACES_PER_PERSON,
-        f"You already own a Free workspace, {held.name}. Upgrade it to Pro or delete it to create another one.",
+        message,
     )

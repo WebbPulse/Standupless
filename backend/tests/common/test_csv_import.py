@@ -180,6 +180,26 @@ def test_a_linear_row_reads_its_numbered_priority_and_label_list() -> None:
     assert row.due_date == "2026-10-01"
 
 
+@pytest.mark.parametrize(
+    ("preset", "headers", "cells", "expected"),
+    [
+        ("linear", "Started,Completed,Canceled,Archived", "2026-09-02,2026-09-03,,2026-09-20", (2, 3, 20)),
+        ("linear", "Started,Completed,Canceled,Archived", ",,2026-09-04,", (None, 4, None)),
+        ("jira", "Resolved", "2026-09-05", (None, 5, None)),
+        ("generic", "completed,archived", "true,false", (None, None, None)),
+    ],
+)
+def test_a_row_reads_when_it_was_started_finished_and_archived(
+    preset: str, headers: str, cells: str, expected: tuple[int | None, int | None, int | None]
+) -> None:
+    """The date columns an export carries are read without being mapped, and a flag is no date."""
+    parsed = parse_csv(f"Title,Summary,{headers}\nShip it,Ship it,{cells}\n")
+    [row] = read_rows(parsed, auto_mapping(parsed.headers, preset))
+
+    days = [value.day if value else None for value in (row.started_at, row.finished_at, row.archived_at)]
+    assert days == list(expected)
+
+
 def test_a_row_with_no_title_is_an_error() -> None:
     """A row that cannot be an issue is skipped and says why."""
     parsed = parse_csv("Title,Status\n,Todo\n")

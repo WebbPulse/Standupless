@@ -64,7 +64,8 @@ def test_a_second_free_workspace_is_refused_with_what_to_do(
     assert body["error_code"] == "PLAN_LIMIT_REACHED"
     assert body["details"] == {"resource": "free_workspaces", "limit": 1, "plan": "free"}
     assert "Acme" in body["message"]
-    assert "Upgrade it to Pro or delete it" in body["message"]
+    assert "Upgrade it to Pro" in body["message"]
+    assert "once the deletion is complete" in body["message"]
     assert owned_ids(repositories) == {first.json()["id"]}
     assert repositories.workspaces.get_by_slug("beta") is None
 
@@ -89,20 +90,69 @@ def test_nothing_changes_while_pro_is_off_sale(client: TestClient, repositories:
     [
         {"plan": "pro"},
         {"comp_plan": "business"},
-        {"deletion_scheduled_at": datetime(2027, 1, 1, tzinfo=timezone.utc)},
         {"purging_at": datetime(2027, 1, 1, tzinfo=timezone.utc)},
     ],
-    ids=["paid", "comped", "scheduled for deletion", "being purged"],
+    ids=["paid", "comped", "being purged"],
 )
-def test_a_paid_comped_or_deleted_workspace_leaves_the_free_one_open(
+def test_a_paid_comped_or_purging_workspace_leaves_the_free_one_open(
     client: TestClient, repositories: Any, pro_on: None, fields: dict[str, Any]
 ) -> None:
-    """Only a live Free workspace uses up the allowance."""
+    """Only a Free workspace that can still be used or brought back uses up the allowance."""
     repositories.workspaces.create(Workspace(id=FIRST, name="Older", slug="older", **fields))
     add_member(repositories, FIRST, OWNER, "owner")
 
     assert create(client, "acme").status_code == 201
     assert create(client, "beta").status_code == 403
+
+
+def schedule_deletion(client: TestClient, workspace_id: str, name: str) -> Any:
+    """Schedule a workspace for deletion, as its owner."""
+    return client.post(f"/api/workspaces/{workspace_id}/deletion", json={"confirm_name": name})
+
+
+def test_a_workspace_scheduled_for_deletion_still_counts_and_can_come_back(
+    client: TestClient, repositories: Any, pro_on: None
+) -> None:
+    """Scheduling a deletion opens no second Free workspace, and cancelling it always works."""
+    first = create(client, "acme").json()["id"]
+    assert schedule_deletion(client, first, "Acme").status_code < 300
+    purge_after = repositories.workspaces.get(first).purge_after
+
+    refused = create(client, "beta")
+
+    assert refused.status_code == 403
+    assert refused.json()["details"] == {"resource": "free_workspaces", "limit": 1, "plan": "free"}
+    assert "Acme" in refused.json()["message"]
+    assert f"{purge_after:%d %B %Y}" in refused.json()["message"]
+    assert client.delete(f"/api/workspaces/{first}/deletion").status_code == 200
+    assert owned_ids(repositories) == {first}
+
+
+def test_every_scheduled_deletion_can_be_cancelled_past_the_limit(
+    client: TestClient, repositories: Any, pro_on: None
+) -> None:
+    """Someone who owned several Free workspaces before the limit gets each of them back."""
+    for workspace_id, slug in ((FIRST, "older"), (SECOND, "second")):
+        make_workspace(repositories, workspace_id, slug, OWNER)
+        repositories.workspaces.schedule_deletion(workspace_id, OWNER)
+
+    for workspace_id in (FIRST, SECOND):
+        assert client.delete(f"/api/workspaces/{workspace_id}/deletion").status_code == 200
+        assert repositories.workspaces.get(workspace_id).purge_after is None
+
+
+def test_the_refusal_names_a_live_workspace_before_one_being_deleted(
+    client: TestClient, repositories: Any, pro_on: None
+) -> None:
+    """Waiting for a purge would not help someone who also owns a live Free workspace."""
+    claimed = create(client, "acme").json()["id"]
+    repositories.workspaces.schedule_deletion(claimed, OWNER)
+    make_workspace(repositories, FIRST, "older", OWNER)
+
+    message = create(client, "beta").json()["message"]
+
+    assert repositories.workspaces.get(FIRST).name in message
+    assert "scheduled for deletion" not in message
 
 
 def test_a_claim_on_a_workspace_that_is_gone_or_handed_over_is_replaced(

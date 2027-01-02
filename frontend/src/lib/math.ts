@@ -48,8 +48,18 @@ export const INLINE_MATH_SOURCE = INLINE_MATH.source.slice(1);
 /** A line that opens or closes a block equation. */
 export const MATH_FENCE = /^\s{0,3}\$\$\s*$/;
 
-/** A block equation written on one line. */
-export const MATH_ONE_LINE = /^\s{0,3}\$\$(?!\$)(.*?[^\s$].*?)\$\$\s*$/;
+/** What opens a block equation written on one line. */
+const ONE_LINE_OPENER = /^\s{0,3}\$\$(?!\$)/;
+
+/** The LaTeX of a block equation written on one line, or null. */
+export const oneLineMath = (line: string): string | null => {
+  const opener = ONE_LINE_OPENER.exec(line);
+  if (opener === null) return null;
+  const rest = line.slice(opener[0].length).trimEnd();
+  if (!rest.endsWith('$$')) return null;
+  const latex = rest.slice(0, -2);
+  return /[^\s$]/.test(latex) ? latex.trim() : null;
+};
 
 /** Whether the character at an index follows an odd run of backslashes. */
 const isEscaped = (text: string, index: number): boolean => {

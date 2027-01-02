@@ -357,6 +357,15 @@ describe('collapsible sections', () => {
     ]);
   });
 
+  it.each([
+    ['<b>Logs</b> today', 'Logs today'],
+    ['<<b>Logs</b>', 'Logs'],
+    ['<scr<b>ipt>Logs', 'ipt>Logs'],
+    ['a > b <i>c</i> < d', 'a > b c < d'],
+  ])('drops the tags of the summary %s', (raw, text) => {
+    expect(readSummary(raw)).toBe(text);
+  });
+
   it('escapes a summary only where it would read as markup', () => {
     expect(writeSummary('a <b> &lt; c & d')).toBe('a &lt;b&gt; &amp;lt; c & d');
     expect(readSummary('a &lt;b&gt; &amp;lt; c & d')).toBe('a <b> &lt; c & d');
@@ -489,6 +498,34 @@ describe('hostile input', () => {
       'a wide table of short rows',
       `${'a|'.repeat(10_000)}a\n${'-|'.repeat(10_000)}-\n${'x\n'.repeat(10_000)}`,
     ],
+    ['a heading with a gap', `# a${' '.repeat(60_000)}x`],
+    ['a heading of hashes', `# ${'#'.repeat(60_000)}x`],
+    ['a fence with a gap', `\`\`\`${' '.repeat(60_000)}!`],
+    ['a bullet under text', `p\n- ${' '.repeat(60_000)}a\u2028b`],
+    ['a number under text', `p\n1. ${' '.repeat(60_000)}a\u2028b`],
+    ['a task', `- [ ] ${' '.repeat(60_000)}a\u2028b`],
+    ['a section opener with a gap', `<details>${' '.repeat(60_000)}a\u2028b`],
+    ['sections that never close', '<details>\n'.repeat(12_000)],
+    [
+      'a summary of open brackets',
+      `<details>\n<summary>${'<'.repeat(60_000)}</summary>\n</details>`,
+    ],
+    ['a one line equation that never closes', `$$${'a'.repeat(60_000)}`],
+    ['an equation with a gap', `$$\na${'\n'.repeat(60_000)}b\n$$`],
+    ['open brackets', '['.repeat(60_000)],
+    ['open images', '!['.repeat(30_000)],
+    ['links that never close', '[a]('.repeat(15_000)],
+    ['a long run of backticks', '`'.repeat(60_000)],
+    [
+      'backtick runs of every length',
+      Array.from({ length: 340 }, (_, size) => `${'`'.repeat(size)}a`).join(''),
+    ],
+    ['underscores that never close', '_a '.repeat(30_000)],
+    ['deep quotes', '>'.repeat(60_000)],
+    [
+      'deep sections',
+      `${'<details>\n'.repeat(6_000)}${'</details>\n'.repeat(6_000)}`,
+    ],
   ])('parses %s the size of a full description quickly', (_, source) => {
     expect(parseTime(source)).toBeLessThan(1_000);
   });
@@ -527,6 +564,29 @@ describe('hostile input', () => {
     const table = blocks[1];
     if (table?.type !== 'table') throw new Error('expected a table');
     expect(table.rows.every((row) => row.length === 151)).toBe(true);
+  });
+
+  it('keeps the text of quotes nested past the limit', () => {
+    const quoted = JSON.stringify(parseMarkdown(`${'>'.repeat(5_000)}deep`));
+    expect(quoted.split('"type":"quote"')).toHaveLength(102);
+    expect(quoted).toContain('deep');
+  });
+
+  it('opens a code span only at the start of a run of backticks', () => {
+    expect(parseInline('a ```b``')).toEqual([
+      { type: 'text', value: 'a ```b``' },
+    ]);
+    expect(parseInline('``a`b``')).toEqual([{ type: 'code', value: 'a`b' }]);
+  });
+
+  it('drops the hashes that close a heading and keeps the rest', () => {
+    expect(parseMarkdown('# a # b ##  ')).toEqual([
+      {
+        type: 'heading',
+        level: 1,
+        children: [{ type: 'text', value: 'a # b' }],
+      },
+    ]);
   });
 
   it('keeps every cell written in a table too large to fill', () => {

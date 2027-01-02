@@ -45,6 +45,7 @@ from app.common import issue_import, issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
+from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
 from app.common.linear_import import StepResult, TeamContext, _cap, _ensure_label, _team_context, linear_row_id
 from app.domains.integrations import github_issues
 from app.domains.integrations.issue_sync import BACKLINK_MARKER, github_author
@@ -253,6 +254,11 @@ def _assignee(
     return None
 
 
+def _source_dates(node: Mapping[str, Any]) -> SourceDates:
+    """When GitHub says an issue was closed, the only one of the dates it keeps on an issue."""
+    return SourceDates(finished_at=_instant(node.get("closed_at")))
+
+
 def _write_issue(
     repositories: Any,
     job: Any,
@@ -265,7 +271,6 @@ def _write_issue(
     """Write or update one GitHub issue in the team, answering its id, or `None` when it was left out."""
     from app.common.db.dynamo.activity import build_activity
     from app.common.db.dynamo.issues import Issue, issue_key
-    from app.common.sla import apply_sla
 
     number = int(node.get("number") or 0)
     ref = f"{repository.full_name}#{number}"
@@ -300,6 +305,7 @@ def _write_issue(
         updated = existing.model_copy(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
+        stamp_reimport(repositories, existing, updated, _source_dates(node))
         repositories.issues.replace(updated, keep_import_batch=True)
         result.add("issues_updated")
         return issue_id
@@ -320,7 +326,7 @@ def _write_issue(
         updated_source=job.source,
         **fields,
     )
-    apply_sla(repositories, None, issue)
+    stamp_new_issue(repositories, issue, _source_dates(node))
     try:
         created = issue_usage.create(repositories, issue)
     except ConditionFailed:

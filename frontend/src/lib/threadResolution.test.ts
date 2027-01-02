@@ -32,3 +32,15 @@ describe('thread resolution summary', () => {
     expect(replyCountLabel(4)).toBe('4 replies');
   });
 });
+
+describe('commentExcerpt on very long comments', () => {
+  it.each([
+    ['open brackets', '['.repeat(44_000)],
+    ['open images', '!['.repeat(22_000)],
+    ['links that never close', '[a]('.repeat(28_000)],
+  ])('excerpts %s quickly', (_, source) => {
+    const started = performance.now();
+    expect(commentExcerpt(source)).toHaveLength(120);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
