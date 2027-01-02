@@ -7,6 +7,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import Skeleton, {
+  SidebarSkeleton,
   SkeletonRows,
   SkeletonToolbar,
   TOOLBAR_ROW_HEIGHT,
@@ -25,6 +26,17 @@ describe('Skeleton', () => {
     const { container } = render(<Skeleton className="w-10" />);
 
     expect(container.firstElementChild).toHaveClass('w-10');
+  });
+});
+
+describe('SidebarSkeleton', () => {
+  it('takes a colour that shows on the sidebar ground', () => {
+    const { container } = render(<SidebarSkeleton className="h-3 w-10" />);
+
+    const bar = container.firstElementChild;
+    expect(bar).toHaveAttribute('aria-hidden', 'true');
+    expect(bar).toHaveClass('bg-line-strong', 'w-10');
+    expect(bar).not.toHaveClass('bg-raised');
   });
 });
 

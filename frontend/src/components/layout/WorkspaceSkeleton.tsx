@@ -11,7 +11,7 @@
 import type React from 'react';
 import { cn } from '@webbpulse/ui';
 import { useSidebarLayout } from '../../hooks/useSidebarLayout';
-import { Skeleton } from '../ui/skeleton';
+import { SidebarSkeleton, Skeleton } from '../ui/skeleton';
 
 /** Props for WorkspaceSkeleton: what assistive technology announces. */
 export interface WorkspaceSkeletonProps {
@@ -20,17 +20,6 @@ export interface WorkspaceSkeletonProps {
 
 /** The widths the sidebar's placeholder rows take, one each. */
 const SIDEBAR_ROW_WIDTHS = ['w-2/5', 'w-1/2', 'w-1/3', 'w-3/5', 'w-3/4'];
-
-/**
- * One placeholder bar on the sidebar's darker ground, where the shared
- * skeleton's colour all but disappears in the light theme.
- */
-const SidebarBar: React.FC<{ className: string }> = ({ className }) => (
-  <span
-    aria-hidden="true"
-    className={cn('block animate-pulse rounded-sm bg-line-strong', className)}
-  />
-);
 
 /**
  * Covers the viewport with the sidebar column and an empty page panel at the
@@ -55,9 +44,9 @@ const WorkspaceSkeleton: React.FC<WorkspaceSkeletonProps> = ({
           className="hidden shrink-0 space-y-4 px-4 py-4 lg:block"
           style={{ width }}
         >
-          <SidebarBar className="h-4 w-1/2" />
+          <SidebarSkeleton className="h-4 w-1/2" />
           {SIDEBAR_ROW_WIDTHS.map((rowWidth) => (
-            <SidebarBar key={rowWidth} className={cn('h-3', rowWidth)} />
+            <SidebarSkeleton key={rowWidth} className={cn('h-3', rowWidth)} />
           ))}
         </div>
       )}
