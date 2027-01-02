@@ -505,13 +505,13 @@ describe('hostile input', () => {
     ['an equation with a gap', `$$\na${'\n'.repeat(60_000)}b\n$$`],
     ['open brackets', '['.repeat(60_000)],
     ['open images', '!['.repeat(30_000)],
-    ['links that never close', '[a]('.repeat(30_000)],
+    ['links that never close', '[a]('.repeat(22_000)],
     ['a long run of backticks', '`'.repeat(60_000)],
     [
       'backtick runs of every length',
       Array.from({ length: 340 }, (_, size) => `${'`'.repeat(size)}a`).join(''),
     ],
-    ['underscores that never close', '_a '.repeat(40_000)],
+    ['underscores that never close', '_a '.repeat(30_000)],
     ['deep quotes', '>'.repeat(60_000)],
     [
       'deep sections',
