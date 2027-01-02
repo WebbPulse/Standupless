@@ -44,6 +44,7 @@ export const SESSION_OVER_EVENT = 'standupless:session-over';
 const DeviceSessionSchema = z.object({
   owner: z.string().nullable(),
   id: z.string(),
+  at: z.number().optional(),
 });
 
 /** One session of this browser: whose it is, and an id no other session has. */
@@ -89,10 +90,26 @@ const readDeviceSession = (): DeviceSession | null => {
 };
 
 /**
+ * The id of the entry a page starts out knowing. A sign out written after the
+ * page began loading is not known to it, since its first refresh may have been
+ * sent before that.
+ *
+ * @param pageStart - When the page began loading, in epoch milliseconds.
+ * @returns The id, or null for a missing entry or such a sign out.
+ */
+const knownAtStart = (pageStart: number): string | null => {
+  const entry = readDeviceSession();
+  if (entry === null) return null;
+  const at = entry.at ?? 0;
+  const endedSince = entry.owner === null && at > pageStart && at <= Date.now();
+  return endedSince ? null : entry.id;
+};
+
+/**
  * The id of the entry as this tab last knew it: when the page loaded, and
  * after each change of its own. Null stands for a missing entry.
  */
-let known: string | null = readDeviceSession()?.id ?? null;
+let known: string | null = knownAtStart(globalThis.performance.timeOrigin);
 
 /** The channel this tab listens on, or null while it listens to none. */
 let channel: ChannelLike | null = null;
@@ -222,7 +239,11 @@ const isDraft = (key: string): boolean =>
  */
 const writeDeviceSession = (owner: string | null): DeviceSession => {
   const bytes = globalThis.crypto.getRandomValues(new Uint32Array(4));
-  const session: DeviceSession = { owner, id: [...bytes].join('-') };
+  const session: DeviceSession = {
+    owner,
+    id: [...bytes].join('-'),
+    at: Date.now(),
+  };
   const write = (): boolean => {
     try {
       globalThis.localStorage.setItem(
@@ -304,6 +325,19 @@ const newerAccount = (current: DeviceSession | null): string | null =>
   current !== null && current.owner !== null && current.id !== known
     ? current.owner
     : (announced?.owner ?? null);
+
+/**
+ * Whether another tab signed out since this tab last knew the browser's
+ * session. A refresh answered around then must not be used, or it would bring
+ * the ended session back. A sign in made after it still counts.
+ *
+ * @returns Whether the browser's session ended and nobody signed in since.
+ */
+export const wasSignedOutElsewhere = (): boolean => {
+  const current = readDeviceSession();
+  if (current !== null && current.id !== known) return current.owner === null;
+  return announced !== null && announced.owner === null;
+};
 
 /**
  * Joins the browser's session for the signed in account, starting one when the
@@ -420,10 +454,14 @@ export const leaveDeviceSession = (): boolean => {
   return false;
 };
 
-/** Forgets the session this tab joined, for tests. */
-export const resetDeviceSession = (): void => {
+/**
+ * Forgets the session this tab joined, as a page load does, for tests.
+ *
+ * @param pageStart - When the page began loading, in epoch milliseconds.
+ */
+export const resetDeviceSession = (pageStart: number = Date.now()): void => {
   joined = null;
   over = false;
   announced = null;
-  known = readDeviceSession()?.id ?? null;
+  known = knownAtStart(pageStart);
 };

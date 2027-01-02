@@ -11,6 +11,8 @@ import {
   endDeviceSession,
   isDeviceSessionCurrent,
   joinDeviceSession,
+  listenForSessions,
+  mayStoreFor,
   resetDeviceSession,
 } from './deviceSession';
 import { dropWritesWithSession, withDeviceSession } from './sessionFetch';
@@ -24,7 +26,28 @@ const tokenFor = (sub: string): Response =>
     expires_in: 600,
   });
 
+/** Writes the browser's session the way another tab does. */
+const fromAnotherTab = (session: {
+  owner: string | null;
+  id: string;
+  at?: number;
+}): void => {
+  globalThis.localStorage.setItem(
+    DEVICE_SESSION_STORAGE_KEY,
+    JSON.stringify(session)
+  );
+};
+
+/** The account the browser's session now names. */
+const storedOwner = (): unknown =>
+  (
+    JSON.parse(
+      globalThis.localStorage.getItem(DEVICE_SESSION_STORAGE_KEY) ?? '{}'
+    ) as { owner?: unknown }
+  ).owner;
+
 beforeEach(() => {
+  globalThis.localStorage.clear();
   resetDeviceSession();
 });
 
@@ -70,6 +93,72 @@ describe('a refresh', () => {
 
     expect((await send(REFRESH, { method: 'POST' })).status).toBe(502);
     expect(isDeviceSessionCurrent()).toBe(true);
+  });
+
+  it('refuses a first token answered around a sign out in another tab', async () => {
+    fromAnotherTab({ owner: 'u-1', id: 'one' });
+    resetDeviceSession();
+    const send = withDeviceSession(() => {
+      fromAnotherTab({ owner: null, id: 'two' });
+      return Promise.resolve(tokenFor('u-1'));
+    });
+
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(401);
+    expect(mayStoreFor('u-1')).toBe(false);
+    expect(storedOwner()).toBeNull();
+  });
+
+  it('refuses a first token when the sign out came before the app started', async () => {
+    const pageStart = Date.now() - 1000;
+    fromAnotherTab({ owner: null, id: 'two', at: pageStart + 500 });
+    resetDeviceSession(pageStart);
+    const send = withDeviceSession(() => Promise.resolve(tokenFor('u-1')));
+
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(401);
+    expect(storedOwner()).toBeNull();
+  });
+
+  it.each([
+    ['before the page loaded', -500],
+    ['by a clock that ran ahead', 60_000],
+  ])('takes a first token after a sign out dated %s', async (_, offset) => {
+    const now = Date.now();
+    fromAnotherTab({ owner: null, id: 'two', at: now + offset });
+    resetDeviceSession(now);
+    const send = withDeviceSession(() => Promise.resolve(tokenFor('u-1')));
+
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(200);
+    expect(mayStoreFor('u-1')).toBe(true);
+  });
+
+  it('refuses a first token after hearing of a sign out storage never showed', async () => {
+    const stop = listenForSessions();
+    const other = new BroadcastChannel(DEVICE_SESSION_STORAGE_KEY);
+    const send = withDeviceSession(async () => {
+      other.postMessage({ owner: null, id: 'two' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return tokenFor('u-1');
+    });
+
+    const response = await send(REFRESH, { method: 'POST' });
+    other.close();
+    stop();
+
+    expect(response.status).toBe(401);
+    expect(mayStoreFor('u-1')).toBe(false);
+  });
+
+  it('accepts a sign in made after another tab signed out', async () => {
+    fromAnotherTab({ owner: 'u-1', id: 'one' });
+    resetDeviceSession();
+    fromAnotherTab({ owner: null, id: 'two' });
+    const send = withDeviceSession(() => Promise.resolve(tokenFor('u-1')));
+
+    const response = await send('https://api.test/api/auth/login');
+
+    expect(response.status).toBe(200);
+    expect(mayStoreFor('u-1')).toBe(true);
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(200);
   });
 
   it('passes on a sign in step that carries no token', async () => {

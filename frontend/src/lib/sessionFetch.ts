@@ -12,6 +12,7 @@ import {
   isDeviceSessionCurrent,
   joinDeviceSession,
   joinedAccount,
+  wasSignedOutElsewhere,
 } from './deviceSession';
 
 /** What the path of every route that can answer with a token holds. */
@@ -64,7 +65,9 @@ const pathOf = (input: RequestInfo | URL): string =>
  * account's session, so a tab whose profile never loads is held to it too. A
  * token that does not say whose it is, is never used: a tab in a session
  * reloads once, and a tab in none gets a failed refresh, which shows the error
- * page and does not reload again.
+ * page and does not reload again. A first refresh answered around a sign out in
+ * another tab is refused as well, so it cannot bring that session back, while a
+ * sign in made afterwards is accepted.
  *
  * @param send - The `fetch` to send through.
  * @returns The guarded `fetch`.
@@ -84,8 +87,10 @@ export const withDeviceSession =
       const arrived = await accountOf(response);
       if (arrived === NO_TOKEN) return response;
       if (arrived === null) return new Response(null, { status: 502 });
-      joinDeviceSession(arrived);
-      if (isDeviceSessionCurrent()) return response;
+      if (!path.endsWith(REFRESH_PATH) || !wasSignedOutElsewhere()) {
+        joinDeviceSession(arrived);
+        if (isDeviceSessionCurrent()) return response;
+      }
     } else {
       if (!path.endsWith(REFRESH_PATH)) return response;
       if ((await accountOf(response)) === account) return response;
