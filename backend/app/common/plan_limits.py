@@ -21,6 +21,9 @@ the generous `PREVIEW_FREE_LIMITS` and the launch numbers wait in `PLAN_LIMITS`.
 A free workspace an e2e user created keeps the preview limits with billing on too,
 where `PLAN_LIMIT_E2E_EXEMPTION` allows it, so the staging e2e suite runs against
 the launch limits without a comp grant changing the plan it reads.
+
+While Pro is on sale (`Settings.pro_on_sale`) Free reads the smaller
+`PRO_ERA_FREE_LIMITS`. Pro's storage and monthly requests are pooled per paid seat.
 """
 
 from __future__ import annotations
@@ -63,6 +66,8 @@ STORAGE_RESOURCE = "storage"
 
 GUESTS_RESOURCE = "guests"
 
+MIB = 1024**2
+
 GIB = 1024**3
 
 FREE_TEAMS = 2
@@ -82,6 +87,16 @@ STANDARD_API_KEYS = 25
 STANDARD_AGENTS = 25
 STANDARD_STORAGE_BYTES = 100 * GIB
 STANDARD_GUESTS_PER_SEAT = 5
+
+PRO_TEAMS = 250
+PRO_MEMBERS = 1000
+PRO_INVITES = 100
+PRO_WEBHOOKS = 20
+PRO_API_KEYS = 25
+PRO_AGENTS = 25
+PRO_STORAGE_BYTES_PER_SEAT = 25 * GIB
+PRO_GUESTS_PER_SEAT = 5
+PRO_MONTHLY_REQUESTS_PER_SEAT = 100_000
 
 BUSINESS_TEAMS = 250
 BUSINESS_MEMBERS = 2500
@@ -109,6 +124,14 @@ PLAN_LIMITS: dict[str, dict[LimitedResource, int]] = {
         LimitedResource.API_KEYS: STANDARD_API_KEYS,
         LimitedResource.AGENTS: STANDARD_AGENTS,
     },
+    Plan.PRO: {
+        LimitedResource.TEAMS: PRO_TEAMS,
+        LimitedResource.MEMBERS: PRO_MEMBERS,
+        LimitedResource.INVITES: PRO_INVITES,
+        LimitedResource.WEBHOOKS: PRO_WEBHOOKS,
+        LimitedResource.API_KEYS: PRO_API_KEYS,
+        LimitedResource.AGENTS: PRO_AGENTS,
+    },
     Plan.BUSINESS: {
         LimitedResource.TEAMS: BUSINESS_TEAMS,
         LimitedResource.MEMBERS: BUSINESS_MEMBERS,
@@ -134,16 +157,37 @@ PREVIEW_FREE_LIMITS: dict[LimitedResource, int] = {
 }
 """The free plan's ceilings while billing is off and nobody can upgrade."""
 
+PRO_ERA_FREE_LIMITS: dict[LimitedResource, int] = {
+    LimitedResource.TEAMS: 1,
+    LimitedResource.MEMBERS: 3,
+    LimitedResource.INVITES: FREE_INVITES,
+    LimitedResource.WEBHOOKS: FREE_WEBHOOKS,
+    LimitedResource.API_KEYS: FREE_API_KEYS,
+    LimitedResource.AGENTS: 1,
+}
+"""The free plan's ceilings while Pro is on sale."""
+
+PRO_ERA_FREE_STORAGE_BYTES = 500 * MIB
+"""The free plan's pooled storage while Pro is on sale."""
+
+PRO_ERA_FREE_ISSUES = 500
+"""How many unarchived issues a free workspace may hold while Pro is on sale."""
+
+PRO_ERA_FREE_MONTHLY_REQUESTS = 50_000
+"""How many API requests a free workspace may make in a UTC calendar month while Pro is on sale."""
+
 PLAN_STORAGE_BYTES: dict[str, int] = {
     Plan.FREE: FREE_STORAGE_BYTES,
     Plan.STANDARD: STANDARD_STORAGE_BYTES,
+    Plan.PRO: PRO_STORAGE_BYTES_PER_SEAT,
     Plan.BUSINESS: BUSINESS_STORAGE_BYTES,
 }
-"""Each plan's pooled attachment storage per workspace. Placeholders the owner will tune."""
+"""Each plan's pooled attachment storage: per paid seat on Pro, per workspace on every other plan."""
 
 PLAN_GUESTS_PER_SEAT: dict[str, int] = {
     Plan.FREE: FREE_GUESTS_PER_SEAT,
     Plan.STANDARD: STANDARD_GUESTS_PER_SEAT,
+    Plan.PRO: PRO_GUESTS_PER_SEAT,
     Plan.BUSINESS: BUSINESS_GUESTS_PER_SEAT,
 }
 """How many guests each paid seat admits. Placeholders the owner will tune."""
@@ -190,6 +234,8 @@ def limits_of(workspace: Workspace | str | None) -> Mapping[LimitedResource, int
     """Every ceiling this workspace's plan enforces right now."""
     if _previewing(workspace):
         return PREVIEW_FREE_LIMITS
+    if _pro_era_free(workspace):
+        return PRO_ERA_FREE_LIMITS
     return PLAN_LIMITS[plan_of(workspace)]
 
 
@@ -205,9 +251,42 @@ def _previewing(workspace: Workspace | str | None) -> bool:
     return not settings.BILLING_ENABLED or e2e_exempt(workspace)
 
 
+def _pro_era_free(workspace: Workspace | str | None) -> bool:
+    """Whether the free plan's Pro-era ceilings apply: Pro is on sale and the workspace is not e2e exempt."""
+    return settings.pro_on_sale and plan_of(workspace) == DEFAULT_PLAN and not e2e_exempt(workspace)
+
+
+def paid_seats(workspace: Workspace | str | None) -> int:
+    """The seats a per-seat allowance pools over: what Stripe bills, and at least one.
+
+    Read from the stored subscription rather than counted, so an allowance grows when
+    the seat is paid for. A bare plan name counts as one seat.
+    """
+    return max(1, workspace.billed_seats or 1) if isinstance(workspace, Workspace) else 1
+
+
 def storage_limit_of(workspace: Workspace | str | None) -> int:
     """The pooled attachment storage, in bytes, this workspace's plan allows right now."""
-    return PREVIEW_FREE_STORAGE_BYTES if _previewing(workspace) else PLAN_STORAGE_BYTES[plan_of(workspace)]
+    if _previewing(workspace):
+        return PREVIEW_FREE_STORAGE_BYTES
+    if _pro_era_free(workspace):
+        return PRO_ERA_FREE_STORAGE_BYTES
+    plan = plan_of(workspace)
+    return PLAN_STORAGE_BYTES[plan] * (paid_seats(workspace) if plan == Plan.PRO else 1)
+
+
+def issue_limit_of(workspace: Workspace | str | None) -> int | None:
+    """How many unarchived issues this workspace's plan allows right now, or `None` for no cap."""
+    return PRO_ERA_FREE_ISSUES if _pro_era_free(workspace) else None
+
+
+def monthly_requests_of(workspace: Workspace | str | None) -> int | None:
+    """How many API requests this workspace may make in a UTC calendar month, or `None` for no cap."""
+    if _pro_era_free(workspace):
+        return PRO_ERA_FREE_MONTHLY_REQUESTS
+    if plan_of(workspace) == Plan.PRO:
+        return PRO_MONTHLY_REQUESTS_PER_SEAT * paid_seats(workspace)
+    return None
 
 
 def guests_per_seat_of(workspace: Workspace | str | None) -> int:
@@ -241,8 +320,7 @@ def check_limit(workspace: Workspace | str | None, resource: LimitedResource, cu
         plan,
         resource.value,
         limit,
-        f"This workspace has reached its {plan} plan limit of {limit} {RESOURCE_NOUNS[resource]}. "
-        "Remove one to make room.",
+        f"This workspace has reached its {plan} plan limit of {_counted(limit, resource)}. Remove one to make room.",
     )
 
 
@@ -256,7 +334,7 @@ def check_storage(workspace: Workspace | str | None, used_bytes: int, adding_byt
         plan,
         STORAGE_RESOURCE,
         limit,
-        f"This upload would take the workspace past its {plan} plan limit of {_gib(limit)} of storage. "
+        f"This upload would take the workspace past its {plan} plan limit of {_size(limit)} of storage. "
         "Delete attachments or upgrade to make room.",
     )
 
@@ -282,6 +360,12 @@ def check_guests(workspace: Workspace | str | None, guests: int, seats: int) -> 
     raise plan_limit_reached(plan, GUESTS_RESOURCE, allowance, message)
 
 
-def _gib(size: int) -> str:
-    """A byte count as whole GiB for a refusal message."""
-    return f"{size // GIB} GiB"
+def _counted(limit: int, resource: LimitedResource) -> str:
+    """A limit with its noun for a refusal message, singular at one, such as `1 team` or `3 members`."""
+    noun = RESOURCE_NOUNS[resource]
+    return f"{limit} {noun.removesuffix('s') if limit == 1 else noun}"
+
+
+def _size(size: int) -> str:
+    """A byte count for a refusal message, in whole GiB, or whole MiB below one GiB."""
+    return f"{size // GIB} GiB" if size >= GIB else f"{size // MIB} MiB"

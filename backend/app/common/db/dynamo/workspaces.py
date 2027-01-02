@@ -33,10 +33,11 @@ from app.common.db.dynamo.tables import WORKSPACES
 
 
 class Plan(StrEnum):
-    """Every plan a workspace can be on."""
+    """Every plan a workspace can be on, lowest first, which is the order `PLAN_RANK` compares them in."""
 
     FREE = "free"
     STANDARD = "standard"
+    PRO = "pro"
     BUSINESS = "business"
 
 

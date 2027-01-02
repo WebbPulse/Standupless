@@ -19,7 +19,9 @@ Every row an import writes gets an id derived from the workspace and the Linear
 id, with the Linear creation time as its time part, so a step that runs twice,
 and a later import of the same Linear workspace, finds the rows already written
 and updates them rather than writing them again. Each issue's `external_ref`
-carries its Linear identifier and URL.
+carries its Linear identifier and URL, and its started, completed, cancelled and
+archived dates are Linear's own, which `import_dates` weighs against any status
+change, archive or restore made in Standupless since.
 
 The personal API key the admin pasted is sealed beside the job in `key.json`,
 bound to the workspace and import, and is the only copy kept. It is opened in
@@ -54,6 +56,7 @@ from app.common.csv_import import RowProblem, parse_datetime
 from app.common.date_resolution import DateEdge, DateResolution, snap
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.team_config import CATEGORY_BY_STATE_TYPE
+from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
 from app.common.linear_api import (
     CUSTOMERS_QUERY,
     CYCLES_QUERY,
@@ -1066,7 +1069,11 @@ def _templates_step(
             raise
         _log.warning(
             "Linear rejected the templates query, so the import goes on without them.",
-            extra={"event": "issue.import.linear_templates_skipped", "import_id": job.import_id, "code": exc.code},
+            extra={
+                "event": "issue.import.linear_templates_skipped",
+                "import_id": job.import_id,
+                "error_code": exc.code,
+            },
         )
         team = mapping.linear_key or mapping.name or mapping.linear_team_id
         result.warn("templates", f"Linear would not list the templates of {team} ({exc.code}), left out")
@@ -1280,6 +1287,15 @@ def _estimate(context: TeamContext, value: Any, identifier: str, result: StepRes
         return None
 
 
+def _source_dates(node: dict[str, Any]) -> SourceDates:
+    """When Linear says an issue was started, completed or cancelled, and archived."""
+    return SourceDates(
+        started_at=_instant(node.get("startedAt")),
+        finished_at=_instant(node.get("completedAt")) or _instant(node.get("canceledAt")),
+        archived_at=_instant(node.get("archivedAt")),
+    )
+
+
 def _write_issue(
     repositories: Any,
     job: Any,
@@ -1293,7 +1309,6 @@ def _write_issue(
     from app.common.db.dynamo.activity import build_activity
     from app.common.db.dynamo.issues import Issue, issue_key
     from app.common.issue_import import _assignable
-    from app.common.sla import apply_sla
 
     identifier = str(node.get("identifier") or node.get("id"))
     title = str(node.get("title") or "").strip()[:500]
@@ -1343,6 +1358,7 @@ def _write_issue(
         updated = existing.model_copy(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
+        stamp_reimport(repositories, existing, updated, _source_dates(node))
         repositories.issues.replace(updated, keep_import_batch=True)
         result.add("issues_updated")
         return issue_id
@@ -1362,7 +1378,7 @@ def _write_issue(
         updated_source=job.source,
         **fields,
     )
-    apply_sla(repositories, None, issue)
+    stamp_new_issue(repositories, issue, _source_dates(node))
     try:
         created = repositories.issues.create(issue)
     except ConditionFailed:
@@ -1562,7 +1578,7 @@ def _project_relations_step(repositories: Any, job: Any, client: LinearClient) -
             extra={
                 "event": "issue.import.linear_project_relations_skipped",
                 "import_id": job.import_id,
-                "code": exc.code,
+                "error_code": exc.code,
             },
         )
         result.warn("project_relations", f"Linear would not list project dependencies ({exc.code}), left out")
@@ -1677,7 +1693,11 @@ def _customers_step(repositories: Any, job: Any, client: LinearClient) -> StepRe
             raise
         _log.warning(
             "Linear rejected the customers query, so the import goes on without them.",
-            extra={"event": "issue.import.linear_customers_skipped", "import_id": job.import_id, "code": exc.code},
+            extra={
+                "event": "issue.import.linear_customers_skipped",
+                "import_id": job.import_id,
+                "error_code": exc.code,
+            },
         )
         result.warn("customers", f"Linear would not list customers ({exc.code}), left out")
         return result

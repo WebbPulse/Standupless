@@ -192,7 +192,7 @@ def broadcast(
 
 def _allowed(connection_id: str) -> bool:
     """Whether one connection is still under its presence limit. A limiter failure allows."""
-    decision = RateLimiter(namespace=RATE_LIMIT_NAMESPACE).check(
+    decision = RateLimiter(namespace=RATE_LIMIT_NAMESPACE, on_error="open").check(
         connection_id, limit=PRESENCE_LIMIT_PER_MINUTE, window_seconds=60
     )
     return decision.allowed

@@ -327,6 +327,7 @@ locals {
         IDENTITY_AUDIENCE = local.identity_audience
 
         BILLING_ENABLED          = tostring(var.billing_enabled)
+        BILLING_PRO_ENABLED      = tostring(var.billing_pro_enabled)
         PLAN_LIMIT_E2E_EXEMPTION = tostring(var.plan_limit_e2e_exemption_enabled)
       },
       local.lambda_domain_hosts_derived ? {} : {
@@ -334,6 +335,9 @@ locals {
         ALLOWED_ORIGINS = local.allowed_origins
       },
       domain.secrets ? { APP_SECRETS_ARN = module.app_secrets.arns["app"] } : {},
+      local.same_origin_api && contains(["identity", "workspaces", "views", "discussion", "admin", "integrations"], name) ? {
+        ORIGIN_VERIFY_HEADER = local.origin_verify_header
+      } : {},
       name == "workspaces" ? {
         BILLING_BUSINESS_ENABLED = tostring(var.billing_business_enabled)
         IDENTITY_E2E_USER_IDS    = jsonencode(var.identity_e2e_user_ids)
@@ -604,8 +608,9 @@ locals {
         })
         } : name == "integrations-stream-consumer" && local.integrations_stream_enabled ? {
         issues = merge(local.lambda_domain_stream_defaults, {
-          stream_arn      = module.dynamodb.stream_arns["issues"]
-          filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          stream_arn                         = module.dynamodb.stream_arns["issues"]
+          filter_patterns                    = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          maximum_batching_window_in_seconds = 0
         })
         comments = merge(local.lambda_domain_stream_defaults, {
           stream_arn      = module.dynamodb.stream_arns["comments"]

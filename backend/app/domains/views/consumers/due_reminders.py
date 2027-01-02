@@ -36,8 +36,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.issues import Issue
 from app.common.sla import at_risk_from
+from app.common.stream_deadline import DeadlineReached, Expiring, current_deadline
 from app.domains.views.consumers.notify import write_notification
-from app.domains.views.consumers.sweeps import claim_pass
+from app.domains.views.consumers.sweeps import SweepWalk, run_pass
 
 DUE_SOON = "due_soon"
 
@@ -107,9 +108,16 @@ class OwedReminder(NamedTuple):
     marker: datetime
 
 
-def sweep_due(repositories: Repositories, now: datetime) -> bool:
-    """Whether the flush tick at `now` also runs the due date sweep, claiming its window when it does."""
-    return claim_pass(repositories, SWEEP_NAME, SWEEP_INTERVAL, now)
+def sweep(repositories: Repositories, now: datetime, deadline: Expiring | None = None) -> bool:
+    """Run the due date sweep when the tick at `now` owes it any of a pass, answering whether it ran."""
+    return run_pass(
+        repositories,
+        SWEEP_NAME,
+        SWEEP_INTERVAL,
+        now,
+        lambda walk: run_due_reminders(repositories, now, walk=walk),
+        deadline,
+    )
 
 
 def zone_named(name: str | None) -> tzinfo | None:
@@ -274,20 +282,35 @@ def remind_sla_issue(repositories: Repositories, issue: Issue, now: datetime) ->
     return kind if written else None
 
 
+def _check(deadline: Expiring) -> None:
+    """Raise `DeadlineReached` once no new issue should be started."""
+    if deadline.expired():
+        raise DeadlineReached
+
+
 def remind_team(
     repositories: Repositories,
     workspace_id: str,
     team_id: str,
     now: datetime,
     zones: ZoneResolver | None = None,
+    *,
+    deadline: Expiring | None = None,
 ) -> DueReminderSummary:
-    """Send the owed due date and SLA reminders of one team's open issues."""
+    """Send the owed due date and SLA reminders of one team's open issues.
+
+    Raises:
+        DeadlineReached: When time ran out between issues. Those already reminded keep
+            their markers, so the next tick goes through the team again without repeating one.
+    """
+    budget = deadline or current_deadline()
     resolver = zones or ZoneResolver(repositories)
     summary = DueReminderSummary(teams=1)
     for status in repositories.team_config.list_statuses(workspace_id, team_id, include_hidden=True):
         if status.category not in OPEN_CATEGORIES:
             continue
         for issue in repositories.issues.iter_assigned_with_due_date(workspace_id, team_id, status.status_id):
+            _check(budget)
             zone = resolver.for_assignee(workspace_id, team_id, issue.assignee_id or "")
             sent = remind_issue(repositories, issue, now, zone)
             if sent == DUE_SOON:
@@ -295,6 +318,7 @@ def remind_team(
             elif sent == OVERDUE:
                 summary.overdue += 1
         for issue in repositories.issues.iter_assigned_with_sla(workspace_id, team_id, status.status_id):
+            _check(budget)
             notice = remind_sla_issue(repositories, issue, now)
             if notice == SLA_AT_RISK:
                 summary.sla_at_risk += 1
@@ -303,17 +327,35 @@ def remind_team(
     return summary
 
 
-def run_due_reminders(repositories: Repositories, now: datetime | None = None) -> DueReminderSummary:
-    """Remind assignees of every open issue across live workspaces that is due soon, overdue or near its SLA."""
+def run_due_reminders(
+    repositories: Repositories, now: datetime | None = None, *, walk: SweepWalk | None = None
+) -> DueReminderSummary:
+    """Remind assignees of every open issue across live workspaces that is due soon, overdue or near its SLA.
+
+    One team failing is logged and skipped, so it never holds up the rest.
+    """
     moment = now or datetime.now(timezone.utc)
+    steps = walk or SweepWalk()
     zones = ZoneResolver(repositories)
     summary = DueReminderSummary()
-    for workspace in repositories.workspaces.list_active():
-        if workspace.is_purging:
-            continue
+    for workspace in steps.workspaces(repositories):
         summary.workspaces += 1
-        for team in repositories.teams.list_for_workspace(workspace.id):
-            summary.add(remind_team(repositories, workspace.id, team.team_id, moment, zones))
+        teams = repositories.teams.list_for_workspace(workspace.id)
+        for team in steps.units(workspace.id, teams, lambda item: item.team_id):
+            try:
+                summary.add(remind_team(repositories, workspace.id, team.team_id, moment, zones, deadline=steps))
+            except DeadlineReached:
+                steps.stop()
+                break
+            except Exception:
+                _log.exception(
+                    "A team's due date reminders failed.",
+                    extra={
+                        "event": "views.notify.issue_due_failed",
+                        "workspace_id": workspace.id,
+                        "team_id": team.team_id,
+                    },
+                )
     if summary.sent:
         _log.info(
             "Sent issue due date reminders.",

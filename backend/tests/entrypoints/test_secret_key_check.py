@@ -36,12 +36,13 @@ def _assert_nothing_derived(record: logging.LogRecord, key: str) -> None:
     line = JsonFormatter().format(record)
     payload = json.loads(line)
     standard = {"timestamp", "level", "message", "logger", "trace_id", "span_id", "request_id", "user_id"}
-    assert set(payload) - standard == {"event", "secret_key_known_literal"}
+    assert set(payload) - standard == {"event", "known_literal"}
     assert payload["message"] == "secret key checked against known literals"
-    assert payload["secret_key_known_literal"] in (True, False, COULD_NOT_CHECK)
+    assert payload["known_literal"] in (True, False, COULD_NOT_CHECK)
     assert record.exc_info is None
     fragments = {key[start : start + FRAGMENT_LENGTH] for start in range(len(key) - FRAGMENT_LENGTH + 1)}
-    published_words = {fragment for fragment in fragments if fragment in "secret_key_known_literal"}
+    published = f"{STARTUP_CHECK_EVENT} {payload['message']} known_literal"
+    published_words = {fragment for fragment in fragments if fragment in published}
     assert not [fragment for fragment in fragments - published_words if fragment in line]
 
 
@@ -58,7 +59,7 @@ def test_starting_the_api_with_a_published_key_reports_true_once(
         assert client.get("/health").status_code == 200
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] is True
+    assert record.__dict__["known_literal"] is True
     _assert_nothing_derived(record, key)
 
 
@@ -74,7 +75,7 @@ def test_starting_the_api_with_a_private_key_reports_false_once(
         assert client.get("/health").status_code == 200
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] is False
+    assert record.__dict__["known_literal"] is False
     _assert_nothing_derived(record, key)
 
 
@@ -98,7 +99,7 @@ def test_an_unset_key_is_not_reported_as_safe(
         pass
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] == COULD_NOT_CHECK
+    assert record.__dict__["known_literal"] == COULD_NOT_CHECK
 
 
 def test_a_failing_check_reports_could_not_check_and_the_api_still_starts(
@@ -118,7 +119,7 @@ def test_a_failing_check_reports_could_not_check_and_the_api_still_starts(
         assert client.get("/health").status_code == 200
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] == COULD_NOT_CHECK
+    assert record.__dict__["known_literal"] == COULD_NOT_CHECK
     _assert_nothing_derived(record, key)
     assert key not in caplog.text
 

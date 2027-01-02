@@ -3,8 +3,16 @@
  * in gaps, covering every row exactly once.
  */
 
-import { describe, expect, it } from 'vitest';
-import { rowWindow, windowPieces, type WindowPiece } from './windowRows';
+import { act, renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  rowWindow,
+  useRowWindow,
+  windowPieces,
+  windowPiecesWith,
+  type RowRange,
+  type WindowPiece,
+} from './windowRows';
 
 /**
  * How many rows a list's pieces cover in all.
@@ -86,5 +94,62 @@ describe('windowPieces', () => {
     expect(windowPieces({ start: 0, end: 40 }, 25, null)).toEqual([
       { kind: 'rows', start: 0, end: 25 },
     ]);
+  });
+});
+
+describe('windowPiecesWith', () => {
+  it('draws every pinned row outside the window once', () => {
+    const pieces = windowPiecesWith(
+      { start: 10, end: 20 },
+      50,
+      [40, 2, 15, 40, -1, 90]
+    );
+    expect(pieces).toEqual([
+      { kind: 'gap', rows: 2 },
+      { kind: 'rows', start: 2, end: 3 },
+      { kind: 'gap', rows: 7 },
+      { kind: 'rows', start: 10, end: 20 },
+      { kind: 'gap', rows: 20 },
+      { kind: 'rows', start: 40, end: 41 },
+      { kind: 'gap', rows: 9 },
+    ]);
+    expect(covered(pieces)).toBe(50);
+  });
+});
+
+describe('useRowWindow', () => {
+  /**
+   * Mounts the window of a 3,000 row list of the given height.
+   *
+   * @param height - The list's height, zero where the page has no layout.
+   * @returns Every window it asked to draw, in order.
+   */
+  const windowsOf = (height: number): (RowRange | null)[] => {
+    const list = document.createElement('ul');
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 800, height)
+    );
+    const asked: (RowRange | null)[] = [];
+    const hook = renderHook(() => {
+      const view = useRowWindow(3000, true);
+      asked.push(view.range);
+      return view;
+    });
+    act(() => {
+      hook.result.current.ref(list);
+    });
+    return asked;
+  };
+
+  it('never draws every row of a long list before measuring it', () => {
+    const asked = windowsOf(3000 * 36);
+
+    expect(asked[0]).toEqual({ start: 0, end: 20 });
+    expect(asked).not.toContain(null);
+    expect(asked.at(-1)?.end).toBeLessThan(100);
+  });
+
+  it('draws every row where the page has no layout', () => {
+    expect(windowsOf(0).at(-1)).toBeNull();
   });
 });

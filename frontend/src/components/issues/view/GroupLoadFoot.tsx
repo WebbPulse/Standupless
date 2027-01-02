@@ -10,6 +10,7 @@
  */
 
 import type React from 'react';
+import type { CSSProperties } from 'react';
 import { useListEndTrigger } from '@webbpulse/api-client/react';
 import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import { errorMessage } from '../../../lib/errors';
@@ -26,6 +27,8 @@ export interface GroupLoadFootProps {
   label: string;
   /** How many rows still to read the foot holds space for; none by default. */
   reserve?: number | undefined;
+  /** How the reserved space is drawn; as list rows by default. */
+  reserveStyle?: CSSProperties | undefined;
   /**
    * False where another foot offers the retry for the same read, as a group
    * of a list read as one query does; true by default.
@@ -46,6 +49,7 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
   load,
   label,
   reserve = 0,
+  reserveStyle = reservedRowsStyle(reserve),
   retries = true,
   quiet = false,
 }) => {
@@ -64,7 +68,7 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
       <div
         role="alert"
         className="flex items-start gap-3 px-4 py-2 text-xs text-text-muted lg:px-6"
-        style={reserve > 0 ? reservedRowsStyle(reserve) : undefined}
+        style={reserve > 0 ? reserveStyle : undefined}
       >
         <span>{errorMessage(error, `Could not load more of ${label}.`)}</span>
         <Button variant="secondary" size="sm" onClick={fetchNext}>
@@ -80,7 +84,7 @@ export const GroupLoadFoot: React.FC<GroupLoadFootProps> = ({
         data-group-foot=""
         data-reserved-rows={reserve}
         aria-busy={isFetching}
-        style={reservedRowsStyle(reserve)}
+        style={reserveStyle}
       />
     );
   }

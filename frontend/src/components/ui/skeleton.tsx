@@ -22,6 +22,18 @@ export const Skeleton: React.FC<SkeletonProps> = ({ className = '' }) => (
   />
 );
 
+/**
+ * One pulsing bar for the sidebar's darker ground, where Skeleton's own colour
+ * all but disappears in the light theme.
+ */
+export const SidebarSkeleton: React.FC<SkeletonProps> = ({
+  className = '',
+}) => (
+  <SkeletonSlot
+    className={cn('block animate-pulse rounded-sm bg-line-strong', className)}
+  />
+);
+
 /** Props for SkeletonRows: how many rows to draw and what to call the wait. */
 export interface SkeletonRowsProps {
   /** How many placeholder rows to draw. */

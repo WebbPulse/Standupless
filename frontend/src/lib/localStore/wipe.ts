@@ -234,3 +234,60 @@ export const wipeLocalStores = async (
   forget(deleted);
   return deleted;
 };
+
+/**
+ * Tells every tab to close and forget the stores it names.
+ *
+ * @param open - Opens the channel the tabs hear it on.
+ * @param names - The database names.
+ */
+const announceDiscard = (open: OpenChannel, names: readonly string[]): void => {
+  try {
+    const channel = open(LOCAL_STORE_WIPE_CHANNEL);
+    channel.post({ type: 'discard', names });
+    channel.close();
+  } catch {
+    return;
+  }
+};
+
+/**
+ * Deletes one person's store databases for every workspace they no longer
+ * have, telling each tab first so a tab still showing one drops it from
+ * memory. An empty list of workspaces deletes all of that person's databases.
+ * Other people's databases are left alone. Never rejects; a database the
+ * browser refuses to delete stays in the local index, so a later call tries
+ * it again.
+ *
+ * @param userId - The signed in person.
+ * @param workspaceIds - The workspaces they still have, from a read that succeeded.
+ * @param options - The factory and channel to use instead of the browser's.
+ * @returns The names deleted.
+ */
+export const discardLostWorkspaces = async (
+  userId: string,
+  workspaceIds: readonly string[],
+  options: WipeOptions = {}
+): Promise<string[]> => {
+  const factory =
+    options.factory === undefined ? browserIndexedDb() : options.factory;
+  if (factory === null) return [];
+  const names = (await listLocalStores(factory)).filter((name) => {
+    const parts = parseLocalStoreName(name);
+    return (
+      parts !== null &&
+      parts.userId === userId &&
+      !workspaceIds.includes(parts.workspaceId)
+    );
+  });
+  if (names.length === 0) return [];
+  announceDiscard(options.openChannel ?? openBrowserChannel, names);
+  const results = await Promise.allSettled(
+    names.map((name) => deleteDatabase(factory, name))
+  );
+  const deleted = names.filter(
+    (_, index) => results[index]?.status === 'fulfilled'
+  );
+  forget(deleted);
+  return deleted;
+};

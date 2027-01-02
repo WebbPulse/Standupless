@@ -7,6 +7,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { PHONE_FULL_LINE_CLASS } from '../ui/page-header';
 import TeamIssueScopeTabs from './TeamIssueScopeTabs';
 import type { TeamIssueScope } from '../../lib/teamIssueScope';
 
@@ -54,5 +55,13 @@ describe('TeamIssueScopeTabs', () => {
     expect(query.get('f')).toBe('priority:is:high');
     expect(query.get('scope')).toBe('active');
     expect(query.has('group')).toBe(false);
+  });
+
+  it('takes the last header line to itself on a phone', () => {
+    renderTabs('/w/mine/team/ENG', 'all');
+
+    expect(screen.getByRole('navigation')).toHaveClass(
+      ...PHONE_FULL_LINE_CLASS.split(' ')
+    );
   });
 });

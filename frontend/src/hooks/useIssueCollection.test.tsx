@@ -297,6 +297,197 @@ describe('useIssueCollection first page', () => {
     });
   });
 
+  /** Mounts a list of 100 rows read of 120, all in Todo and counted by status. */
+  const mountCounted = async () => {
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 100),
+        next_cursor: 'c1',
+        synced_at: '2026-09-17T02:00:00Z',
+        status_totals: { 'st-todo': 120 },
+      })
+    );
+    const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 20 });
+    });
+    return hook;
+  };
+
+  it('counts the groups again when an issue not read yet moves', async () => {
+    const hook = await mountCounted();
+    const moved = {
+      ...issue('110', '2026-09-17T03:00:00Z'),
+      status_id: 'st-doing',
+    };
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({ issues: [moved], synced_at: '2026-09-17T03:00:00Z' }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: [moved, ...rowsFrom(0, 99)],
+        next_cursor: 'c2',
+        synced_at: '2026-09-17T03:00:00Z',
+        status_totals: { 'st-todo': 119, 'st-doing': 1 },
+      })
+    );
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({
+        'st-todo': 20,
+        'st-doing': 0,
+      });
+    });
+    expect(hook.result.current.issues).toHaveLength(100);
+  });
+
+  it('counts again in one small read when an issue outside the list changes', async () => {
+    const hook = await mountCounted();
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(100, 10), next_cursor: 'c2' })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 10 });
+    });
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        removed_ids: ['elsewhere'],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 1),
+        next_cursor: 'c9',
+        total: 119,
+        status_totals: { 'st-todo': 119 },
+      })
+    );
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 9 });
+    });
+    expect(listIssues).toHaveBeenCalledTimes(3);
+    expect(listIssues.mock.calls[2]?.[1]).toEqual({ ...query, limit: 1 });
+    expect(hook.result.current.issues).toHaveLength(110);
+    listIssues.mockResolvedValueOnce(page({ issues: rowsFrom(110, 9) }));
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(119);
+    });
+    expect(listIssues.mock.calls[3]?.[1]).toMatchObject({ cursor: 'c2' });
+  });
+
+  it('takes a page that lands after a recount off the new counts', async () => {
+    const hook = await mountCounted();
+    let land: (answer: IssueListRead) => void = () => undefined;
+    listIssues.mockReturnValueOnce(
+      new Promise((resolve) => {
+        land = resolve;
+      })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        removed_ids: ['elsewhere'],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 1),
+        next_cursor: 'c9',
+        total: 119,
+        status_totals: { 'st-todo': 119 },
+      })
+    );
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 19 });
+    });
+
+    act(() => {
+      land(page({ issues: rowsFrom(100, 10), next_cursor: 'c2' }));
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(110);
+    });
+    expect(hook.result.current.more).toMatchObject({
+      total: 119,
+      unread: { 'st-todo': 9 },
+    });
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(110, 9), next_cursor: null })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(119);
+    });
+    expect(listIssues.mock.lastCall?.[1]).toMatchObject({ cursor: 'c2' });
+  });
+
+  it('folds in a change to a row it holds without counting again', async () => {
+    const hook = await mountCounted();
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        issues: [
+          { ...issue('5', '2026-09-17T03:00:00Z'), status_id: 'st-doing' },
+        ],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues[0]?.status_id).toBe('st-doing');
+    });
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 20 });
+  });
+
+  it('takes a row read twice off the counts once', async () => {
+    const hook = await mountCounted();
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(99, 11), next_cursor: 'c2' })
+    );
+
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(110);
+    });
+    expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 10 });
+  });
+
   it('reads past 500 rows a page at a time', async () => {
     for (let index = 0; index < 6; index += 1) {
       listIssues.mockResolvedValueOnce(
