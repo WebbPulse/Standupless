@@ -575,6 +575,7 @@ jobs:
           "FRONTEND_URL": "http://localhost:5173",
           "API_URL": "http://localhost:8000",
           "IDENTITY_ENVIRONMENT": "local",
+          "IDENTITY_FRONTEND_BASE_URL": "http://localhost:5173",
           "IDENTITY_ISSUER": "http://localhost:8000/api/auth",
           "IDENTITY_AUDIENCE": "standupless-local-api",
           "IDENTITY_SIGNER": "local",
