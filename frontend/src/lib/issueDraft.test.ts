@@ -8,6 +8,7 @@
 import { ApiError } from '@webbpulse/api-client';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from './deviceSession';
 import {
   discardIssueDraft,
   flushIssueDrafts,
@@ -85,6 +86,8 @@ beforeEach(() => {
     Promise.resolve(readOf(draftId, write))
   );
   remove.mockResolvedValue(undefined);
+  resetDeviceSession();
+  joinDeviceSession('u-1');
 });
 
 afterEach(() => {

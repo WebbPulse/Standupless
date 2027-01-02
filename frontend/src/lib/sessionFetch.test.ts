@@ -53,10 +53,33 @@ describe('a refresh', () => {
     expect(isDeviceSessionCurrent()).toBe(false);
   });
 
-  it('takes any account before the tab has one', async () => {
-    const send = withDeviceSession(() => Promise.resolve(tokenFor('u-2')));
+  it('holds a tab with no profile yet to the first account it gets', async () => {
+    const answers = ['u-1', 'u-2'];
+    const send = withDeviceSession(() =>
+      Promise.resolve(tokenFor(answers.shift() ?? ''))
+    );
 
     expect((await send(REFRESH, { method: 'POST' })).status).toBe(200);
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(401);
+  });
+
+  it('fails without reloading when a fresh tab cannot tell whose it is', async () => {
+    const send = withDeviceSession(() =>
+      Promise.resolve(Response.json({ access_token: 'opaque' }))
+    );
+
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(502);
+    expect(isDeviceSessionCurrent()).toBe(true);
+  });
+
+  it('passes on a sign in step that carries no token', async () => {
+    const send = withDeviceSession(() =>
+      Promise.resolve(Response.json({ mfa_required: true }))
+    );
+
+    const response = await send('https://api.test/api/auth/login');
+
+    expect(await response.json()).toEqual({ mfa_required: true });
   });
 });
 

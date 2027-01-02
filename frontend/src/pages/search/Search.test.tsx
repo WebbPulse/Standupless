@@ -19,6 +19,7 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from '../../lib/deviceSession';
 import {
   installFakeIntersectionObserver,
   reachListEnd,
@@ -224,6 +225,8 @@ beforeEach(() => {
   listMembers.mockReset();
   listMembers.mockResolvedValue([member]);
   globalThis.localStorage.clear();
+  resetDeviceSession();
+  joinDeviceSession('u-1');
 });
 
 describe('indexable terms', () => {

@@ -21,7 +21,6 @@ import {
   clearQueryPersistence,
   stopQueryPersistence,
 } from '../lib/queryPersistence';
-import { reloadPage } from '../lib/reloadPage';
 import { isAppShell, SHELL_SIGN_IN_PATH } from '../lib/shell';
 import { clearSignedIn, useSignedInHint } from '../lib/signedInHint';
 import {
@@ -215,18 +214,16 @@ const useSignedOutPersistenceClear = (
     if (signedIn.current) {
       signedIn.current = false;
       dropInviteTokens();
-      if (leaveDeviceSession()) {
-        void clearQueryPersistence();
-      } else {
-        stopQueryPersistence();
-        reloadPage();
-      }
+      if (leaveDeviceSession()) void clearQueryPersistence();
+      else stopQueryPersistence();
       return;
     }
-    if (!failed) {
-      endDeviceSession();
+    if (failed) return;
+    if (endDeviceSession()) {
       expireDrafts();
       void clearQueryPersistence();
+    } else {
+      stopQueryPersistence();
     }
   }, [isAuthenticated, isLoading, failed]);
 };

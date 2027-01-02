@@ -8,6 +8,7 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
   DEVICE_SESSION_STORAGE_KEY,
+  endDeviceSession,
   resetDeviceSession,
 } from '../lib/deviceSession';
 import { useDeviceSession } from './useDeviceSession';
@@ -64,6 +65,7 @@ it('stays put while the session is its own or nobody is signed in', () => {
     { initialProps: signedIn }
   );
   globalThis.dispatchEvent(new Event('focus'));
+  endDeviceSession();
   rerender({ userId: undefined });
   fromAnotherTab('u-2');
   globalThis.dispatchEvent(new Event('focus'));

@@ -10,25 +10,40 @@ import {
   declareSessionOver,
   deviceSessionSignal,
   isDeviceSessionCurrent,
+  joinDeviceSession,
   joinedAccount,
 } from './deviceSession';
 
+/** What the path of every route that can answer with a token holds. */
+const AUTH_PATH = '/api/auth/';
+
 /** The path every refresh is sent to. */
 const REFRESH_PATH = '/api/auth/refresh';
+
+/** What the account of an answer without a token is given as. */
+const NO_TOKEN = Symbol('no token');
 
 const TokenBodySchema = z.object({ access_token: z.string() });
 const ClaimsSchema = z.object({ sub: z.string() });
 
 /**
- * The account a refresh answer's token belongs to.
+ * The account an answer's token belongs to.
  *
  * @param response - The answer, read through a copy.
- * @returns The account, or null when it cannot be read.
+ * @returns The account, null when the token does not say, or {@link NO_TOKEN}.
  */
-const accountOf = async (response: Response): Promise<string | null> => {
+const accountOf = async (
+  response: Response
+): Promise<string | null | typeof NO_TOKEN> => {
+  const body = TokenBodySchema.safeParse(
+    await response
+      .clone()
+      .json()
+      .catch(() => null)
+  );
+  if (!body.success) return NO_TOKEN;
   try {
-    const body = TokenBodySchema.parse(await response.clone().json());
-    const payload = body.access_token.split('.')[1] ?? '';
+    const payload = body.data.access_token.split('.')[1] ?? '';
     const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
     return ClaimsSchema.parse(JSON.parse(json)).sub;
   } catch {
@@ -36,16 +51,20 @@ const accountOf = async (response: Response): Promise<string | null> => {
   }
 };
 
-/** Whether a request goes to the refresh route. */
-const isRefresh = (input: RequestInfo | URL): boolean => {
-  const address = input instanceof Request ? input.url : String(input);
-  return address.split('?')[0]?.endsWith(REFRESH_PATH) === true;
-};
+/** The address a request goes to, without its query. */
+const pathOf = (input: RequestInfo | URL): string =>
+  (input instanceof Request ? input.url : String(input)).split('?')[0] ?? '';
 
 /**
  * Wraps a `fetch` so that it sends nothing once the tab's session is over, and
  * answers a refresh that returned another account's token with a 401, so the
  * token is never used. Either one makes the tab reload.
+ *
+ * The first token a tab accepts, from a refresh or a sign in, joins it to that
+ * account's session, so a tab whose profile never loads is held to it too. A
+ * token that does not say whose it is, is never used: a tab in a session
+ * reloads once, and a tab in none gets a failed refresh, which shows the error
+ * page and does not reload again.
  *
  * @param send - The `fetch` to send through.
  * @returns The guarded `fetch`.
@@ -59,8 +78,18 @@ export const withDeviceSession =
     }
     const account = joinedAccount();
     const response = await send(input, init);
-    if (account === null || !response.ok || !isRefresh(input)) return response;
-    if ((await accountOf(response)) === account) return response;
+    const path = pathOf(input);
+    if (!response.ok || !path.includes(AUTH_PATH)) return response;
+    if (account === null) {
+      const arrived = await accountOf(response);
+      if (arrived === NO_TOKEN) return response;
+      if (arrived === null) return new Response(null, { status: 502 });
+      joinDeviceSession(arrived);
+      if (isDeviceSessionCurrent()) return response;
+    } else {
+      if (!path.endsWith(REFRESH_PATH)) return response;
+      if ((await accountOf(response)) === account) return response;
+    }
     declareSessionOver();
     return new Response(null, { status: 401 });
   };

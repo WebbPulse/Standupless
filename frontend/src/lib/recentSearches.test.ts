@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from './deviceSession';
 import {
   clearRecentSearches,
   forgetRecentSearch,
@@ -31,6 +32,8 @@ const terms = (workspaceId = 'ws-1'): string[] =>
 
 beforeEach(() => {
   globalThis.localStorage.clear();
+  resetDeviceSession();
+  joinDeviceSession('u-1');
 });
 
 afterEach(() => {
@@ -100,9 +103,10 @@ describe('recording a recent search', () => {
   });
 
   it('remembers nothing without a workspace', () => {
+    const stored = globalThis.localStorage.length;
     expect(recentSearchesStorageKey('', 'u-1')).toBeNull();
     expect(recordRecentSearch('', 'u-1', search('cache'))).toEqual([]);
-    expect(globalThis.localStorage.length).toBe(0);
+    expect(globalThis.localStorage.length).toBe(stored);
   });
 
   it('answers the list as it now stands', () => {
