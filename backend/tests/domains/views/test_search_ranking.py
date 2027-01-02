@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,8 +21,8 @@ from app.common.db.dynamo.planning import Initiative, Project, initiative_key, p
 from app.common.db.dynamo.search_index import PROJECT_TEXT, SearchIndexRepository, parse_query
 from app.common.search_ranking import RANKED_MATCHES_MAX, PlanningKind, ids_to_rank
 from scripts.backfill_planning_search import index_workspace
-from tests.domains.helpers import MEMBER, OWNER, sign_in
-from tests.domains.views.conftest import TEAM
+from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, add_team_member, sign_in
+from tests.domains.views.conftest import OTHER_TEAM, TEAM
 
 KINDS: tuple[PlanningKind, ...] = ("projects", "initiatives", "documents")
 
@@ -117,9 +117,9 @@ def indexed(monkeypatch: pytest.MonkeyPatch, repositories: Any, workspace: str) 
     repositories.planning.create_project(_project(workspace, PARENT, "Quiet parent", EDITED))
 
 
-def _ids(client: TestClient, workspace: str, kind: PlanningKind, limit: int) -> list[str]:
-    """The ids one search for "zephyr" answers, in order."""
-    sign_in(client, MEMBER)
+def _ids(client: TestClient, workspace: str, kind: PlanningKind, limit: int, caller: str = MEMBER) -> list[str]:
+    """The ids one search for "zephyr" answers the caller, in order."""
+    sign_in(client, caller)
     response = client.get(f"/api/workspaces/{workspace}/search", params={"q": "zephyr", "type": kind, "limit": limit})
     assert response.status_code == 200, response.text
     return [row[ID_FIELDS[kind]] for row in response.json()[kind]]
@@ -340,3 +340,58 @@ def test_a_full_read_reaches_rows_past_the_first_thousand(
     newest = [_seed(repositories, workspace, kind, index) for index in range(1001)][-1]
 
     assert _ids_by_full_read(client, workspace, kind, 1) == [newest]
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["index", "full read"])
+@pytest.mark.parametrize("parent_kind", ["project", "initiative"])
+def test_a_document_is_hidden_with_its_private_parent(
+    client: TestClient,
+    workspace: str,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    parent_kind: Literal["project", "initiative"],
+    ready: bool,
+) -> None:
+    """A private team's member finds a document under its project or initiative, and nobody else does."""
+    add_team_member(repositories, workspace, OTHER_TEAM, ADMIN, "member")
+    repositories.memberships.set_team_private(workspace, OTHER_TEAM, True)
+    if parent_kind == "project":
+        parent = _project(workspace, PARENT, "Quiet", EDITED).model_copy(update={"team_ids": [OTHER_TEAM]})
+        repositories.planning.create_project(parent)
+    else:
+        repositories.planning.create_initiative(
+            Initiative(
+                workspace_id=workspace,
+                planning_key=initiative_key(PARENT),
+                initiative_id=PARENT,
+                team_id=OTHER_TEAM,
+                name="Quiet",
+                created_by=ADMIN,
+                created_at=EDITED,
+                updated_at=EDITED,
+            )
+        )
+    document_id = _row_id(0)
+    repositories.documents.create(
+        Document(
+            workspace_id=workspace,
+            document_id=document_id,
+            parent_kind=parent_kind,
+            parent_id=PARENT,
+            title="Zephyr notes",
+            terms=["zephyr", "notes"],
+            author_id=ADMIN,
+            updated_by=ADMIN,
+            created_at=EDITED,
+            updated_at=EDITED,
+        ),
+        DocumentBody(workspace_id=workspace, document_id=document_id, parent_kind=parent_kind, parent_id=PARENT),
+    )
+    index_workspace(repositories, workspace)
+    monkeypatch.setattr(SearchIndexRepository, "planning_ready", lambda _self: ready)
+
+    found = {
+        caller: _ids(client, workspace, "documents", 20, caller=caller) for caller in (ADMIN, OWNER, MEMBER, GUEST)
+    }
+
+    assert found == {ADMIN: [document_id], OWNER: [], MEMBER: [], GUEST: []}
