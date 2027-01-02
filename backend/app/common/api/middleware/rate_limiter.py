@@ -188,7 +188,7 @@ def render_refusal(decision: RateLimitDecision) -> Response:
 
     Returns:
         The package's own answer for a burst. For a spent month, the product's error
-        envelope with the limit and the moment the count starts again in `details`.
+        envelope, flat as every route answers it, with the limit and the moment the count starts again in `details`.
     """
     if decision.window != "month":
         return default_renderer(decision)
@@ -196,19 +196,19 @@ def render_refusal(decision: RateLimitDecision) -> Response:
     return JSONResponse(
         status_code=429,
         content={
-            "detail": {
-                "error_code": MONTHLY_REQUEST_LIMIT_REACHED,
-                "message": (
-                    f"This workspace has used its {decision.limit:,} API requests for this month. "
-                    f"The count starts again on {resets_at.day} {resets_at:%B} at 00:00 UTC. "
-                    "Workspace exports still work until then."
-                ),
-                "details": {
-                    "resource": "requests",
-                    "limit": decision.limit,
-                    "resets_at": resets_at.isoformat().replace("+00:00", "Z"),
-                },
-            }
+            "success": False,
+            "status": 429,
+            "error_code": MONTHLY_REQUEST_LIMIT_REACHED,
+            "message": (
+                f"This workspace has used its {decision.limit:,} API requests for this month. "
+                f"The count starts again on {resets_at.day} {resets_at:%B} at 00:00 UTC. "
+                "Upgrading or adding seats in billing raises the limit, and workspace exports still work."
+            ),
+            "details": {
+                "resource": "requests",
+                "limit": decision.limit,
+                "resets_at": resets_at.isoformat().replace("+00:00", "Z"),
+            },
         },
         headers={**rate_limit_headers(decision), "Retry-After": str(decision.reset_after)},
     )
