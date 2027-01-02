@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from webbpulse.dynamodb import ReadOnlyTable
 
+from app.common.db.dynamo.github import link_key
 from scripts.backfill_release_holds import main, open_repositories, run
 from tests.domains.integrations.conftest import REPOSITORY_FULL_NAME, WORKSPACE, PullRequestCommits
 from tests.domains.integrations.test_events_consumer import (
@@ -19,6 +20,9 @@ from tests.domains.integrations.test_events_consumer import (
 from tests.domains.integrations.test_pr_stacks import ISSUE_ID, link
 
 __all__ = ["preset", "status_ids"]
+
+BROKEN_ID = "00000000-broken-issue"
+"""An issue whose stored row does not parse."""
 
 START = datetime(2026, 12, 1, tzinfo=timezone.utc)
 """When the issue entered On Staging; each pull request merges some hours later."""
@@ -82,7 +86,10 @@ def test_a_dry_run_lists_the_issue_and_its_release_and_writes_nothing(
     assert listed == (
         f"flag issue={before.key} release={REPOSITORY_FULL_NAME}#90 released_at=2026-12-01T10:00:00+00:00"
     )
-    assert total == "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0"
+    assert (
+        total
+        == "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0 unreadable_workspaces=0 unreadable_issues=0"
+    )
     assert row(repositories) == before
     assert row(repositories).read_revision() == before.read_revision()
 
@@ -98,7 +105,64 @@ def test_a_workspace_nobody_asked_to_list_is_only_counted(
 
     assert main(["--stage", settings.dynamodb_table_prefix.removeprefix("standupless-")]) == 0
 
-    assert capsys.readouterr().out == "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0\n"
+    assert capsys.readouterr().out == (
+        "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0 unreadable_workspaces=0 unreadable_issues=0\n"
+    )
+
+
+def test_an_unreadable_link_is_counted_and_never_printed(
+    repositories: Any, staged: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A link that does not parse skips its own workspace only, and its title stays out of the output."""
+    from app.common.core.config import settings
+
+    store(repositories, 10, hour=1)
+    release(repositories)
+    rows = repositories.github._repository
+    stored = rows.get({"workspace_id": WORKSPACE, "github_key": link_key(f"PR_10#{ISSUE_ID}")})
+    other = {"workspace_id": "other-workspace", "ws_issue": f"other-workspace#{ISSUE_ID}"}
+    rows.put({**stored, **other, "pr_title": ["Secret pull request"]})
+
+    stage = settings.dynamodb_table_prefix.removeprefix("standupless-")
+    assert main(["--stage", stage, "--workspace", "other-workspace", "--workspace", WORKSPACE]) == 1
+
+    printed = capsys.readouterr()
+    assert printed.out == (
+        "dry-run workspaces=2 to_flag=1 moved_since=0 unsure=0 written=0 unreadable_workspaces=1 unreadable_issues=0\n"
+    )
+    assert "Secret" not in printed.err
+
+
+def test_an_unreadable_issue_is_counted_and_never_printed(
+    repositories: Any, staged: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An issue that does not parse is passed over, the next one is judged, and its title is not printed."""
+    from app.common.core.config import settings
+
+    store(repositories, 10, hour=1)
+    release(repositories)
+    broken = f"PR_1#{BROKEN_ID}"
+    store(
+        repositories,
+        1,
+        hour=1,
+        issue_id=BROKEN_ID,
+        link_id=broken,
+        github_key=link_key(broken),
+        ws_issue=f"{WORKSPACE}#{BROKEN_ID}",
+    )
+    rows = repositories.issues._repository
+    stored = rows.get({"workspace_id": WORKSPACE, "issue_id": ISSUE_ID})
+    rows.put({**stored, "issue_id": BROKEN_ID, "title": ["Secret issue"]})
+
+    stage = settings.dynamodb_table_prefix.removeprefix("standupless-")
+    assert main(["--stage", stage, "--workspace", WORKSPACE]) == 1
+
+    printed = capsys.readouterr()
+    assert printed.out == (
+        "dry-run workspaces=1 to_flag=1 moved_since=0 unsure=0 written=0 unreadable_workspaces=0 unreadable_issues=1\n"
+    )
+    assert "Secret" not in printed.err
 
 
 def test_a_dry_run_holds_no_repository_that_can_write(repositories: Any, staged: dict[str, str]) -> None:

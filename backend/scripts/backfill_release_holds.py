@@ -17,6 +17,9 @@ flag is passed over, so a second run writes nothing.
 
 It prints counts. `--list-keys <id>` also prints each issue's key and release
 for that workspace, so a run over everyone's issues names only the ones asked for.
+A stored row that does not parse is counted, never printed, and the run carries
+on and exits 1. An unreadable link leaves its whole workspace unjudged, because
+a release can only be judged against all of an issue's links.
 
 Usage, from backend/:
     python scripts/backfill_release_holds.py --stage staging --list-keys <id>
@@ -46,6 +49,9 @@ if TYPE_CHECKING:
 
 Outcome = Literal["flag", "moved", "unsure"]
 """What one released issue needs: the flag, nothing because its status changed since, or a person's look."""
+
+Unreadable = Literal["unreadable_workspace", "unreadable_issue"]
+"""What a stored row that does not parse left unjudged: a workspace, or one issue."""
 
 
 @dataclass(frozen=True)
@@ -191,16 +197,36 @@ def find(repositories: Repositories, workspace_id: str, issue: Issue, links: Seq
     return None
 
 
-def workspace_findings(repositories: Repositories, workspace_id: str) -> Iterator[Finding]:
-    """Every finding of one workspace, each issue read again just before it is judged."""
+def workspace_findings(repositories: Repositories, workspace_id: str) -> Iterator[Finding | Unreadable]:
+    """Every finding of one workspace, each issue read again just before it is judged.
+
+    Args:
+        repositories: The repositories for the stage.
+        workspace_id: The workspace to read.
+
+    Yields:
+        Each finding, or what could not be judged because a stored row does not
+        parse. The parse error is dropped, since it quotes the stored value.
+    """
+    from pydantic import ValidationError
+
+    try:
+        stored = repositories.github.iter_links(workspace_id)
+    except ValidationError:
+        yield "unreadable_workspace"
+        return
     by_issue: dict[str, list[IssueLink]] = {}
-    for link in repositories.github.iter_links(workspace_id):
+    for link in stored:
         by_issue.setdefault(link.issue_id, []).append(link)
     for issue_id, links in by_issue.items():
         if not any(may_hold(link) for link in links):
             continue
-        issue = repositories.issues.get_many(workspace_id, [issue_id], consistent=True).get(issue_id)
-        found = find(repositories, workspace_id, issue, links) if issue is not None else None
+        try:
+            issue = repositories.issues.get_many(workspace_id, [issue_id], consistent=True).get(issue_id)
+            found = find(repositories, workspace_id, issue, links) if issue is not None else None
+        except ValidationError:
+            yield "unreadable_issue"
+            continue
         if found is not None:
             yield found
 
@@ -229,11 +255,15 @@ def run(
         listed: The workspace ids whose issue keys and releases are printed.
 
     Returns:
-        How many issues had each outcome, and how many were `written`.
+        How many issues had each outcome, how many were `written`, and how many
+        workspaces and issues were unreadable.
     """
     counts: Counter[str] = Counter()
     for workspace_id in workspaces:
         for found in workspace_findings(repositories, workspace_id):
+            if isinstance(found, str):
+                counts[found] += 1
+                continue
             counts[found.outcome] += 1
             if workspace_id in listed:
                 print(
@@ -269,9 +299,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     counts = run(repositories, workspaces, write=arguments.write, listed=arguments.list_keys)
     print(
         ("" if arguments.write else "dry-run ") + f"workspaces={len(workspaces)} to_flag={counts['flag']} "
-        f"moved_since={counts['moved']} unsure={counts['unsure']} written={counts['written']}"
+        f"moved_since={counts['moved']} unsure={counts['unsure']} written={counts['written']} "
+        f"unreadable_workspaces={counts['unreadable_workspace']} unreadable_issues={counts['unreadable_issue']}"
     )
-    return 0
+    return 1 if counts["unreadable_workspace"] or counts["unreadable_issue"] else 0
 
 
 if __name__ == "__main__":
