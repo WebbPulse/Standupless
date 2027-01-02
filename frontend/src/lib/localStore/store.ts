@@ -292,22 +292,29 @@ export class LocalStore {
   }
 
   /**
-   * Opens the store: deletes every other person's database and any database
-   * of an older schema, loads the mirror from the database, starts listening
-   * to the other tabs, and joins the leader election.
+   * Opens the store: asks for every other person's database and any database
+   * of an older schema to be deleted, loads the mirror from the database,
+   * starts listening to the other tabs, and joins the leader election. It does
+   * not wait for the deletes, which a frozen tab can hold up for as long as it
+   * stays frozen. The name of this store's database carries the person and the
+   * schema version, so it is never one of those being deleted. That name is
+   * listed again once the database is open, because an earlier wipe of this
+   * same database may have finished in between and dropped it.
    *
    * @returns Resolves once the mirror is loaded.
    * @throws DOMException when the browser refuses to open the database.
    */
   async start(): Promise<void> {
     const { factory, userId, workspaceId } = this.options;
-    await discardOtherUsers(factory, userId);
-    await discardStaleVersions(
-      factory,
-      userId,
-      workspaceId,
-      LOCAL_STORE_SCHEMA_VERSION
-    );
+    void Promise.allSettled([
+      discardOtherUsers(factory, userId),
+      discardStaleVersions(
+        factory,
+        userId,
+        workspaceId,
+        LOCAL_STORE_SCHEMA_VERSION
+      ),
+    ]);
     if (this.closed) return;
     registerLocalStore(this.databaseName);
     const db = await openLocalDatabase(factory, this.databaseName);
@@ -315,6 +322,7 @@ export class LocalStore {
       db.close();
       return;
     }
+    registerLocalStore(this.databaseName);
     this.db = db;
     this.mirror.load(await db.read());
 

@@ -36,7 +36,12 @@ import {
 } from './store';
 import { StoreMessageSchema, type SyncIssue } from './types';
 import type { IssueFieldPatch } from './writes';
-import { discardLostWorkspaces, wipeLocalStores } from './wipe';
+import {
+  discardLostWorkspaces,
+  listLocalStores,
+  registerLocalStore,
+  wipeLocalStores,
+} from './wipe';
 
 const USER = 'user-1';
 const WS = 'ws-1';
@@ -90,6 +95,32 @@ const openTab = async (
   await store.start();
   return store;
 };
+
+/**
+ * Opens a database the way a frozen tab holds it: the connection ignores every
+ * request to close.
+ *
+ * @param name - The database name.
+ * @returns The connection, for the test to close when the tab wakes.
+ */
+const holdFrozen = (name: string): Promise<IDBDatabase> =>
+  new Promise((resolve, reject) => {
+    const request = factory.open(name);
+    request.onsuccess = () => {
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error(`Could not open ${name}`));
+    };
+  });
+
+/**
+ * The databases the factory holds.
+ *
+ * @returns Their names.
+ */
+const databaseNames = async (): Promise<(string | undefined)[]> =>
+  (await factory.databases()).map((info) => info.name);
 
 /**
  * Reads what the database holds, through a connection of its own.
@@ -356,9 +387,10 @@ describe('LocalStore schema and wipe', () => {
     const store = await openTab();
     await store.whenIdle();
 
-    const names = (await factory.databases()).map((info) => info.name);
-    expect(names).not.toContain(oldName);
-    expect(names).toContain(localStoreName(USER, WS));
+    await vi.waitFor(async () => {
+      expect(await databaseNames()).not.toContain(oldName);
+    });
+    expect(await databaseNames()).toContain(localStoreName(USER, WS));
     expect(store.mirror.issues.has('stale')).toBe(false);
   });
 
@@ -373,11 +405,63 @@ describe('LocalStore schema and wipe', () => {
     const store = await openTab();
     await store.whenIdle();
 
-    const names = (await factory.databases()).map((info) => info.name);
-    expect(names).not.toContain(otherName);
+    await vi.waitFor(async () => {
+      expect(await databaseNames()).not.toContain(otherName);
+    });
+    const names = await databaseNames();
     expect(names).toContain(elsewhere);
     expect(names).toContain(localStoreName(USER, WS));
     expect(store.mirror.issues.has('theirs')).toBe(false);
+  });
+
+  it.each([
+    ['another person’s database', localStoreName('other-user', WS)],
+    [
+      'an older schema version',
+      localStoreName(USER, WS, LOCAL_STORE_SCHEMA_VERSION - 1),
+    ],
+  ])(
+    'opens and saves while a frozen tab holds %s, which goes once the tab lets go',
+    async (_, heldName) => {
+      const old = await openLocalDatabase(factory, heldName);
+      await old.write({ putIssues: [syncIssue('theirs', 'eng')] });
+      old.close();
+      registerLocalStore(heldName);
+      const frozen = await holdFrozen(heldName);
+
+      const store = await openTab();
+      await store.whenIdle();
+
+      expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1']);
+      expect(store.mirror.issues.has('theirs')).toBe(false);
+      expect(await listLocalStores(factory)).toContain(heldName);
+
+      frozen.close();
+      await vi.waitFor(async () => {
+        expect(await listLocalStores(factory)).toEqual([
+          localStoreName(USER, WS),
+        ]);
+      });
+    }
+  );
+
+  it('keeps its own database listed when a wipe a frozen tab held up finishes as it opens', async () => {
+    const name = localStoreName(USER, WS);
+    (await openLocalDatabase(factory, name)).close();
+    registerLocalStore(name);
+    const frozen = await holdFrozen(name);
+    const wiped = wipeLocalStores({ factory, openChannel: hub.open });
+    await vi.waitFor(async () => {
+      expect(await listLocalStores(factory)).toEqual([name]);
+    });
+
+    const opening = openTab();
+    frozen.close();
+    await wiped;
+    await opening;
+
+    const unlisted = Object.assign(factory, { databases: undefined });
+    expect(await listLocalStores(unlisted)).toEqual([name]);
   });
 
   it('leaves a second tab of the same person open at start-up', async () => {
