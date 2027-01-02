@@ -20,7 +20,7 @@ public class SignedInSession internal constructor(
     /**
      * Signs out on this device at once, then ends the session on the server.
      *
-     * It waits at most a second and a half for the server and ignores its failures.
+     * It waits at most a second and a half for the server. Later tries go on without the caller.
      *
      * @throws SessionStorageException when the session may still be stored on the device. Calling
      * this again tries to remove it again.

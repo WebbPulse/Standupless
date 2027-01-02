@@ -128,7 +128,10 @@ class SessionManagerTest {
         val session = signIn(server)
         val late = async(Dispatchers.Default) { session.store.refreshAccessToken() }
         started.await()
-        server.onSignOut = { gate.complete(Unit) }
+        server.onSignOut = {
+            gate.complete(Unit)
+            true
+        }
         session.signOut()
         assertNull(late.await())
         assertFalse(file.exists())
@@ -208,11 +211,24 @@ class SessionManagerTest {
         assertFalse(file.exists())
     }
 
+    /** A sign-out that the server could not finish is sent again until it is confirmed. */
+    @Test
+    fun repeatsASignOutThatFailed() = runBlocking {
+        val server = FakeServer()
+        server.onSignOut = { server.signedOut.size > 1 }
+        signIn(server).signOut()
+        withTimeout(5.seconds) {
+            while (server.signedOut.size < 2) delay(10)
+        }
+        delay(1500)
+        assertEquals(List(2) { "wp_refresh=first" }, server.signedOut)
+    }
+
     /** Signing out does not wait long for a server that does not answer. */
     @Test
     fun doesNotWaitLongForTheServer() = runBlocking {
         val server = FakeServer()
-        server.onSignOut = { CompletableDeferred<Unit>().await() }
+        server.onSignOut = { CompletableDeferred<Boolean>().await() }
         val session = signIn(server)
         assertTrue(measureTime { session.signOut() } < 5.seconds)
         assertFalse(file.exists())

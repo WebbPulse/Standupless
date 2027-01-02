@@ -14,6 +14,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -30,6 +31,9 @@ private val SECOND_TRY_TIMEOUT: Duration = 30.seconds
 
 /** The longest that signing out waits for the server. */
 private val SIGN_OUT_LIMIT: Duration = 1500.milliseconds
+
+/** How long to wait before each new try to end the session on the server. */
+private val SIGN_OUT_PAUSES: List<Duration> = listOf(1.seconds, 5.seconds, 15.seconds)
 
 /**
  * Holds the tokens of one signed-in session, from sign-in until it is over.
@@ -102,7 +106,8 @@ internal class SessionStore(
     /**
      * Signs out. The session is over for the app at once, whatever the network does.
      *
-     * Telling the server goes on after the longest wait, and its failures are ignored.
+     * Telling the server goes on after the longest wait. It is tried a few times, as long as the
+     * app is running, and its failures are not reported.
      *
      * @throws SessionStorageException when the session may still be stored. All else is done by
      * then, and calling this again tries to remove it again.
@@ -210,9 +215,22 @@ internal class SessionStore(
     /** Ends the session on the server, including a token that a refresh is fetching meanwhile. */
     private suspend fun endOnServer() {
         val (token, running) = state.withLock { session.refreshToken to refresh }
-        service.signOut(token)
+        endOnServer(token)
         running?.join()
         val newest = state.withLock { session.refreshToken }
-        if (newest !== token) service.signOut(newest)
+        if (newest !== token) endOnServer(newest)
+    }
+
+    /**
+     * Ends the session on the server, and tries again when the server does not confirm it.
+     *
+     * @param token a refresh token of the session.
+     */
+    private suspend fun endOnServer(token: RefreshToken) {
+        if (service.signOut(token)) return
+        SIGN_OUT_PAUSES.forEach { pause ->
+            delay(pause)
+            if (service.signOut(token)) return
+        }
     }
 }

@@ -74,17 +74,17 @@ internal class FakeServer(
     /** The cookies that were signed out. */
     val signedOut: MutableList<String> = CopyOnWriteArrayList()
 
-    /** Answers a sign-out, after it was written down. */
+    /** Answers a sign-out, after it was written down, with whether it worked. */
     @Volatile
-    var onSignOut: suspend () -> Unit = {}
+    var onSignOut: suspend () -> Boolean = { true }
 
     override suspend fun refresh(token: RefreshToken, timeout: Duration): RefreshAnswer {
         refreshed += token.cookie
         return answer(refreshed.size - 1)
     }
 
-    override suspend fun signOut(token: RefreshToken) {
+    override suspend fun signOut(token: RefreshToken): Boolean {
         signedOut += token.cookie
-        onSignOut()
+        return onSignOut()
     }
 }

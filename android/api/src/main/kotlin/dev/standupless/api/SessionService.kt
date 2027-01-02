@@ -17,10 +17,11 @@ public interface SessionService {
     /**
      * Asks the server once to end a session.
      *
-     * It returns normally even when the server cannot be reached or answers with an error, so the
-     * session may then go on there until it runs out.
+     * When that fails the session may go on there until it runs out, so ask again. Repeating it is
+     * safe.
      *
      * @param token a refresh token of the session. One that is already used still ends it.
+     * @return whether the server confirmed it.
      */
-    public suspend fun signOut(token: RefreshToken)
+    public suspend fun signOut(token: RefreshToken): Boolean
 }
