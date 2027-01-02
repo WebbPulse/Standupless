@@ -101,6 +101,9 @@ struct AppModelTests {
         #expect(app.account == nil)
         #expect(app.model.leftoverSession == id)
 
+        app.model.removeLeftoverSession()
+        #expect(app.model.leftoverSession == id)
+
         app.vault.setFails(false)
         app.model.removeLeftoverSession()
         #expect(app.model.leftoverSession == nil)
