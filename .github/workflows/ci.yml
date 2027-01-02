@@ -669,6 +669,7 @@ jobs:
         uv run --no-sync python -m playwright install --with-deps webkit
       pytest-args: "-o addopts="
       page-budget-config: ""
+      visual-review: ${{ needs.changes.outputs.frontend == 'true' }}
       codeartifact-domain: webbpulse
       codeartifact-repository: npm
       codeartifact-namespace: "@webbpulse"
@@ -796,6 +797,18 @@ jobs:
     secrets:
       role-to-assume: ${{ vars.CI_AWS_ROLE_ARN }}
       codeartifact-domain-owner: ${{ vars.CODEARTIFACT_DOMAIN_OWNER }}
+
+  visual-review:
+    name: Visual review
+    needs: [changes, e2e-local]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request'
+      && !github.event.pull_request.draft && needs.changes.outputs.frontend == 'true'
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    uses: WebbPulse/.github/.github/workflows/visual-review.yml@v3
 
   terraform-lint:
     name: Terraform lint
