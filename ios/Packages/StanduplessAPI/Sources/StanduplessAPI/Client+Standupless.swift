@@ -19,12 +19,17 @@ extension Client {
         self.init(
             serverURL: server.baseURL,
             configuration: Configuration(dateTranscoder: APIDateTranscoder()),
-            transport: transport
-                ?? URLSessionTransport(
-                    configuration: .init(session: .standupless(server: server))
-                ),
+            transport: transport ?? Self.networkTransport(server: server),
             middlewares: [BearerTokenMiddleware(server: server, tokens: tokens)]
         )
+    }
+
+    /// Makes the transport that a client uses when it gets no other.
+    ///
+    /// - Parameter server: The API to call, and the only server a redirect may lead to.
+    /// - Returns: A transport that uses the network and keeps no cookies.
+    public static func networkTransport(server: APIServer) -> any ClientTransport {
+        URLSessionTransport(configuration: .init(session: .standupless(server: server)))
     }
 }
 

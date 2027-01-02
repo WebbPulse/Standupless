@@ -70,7 +70,7 @@ public final class SignInModel {
     public convenience init(services: SessionServices, browser: BrowserSignIn? = nil) {
         self.init(
             services: services,
-            passkeys: PasskeyAPI(server: services.api.server),
+            passkeys: PasskeyAPI(server: services.api.server, send: services.api.send),
             browser: browser
         )
     }

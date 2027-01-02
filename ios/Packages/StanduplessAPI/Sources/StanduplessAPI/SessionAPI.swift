@@ -18,8 +18,8 @@ public struct SessionAPI: Sendable {
     /// The server to call, and the only one that receives the refresh token.
     public let server: APIServer
 
-    /// Sends the requests.
-    private let send: Send
+    /// Sends the requests. Sign-in sends its own through it too.
+    public let send: Send
 
     /// Creates the caller.
     ///

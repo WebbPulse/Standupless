@@ -30,6 +30,17 @@ targets:
     sources:
       - App/Sources
       - App/Resources
+      - Packages/StanduplessKit/Sources/StagingGate
+    settings:
+      base:
+        EXCLUDED_SOURCE_FILE_NAMES: StagingGate*
+      configs:
+        Staging Debug:
+          INCLUDED_SOURCE_FILE_NAMES: StagingGate*
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) STAGING
+        Staging Release:
+          INCLUDED_SOURCE_FILE_NAMES: StagingGate*
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) STAGING
     dependencies:
       - package: StanduplessKit
 schemes:
