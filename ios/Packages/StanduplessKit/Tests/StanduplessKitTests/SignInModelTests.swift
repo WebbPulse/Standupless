@@ -5,6 +5,8 @@ import Testing
 
 @testable import StanduplessKit
 
+import struct os.OSAllocatedUnfairLock
+
 /// An answer that signs nobody in, and what the person is told.
 struct SortedAnswer: Sendable {
     /// The status code, or `nil` when no answer comes.
