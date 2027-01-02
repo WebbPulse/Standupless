@@ -7,9 +7,10 @@ no GitHub API call is made with on a local stack, so a fresh one per run is enou
 and nothing has to be shared or stored.
 
 Generated rather than written into the workflow file, where a PEM would read like a
-real credential. It is appended to `GITHUB_ENV` when running under GitHub Actions, so
-the backend started by the next step picks it up; otherwise it is printed as a shell
-export for a person to eval.
+real credential. CI passes `--output` and starts the backend with the file's contents in
+its environment. The key never goes through `GITHUB_ENV`, whose values GitHub prints in
+the log of every later step. Without `--output` it is printed as a shell export for a
+person to eval.
 
 Local only. It refuses to run without `DYNAMODB_ENDPOINT_URL`, the same guard the
 other local bootstrap scripts carry.
@@ -20,9 +21,9 @@ Usage, from backend/:
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
-import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -45,31 +46,44 @@ def generate_key() -> str:
     ).decode()
 
 
-def export(pem: str) -> None:
-    """Publish the key to the steps that follow, or to the caller's shell.
+def write_key(pem: str, output: Path) -> None:
+    """Write the key to a new file that only its owner can read.
 
-    A PEM spans lines, so `GITHUB_ENV` needs the heredoc form with a delimiter that
-    cannot appear in the value.
+    Args:
+        pem: The private key.
+        output: Where to write it.
+
+    Raises:
+        FileExistsError: If the file already exists.
     """
-    github_env = os.environ.get("GITHUB_ENV", "")
-    if not github_env:
-        print(f"export {VARIABLE}='{pem}'")
-        return
-    delimiter = f"ghadelim_{uuid.uuid4().hex}"
-    with open(github_env, "a", encoding="utf-8") as handle:
-        handle.write(f"{VARIABLE}<<{delimiter}\n{pem}\n{delimiter}\n")
-    print(f"Exported {VARIABLE} for the local stack.")
+    descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(pem)
 
 
-def main() -> int:
-    """Generate and export the key, or return 1 when this is not a local stack."""
+def main(arguments: list[str] | None = None) -> int:
+    """Generate the key and hand it over, or return 1 when this is not a local stack.
+
+    Args:
+        arguments: The command line, or None to read the process's own.
+
+    Returns:
+        The exit status.
+    """
+    parser = argparse.ArgumentParser(description="Generate a throwaway GitHub App key for a local stack.")
+    parser.add_argument("--output", type=Path, help="Write the key to this new file instead of printing an export.")
+    options = parser.parse_args(arguments)
     if not settings.DYNAMODB_ENDPOINT_URL:
         print(
             "DYNAMODB_ENDPOINT_URL is not set; refusing to plant a GitHub key outside a local stack.",
             file=sys.stderr,
         )
         return 1
-    export(generate_key())
+    if options.output is None:
+        print(f"export {VARIABLE}='{generate_key()}'")
+        return 0
+    write_key(generate_key(), options.output)
+    print(f"Wrote {VARIABLE} for the local stack to {options.output}.")
     return 0
 
 
