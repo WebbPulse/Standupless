@@ -16,6 +16,7 @@ import httpx
 import pytest
 from boto3.dynamodb.types import TypeSerializer
 from fastapi.testclient import TestClient
+from webbpulse.events import RetryLater
 from webbpulse.identity.oauth import OAuthLinkRecord
 
 from app.common import issue_keys
@@ -748,6 +749,52 @@ def test_a_comment_whose_answer_was_lost_is_adopted(
 
     assert len(github.comments) == 2
     assert repositories.github.get_comment_sync(WORKSPACE, issue.issue_id, twin.comment_id).github_comment_id == "4243"
+
+
+def test_a_comment_waits_for_its_issue_to_be_opened_on_github(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    stale_claims: None,
+    enqueued: list[tuple[str, Any]],
+) -> None:
+    """A comment whose issue was put off is put off too, and is posted once the issue is there."""
+    issue = new_local_issue(repositories)
+    opening = sqs_record(issue_job(issue, created=True))
+    github.refuse["create_issue"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, opening)
+    comment = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+
+    with pytest.raises(RetryLater):
+        dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+    dispatch.handle_record(repositories, opening)
+    before = len(github.comments)
+    dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+
+    assert len(github.comments) == before + 1
+    assert repositories.github.get_comment_sync(WORKSPACE, issue.issue_id, comment.comment_id).state == "linked"
+
+
+def test_a_comment_does_not_wait_for_an_issue_that_was_given_up_on(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    enqueued: list[tuple[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim older than any deferral holds nothing back, and the comment is left alone."""
+    issue = new_local_issue(repositories)
+    github.refuse["create_issue"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, sqs_record(issue_job(issue, created=True)))
+    comment = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+    later = utc_now() + timedelta(days=1, minutes=1)
+    monkeypatch.setattr(issue_sync, "utc_now", lambda: later)
+
+    dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+
+    assert github.comments == []
 
 
 def test_a_rate_limited_comment_is_not_dropped_while_its_claim_is_fresh(
