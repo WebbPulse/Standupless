@@ -119,4 +119,19 @@ describe('report dialog', () => {
       expect(screen.getByRole('button', { name: 'Send report' })).toBeEnabled();
     }
   );
+
+  it('sends once and keeps focus on the button while sending', async () => {
+    reportContent.mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.click(screen.getByRole('button', { name: 'Send report' }));
+    const sending = screen.getByRole('button', { name: 'Sending' });
+    await user.click(sending);
+
+    expect(sending).toHaveFocus();
+    expect(sending).toBeEnabled();
+    expect(sending).toHaveAttribute('aria-disabled', 'true');
+    expect(reportContent).toHaveBeenCalledTimes(1);
+  });
 });

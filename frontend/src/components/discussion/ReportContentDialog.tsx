@@ -1,7 +1,8 @@
 /**
  * Reports an issue or a comment to support. It says what support receives
  * before anything is sent, and claims success only once the API has accepted
- * the report. A report that failed shows the support address instead.
+ * the report. A report that failed shows the support address instead. The send
+ * button stays focusable while sending, so focus never leaves the dialog.
  */
 
 import type React from 'react';
@@ -108,7 +109,13 @@ export const ReportContentDialog: React.FC<ReportContentDialogProps> = ({
           <Button type="button" size="sm" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" size="sm" variant="primary" disabled={busy}>
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            aria-disabled={busy}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          >
             {busy ? 'Sending' : 'Send report'}
           </Button>
         </div>
