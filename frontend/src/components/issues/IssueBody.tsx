@@ -81,6 +81,12 @@ export interface IssueBodyProps {
 /** The body text as prose, shared by the editor and its stand in. */
 const BODY_CLASS = 'text-sm leading-6 text-text';
 
+/**
+ * The stand in's type, spaced as the editor spaces its text so that lines are as
+ * wide before the swap as after it. A wider line counts as a new largest paint.
+ */
+const STATIC_BODY_CLASS = cn(BODY_CLASS, 'whitespace-pre-wrap');
+
 /** The words an empty description shows to someone who may write one. */
 const PLACEHOLDER = 'Add a description...';
 
@@ -110,7 +116,7 @@ const StaticBody: React.FC<{
           : undefined
       }
     >
-      <Markdown source={body} className={BODY_CLASS} />
+      <Markdown source={body} className={STATIC_BODY_CLASS} />
     </div>
   );
 
