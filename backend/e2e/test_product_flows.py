@@ -1808,6 +1808,31 @@ class TestIssueDetail:
         assert joined.json()["subscribed"] is True
 
     @WRITES
+    def test_a_teammate_can_be_subscribed_and_removed(
+        self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+    ) -> None:
+        """Another member is subscribed to the issue, lists as a follower and is taken off again.
+
+        The teammate is an agent, the one member a run can create without an invite a
+        second account has to accept. Only a subscription made for someone else reaches
+        the notify consumer through the subscriptions stream.
+        """
+        agents = f"/api/workspaces/{workspace['id']}/agents"
+        agent = _created(api.post(agents, json={"name": run_scope.slug("follower")[-39:].strip("-")}), "agent")
+        try:
+            path = f"/api/workspaces/{workspace['id']}/issues/{issue['id']}/subscribers"
+            added = api.put(f"{path}/{agent['id']}")
+            assert added.status_code == 200, added.text[:400]
+            assert agent["id"] in [row["user_id"] for row in added.json()["subscribers"]]
+
+            removed = api.delete(f"{path}/{agent['id']}")
+            assert removed.status_code == 200, removed.text[:400]
+            assert agent["id"] not in [row["user_id"] for row in removed.json()["subscribers"]]
+        finally:
+            api.delete(f"{agents}/{agent['id']}")
+
+    @WRITES
+    @pytest.mark.parametrize("link_type", ["relates_to", "blocks"])
     def test_a_link_between_two_issues_round_trips(
         self,
         api: Any,
@@ -1815,8 +1840,12 @@ class TestIssueDetail:
         workspace: "dict[str, Any]",
         team: "dict[str, Any]",
         issue: "dict[str, Any]",
+        link_type: str,
     ) -> None:
-        """One issue is linked to another, the link lists and is then taken back."""
+        """One issue is linked to another, the link lists and is then taken back.
+
+        A blocking link is the one kind the notify consumer reads from the relations stream.
+        """
         issues_path = f"/api/workspaces/{workspace['id']}/issues"
         target = _created(
             api.post(issues_path, json={"team_id": team["id"], "title": run_scope.name("link-target")}),
@@ -1824,7 +1853,7 @@ class TestIssueDetail:
         )
         links = f"{issues_path}/{issue['id']}/links"
         created = _created(
-            api.post(links, json={"type": "relates_to", "target_issue_id": target["id"]}),
+            api.post(links, json={"type": link_type, "target_issue_id": target["id"]}),
             "issue link",
         )
 
@@ -1954,6 +1983,31 @@ class TestIssueDetail:
 
         removed = api.delete(path, params={**scope, "emoji": REACTION})
         assert removed.status_code in (200, 204), removed.text[:400]
+
+    @WRITES
+    def test_a_reaction_round_trips_on_a_comment(
+        self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+    ) -> None:
+        """Reacting to a comment lists the group back and then takes the reaction away.
+
+        Only a reaction to a comment reaches the notify consumer through the reactions stream.
+        """
+        thread = f"/api/workspaces/{workspace['id']}/issues/{issue['id']}/comments"
+        comment = _created(api.post(thread, json={"body": run_scope.name("reacted")}), "comment")
+        path = f"/api/workspaces/{workspace['id']}/reactions"
+        scope = {"target_id": comment["id"], "target_kind": "comment", "issue_id": issue["id"]}
+        try:
+            added = api.put(path, json={**scope, "emoji": REACTION})
+            assert added.status_code in (200, 201), added.text[:400]
+
+            listed = api.get(path, params=scope)
+            assert listed.status_code == 200, listed.text[:400]
+            assert [group["emoji"] for group in listed.json()["reactions"]] == [REACTION]
+
+            removed = api.delete(path, params={**scope, "emoji": REACTION})
+            assert removed.status_code in (200, 204), removed.text[:400]
+        finally:
+            api.delete(f"/api/workspaces/{workspace['id']}/comments/{comment['id']}", params={"issue_id": issue["id"]})
 
     @WRITES
     def test_a_comment_accepts_an_edit(
