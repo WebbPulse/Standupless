@@ -306,7 +306,7 @@ def _record(repositories: Repositories, issue: Issue, field: str, before: Any, a
 
 def _forget_unwritten(repositories: Repositories, sync: IssueSync) -> None:
     """Drop the claim on a GitHub issue whose mirror was never written, keeping one whose issue is in the trash."""
-    if repositories.issues.get(sync.workspace_id, sync.issue_id, include_deleted=True) is None:
+    if repositories.issues.get(sync.workspace_id, sync.issue_id, include_deleted=True, consistent=True) is None:
         repositories.github.delete_issue_sync(sync.workspace_id, sync.issue_id)
 
 

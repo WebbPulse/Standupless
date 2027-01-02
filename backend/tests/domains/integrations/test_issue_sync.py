@@ -23,7 +23,7 @@ from app.common.core.config import settings
 from app.common.db.dynamo.base import as_item, utc_now
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.github import IssueBacklink, TeamSync, backlink_key, team_sync_key
-from app.common.db.dynamo.issues import Issue
+from app.common.db.dynamo.issues import Issue, IssueRepository
 from app.common.db.dynamo.team_config import Label, label_key
 from app.common.discussion_reads import authors_for
 from app.common.team_purge import Deadline, PurgeJob
@@ -1673,6 +1673,30 @@ def test_a_github_issue_that_loses_the_last_slot_keeps_no_claim(
     assert repositories.github.issue_sync_for_github(WORKSPACE, REPOSITORY_ID, 12) is None
     assert repositories.issues.count_live(WORKSPACE) == 0
     assert len(notices(repositories)) == 1
+
+
+def test_a_duplicate_delivery_that_misses_a_fresh_issue_keeps_its_link(
+    repositories: Any,
+    synced: TeamSync,
+    enqueued: list[tuple[str, Any]],
+    issue_cap: Callable[[int], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An issue created a moment ago may be missing from an ordinary read, and its link to GitHub must survive that."""
+    issue_cap(1)
+    issue = open_issue(repositories, number=12)
+    original = IssueRepository.get
+
+    def lagging(self: IssueRepository, workspace_id: str, issue_id: str, **options: Any) -> Issue | None:
+        """Miss the issue unless the read is strongly consistent."""
+        return original(self, workspace_id, issue_id, **options) if options.get("consistent") else None
+
+    with monkeypatch.context() as patched:
+        patched.setattr(IssueRepository, "get", lagging)
+        issue_sync.import_issue(repositories, WORKSPACE, synced, github_issue(number=12))
+
+    link = repositories.github.issue_sync_for_github(WORKSPACE, REPOSITORY_ID, 12)
+    assert link is not None and link.issue_id == issue.issue_id
 
 
 def test_the_limit_notice_reaches_the_admins_once_the_person_who_linked_it_is_gone(
