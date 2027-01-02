@@ -51497,7 +51497,7 @@
     },
     "/api/workspaces/{workspace_id}/inbox/devices": {
       "post": {
-        "description": "Register the caller's phone for push, and set its badge.\n\nThe app calls this each time it opens a workspace, which keeps the device from\naging out and adds the workspace to what its badge counts. A device belongs to a\nperson, so a key acting for no one is refused.",
+        "description": "Register the caller's phone for push, and set its badge.\n\nThe app calls this each time it opens a workspace, which keeps the device from\naging out and adds the workspace to what its badge counts. A device belongs to a\nperson's sign-in and stops hearing when that ends, so a credential that is not a\nsign-in is refused, and so is an access token outliving a session already ended.",
         "operationId": "register_push_device_api_workspaces__workspace_id__inbox_devices_post",
         "parameters": [
           {

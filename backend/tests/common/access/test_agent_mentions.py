@@ -127,7 +127,7 @@ def test_a_mentioned_agent_gets_an_inbox_row_and_no_email_or_push(
 ) -> None:
     """The mention lands in the agent's inbox, and nothing is mailed or pushed to its synthesized address."""
     agent_id = create_agent(client)
-    repositories.inbox.push_devices.register(agent_id, "ios", "ab" * 32, WORKSPACE)
+    repositories.inbox.push_devices.register(agent_id, "ios", "ab" * 32, WORKSPACE, "a-session")
     issue_id = create_issue(client, "Needs the bot")
     comment = client.post(
         f"/api/workspaces/{WORKSPACE}/issues/{issue_id}/comments", json={"body": "@triage-bot please triage"}
