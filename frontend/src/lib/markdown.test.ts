@@ -164,6 +164,65 @@ describe('parseMarkdown', () => {
     ]);
   });
 
+  it('keeps what follows the first paragraph of an item as its blocks', () => {
+    expect(parseMarkdown('- one\n\n  more\n  1. inner\n- two')).toEqual([
+      {
+        type: 'list',
+        ordered: false,
+        start: 1,
+        items: [
+          {
+            children: [{ type: 'text', value: 'one' }],
+            checked: null,
+            blocks: [
+              {
+                type: 'paragraph',
+                children: [{ type: 'text', value: 'more' }],
+              },
+              {
+                type: 'list',
+                ordered: true,
+                start: 1,
+                items: [
+                  {
+                    children: [{ type: 'text', value: 'inner' }],
+                    checked: null,
+                  },
+                ],
+              },
+            ],
+          },
+          { children: [{ type: 'text', value: 'two' }], checked: null },
+        ],
+      },
+    ]);
+  });
+
+  it('reads a table, fitting each row to its header', () => {
+    expect(
+      parseMarkdown('| a | b |\n| :-: | --- |\n| 1 |\n| 2 | 3 | 4 |')
+    ).toEqual([
+      {
+        type: 'table',
+        alignments: ['center', null],
+        header: [
+          [{ type: 'text', value: 'a' }],
+          [{ type: 'text', value: 'b' }],
+        ],
+        rows: [
+          [[{ type: 'text', value: '1' }], []],
+          [[{ type: 'text', value: '2' }], [{ type: 'text', value: '3' }]],
+        ],
+      },
+    ]);
+  });
+
+  it('leaves piped text without a matching rule as a paragraph', () => {
+    for (const source of ['a | b', 'a | b\n---', 'a | b\n| - | - | - |']) {
+      expect(parseMarkdown(source)[0]?.type).toBe('paragraph');
+    }
+  });
+
   it('reads bullet, ordered and task lists', () => {
     const [bullets, ordered, tasks] = parseMarkdown(
       '- a\n- b\n\n3. c\n4. d\n\n- [x] done\n- [ ] open'
