@@ -66,10 +66,10 @@ def run(documents: DocumentRepository, items: Iterable[Mapping[str, Any]], *, dr
         ):
             tally.skipped += 1
             continue
-        if dry_run or documents.stamp_recency(item):
+        if dry_run:
             tally.stamped += 1
         else:
-            tally.skipped += 1
+            tally.stamp(item, documents.stamp_recency, documents.reread)
     return tally
 
 
@@ -80,7 +80,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         argv: The command line arguments, or `None` for the process's own.
 
     Returns:
-        0 on success, 1 when the index is not active yet and the marker was not written.
+        0 on success, 1 when the marker was not written because an index is not active yet
+        or rows were left unstamped.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, help="The environment whose tables to read, such as staging")
@@ -95,10 +96,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     status = index_status(DOCUMENT_RECENCY_INDEX)
     print(
         ("dry-run " if arguments.dry_run else "")
-        + f"rows={tally.rows} stamped={tally.stamped} skipped={tally.skipped} index={status}"
+        + f"rows={tally.rows} stamped={tally.stamped} skipped={tally.skipped}"
+        + f" changed={tally.changed} unstamped={tally.unstamped} index={status}"
     )
     if status != ACTIVE:
         print("index not active: marker not written, rerun once it is")
+        return 1
+    if tally.unstamped:
+        print("rows kept changing: marker not written, rerun to finish them")
         return 1
     if not arguments.dry_run:
         documents.mark_recency_ready()

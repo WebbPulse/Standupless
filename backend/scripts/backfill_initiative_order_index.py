@@ -50,6 +50,8 @@ class InitiativeTally(Tally):
         rows: Initiative rows that were read.
         stamped: Initiatives given `initiative_order`.
         skipped: Initiatives already stamped or gone since read.
+        changed: Initiatives an edit reached between the scan and the stamp, each read again.
+        unstamped: Initiatives that kept changing and were left without a stamp.
         memberships: Membership rows written for projects saved before the release.
     """
 
@@ -91,10 +93,10 @@ def run(planning: PlanningRepository, items: Iterable[Mapping[str, Any]], *, dry
             tally.rows += 1
             if item.get(INITIATIVE_ORDER_ATTRIBUTE) == initiative_order(as_initiative(item)):
                 tally.skipped += 1
-            elif dry_run or planning.stamp_initiative_order(item):
+            elif dry_run:
                 tally.stamped += 1
             else:
-                tally.skipped += 1
+                tally.stamp(item, planning.stamp_initiative_order, planning.reread)
         elif is_current_project(item):
             project = as_project(item)
             missing = [
@@ -115,7 +117,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         argv: The command line arguments, or `None` for the process's own.
 
     Returns:
-        0 on success, 1 when an index is not active yet and the marker was not written.
+        0 on success, 1 when the marker was not written because an index is not active yet
+        or rows were left unstamped.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, help="The environment whose tables to read, such as staging")
@@ -130,11 +133,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parent_status = index_status(INITIATIVE_PARENT_INDEX)
     print(
         ("dry-run " if arguments.dry_run else "")
-        + f"rows={tally.rows} stamped={tally.stamped} skipped={tally.skipped} memberships={tally.memberships}"
+        + f"rows={tally.rows} stamped={tally.stamped} skipped={tally.skipped}"
+        + f" changed={tally.changed} unstamped={tally.unstamped} memberships={tally.memberships}"
         + f" order_index={order_status} parent_index={parent_status}"
     )
     if order_status != ACTIVE or parent_status != ACTIVE:
         print("index not active: marker not written, rerun once it is")
+        return 1
+    if tally.unstamped:
+        print("rows kept changing: marker not written, rerun to finish them")
         return 1
     if not arguments.dry_run:
         planning.mark_initiative_order_ready()
