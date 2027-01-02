@@ -20,10 +20,12 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
@@ -42,6 +44,15 @@ PAGE_SIZE: Final = 6
 
 PROJECT_COUNT: Final = 24
 """How many projects the workspace holds, which is four pages."""
+
+LATER_PAGES: Final = PROJECT_COUNT // PAGE_SIZE - 1
+"""How many reads follow the first one before the whole list is in."""
+
+REPEATED_LOADS: Final = 20
+"""How many times the repeated test loads the page."""
+
+LIST_END_TIMEOUT_MS: Final = 1000
+"""How long a failing run waits to read the state of the list's end."""
 
 STATUSES: Final = ("in_progress", "planned", "backlog")
 """The statuses the projects cycle through, so every page adds rows to every section."""
@@ -286,15 +297,44 @@ def projects_page(
         context.close()
 
 
+def _wait_for_every_project(
+    page: Page, workspace: ProjectsWorkspace, pages: SmallProjectPages, artifacts_dir: Path, load: int = 1
+) -> None:
+    """Wait until every section and every project is on the page, keeping a screenshot when they are not.
+
+    Args:
+        page: The signed-in page.
+        workspace: The seeded workspace.
+        pages: The page reads, whose count tells a list that stopped asking from one that was not answered.
+        artifacts_dir: Where the screenshot of a failing page goes.
+        load: Which load of the page this is, counted from one.
+    """
+    try:
+        for label in SECTION_LABELS:
+            page.get_by_role("region", name=label, exact=True).wait_for(state="visible")
+        for name in workspace.names:
+            page.get_by_role("link", name=name, exact=True).wait_for(state="attached")
+    except PlaywrightTimeoutError as error:
+        page.screenshot(path=artifacts_dir / "projects-layout-shift.png")
+        list_end = page.locator("[data-list-end]")
+        busy = list_end.get_attribute("aria-busy", timeout=LIST_END_TIMEOUT_MS) if list_end.count() else "absent"
+        pytest.fail(
+            f"load {load}: the list never finished: the browser asked for {pages.later_reads} later pages of the "
+            f"{LATER_PAGES} it needs, and the list end's busy state is {busy}. {error}"
+        )
+
+
 def test_sections_stay_still_while_later_pages_of_projects_arrive(
     projects_page: Page,
     projects_workspace: ProjectsWorkspace,
+    published_artifacts_dir: Path,
 ) -> None:
     """The first rows show after one page, and the pages after it move nothing on screen.
 
     Args:
         projects_page: The signed-in page.
         projects_workspace: The seeded workspace.
+        published_artifacts_dir: The directory the workflow uploads.
     """
     page = projects_page
     workspace = projects_workspace
@@ -308,17 +348,42 @@ def test_sections_stay_still_while_later_pages_of_projects_arrive(
         assert not pages.released, "the first rows waited for a later page"
 
         pages.release()
-        for label in SECTION_LABELS:
-            page.get_by_role("region", name=label, exact=True).wait_for(state="visible")
-        for name in workspace.names:
-            page.get_by_role("link", name=name, exact=True).wait_for(state="attached")
+        _wait_for_every_project(page, workspace, pages, published_artifacts_dir)
         page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
     finally:
         pages.release()
         page.unroute("**/*", pages.handle)
 
-    assert pages.later_reads >= PROJECT_COUNT // PAGE_SIZE - 1, "the projects did not arrive over several pages"
+    assert pages.later_reads >= LATER_PAGES, "the projects did not arrive over several pages"
     assert first_row.bounding_box() == before, "the first row moved"
     shifts: list[dict[str, Any]] = page.evaluate("() => window.__layoutShifts")
     total = sum(float(shift["value"]) for shift in shifts)
     assert total <= MAX_LAYOUT_SHIFT, f"layout shift {total:.3f} is over {MAX_LAYOUT_SHIFT}: {shifts}"
+
+
+def test_every_page_of_projects_arrives_on_each_of_many_loads(
+    projects_page: Page,
+    projects_workspace: ProjectsWorkspace,
+    published_artifacts_dir: Path,
+) -> None:
+    """The list reads on to its last page every time the page is loaded, not only most times.
+
+    Args:
+        projects_page: The signed-in page.
+        projects_workspace: The seeded workspace.
+        published_artifacts_dir: The directory the workflow uploads.
+    """
+    page = projects_page
+    workspace = projects_workspace
+    for load in range(1, REPEATED_LOADS + 1):
+        pages = SmallProjectPages(workspace_id=workspace.workspace_id)
+        page.route("**/*", pages.handle)
+        try:
+            page.goto(f"/w/{workspace.slug}/projects")
+            page.get_by_role("link", name=workspace.names[0], exact=True).wait_for(state="visible")
+            pages.release()
+            _wait_for_every_project(page, workspace, pages, published_artifacts_dir, load)
+        finally:
+            pages.release()
+            page.unroute("**/*", pages.handle)
+        assert pages.later_reads == LATER_PAGES, f"load {load} asked for {pages.later_reads} later pages"
