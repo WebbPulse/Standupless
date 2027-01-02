@@ -30,7 +30,7 @@ from webbpulse.events import EventEnvelope, enqueue
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.core.config import settings
 from app.domains.integrations import github_oauth
-from app.domains.integrations.deployments import SUCCESS
+from app.domains.integrations.deployments import DEPLOYMENT_ENDINGS
 from app.domains.integrations.github_event_time import is_stale
 from app.domains.integrations.install_state import (
     GITHUB_BINDING,
@@ -104,10 +104,14 @@ def _check_run_matters(payload: Mapping[str, Any]) -> bool:
     return not is_own_check(check_run, settings.GITHUB_APP_SLUG)
 
 
-def _deployment_succeeded(payload: Mapping[str, Any]) -> bool:
-    """Whether a `deployment_status` delivery reports a finished deploy, the only state that records a release."""
+def _deployment_ended(payload: Mapping[str, Any]) -> bool:
+    """Whether a `deployment_status` delivery reports how a deploy ended.
+
+    A success can record a release, and either ending can settle a move that waits
+    for a verified deploy.
+    """
     deployment_status = payload.get("deployment_status")
-    return isinstance(deployment_status, dict) and str(deployment_status.get("state", "")).lower() == SUCCESS
+    return isinstance(deployment_status, dict) and str(deployment_status.get("state", "")).lower() in DEPLOYMENT_ENDINGS
 
 
 def _delivery_matters(event: str, payload: object) -> bool:
@@ -130,7 +134,7 @@ def _delivery_matters(event: str, payload: object) -> bool:
     if event == "check_run":
         return _check_run_matters(payload)
     if event == "deployment_status":
-        return _deployment_succeeded(payload)
+        return _deployment_ended(payload)
     if event == "create":
         return payload.get("ref_type") == "tag"
     return payload.get("action") == ("published" if event == "release" else "edited")

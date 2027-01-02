@@ -734,6 +734,8 @@ def test_a_delivery_that_can_change_nothing_writes_nothing(
     [
         ("check_run", check_run_payload(pull_requests=[{"number": 7}], status="in_progress")),
         ("deployment_status", {"action": "created", "deployment_status": {"state": "success"}}),
+        ("deployment_status", {"action": "created", "deployment_status": {"state": "failure"}}),
+        ("deployment_status", {"action": "created", "deployment_status": {"state": "error"}}),
         ("label", {"action": "edited"}),
         ("pull_request_review", {"action": "dismissed"}),
     ],

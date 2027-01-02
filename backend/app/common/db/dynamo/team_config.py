@@ -441,6 +441,10 @@ class Transition(BaseModel):
     `branch_pattern` is a glob over the branch the pull request targets, empty for
     a rule that holds on any branch. Rows written before it existed read as empty,
     so they keep meaning what they did.
+
+    `wait_environment` and `wait_check` hold a `pr_merged` move until the merge
+    commit's deploy to that GitHub environment finishes and that check passes on
+    it. Both empty, as on every older row, moves the issue on the merge itself.
     """
 
     workspace_id: str
@@ -450,6 +454,8 @@ class Transition(BaseModel):
     trigger: str
     status_id: str
     branch_pattern: str = ""
+    wait_environment: str = ""
+    wait_check: str = ""
     position: int = 0
     created_at: datetime = Field(default_factory=utc_now)
 

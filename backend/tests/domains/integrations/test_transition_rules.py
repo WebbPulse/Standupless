@@ -169,3 +169,41 @@ def test_a_release_held_rule_may_not_finish_the_issue(client: TestClient, worksp
 
     stored = repositories.team_config.list_transitions(WORKSPACE, TEAM)
     assert [(row.trigger, row.status_id) for row in stored] == [("release_held", status_ids["unstarted"])]
+
+
+def test_a_merge_rule_carries_what_it_waits_for(client: TestClient, workspace: str, repositories: Any) -> None:
+    """The environment and check are stored trimmed, patched apart and cleared with null."""
+    done = statuses_by_category(repositories)["completed"]
+    sign_in(client, ADMIN)
+    created = client.post(
+        PATH,
+        json={
+            "trigger": "pr_merged",
+            "status_id": done,
+            "branch_pattern": "main",
+            "wait_environment": " production ",
+            "wait_check": "e2e (production)",
+        },
+    ).json()
+    assert (created["wait_environment"], created["wait_check"]) == ("production", "e2e (production)")
+
+    path = f"{PATH}/{created['transition_id']}"
+    moved = client.patch(path, json={"status_id": done}).json()
+    assert (moved["wait_environment"], moved["wait_check"]) == ("production", "e2e (production)")
+    cleared = client.patch(path, json={"wait_environment": None}).json()
+    assert (cleared["wait_environment"], cleared["wait_check"]) == (None, "e2e (production)")
+
+
+def test_only_a_merge_rule_may_wait(client: TestClient, workspace: str, repositories: Any) -> None:
+    """A trigger that deploys nothing refuses a wait, on create, replace and patch, as does an overlong name."""
+    started = statuses_by_category(repositories)["started"]
+    sign_in(client, ADMIN)
+    for trigger in ("pr_opened", "release_held"):
+        rule = {"trigger": trigger, "status_id": started, "wait_check": "e2e"}
+        assert client.post(PATH, json=rule).status_code == 422
+        assert client.put(PATH, json={"rules": [rule]}).status_code == 422
+    overlong = {"trigger": "pr_merged", "status_id": started, "wait_environment": "x" * 256}
+    assert client.post(PATH, json=overlong).status_code == 422
+
+    opened = client.post(PATH, json={"trigger": "pr_opened", "status_id": started}).json()
+    assert client.patch(f"{PATH}/{opened['transition_id']}", json={"wait_check": "e2e"}).status_code == 422

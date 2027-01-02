@@ -307,6 +307,8 @@ def transition_read(transition: Transition) -> TransitionRead:
         trigger=transition.trigger,
         status_id=transition.status_id or None,
         branch_pattern=transition.branch_pattern or None,
+        wait_environment=transition.wait_environment or None,
+        wait_check=transition.wait_check or None,
         is_default=False,
     )
 
@@ -391,6 +393,8 @@ def new_transition(workspace_id: str, team_id: str, rule: TransitionCreate) -> T
         trigger=rule.trigger,
         status_id=rule.status_id or "",
         branch_pattern=rule.branch_pattern or "",
+        wait_environment=rule.wait_environment or "",
+        wait_check=rule.wait_check or "",
         created_at=utc_now(),
     )
 
@@ -403,12 +407,13 @@ def current_transitions(repositories: Any, workspace_id: str, team_id: str) -> l
 
 
 def _transition_lines(rules: list[TransitionRead], names: dict[str, str]) -> list[str]:
-    """Each rule as one readable line: trigger, branch when it has one, and the status it moves to."""
+    """Each rule as one readable line: trigger, branch when it has one, the status it moves to and what it waits for."""
     lines = []
     for rule in rules:
         branch = f" into {rule.branch_pattern}" if rule.branch_pattern else ""
         target = names.get(rule.status_id or "", "a removed status") if rule.status_id else "no change"
-        lines.append(f"{rule.trigger}{branch}: {target}")
+        waits = " and ".join(name for name in (rule.wait_environment, rule.wait_check) if name)
+        lines.append(f"{rule.trigger}{branch}: {target}{f' after {waits}' if waits else ''}")
     return lines
 
 

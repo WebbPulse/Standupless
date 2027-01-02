@@ -163,6 +163,16 @@ def compare_key(repository_id: str, base_sha: str, head_sha: str) -> str:
     return f"{COMPARE_PREFIX}{repository_id}#{base_sha.lower()}...{head_sha.lower()}"
 
 
+def pending_move_prefix(repository_id: str) -> str:
+    """The sort key prefix of every move waiting on a deploy of one repository."""
+    return f"{PENDING_MOVE_PREFIX}{repository_id}#"
+
+
+def pending_move_key(repository_id: str, sha: str, issue_id: str) -> str:
+    """The sort key of one issue's move waiting on the deploy of one merge commit."""
+    return f"{pending_move_prefix(repository_id)}{sha.lower()}#{issue_id}"
+
+
 def webhook_key(webhook_id: str) -> str:
     """The sort key of one outbound webhook endpoint."""
     return f"webhook#{webhook_id}"
@@ -214,6 +224,11 @@ DISPATCH_SLOTS_KEY = "dispatch#slots"
 
 DISPATCH_SLOTS_RETENTION_SECONDS = 24 * 3600
 """How long an idle workspace's slot row lives before the table's TTL removes it."""
+
+PENDING_MOVE_PREFIX = "prodwait#"
+
+PENDING_MOVE_RETENTION_SECONDS = 90 * 24 * 3600
+"""How long a merge waits for a verified deploy before the table's TTL gives up on it."""
 
 COMPARE_PREFIX = "compare#"
 
@@ -636,6 +651,33 @@ class CompareResult(BaseModel):
     head_sha: str = ""
     status: str | None = None
     commits: list[tuple[str, str]] | None = None
+
+
+class PendingMove(BaseModel):
+    """One issue's move that waits until its merge commit is verified in production.
+
+    `from_status_id` and `created_at` tell a status somebody set while the move
+    waited from the one the merge found. `failure_comment_id` is the comment a
+    failed deploy left, chosen before it is written, and `failure_noted` says it was.
+    """
+
+    workspace_id: str
+    github_key: str
+    repository_id: str
+    repository_full_name: str = ""
+    sha: str
+    base_branch: str
+    issue_id: str
+    team_id: str
+    status_id: str
+    from_status_id: str
+    link_id: str
+    wait_environment: str = ""
+    wait_check: str = ""
+    failure_comment_id: str | None = None
+    failure_noted: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+    expires_at: int = 0
 
 
 class WebhookEndpoint(BaseModel):
@@ -1422,6 +1464,50 @@ class GithubRepository:
             return_values="NONE",
         )
 
+    def add_pending_move(self, move: PendingMove) -> bool:
+        """Store one waiting move, answering whether it is new; one already waiting is left as it is."""
+        expires_at = int(move.created_at.timestamp()) + PENDING_MOVE_RETENTION_SECONDS
+        try:
+            self._repository.put(
+                as_item(move.model_copy(update={"expires_at": expires_at})),
+                condition=Attr("github_key").not_exists(),
+            )
+        except ConditionFailed:
+            return False
+        return True
+
+    def list_pending_moves(self, workspace_id: str, repository_id: str, *, limit: int = 1000) -> list[PendingMove]:
+        """Every move waiting on a deploy of one repository, read strongly consistent."""
+        if not repository_id:
+            return []
+        rows = self._query(workspace_id, pending_move_prefix(repository_id), limit, consistent=True)
+        return [PendingMove.model_validate(dict(row)) for row in rows]
+
+    def claim_failure_comment(self, move: PendingMove, comment_id: str) -> str | None:
+        """Choose the id of a move's failure comment, answering the one chosen first, or `None` if the move is gone."""
+        key = {"workspace_id": move.workspace_id, "github_key": move.github_key}
+        unclaimed = Attr("failure_comment_id").not_exists() | Attr("failure_comment_id").eq(None)
+        try:
+            self._repository.set_attributes(
+                key, {"failure_comment_id": comment_id}, condition=Attr("github_key").exists() & unclaimed
+            )
+        except ConditionFailed:
+            item = self._repository.get(key, consistent=True)
+            return PendingMove.model_validate(dict(item)).failure_comment_id if item is not None else None
+        return comment_id
+
+    def mark_failure_noted(self, move: PendingMove) -> None:
+        """Record that a move's failure comment was written, unless the move has since gone."""
+        key = {"workspace_id": move.workspace_id, "github_key": move.github_key}
+        try:
+            self._repository.set_attributes(key, {"failure_noted": True}, condition=Attr("github_key").exists())
+        except ConditionFailed:
+            return
+
+    def delete_pending_move(self, move: PendingMove) -> None:
+        """Forget one waiting move, whether or not it is still there."""
+        self._repository.delete({"workspace_id": move.workspace_id, "github_key": move.github_key})
+
     def pr_numbers_for_head_sha(self, workspace_id: str, repository_id: str, head_sha: str) -> list[int]:
         """The numbers of the tracked pull requests in one repository that this commit has headed."""
         if not repository_id or not head_sha:
@@ -1693,6 +1779,7 @@ class GithubRepository:
             REVIEWER_PREFIX,
             HEAD_SHA_PREFIX,
             LABEL_SET_KEY,
+            PENDING_MOVE_PREFIX,
             *SYNC_PREFIXES,
         ):
             for item in self._query(workspace_id, prefix, 1000):

@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.common.db.dynamo.comments import GithubThread
 from app.common.db.dynamo.team_config import TRIGGERS
@@ -406,7 +406,9 @@ class TransitionRead(BaseModel):
     `is_default` says the rule is not stored but computed from the design defaults,
     so the frontend can show it as inherited rather than as something a person set.
     `branch_pattern` is the glob the pull request's target branch must match, or
-    `None` for a rule that holds on any branch.
+    `None` for a rule that holds on any branch. `wait_environment` and `wait_check`
+    are the GitHub environment and check a merge waits on before its issue moves,
+    both `None` for a rule that moves it on the merge.
     """
 
     transition_id: str
@@ -414,6 +416,8 @@ class TransitionRead(BaseModel):
     trigger: str
     status_id: str | None
     branch_pattern: str | None = None
+    wait_environment: str | None = None
+    wait_check: str | None = None
     is_default: bool = False
 
 
@@ -424,14 +428,27 @@ def _branch_pattern(value: str | None) -> str | None:
     return normalize_branch_pattern(value) or None
 
 
+def _wait_name(value: str | None) -> str | None:
+    """A submitted environment or check name normalized, `None` meaning the rule waits on none."""
+    from app.domains.integrations.linking import normalize_wait_name
+
+    return normalize_wait_name(value) or None
+
+
 class TransitionCreate(BaseModel):
-    """Add a rule for a trigger and target branch pattern that has none."""
+    """Add a rule for a trigger and target branch pattern that has none.
+
+    Only a `pr_merged` rule may wait for an environment or a check, since only a
+    merge has a commit that deploys.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     trigger: str
     status_id: str | None = None
     branch_pattern: str | None = None
+    wait_environment: str | None = None
+    wait_check: str | None = None
 
     @field_validator("trigger")
     @classmethod
@@ -447,20 +464,41 @@ class TransitionCreate(BaseModel):
         """Normalize the pattern, refusing one no git branch could match."""
         return _branch_pattern(value)
 
+    @field_validator("wait_environment", "wait_check")
+    @classmethod
+    def _valid_wait(cls, value: str | None) -> str | None:
+        """Normalize the name, refusing one GitHub could not have."""
+        return _wait_name(value)
+
+    @model_validator(mode="after")
+    def _waits_on_merge_only(self) -> TransitionCreate:
+        """Refuse a wait on a trigger that deploys nothing."""
+        if self.trigger != "pr_merged" and (self.wait_environment or self.wait_check):
+            raise ValueError("Only a pr_merged rule can wait for an environment or a check.")
+        return self
+
 
 class TransitionUpdate(BaseModel):
-    """Repoint a rule at another status or none, or change the branch it holds on."""
+    """Repoint a rule at another status or none, or change the branch it holds on or what it waits for."""
 
     model_config = ConfigDict(extra="forbid")
 
     status_id: str | None = None
     branch_pattern: str | None = None
+    wait_environment: str | None = None
+    wait_check: str | None = None
 
     @field_validator("branch_pattern")
     @classmethod
     def _valid_pattern(cls, value: str | None) -> str | None:
         """Normalize the pattern, refusing one no git branch could match."""
         return _branch_pattern(value)
+
+    @field_validator("wait_environment", "wait_check")
+    @classmethod
+    def _valid_wait(cls, value: str | None) -> str | None:
+        """Normalize the name, refusing one GitHub could not have."""
+        return _wait_name(value)
 
 
 class TransitionSet(BaseModel):
