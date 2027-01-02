@@ -37,6 +37,7 @@ internal fun httpClient(server: ApiServer): OkHttpClient = OkHttpClient.Builder(
     .cookieJar(CookieJar.NO_COOKIES)
     .cache(null)
     .followSslRedirects(false)
+    .addInterceptor(ExtraCookieSender(server))
     .addNetworkInterceptor(RedirectGuard(server))
     .build()
 

@@ -16,6 +16,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+private val REDEEM_TIMEOUT: Duration = 30.seconds
 private val SIGN_OUT_TIMEOUT: Duration = 30.seconds
 
 /**
@@ -27,13 +28,13 @@ private val ENDED_CODES: Set<String> =
     setOf("NO_SESSION", "ACCOUNT_DELETED", "ACCOUNT_DISABLED", "ACCOUNT_IS_AGENT")
 
 /**
- * Calls the sign-in service's routes that keep a session going and end it.
+ * Calls the sign-in service's routes that start a session, keep it going and end it.
  *
  * Those routes are not in the API schema, so the generated client does not have them. They never
- * follow a redirect or repeat a request by themselves, because each request carries the refresh
- * token.
+ * follow a redirect or repeat a request by themselves, because each request carries a secret that
+ * the server takes only once.
  *
- * @param server the server to call, and the only one that receives the refresh token.
+ * @param server the server to call, and the only one that receives those secrets.
  */
 public class SessionApi(private val server: ApiServer) : SessionService {
     private val client: OkHttpClient =
@@ -43,11 +44,24 @@ public class SessionApi(private val server: ApiServer) : SessionService {
             .retryOnConnectionFailure(false)
             .build()
 
+    override suspend fun redeem(handoff: Handoff): SignInTokens {
+        val url = address("desktop-handoff/exchange").build()
+        val exchange = Exchange(handoff.code, handoff.verifier, handoff.scheme)
+        val json = apiJson.encodeToString(Exchange.serializer(), exchange)
+        val reply =
+            try {
+                call(request(url, json).build(), REDEEM_TIMEOUT).answer(::readReply)
+            } catch (error: ApiException.Connection) {
+                throw HandoffException.NoAnswer(error.cause?.javaClass?.name.orEmpty())
+            }
+        return reply.toTokens()
+    }
+
     override suspend fun refresh(token: RefreshToken, timeout: Duration): RefreshAnswer {
         val url = address("refresh").addQueryParameter("v", "2").build()
         val reply =
             try {
-                call(url, token, timeout).answer(::readReply)
+                call(signed(url, token), timeout).answer(::readReply)
             } catch (error: ApiException.Connection) {
                 throw RefreshException.NoAnswer(error.cause?.javaClass?.name.orEmpty())
             }
@@ -55,7 +69,7 @@ public class SessionApi(private val server: ApiServer) : SessionService {
     }
 
     override suspend fun signOut(token: RefreshToken): Boolean = try {
-        val call = call(address("logout").build(), token, SIGN_OUT_TIMEOUT)
+        val call = call(signed(address("logout").build(), token), SIGN_OUT_TIMEOUT)
         call.answer { response -> response.isSuccessful }
     } catch (_: ApiException.Connection) {
         false
@@ -71,22 +85,36 @@ public class SessionApi(private val server: ApiServer) : SessionService {
         server.url.newBuilder().addPathSegments("api/auth/$route")
 
     /**
-     * Prepares a request that carries the refresh token.
+     * Starts a request that is sent only once.
+     *
+     * @param url where to send it.
+     * @param json its body.
+     * @return the request, to add to.
+     */
+    private fun request(url: HttpUrl, json: String): Request.Builder = Request.Builder()
+        .url(url)
+        .header("Accept", "application/json")
+        .post(JsonBody(json, isSentOnce = true))
+
+    /**
+     * Makes a request that carries the refresh token.
      *
      * @param url where to send it.
      * @param token the refresh token to send.
+     * @return the request.
+     */
+    private fun signed(url: HttpUrl, token: RefreshToken): Request =
+        request(url, "").header("Cookie", token.cookie).build()
+
+    /**
+     * Prepares a call.
+     *
+     * @param request what to send.
      * @param timeout how long to wait for the whole answer.
      * @return the call, which is not sent yet.
      */
-    private fun call(url: HttpUrl, token: RefreshToken, timeout: Duration): Call {
+    private fun call(request: Request, timeout: Duration): Call {
         val limit = timeout.toJavaDuration()
-        val request =
-            Request.Builder()
-                .url(url)
-                .header("Accept", "application/json")
-                .header("Cookie", token.cookie)
-                .post(JsonBody("", isSentOnce = true))
-                .build()
         return client
             .newBuilder()
             .callTimeout(limit)
@@ -119,7 +147,23 @@ private class Reply(val status: Int, val content: Content?, val refreshToken: Re
     }
 
     /**
-     * Takes the tokens out of a successful answer.
+     * Works out what came of a sign-in.
+     *
+     * @return the new session's tokens.
+     * @throws HandoffException when there are none.
+     */
+    fun toTokens(): SignInTokens {
+        if (status == 400) throw HandoffException.CodeRefused()
+        if (status != 200) throw HandoffException.Refused(status)
+        val accessToken = content?.accessToken
+        if (accessToken.isNullOrEmpty() || refreshToken == null) {
+            throw HandoffException.UnusableAnswer()
+        }
+        return SignInTokens(accessToken, refreshToken)
+    }
+
+    /**
+     * Takes the tokens out of a successful refresh.
      *
      * @return the new tokens.
      * @throws RefreshException when one of them is missing.
@@ -134,9 +178,23 @@ private class Reply(val status: Int, val content: Content?, val refreshToken: Re
 }
 
 /**
+ * The body that redeems a code.
+ *
+ * @property code the code.
+ * @property verifier the secret behind the challenge.
+ * @property scheme the custom scheme that the code came back on.
+ */
+@Serializable
+private class Exchange(
+    val code: String,
+    @SerialName("code_verifier") val verifier: String,
+    val scheme: String,
+)
+
+/**
  * The body of an answer.
  *
- * @property accessToken the new access token, when the refresh succeeded.
+ * @property accessToken the new access token, when there is one.
  * @property errorCode the reason, when it was refused.
  */
 @Serializable
