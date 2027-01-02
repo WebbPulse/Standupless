@@ -101,10 +101,13 @@ def new_config_id() -> str:
     return new_ulid()
 
 
-TRIGGERS: tuple[str, ...] = ("pr_opened", "pr_ready_for_review", "pr_merged", "pr_closed")
-"""What a transition rule may fire on, per the M5 contract."""
+RELEASE_HELD_TRIGGER = "release_held"
+"""Fires when a release ships an issue's last linked pull request and `Refs` keeps the issue open."""
 
-TriggerName = Literal["pr_opened", "pr_ready_for_review", "pr_merged", "pr_closed"]
+TRIGGERS: tuple[str, ...] = ("pr_opened", "pr_ready_for_review", "pr_merged", "pr_closed", RELEASE_HELD_TRIGGER)
+"""What a transition rule may fire on: the M5 contract's events, then the optional release hold."""
+
+TriggerName = Literal["pr_opened", "pr_ready_for_review", "pr_merged", "pr_closed", "release_held"]
 
 DEFAULT_TRANSITIONS: tuple[tuple[str, str, int], ...] = (
     ("pr_opened", "started", 0),
