@@ -45,13 +45,14 @@ public class SignIn(
     private val steps: Channel<suspend () -> SignInProblem?> = Channel(Channel.UNLIMITED)
     private val pending: AtomicReference<PendingSignIn?> = AtomicReference()
     private val progress: MutableStateFlow<SignInState> = MutableStateFlow(SignInState(true))
+    private var unfinished: Int = 0
 
     /** What the sign-in screen shows. It is busy until [restore] is done. */
     public val state: StateFlow<SignInState> = progress.asStateFlow()
 
     init {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            for (step in steps) progress.value = SignInState(problem = step())
+            for (step in steps) leave(step())
         }
     }
 
@@ -70,7 +71,8 @@ public class SignIn(
     /**
      * Starts a sign-in. An earlier one that has not come back can no longer finish.
      *
-     * Nothing has to be called when the person closes the page.
+     * Nothing has to be called when the person closes the page. The address tells the web app that
+     * an app opened it, so that the page offers no purchases.
      *
      * @return the address of the page to open in the browser.
      */
@@ -81,7 +83,7 @@ public class SignIn(
         val challenge = challengeOf(started.verifier)
         val scheme = URLEncoder.encode(environment.urlScheme, "UTF-8")
         return "https://${environment.appHost}/desktop-handoff" +
-            "?code_challenge=$challenge&scheme=$scheme"
+            "?code_challenge=$challenge&scheme=$scheme&in-app=1"
     }
 
     /** Gives up the sign-in that just started, because no browser could open its page. */
@@ -127,8 +129,23 @@ public class SignIn(
      * @param step does it, and says what went wrong, if anything.
      */
     private fun enqueue(step: suspend () -> SignInProblem?) {
-        progress.value = SignInState(isBusy = true)
+        synchronized(steps) {
+            unfinished++
+            progress.value = SignInState(isBusy = true)
+        }
         steps.trySend(step)
+    }
+
+    /**
+     * Shows how a step ended, or stays busy when another one is waiting.
+     *
+     * @param problem what went wrong, or `null`.
+     */
+    private fun leave(problem: SignInProblem?) {
+        synchronized(steps) {
+            unfinished--
+            if (unfinished == 0) progress.value = SignInState(problem = problem)
+        }
     }
 
     /**

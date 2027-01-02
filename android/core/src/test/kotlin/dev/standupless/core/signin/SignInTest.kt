@@ -15,6 +15,7 @@ import java.io.File
 import java.security.KeyStoreException
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -67,7 +68,7 @@ class SignInTest {
         val challenge = challengeOf(handoff.verifier)
         assertEquals(
             "https://standupless.dev/desktop-handoff" +
-                "?code_challenge=$challenge&scheme=standupless",
+                "?code_challenge=$challenge&scheme=standupless&in-app=1",
             page,
         )
     }
@@ -163,6 +164,34 @@ class SignInTest {
         settle()
         assertTrue(page.contains(challengeOf(server.redeemed.single().verifier)))
         assertNull(signIn.save())
+    }
+
+    /** The app stays busy between opening the stored session and redeeming a code after it. */
+    @Test
+    fun staysBusyWhileAStepIsWaiting() {
+        val first = CompletableDeferred<SignInTokens>()
+        val second = CompletableDeferred<SignInTokens>()
+        val isSecondSent = CompletableDeferred<Unit>()
+        server.onRedeem = {
+            if (server.redeemed.size == 1) {
+                first.await()
+            } else {
+                isSecondSent.complete(Unit)
+                second.await()
+            }
+        }
+        signIn.start()
+        signIn.finish(RETURN)
+        signIn.restore()
+        signIn.start()
+        signIn.finish(RETURN)
+        first.complete(SignInTokens("access-first", refreshToken("first")))
+        runBlocking { withTimeout(5.seconds) { isSecondSent.await() } }
+        assertTrue(signIn.state.value.isBusy)
+
+        second.complete(SignInTokens("access-second", refreshToken("second")))
+        assertNull(settle().problem)
+        assertEquals(2, server.redeemed.size)
     }
 
     /** Saved state never replaces a newer sign-in, and damaged state is ignored. */
