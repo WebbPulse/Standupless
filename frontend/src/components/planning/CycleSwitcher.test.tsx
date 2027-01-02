@@ -154,6 +154,14 @@ describe('CycleSwitcher', () => {
     );
   });
 
+  it('leaves the arrows out on a phone, where the name needs the room', () => {
+    renderSwitcher(second);
+
+    for (const name of ['Previous cycle', 'Next cycle']) {
+      expect(screen.getByRole('button', { name })).toHaveClass('max-sm:hidden');
+    }
+  });
+
   it('disables the arrow at each end of the range', async () => {
     const { unmount } = renderSwitcher(first);
     await waitFor(() => {

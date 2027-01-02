@@ -1,13 +1,18 @@
 /**
  * The page header's filter row. Covers that the row keeps its chips in one
  * sideways scrolling line below the `sm` breakpoint, dissolves into the
- * toolbar on a desktop so the toolbar wraps as before, and that a page
- * header's toolbar holds it.
+ * toolbar on a desktop so the toolbar wraps as before, that a page header's
+ * toolbar holds it, and that on a phone the bar wraps around a readable title.
  */
 
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import PageHeader, { FILTER_ROW_CLASS, FilterRow } from './page-header';
+import PageHeader, {
+  FILTER_ROW_CLASS,
+  FilterRow,
+  PHONE_BAR_CLASS,
+  PHONE_TITLE_CLASS,
+} from './page-header';
 
 /** Renders a header whose toolbar holds a filter row of three chips. */
 const renderHeader = () =>
@@ -69,5 +74,24 @@ describe('FilterRow', () => {
     render(<FilterRow className="ml-1">chips</FilterRow>);
 
     expect(screen.getByText('chips')).toHaveClass('ml-1', 'sm:contents');
+  });
+});
+
+describe('PageHeader on a phone', () => {
+  it('wraps the bar and keeps the title wide enough to read', () => {
+    render(
+      <PageHeader
+        title="Platform"
+        titleAccessory={<button type="button">Favorite</button>}
+        actions={<button type="button">New issue</button>}
+      />
+    );
+
+    const title = screen.getByRole('heading', { name: 'Platform' });
+    expect(title).toHaveClass(PHONE_TITLE_CLASS);
+    expect(title.parentElement).toHaveClass('max-sm:contents');
+    expect(title.parentElement?.parentElement).toHaveClass(
+      ...PHONE_BAR_CLASS.split(' ')
+    );
   });
 });

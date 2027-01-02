@@ -763,7 +763,7 @@ export const CycleDetail: React.FC = () => {
           {mayCreate && (
             <Button variant="primary" onClick={createIssue}>
               <LuPlus aria-hidden="true" />
-              New issue
+              <span className="max-sm:sr-only">New issue</span>
             </Button>
           )}
         </div>
