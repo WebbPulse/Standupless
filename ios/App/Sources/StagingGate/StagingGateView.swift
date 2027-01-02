@@ -3,6 +3,9 @@ import WebKit
 
 /// Shows the staging gate's own sign-in page until the gate is open, and then the app.
 ///
+/// When the gate closes again, its page covers the app. The app stays in place underneath, so that
+/// a sign-in that is under way cannot finish next to a second one.
+///
 /// The person signs in to the gate themselves. The app only reads the cookies it gets for that.
 struct StagingGateView<Content: View>: View {
     /// The gate.
@@ -17,6 +20,9 @@ struct StagingGateView<Content: View>: View {
     /// Whether the cookies of the last launch were looked at.
     @State private var isReady = false
 
+    /// Whether the gate was open since the launch.
+    @State private var hasOpened = false
+
     /// When the gate closes, or `nil` while it is closed.
     @State private var closes: Date?
 
@@ -30,16 +36,23 @@ struct StagingGateView<Content: View>: View {
         self.content = content()
     }
 
-    /// The gate's page or the app.
+    /// The app, under the gate's page while the gate is closed.
     var body: some View {
-        Group {
-            if closes != nil {
+        ZStack {
+            if hasOpened {
                 content
-            } else if isReady, let page = gate.signInPage {
-                StagingGateWebView(page: page, store: store, onCookies: open)
-                    .ignoresSafeArea(edges: .bottom)
-            } else {
-                ProgressView()
+                    .disabled(closes == nil)
+                    .accessibilityHidden(closes == nil)
+            }
+            if closes == nil {
+                Color(uiColor: .systemBackground)
+                    .ignoresSafeArea()
+                if isReady, let page = gate.signInPage {
+                    StagingGateWebView(page: page, store: store, onCookies: open)
+                        .ignoresSafeArea(edges: .bottom)
+                } else {
+                    ProgressView()
+                }
             }
         }
         .task {
@@ -62,6 +75,7 @@ struct StagingGateView<Content: View>: View {
     /// - Parameter cookies: The browser's cookies.
     private func open(_ cookies: [HTTPCookie]) {
         closes = gate.open(with: cookies)
+        hasOpened = hasOpened || closes != nil
     }
 }
 
