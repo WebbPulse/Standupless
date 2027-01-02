@@ -308,9 +308,12 @@ class DocumentRepository:
         return [Document.model_validate(dict(item)) for item in items if item.get("kind") == DOCUMENT]
 
     def list_for_workspace(
-        self, workspace_id: str, *, max_items: int = LIST_MAX, consistent: bool = False
+        self, workspace_id: str, *, max_items: int | None = LIST_MAX, consistent: bool = False
     ) -> list[Document]:
-        """Every document of the workspace, grouped by parent, read strongly consistently when `consistent`."""
+        """The workspace's documents, grouped by parent, read strongly consistently when `consistent`.
+
+        At most `max_items` are read, which drops documents past it, or every one when it is `None`.
+        """
         if not workspace_id:
             return []
         items = self._repository.iter_query(

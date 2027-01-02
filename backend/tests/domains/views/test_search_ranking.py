@@ -326,3 +326,17 @@ def test_documents_under_many_parents_read_them_in_one_batch(
     monkeypatch.setattr(type(repositories.planning), "get_project", refuse)
 
     assert _ids(client, workspace, "documents", 20) == [_row_id(index) for index in (3, 2, 1, 0)]
+
+
+@pytest.mark.parametrize("kind", ["initiatives", "documents"])
+def test_a_full_read_reaches_rows_past_the_first_thousand(
+    client: TestClient,
+    workspace: str,
+    repositories: Any,
+    indexed: None,
+    kind: PlanningKind,
+) -> None:
+    """The newest row leads a full read of more than a thousand, where a row cap would drop it."""
+    newest = [_seed(repositories, workspace, kind, index) for index in range(1001)][-1]
+
+    assert _ids_by_full_read(client, workspace, kind, 1) == [newest]

@@ -211,7 +211,7 @@ class WorkspaceRows:
         """
         listed = self._initiatives
         if listed is None:
-            listed = self.repositories.planning.list_initiatives(self.workspace_id)
+            listed = self.repositories.planning.list_initiatives(self.workspace_id, max_items=None)
             self._initiatives = listed
         return listed
 
@@ -602,7 +602,7 @@ def search_documents(
     parent_terms: dict[tuple[str, str], set[str]] = {}
     own: list[Document] = []
     through_parent: list[Document] = []
-    for row in repositories.documents.list_for_workspace(context.workspace_id):
+    for row in repositories.documents.list_for_workspace(context.workspace_id, max_items=None):
         key = (row.parent_kind, row.parent_id)
         parent = parents.get(key)
         if parent is None:
