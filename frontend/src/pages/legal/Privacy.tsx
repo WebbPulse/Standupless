@@ -67,6 +67,14 @@ const Privacy: React.FC = () => {
             to an issue or comment.
           </li>
           <li>
+            <strong className="text-text">Reports:</strong> when you report an
+            issue or a comment, WebbPulse receives a copy of its text as it was
+            then, a link to it, the workspace name, your name and email address,
+            and what you write. We use it to act on the report, and we do not
+            tell the workspace who reported it. The copy is an email, so it
+            stays after the issue or comment is deleted.
+          </li>
+          <li>
             <strong className="text-text">Operational logs:</strong> request
             logs, error reports and traces, which include IP addresses and
             account identifiers, used to keep the service running and secure.

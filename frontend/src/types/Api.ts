@@ -1867,6 +1867,22 @@ export interface AuthorRead {
 export type ReactionTarget = 'issue' | 'comment';
 
 /**
+ * What a content report names. A comment carries the issue or the document it
+ * was written on, and an issue needs neither.
+ */
+export interface ContentReportTarget {
+  target_id: string;
+  target_kind: ReactionTarget;
+  issue_id?: string;
+  document_id?: string;
+}
+
+/** The body a content report takes. */
+export interface ContentReportCreate extends ContentReportTarget {
+  reason: string;
+}
+
+/**
  * One emoji's reactions on a target. `count` is the whole group while
  * `user_ids` is capped at the first 20, so the two disagree on a busy target
  * by design and the count is the one to render.

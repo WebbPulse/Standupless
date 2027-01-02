@@ -58,6 +58,7 @@ from app.domains.workspaces.schemas.workspace import (
     WorkspaceUpdate,
     display_name_for,
 )
+from app.domains.workspaces.workspace_creation import create_owned_workspace
 
 _log = logging.getLogger(__name__)
 
@@ -141,8 +142,8 @@ def create_workspace(
 ) -> WorkspaceRead:
     """Create a workspace and make the caller its first owner.
 
-    The membership is written after the workspace, because a workspace with no
-    owner is recoverable while an owner row pointing at nothing is not. The
+    While Pro is on sale a person may own one Free workspace, which
+    `create_owned_workspace` judges here and nowhere else. The
     creation opens the new workspace's audit log with its creator as the actor,
     since there is no earlier admin to act for. A workspace an e2e user creates is
     stamped `e2e_owned`, which is what the e2e plan limit exemption reads. Only a
@@ -159,8 +160,8 @@ def create_workspace(
         The created workspace, with the caller as its owner.
 
     Raises:
-        HTTPException: 403 for a delegated credential, 401 for a deleted account,
-            409 when the slug is taken.
+        HTTPException: 403 for a delegated credential or a second Free workspace,
+            401 for a deleted account, 409 when the slug is taken.
     """
     refuse_delegated_claims(claims)
     subject = str(claims.get("sub", "")).strip()
@@ -172,18 +173,10 @@ def create_workspace(
         e2e_owned=creates_e2e_workspaces(creator),
     )
     try:
-        created = repositories.workspaces.create(workspace)
+        created = create_owned_workspace(repositories, workspace, creator)
     except ConditionFailed as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=SLUG_TAKEN) from exc
 
-    repositories.memberships.put(
-        Membership(
-            workspace_id=created.id,
-            member_key=workspace_member_key(subject),
-            user_id=subject,
-            role="owner",
-        )
-    )
     audit.record(
         repositories,
         request_context(request, created.id, subject, "owner"),

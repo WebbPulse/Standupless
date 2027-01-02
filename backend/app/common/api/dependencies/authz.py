@@ -229,6 +229,8 @@ invites people or administers the workspace.
 A `viewer` holds the two read capabilities and nothing else. Every write is
 refused for it before any capability is read, by `refuse_read_only_write`, so a
 route that declares a read capability on a write method cannot admit it either.
+The one exception is a route that sets `allow_read_only_role`, which reporting
+content does because it writes nothing to the workspace.
 """
 
 PERMISSION_SETTINGS: dict[Capability, str] = {
@@ -1169,6 +1171,7 @@ def require(
     *,
     team_param: str = "team_id",
     allow_retired: bool = False,
+    allow_read_only_role: bool = False,
 ) -> Callable[..., AuthzContext]:
     """The dependency a tenant-scoped route declares, naming what it needs.
 
@@ -1178,6 +1181,8 @@ def require(
     with the team's own not-found. Deleting a team skips that check, because a
     repeat delete of a purged team is a 204 by contract. A write to a retired
     team is a 409 unless the route sets `allow_retired`, as un-retiring does.
+    `allow_read_only_role` admits a viewer to a route that is a POST but changes
+    nothing in the workspace, as reporting content to support is.
     """
     needs_team = capability in TEAM_SCOPED
     checks_team_exists = capability is not Capability.TEAM_DELETE
@@ -1196,7 +1201,7 @@ def require(
 
         role = _membership_role(repositories, workspace_id, user_id, _creator_of(claims))
         _check_auth_policy(repositories, workspace_id, claims, role=role)
-        if request.method not in SAFE_METHODS:
+        if request.method not in SAFE_METHODS and not allow_read_only_role:
             refuse_read_only_write(role)
 
         allowed = WORKSPACE_CAPABILITIES[capability]

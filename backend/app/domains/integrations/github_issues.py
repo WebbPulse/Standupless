@@ -483,6 +483,47 @@ def list_comments(
     return comments
 
 
+ISSUE_PAGE_SIZE = 100
+ISSUE_PAGES = 10
+
+
+def list_issues_created_since(
+    token: str, repository_id: str, since: datetime, *, client: httpx.Client | None = None
+) -> list[Mapping[str, Any]]:
+    """The issues opened in a repository at or after `since`, newest first, pull requests left out.
+
+    Args:
+        token: The installation token.
+        repository_id: The repository's id.
+        since: The earliest creation time to answer.
+        client: An HTTP client to use instead of a new one.
+
+    Returns:
+        GitHub's records of the matching issues.
+
+    Raises:
+        GitHubError: A page was not a list, or `ISSUE_PAGES` pages did not reach
+            back to `since`, so a search never concludes an issue is missing from
+            a list it did not finish.
+    """
+    found: list[Mapping[str, Any]] = []
+    base = f"{repository_path(repository_id)}/issues?state=all&sort=created&direction=desc"
+    for page in range(1, ISSUE_PAGES + 1):
+        body = _request("GET", f"{base}&per_page={ISSUE_PAGE_SIZE}&page={page}", token=token, client=client)
+        if not isinstance(body, list):
+            raise GitHubError("the issue list call answered no list")
+        for entry in body:
+            if not isinstance(entry, Mapping):
+                continue
+            if datetime.fromisoformat(str(entry.get("created_at"))) < since:
+                return found
+            if "pull_request" not in entry:
+                found.append(entry)
+        if len(body) < ISSUE_PAGE_SIZE:
+            return found
+    raise GitHubError("the issue list did not reach back far enough")
+
+
 COMMIT_PAGE_SIZE = 100
 PULL_COMMITS_LIMIT = 250
 """The most commits GitHub lists for one pull request; a longer one is read through a compare."""

@@ -65,7 +65,7 @@ locals {
     }
     discussion = {
       secrets     = true
-      ses         = false
+      ses         = true
       memory      = 512
       tables      = ["comments", "reactions", "attachments", "subscriptions", "activity", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "issues", "api-keys", "planning"]
@@ -608,8 +608,9 @@ locals {
         })
         } : name == "integrations-stream-consumer" && local.integrations_stream_enabled ? {
         issues = merge(local.lambda_domain_stream_defaults, {
-          stream_arn      = module.dynamodb.stream_arns["issues"]
-          filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          stream_arn                         = module.dynamodb.stream_arns["issues"]
+          filter_patterns                    = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          maximum_batching_window_in_seconds = 0
         })
         comments = merge(local.lambda_domain_stream_defaults, {
           stream_arn      = module.dynamodb.stream_arns["comments"]
@@ -677,7 +678,7 @@ module "lambda_domain" {
   for_each = local.lambda_domains
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-function"
-  version = "2.89.0"
+  version = "2.110.0"
 
   function_name = "${local.prefix}-${each.key}"
   role_name     = "${local.prefix}-lambda-${each.key}"
@@ -707,7 +708,11 @@ module "lambda_domain" {
     })
   }
 
-  sqs_event_sources = local.lambda_domain_sqs_sources[each.key]
+  sqs_event_sources = {
+    for key, source in local.lambda_domain_sqs_sources[each.key] : key => merge(source, {
+      function_name = lookup(local.backend_queue_targets, each.key, null)
+    })
+  }
 
   log_retention_days           = 7
   log_format                   = "JSON"

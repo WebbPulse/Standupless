@@ -275,12 +275,24 @@ def _wanted(
     return wanted, any(enabled.values())
 
 
+def _save_applied(
+    repositories: Repositories, workspace_id: str, links: Sequence[IssueLink], names: Sequence[str]
+) -> None:
+    """Record on every link which of the pull request's labels the App applied."""
+    for link in links:
+        if sorted(link.applied_labels) != list(names):
+            repositories.github.update_link(workspace_id, link.link_id, applied_labels=list(names))
+            link.applied_labels = list(names)
+
+
 def push_pr_labels(repositories: Repositories, job: Mapping[str, Any]) -> None:
     """Bring one pull request's labels in line with its linked issues.
 
     Adds every wanted name the pull request lacks, creating the repository label
     first, and removes every name the App applied that no linked issue still
-    carries. The applied set written back is what the App added and still owns.
+    carries. The applied set written back is what the App added and still owns. It
+    is also written before the labels are added, so a retry after a lost answer
+    still knows the App applied them and can remove them later.
     """
     workspace_id = str(job.get("workspace_id", ""))
     node_id = str(job.get("pr_node_id", ""))
@@ -315,18 +327,18 @@ def push_pr_labels(repositories: Repositories, job: Mapping[str, Any]) -> None:
 
     added = [wanted[key] for key in sorted(wanted) if key not in carried]
     removed = [carried[key] for key in sorted(applied) if key not in wanted and key in carried]
+    owned = sorted(wanted[key][0] for key in wanted if key not in carried or (key in applied and key in carried))
+    if added:
+        _save_applied(repositories, workspace_id, links, sorted({*owned, *removed}))
     for name, color, description in added:
         github_issues.create_label(token, repository_id, name, color, description=description)
     github_issues.add_labels(token, repository_id, newest.pr_number, [name for name, _, _ in added])
     for name in removed:
         github_issues.remove_label(token, repository_id, newest.pr_number, name)
 
-    owned = sorted(wanted[key][0] for key in wanted if key not in carried or (key in applied and key in carried))
     if added or removed:
         _log.info(
             "Synced issue labels to a pull request.",
             extra={"event": "integrations.pr_labels.synced", "added": len(added), "removed": len(removed)},
         )
-    for link in links:
-        if sorted(link.applied_labels) != owned:
-            repositories.github.update_link(workspace_id, link.link_id, applied_labels=owned)
+    _save_applied(repositories, workspace_id, links, owned)
