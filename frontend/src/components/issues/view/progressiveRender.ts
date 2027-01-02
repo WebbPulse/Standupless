@@ -1,5 +1,5 @@
 /**
- * Draws a long issue list or board a viewport at a time. The first commit
+ * Draws a long issue list a viewport at a time. The first commit
  * draws only what fills the screen, so the page's reads start and its first
  * rows paint without waiting on every row of a large team. The rest is drawn
  * in small chunks while the browser is idle, until every row is in the page
@@ -26,12 +26,6 @@ export const FIRST_PAINT_ROWS = 60;
 
 /** How many more list rows each idle moment draws. */
 export const FILL_ROWS_STEP = 60;
-
-/** How many cards each board cell draws on the first commit. */
-export const FIRST_PAINT_CARDS = 12;
-
-/** How many more cards each board cell draws in each idle moment. */
-export const FILL_CARDS_STEP = 12;
 
 /** The longest wait for an idle moment before the next chunk is drawn anyway. */
 export const FILL_IDLE_TIMEOUT_MS = 200;

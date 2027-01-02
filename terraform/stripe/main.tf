@@ -1,6 +1,6 @@
 module "stripe_billing" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/stripe-billing"
-  version = "2.89.0"
+  version = "2.110.0"
 
   product           = var.product
   environment       = var.environment

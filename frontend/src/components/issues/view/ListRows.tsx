@@ -108,6 +108,7 @@ import {
   unreadInGroup,
   unreadInListGroup,
 } from './reservedRows';
+import { placeListFeet } from './listFeet';
 import {
   usePinnedFocus,
   useRevealPinned,
@@ -1008,7 +1009,7 @@ export const MemoIssueListRow = React.memo(IssueListRow, sameRowProps);
 interface GroupFoot {
   /** The group's own paging, when it is read a page at a time. */
   load: StatusGroupLoad | undefined;
-  /** The whole list's paging, when the group is part of one query. */
+  /** The whole list's paging, when the group draws a foot for it. */
   listLoad: StatusGroupLoad | undefined;
   /** True once every row the group has read is drawn or held open. */
   whole: boolean;
@@ -1296,11 +1297,23 @@ export const ListRows: React.FC<ListRowsProps> = ({
     limits.get(cellKey(lane, column)) ?? 0;
   const drawnWhole = (lanes: readonly string[], column: string): boolean =>
     lanes.every((lane) => limitIn(lane, column) >= rowsIn(lane, column).length);
+  const feet =
+    env.listLoad === undefined
+      ? null
+      : placeListFeet(
+          env.listLoad,
+          env.state,
+          env.context.statuses,
+          sections.map(({ group }) => group.key),
+          shown
+            .map(({ group }) => group.key)
+            .filter((key) => !collapsed.has(key))
+        );
   const footOf = ({ group, subs }: IssueSection): GroupFoot => {
     const grouped = group.field !== 'none';
     const load = grouped ? env.groupLoad?.(group.key) : undefined;
     const listLoad =
-      grouped && load === undefined && subs === null && !nest
+      load === undefined && feet?.keys.has(group.key) === true
         ? env.listLoad
         : undefined;
     const whole = drawnWhole(
@@ -1311,28 +1324,29 @@ export const ListRows: React.FC<ListRowsProps> = ({
     if (load !== undefined)
       return { load, listLoad, whole, unloaded: unreadInGroup(load) };
     const unloaded =
-      listLoad === undefined
-        ? 0
-        : unreadInListGroup(
-            listLoad,
+      grouped && env.listLoad !== undefined
+        ? unreadInListGroup(
+            env.listLoad,
             env.state,
             group.key,
             env.context.statuses
-          );
+          )
+        : 0;
     return { load, listLoad, whole, unloaded };
   };
   useScrollAnchor(
     listNode,
     JSON.stringify(
       shown.map((section) => {
-        const { load, whole, unloaded } = footOf(section);
+        const { load, listLoad, whole, unloaded } = footOf(section);
+        const paging = load ?? listLoad;
         return [
           section.group.issues.length,
           whole,
           unloaded,
-          load?.hasMore,
-          load?.isFetching,
-          load !== undefined && load.error !== null,
+          paging?.hasMore,
+          paging?.isFetching,
+          paging !== undefined && paging.error !== null,
         ];
       })
     ),
@@ -1702,17 +1716,25 @@ export const ListRows: React.FC<ListRowsProps> = ({
                 reserve={unloaded}
               />
             )}
-            {!folded && whole && listLoad !== undefined && unloaded > 0 && (
+            {!folded && whole && listLoad !== undefined && (
               <GroupLoadFoot
                 load={listLoad}
-                label={group.label}
+                label="this list"
                 reserve={unloaded}
-                retries={false}
+                retries={feet?.retryKey === group.key}
               />
             )}
           </section>
         );
       })}
+      {feet?.trailing === true && env.listLoad !== undefined && (
+        <GroupLoadFoot
+          load={env.listLoad}
+          label="this list"
+          retries={feet.retryKey === null}
+          quiet
+        />
+      )}
       <HiddenGroupsRow hidden={hidden} onShow={onToggle} />
     </div>
   );

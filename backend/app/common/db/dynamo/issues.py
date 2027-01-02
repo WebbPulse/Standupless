@@ -627,6 +627,14 @@ def as_issue(item: Mapping[str, Any]) -> Issue:
     return Issue.model_validate(fields).at_revision(int(item.get(REVISION) or 0))
 
 
+def _projection(attributes: Collection[str] | None) -> dict[str, Any]:
+    """The query arguments that read only the named attributes, or none of them for whole rows."""
+    if attributes is None:
+        return {}
+    names = {f"#a{index}": name for index, name in enumerate(sorted(attributes))}
+    return {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
+
+
 class IssueRepository:
     """Reads and writes `issues` rows, every method workspace first."""
 
@@ -1573,7 +1581,15 @@ class IssueRepository:
             ascending=ascending,
         )
 
-    def read_team_newest(self, workspace_id: str, team_id: str, *, below: int | None, max_items: int) -> list[Issue]:
+    def read_team_newest(
+        self,
+        workspace_id: str,
+        team_id: str,
+        *,
+        below: int | None,
+        max_items: int,
+        attributes: Collection[str] | None = None,
+    ) -> list[Issue]:
         """Up to `max_items` of a team's issues numbered below `below`, newest first.
 
         Follows `LastEvaluatedKey` across pages, so a large team is read to the
@@ -1591,6 +1607,9 @@ class IssueRepository:
             team_id: The team to read.
             below: Read only issues numbered below this, or `None` from the newest.
             max_items: The most issues to answer.
+            attributes: Read only these attributes of each issue, or `None` for all
+                of them. An issue read this way holds defaults for the rest, so it
+                is for weighing and never for answering or writing.
 
         Returns:
             Up to `max_items` issues, newest number first.
@@ -1606,6 +1625,7 @@ class IssueRepository:
             IndexName=KEY_NUMBER_INDEX,
             ScanIndexForward=False,
             Limit=min(max_items, TEAM_READ_PAGE),
+            **_projection(attributes),
         )
         return [as_issue(item) for item in iter_all(source, reason="lookup-without-index", max_items=max_items)]
 
@@ -2124,17 +2144,38 @@ class IssueRepository:
         )
         return [str(item["issue_id"]) for item in items]
 
-    def iter_for_assignee(self, workspace_id: str, assignee_id: str, *, max_items: int = 1000) -> list[Issue]:
-        """Every issue assigned to one person in one workspace, newest first and capped."""
-        if not workspace_id or not assignee_id:
+    def iter_for_assignee(
+        self,
+        workspace_id: str,
+        assignee_id: str,
+        *,
+        max_items: int = 1000,
+        attributes: Collection[str] | None = None,
+    ) -> list[Issue]:
+        """Every issue assigned to one person in one workspace, newest first and capped.
+
+        Args:
+            workspace_id: The workspace read.
+            assignee_id: The person whose issues are read.
+            max_items: The most issues to answer.
+            attributes: Read only these attributes of each issue, or `None` for all
+                of them. An issue read this way holds defaults for the rest, so it
+                is for weighing and never for answering or writing.
+
+        Returns:
+            Up to `max_items` issues, last updated first.
+        """
+        if not workspace_id or not assignee_id or max_items <= 0:
             return []
-        items = self._repository.iter_query(
-            Key("ws_assignee").eq(ws_assignee(workspace_id, assignee_id)),
-            index_name=ASSIGNEE_UPDATED_INDEX,
-            max_items=max_items,
-            ascending=False,
+        source = page_source(
+            self._repository.table.query,
+            KeyConditionExpression=Key("ws_assignee").eq(ws_assignee(workspace_id, assignee_id)),
+            IndexName=ASSIGNEE_UPDATED_INDEX,
+            ScanIndexForward=False,
+            Limit=min(max_items, TEAM_READ_PAGE),
+            **_projection(attributes),
         )
-        return [as_issue(item) for item in items]
+        return [as_issue(item) for item in iter_all(source, reason="lookup-without-index", max_items=max_items)]
 
     def list_children(
         self,

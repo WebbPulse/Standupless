@@ -7,10 +7,20 @@
  * removal keys: that Shift F drops the newest filter and Alt Shift F clears
  * them all, as Linear's do, and that neither binds with nothing to remove.
  * My teams: that the chip names it and the hint names the platform modifier.
+ * The custom date: that one typed digit by digit is the date the filter ends
+ * on, and that no half typed year is filtered by, though filters arrive late.
  */
 
-import { act, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createShortcutRegistry,
@@ -18,6 +28,7 @@ import {
 } from '../../../hooks/useShortcuts';
 import type { IssueContext } from '../../../lib/issueView';
 import { MY_TEAMS } from '../../../lib/issueView';
+import { typeDate, useLateState } from '../../../test/typeDate';
 import {
   FilterButton,
   FilterChips,
@@ -669,5 +680,49 @@ describe('customer field chips', () => {
     expect(onChange).toHaveBeenCalledWith([
       { field: 'customer_size', op: 'at_most', values: ['50'] },
     ]);
+  });
+});
+
+describe('FilterChips custom date', () => {
+  type Filters = Parameters<typeof FilterChips>[0]['filters'];
+
+  /** The chips over filters that show each change 20 ms late. */
+  const LateChips: React.FC<{ onChange: (filters: Filters) => void }> = ({
+    onChange,
+  }) => {
+    const [filters, setFilters] = useLateState<Filters>(
+      [{ field: 'created', op: 'before', values: ['2026-12-30'] }],
+      20
+    );
+    return (
+      <FilterChips
+        filters={filters}
+        context={context}
+        onChange={(next) => {
+          onChange(next);
+          setFilters(next);
+        }}
+      />
+    );
+  };
+
+  it.each([5, 40])('keeps the date typed at %i ms a key', async (keyMs) => {
+    const onChange = vi.fn<(filters: Filters) => void>();
+    render(<LateChips onChange={onChange} />);
+    await userEvent.click(screen.getByRole('button', { name: /2026/ }));
+    const box = screen.getByLabelText<HTMLInputElement>('Created before date');
+
+    await typeDate(box, { month: '03', day: '15', year: '2025' }, keyMs);
+
+    expect(box).toHaveValue('2025-03-15');
+    const days = onChange.mock.calls.map(
+      ([filters]) => filters[0]?.values[0] ?? ''
+    );
+    expect(days.at(-1)).toBe('2025-03-15');
+    expect(days.filter((day) => day.startsWith('0'))).toEqual([]);
+    fireEvent.blur(box);
+    await waitFor(() => {
+      expect(box).toHaveValue('2025-03-15');
+    });
   });
 });

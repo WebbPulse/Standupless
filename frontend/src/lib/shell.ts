@@ -8,6 +8,7 @@
  * public pages outside a browser and this module sits under them.
  */
 
+import { markAppSheetUrl } from './appSheet';
 import { desktopBridge } from './desktop';
 import {
   CONTACT_PATH,
@@ -40,7 +41,7 @@ interface CapacitorGlobal {
 }
 
 /** Whether the page runs inside the iOS or Android app, read without Capacitor. */
-const inMobileApp = (): boolean => {
+export const isMobileApp = (): boolean => {
   const capacitor = (globalThis as { Capacitor?: CapacitorGlobal }).Capacitor;
   try {
     if (capacitor?.isNativePlatform?.() === true) return true;
@@ -55,7 +56,7 @@ const inMobileApp = (): boolean => {
 
 /** Whether the page runs inside the desktop or the mobile app. */
 export const isAppShell = (): boolean =>
-  desktopBridge() !== null || inMobileApp();
+  desktopBridge() !== null || isMobileApp();
 
 /** The in-app browser the mobile apps ship as a native plugin. */
 interface BrowserPlugin {
@@ -74,7 +75,8 @@ const mobileBrowser = (): Promise<BrowserPlugin> => {
 
 /**
  * Opens an app path or URL in the system browser from inside an app. Desktop
- * builds that predate the bridge call, and the web, do nothing.
+ * builds that predate the bridge call, and the web, do nothing. The mobile apps
+ * open a sheet over themselves, so the page there is marked to sell nothing.
  */
 export const openInSystemBrowser = (target: string): void => {
   const url = new URL(target, globalThis.location.origin).toString();
@@ -83,8 +85,8 @@ export const openInSystemBrowser = (target: string): void => {
     bridge.openExternal?.(url);
     return;
   }
-  if (!inMobileApp()) return;
+  if (!isMobileApp()) return;
   void mobileBrowser()
-    .then((browser) => browser.open({ url }))
+    .then((browser) => browser.open({ url: markAppSheetUrl(url) }))
     .catch(() => undefined);
 };

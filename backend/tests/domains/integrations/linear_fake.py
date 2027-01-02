@@ -28,6 +28,9 @@ FAKE_KEY = "lin_api_fake_0000000000000000000000000000"
 
 OPERATION = re.compile(r"query\s+(\w+)")
 
+ISSUE_DATES: tuple[str, ...] = ("startedAt", "completedAt", "canceledAt", "archivedAt")
+"""The issue dates answered only to a query that names them, as Linear itself answers."""
+
 
 @dataclass
 class Request:
@@ -57,6 +60,7 @@ class FakeLinear:
     nested_page_size: int = 50
     rate_limit_next: int = 0
     requests: list[Request] = field(default_factory=list)
+    documents: dict[str, str] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def answer(self, body: dict[str, Any], authorization: str) -> tuple[int, dict[str, str], dict[str, Any]]:
@@ -67,6 +71,7 @@ class FakeLinear:
         operation = found.group(1) if found else ""
         authorized = authorization in self.keys
         with self._lock:
+            self.documents[operation] = document
             self.requests.append(Request(operation=operation, variables=variables, authorized=authorized))
             if self.rate_limit_next > 0:
                 self.rate_limit_next -= 1
@@ -220,8 +225,10 @@ class FakeLinear:
         return {"project": {"projectUpdates": connection}}
 
     def _issue_node(self, issue: dict[str, Any]) -> dict[str, Any]:
-        """One issue as the issues query answers it."""
-        skip = ("labels", "attachments", "comments", "parent", "relations")
+        """One issue as the issues query answers it, with only the dates the query named."""
+        asked = set(re.findall(r"\w+", self.documents.get("Issues", "")))
+        unasked = [name for name in ISSUE_DATES if name not in asked]
+        skip = ("labels", "attachments", "comments", "parent", "relations", *unasked)
         node = {key: value for key, value in issue.items() if key not in skip}
         node["labels"] = self._nested(issue.get("labels", []), paged=False)
         node["attachments"] = self._nested(issue.get("attachments", []), paged=False)

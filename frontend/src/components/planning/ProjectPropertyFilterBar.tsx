@@ -21,7 +21,7 @@ import {
   LuUsers,
   LuX,
 } from 'react-icons/lu';
-import { cn, Input } from '@webbpulse/ui';
+import { cn, DateInput } from '@webbpulse/ui';
 import {
   dayBoundChip,
   dayLabel,
@@ -259,13 +259,12 @@ const DatePicker: React.FC<{
         footer={
           <label className="flex items-center gap-2 border-t border-line px-2 py-2 text-xs text-text-muted">
             Custom date
-            <Input
-              type="date"
+            <DateInput
               aria-label={`${name} date`}
               className="flex-1"
               value={held === '' ? '' : resolveDayBound(held)}
-              onChange={(event) => {
-                if (event.target.value !== '') set(event.target.value);
+              onValueChange={(day) => {
+                if (day !== '') set(day);
               }}
             />
           </label>

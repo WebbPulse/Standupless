@@ -13,6 +13,8 @@ locals {
 
   identity_api_key_writer_domains = concat(["workspaces", "teams"], local.team_purge_enabled ? ["workspaces-purge-consumer"] : [])
 
+  identity_api_key_revoker_domains = local.team_purge_enabled ? ["teams-purge-consumer"] : []
+
   identity_api_key_reader_domains = [
     "issues",
     "views",
@@ -36,6 +38,14 @@ locals {
         role_name = module.lambda_domain[name].role_id
         tables    = ["api-keys"]
         actions   = local.dynamodb_domain_write_actions
+      }
+    },
+    {
+      for name in local.identity_api_key_revoker_domains :
+      "api-keys-revoke-${name}" => {
+        role_name = module.lambda_domain[name].role_id
+        tables    = ["api-keys"]
+        actions   = ["dynamodb:Query", "dynamodb:UpdateItem"]
       }
     },
     {
@@ -75,7 +85,7 @@ locals {
 module "identity" {
   source = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/identity"
 
-  version = "2.89.0"
+  version = "2.110.0"
 
   name_prefix        = local.prefix
   issuer             = local.identity_issuer

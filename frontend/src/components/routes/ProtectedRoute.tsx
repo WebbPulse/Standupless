@@ -9,12 +9,15 @@ import {
   type ReturnCarrier,
   type ReturnLocation,
 } from '@webbpulse/auth/react-router';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { useEmailVerificationGate } from '../../hooks/useEmailVerificationGate';
 import { usePinnedViewport } from '../../hooks/usePinnedViewport';
 import { isNewIssuePath } from '../../lib/newIssueUrl';
+import { isWorkspacePath } from '../../lib/paths';
+import { hasSignedInHint } from '../../lib/signedInHint';
 import { dismissAllToasts } from '../../lib/toast';
 import BootSplash from '../layout/BootSplash';
+import WorkspaceSkeleton from '../layout/WorkspaceSkeleton';
 import PendingVerification from '../auth/PendingVerification';
 import ProfileUnavailable from '../auth/ProfileUnavailable';
 
@@ -86,8 +89,25 @@ const SignedInShell: React.FC = () => {
 };
 
 /**
+ * What fills the screen while the session has never settled: the workspace's
+ * empty chrome for a browser that last held a session and is opening a
+ * workspace link, and the cold start screen for everyone else, so a signed out
+ * visitor is never shown an app they are about to be turned away from. The
+ * marker decides only which placeholder to draw. It grants nothing, and the
+ * guard still waits for the session itself.
+ */
+const SessionFallback: React.FC = () => {
+  const { pathname } = useLocation();
+  return isWorkspacePath(pathname) && hasSignedInHint() ? (
+    <WorkspaceSkeleton />
+  ) : (
+    <BootSplash />
+  );
+};
+
+/**
  * Guards routes that need a signed-in user through the shared `RequireAuth`:
- * the cold start screen while the session has never settled, a redirect to
+ * a placeholder while the session has never settled, a redirect to
  * login when no session is held, and the signed in shell otherwise. The guard
  * gates on `isLoading` and `isAuthenticated` only, so a token call made from
  * inside the route keeps the page mounted.
@@ -96,7 +116,7 @@ const ProtectedRoute: React.FC = () => (
   <RequireAuth
     signInPath="/login"
     returnVia={returnVia}
-    fallback={<BootSplash />}
+    fallback={<SessionFallback />}
   >
     <SignedInShell />
   </RequireAuth>

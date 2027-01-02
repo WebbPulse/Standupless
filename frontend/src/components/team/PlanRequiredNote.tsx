@@ -4,12 +4,8 @@
  */
 
 import type React from 'react';
-import {
-  FEATURE_PLAN_NAMES,
-  billingSettingsPath,
-  type GatedFeature,
-} from '../../lib/billing';
-import TextLink from '../ui/link';
+import { FEATURE_PLAN_NAMES, type GatedFeature } from '../../lib/billing';
+import { PlanAvailabilityNote } from '../billing/PurchaseOnly';
 
 /** Props for PlanRequiredNote. */
 export interface PlanRequiredNoteProps {
@@ -27,8 +23,9 @@ export const PlanRequiredNote: React.FC<PlanRequiredNoteProps> = ({
   slug,
 }) => (
   <p className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-text-muted">
-    {name} needs the {FEATURE_PLAN_NAMES[feature]} plan.{' '}
-    <TextLink to={billingSettingsPath(slug)}>View plans</TextLink>
+    <PlanAvailabilityNote slug={slug}>
+      {name} needs the {FEATURE_PLAN_NAMES[feature]} plan.
+    </PlanAvailabilityNote>
   </p>
 );
 

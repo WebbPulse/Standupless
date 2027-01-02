@@ -86,8 +86,7 @@ def readable_views(
             wanted = [team_id]
         else:
             wanted = visible_team_ids(repositories, context)
-        for candidate in wanted:
-            rows.extend(repositories.views.list_for_team(context.workspace_id, candidate))
+        rows.extend(repositories.views.list_for_teams(context.workspace_id, wanted))
 
     if scope == "mine" and team_id:
         rows = [row for row in rows if row.team_id == team_id]

@@ -7,7 +7,7 @@
  */
 
 import { formatCount } from '@webbpulse/api-client';
-import type { IssueListFilters, IssueListSort } from '../api/issues';
+import type { IssueListFilters } from '../api/issues';
 import type { StatusCategory } from '../types/Api';
 import type { ViewState } from './issueView';
 
@@ -23,17 +23,6 @@ export const DEFERRED_CATEGORIES: readonly StatusCategory[] = [
   'completed',
   'cancelled',
 ];
-
-/**
- * The sorts the server pages a status group off an index for, so page one is
- * the group's true top. Any other sort orders only the rows loaded so far.
- */
-const INDEXED_GROUP_SORTS: ReadonlySet<IssueListSort> = new Set([
-  'updated_desc',
-  'created_desc',
-  'priority_desc',
-  'due_asc',
-]);
 
 /** One status as a group plan needs it. */
 export interface PlannedStatus {
@@ -172,15 +161,43 @@ export const statusGroupQuery = (
   return { ...rest, status_id: statusId };
 };
 
+/** The filter keys that order or count a list without changing what it holds. */
+const UNNARROWING_KEYS: ReadonlySet<string> = new Set([
+  ...STATUS_KEYS,
+  'team_id',
+  'sort',
+  'reverse',
+  'completed_by_recency',
+  'totals_by',
+  'limit',
+]);
+
 /**
- * Whether a sort orders a status group only within the rows loaded so far,
- * because the server has no index for it.
+ * The query that counts one closed group without reading its rows, or null
+ * when the list is narrowed by anything beyond its team and its statuses. The
+ * server answers a team's status from counts it maintains and pages one row
+ * off that status's index, so the read stays cheap however large the group
+ * is. Any other filter would have to be weighed row by row.
  *
- * @param sort - The list's sort.
- * @returns True when the sort is applied to the loaded rows alone.
+ * @param query - The list's filters.
+ * @param statusId - The closed group's status.
+ * @returns The one-row query whose total counts the group, or null.
  */
-export const sortsWithinLoaded = (sort: IssueListSort | undefined): boolean =>
-  !INDEXED_GROUP_SORTS.has(sort ?? 'updated_desc');
+export const closedGroupTotalQuery = (
+  query: IssueListFilters,
+  statusId: string
+): IssueListFilters | null => {
+  const { team_id: teamId } = query;
+  if (teamId === undefined || !pagesByStatusGroup(query)) return null;
+  const narrowed = Object.entries(query).some(
+    ([key, value]) =>
+      !UNNARROWING_KEYS.has(key) &&
+      value !== undefined &&
+      value !== false &&
+      !(key === 'match' && value === 'all')
+  );
+  return narrowed ? null : { team_id: teamId, status_id: statusId, limit: 1 };
+};
 
 /**
  * Whether a view draws its rows in status groups: a list grouped by status,
@@ -199,7 +216,10 @@ export const viewGroupsByStatus = (
 export interface StatusGroupLoad {
   /** True once the group's page one has been asked for. */
   requested: boolean;
-  /** The group's count from its page one, or null when not counted or not read. */
+  /**
+   * The group's count, from its page one or, for a closed group not opened
+   * yet, from a read of its count alone; null when not counted.
+   */
   total: number | null;
   /** True when `total` is a floor rather than the exact count. */
   totalIsLowerBound: boolean;
@@ -223,11 +243,13 @@ export interface StatusGroupLoad {
 
 /**
  * The count a status group's header shows: the group's total or its floor
- * once page one has counted it, the rows loaded and a "+" while more remain
- * otherwise, and nothing before the group has been read at all.
+ * once either is known, the rows loaded and a "+" while more remain
+ * otherwise, and nothing for a group neither read nor counted.
  *
  * @param load - The group's paging.
  * @returns The count to show, or null to show none.
  */
 export const groupLoadCount = (load: StatusGroupLoad): string | null =>
-  load.requested || load.loadedCount > 0 ? formatCount(load) : null;
+  load.requested || load.loadedCount > 0 || load.total !== null
+    ? formatCount(load)
+    : null;

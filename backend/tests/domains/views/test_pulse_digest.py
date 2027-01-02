@@ -184,10 +184,9 @@ def test_a_project_on_a_team_the_reader_cannot_see_is_left_out(
 def test_the_schedule_record_runs_the_sweep(repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The flush schedule's synthetic record reaches the Pulse digest sweep when its window is due."""
     ran: list[datetime] = []
-    monkeypatch.setattr("app.domains.views.consumers.pulse_digest.sweep_due", lambda repositories, now: True)
     monkeypatch.setattr(
         "app.domains.views.consumers.pulse_digest.run_pulse_digests",
-        lambda repositories, now: ran.append(now),
+        lambda repositories, now, *, walk: ran.append(now),
     )
 
     handle_record(repositories, {"eventSource": NOTIFY_DIGEST_SOURCE, "eventName": "FLUSH", "eventID": "x"})

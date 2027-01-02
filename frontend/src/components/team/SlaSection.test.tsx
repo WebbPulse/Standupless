@@ -19,6 +19,11 @@ import type {
   StatusRead,
 } from '../../types/Api';
 import SlaSection from './SlaSection';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const getSlaSettings = vi.fn<() => Promise<SlaSettingsRead>>();
 const updateSlaSettings =
@@ -89,6 +94,10 @@ afterEach(() => {
   act(() => {
     clearToasts();
   });
+});
+
+afterEach(() => {
+  leaveMobileApp();
 });
 
 describe('the SLA section', () => {
@@ -314,6 +323,26 @@ describe('the SLA section', () => {
       'href',
       '/w/acme/settings/billing'
     );
+  });
+
+  it('sells nothing in the mobile app', async () => {
+    enterMobileApp();
+    render(
+      <MemoryRouter>
+        <SlaSection
+          workspaceId="ws-1"
+          teamId="team-1"
+          canEdit={true}
+          planIncluded={false}
+          slug="acme"
+        />
+      </MemoryRouter>
+    );
+    await screen.findByRole('switch', { name: 'Use SLAs' });
+    expect(
+      screen.getByText(/Not included in this workspace's plan/)
+    ).toBeInTheDocument();
+    expect(sellingContent(document.body)).toEqual([]);
   });
 
   it('after a downgrade still lets an admin turn SLAs off', async () => {

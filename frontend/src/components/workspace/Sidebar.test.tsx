@@ -662,6 +662,19 @@ describe('the workspace menu', () => {
   });
 });
 
+describe('while the teams load', () => {
+  it('holds their place with bars that show on the sidebar ground', async () => {
+    listTeams.mockReturnValue(new Promise(() => undefined));
+    renderSidebar();
+
+    const status = await screen.findByRole('status', { name: 'Loading teams' });
+    expect(status.children).toHaveLength(2);
+    for (const bar of status.children) {
+      expect(bar).toHaveClass('bg-line-strong');
+    }
+  });
+});
+
 describe('the team sections', () => {
   it('lists every team the caller can see', async () => {
     renderSidebar();

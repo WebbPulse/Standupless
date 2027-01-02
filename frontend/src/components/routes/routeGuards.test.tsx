@@ -20,6 +20,7 @@ import {
   reportEmailNotVerified,
   resetEmailNotVerifiedForTests,
 } from '../../lib/emailNotVerified';
+import { clearSignedIn, markSignedIn } from '../../lib/signedInHint';
 import {
   currentToasts,
   dismissAllToasts,
@@ -108,6 +109,7 @@ const renderProtected = (initialPath = '/workspaces') =>
         <Routes>
           <Route element={<ProtectedRoute />}>
             <Route path="/workspaces" element={<p>workspaces page</p>} />
+            <Route path="/w/:slug" element={<p>workspace page</p>} />
           </Route>
           <Route path="/login" element={<p>login page</p>} />
         </Routes>
@@ -137,6 +139,7 @@ beforeEach(() => {
   accessToken.mockReturnValue('token-1');
   resetEmailNotVerifiedForTests();
   dismissAllToasts();
+  clearSignedIn();
 });
 
 afterEach(() => {
@@ -147,6 +150,37 @@ const AUTHORIZE =
   'https://api.standupless.dev/api/auth/authorize?response_type=code&client_id=abc';
 
 describe('ProtectedRoute', () => {
+  it('draws the workspace chrome, and not the page, for a returning person while the session settles', () => {
+    markSignedIn();
+    holdSession(session({ isLoading: true }));
+    renderProtected('/w/acme');
+    expect(screen.getByTestId('workspace-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('boot-splash')).toBeNull();
+    expect(screen.queryByText('workspace page')).toBeNull();
+  });
+
+  it('keeps the cold start screen for a browser that holds no signed in marker', () => {
+    holdSession(session({ isLoading: true }));
+    renderProtected('/w/acme');
+    expect(screen.getByTestId('boot-splash')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-skeleton')).toBeNull();
+  });
+
+  it('keeps the cold start screen outside a workspace', () => {
+    markSignedIn();
+    holdSession(session({ isLoading: true }));
+    renderProtected('/workspaces');
+    expect(screen.getByTestId('boot-splash')).toBeInTheDocument();
+  });
+
+  it('sends a person whose marker is stale to sign in once the session settles', () => {
+    markSignedIn();
+    holdSession(session());
+    renderProtected('/w/acme');
+    expect(screen.getByText('login page')).toBeInTheDocument();
+    expect(screen.queryByTestId('workspace-skeleton')).toBeNull();
+  });
+
   it('contains and clips everything below it so the document never scrolls', () => {
     holdSession(session({ isAuthenticated: true, user: VERIFIED }));
     renderProtected();

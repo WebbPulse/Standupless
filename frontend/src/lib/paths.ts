@@ -27,6 +27,10 @@ export const ALL_WORKSPACES_PATH = '/workspaces?all=1';
  */
 export const LANDING_PARAM = 'landing';
 
+/** Whether a path is a page inside a workspace, whichever workspace it names. */
+export const isWorkspacePath = (pathname: string): boolean =>
+  /^\/w\/[^/]/.test(pathname);
+
 /** The page that creates a workspace. */
 export const NEW_WORKSPACE_PATH = '/workspaces/new';
 

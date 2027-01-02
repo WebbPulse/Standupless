@@ -4,6 +4,7 @@
  * answer only a URL; the plan itself changes when Stripe's webhook lands.
  */
 
+import { purchasesOffered } from '../lib/purchases';
 import apiClient from './client';
 import { workspacePath } from './workspaces';
 import type {
@@ -63,11 +64,19 @@ export const getStorageUsage = async (
   return response.data;
 };
 
+/** Refuses a call that would hand a mobile app to a Stripe page. */
+const requirePurchasesOffered = (): void => {
+  if (!purchasesOffered()) {
+    throw new Error('Plans cannot be changed in the mobile app.');
+  }
+};
+
 /** Starts a Stripe Checkout for a paid plan and answers its URL. Admin only. */
 export const createCheckoutSession = async (
   workspaceId: string,
   body: CheckoutCreate
 ): Promise<string> => {
+  requirePurchasesOffered();
   const response = await apiClient.post<BillingSessionRead>(
     checkoutSessionPath(workspaceId),
     body,
@@ -80,6 +89,7 @@ export const createCheckoutSession = async (
 export const createPortalSession = async (
   workspaceId: string
 ): Promise<string> => {
+  requirePurchasesOffered();
   const response = await apiClient.post<BillingSessionRead>(
     portalSessionPath(workspaceId),
     undefined,

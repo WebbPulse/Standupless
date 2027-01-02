@@ -59,7 +59,7 @@ from datetime import datetime
 from functools import partial
 from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 
-from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.conditions import Attr, ConditionBase, Key
 from pydantic import BaseModel, Field
 from webbpulse.dynamodb import ConditionFailed, Repository, gather_reads, new_ulid
 
@@ -887,7 +887,7 @@ def effective_labels(
 
 
 class TeamWorkflow(BaseModel):
-    """One team's effective statuses and labels, as `TeamConfigRepository.list_workflows` resolves them."""
+    """One team's effective statuses and labels, hidden ones included."""
 
     statuses: list[Status]
     labels: list[Label]
@@ -914,6 +914,57 @@ class _WorkflowRows:
     labels: list[Label] = field(default_factory=list[Label])
     overrides: dict[str, dict[str, Override]] = field(
         default_factory=lambda: {"status": dict[str, Override](), "label": dict[str, Override]()}
+    )
+
+
+def _resolve_workflow(
+    team_id: str,
+    teams: Mapping[str, _WorkflowRows],
+    workspace_statuses: list[Status],
+    workspace_labels: list[Label],
+    *,
+    changed_only: bool,
+) -> TeamWorkflow:
+    """One team's effective statuses and labels out of a workspace read.
+
+    With `changed_only`, the workspace rows left out are the ones no override of
+    the team or its parent names and whose label group none names either, which
+    therefore read exactly as the workspace's own.
+
+    Args:
+        team_id: The team to resolve.
+        teams: Every team's stored rows, by team id.
+        workspace_statuses: The workspace statuses.
+        workspace_labels: The workspace labels.
+        changed_only: Whether to leave out the workspace rows the team reads unchanged.
+
+    Returns:
+        The team's rows in the order its lists read.
+    """
+    own = teams.get(team_id, _WorkflowRows())
+    parent = teams.get(own.parent_id, _WorkflowRows()) if own.parent_id else _WorkflowRows()
+    if changed_only:
+        named = own.overrides["status"].keys() | parent.overrides["status"].keys()
+        workspace_statuses = [row for row in workspace_statuses if row.status_id in named]
+        named = own.overrides["label"].keys() | parent.overrides["label"].keys()
+        workspace_labels = [row for row in workspace_labels if row.label_id in named or row.parent_id in named]
+    return TeamWorkflow(
+        statuses=effective_statuses(
+            team_id,
+            own.statuses,
+            parent.statuses,
+            workspace_statuses,
+            own.overrides["status"],
+            parent.overrides["status"],
+        ),
+        labels=effective_labels(
+            team_id,
+            own.labels,
+            parent.labels,
+            workspace_labels,
+            own.overrides["label"],
+            parent.overrides["label"],
+        ),
     )
 
 
@@ -1366,21 +1417,40 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
         )
         return [row for row in rows if include_hidden or not row.hidden]
 
-    def list_workflows(self, workspace_id: str, team_ids: Sequence[str]) -> dict[str, TeamWorkflow]:
-        """Several teams' effective statuses and labels, hidden ones included, from three workspace queries.
+    def list_status_categories(self, workspace_id: str, team_ids: Sequence[str]) -> dict[str, dict[str, str]]:
+        """Several teams' status id to category maps, hidden statuses included, from two workspace queries.
+
+        An override never changes a category, so a team's map is the workspace
+        statuses, its parent's and its own, with nothing to resolve.
 
         Args:
             workspace_id: The workspace the teams belong to.
-            team_ids: The teams to resolve. A team with no rows resolves to the
-                workspace statuses and labels alone.
+            team_ids: The teams to answer. A team with no rows answers the
+                workspace statuses alone.
 
         Returns:
-            Each named team's `TeamWorkflow`, keyed by team id, as
-            `list_workspace_workflows` resolves it.
+            Each named team's status ids mapped to their categories, by team id.
         """
-        return self.list_workspace_workflows(workspace_id, team_ids).teams
+        if not workspace_id or not team_ids:
+            return {}
+        team_items, workspace_items = gather_reads(
+            [
+                partial(self._query_team_rows, workspace_id, Attr("status_id").exists() | Attr("kind").eq(TEAM_PARENT)),
+                partial(self._query, workspace_id, WORKSPACE_STATUS_PREFIX, 200),
+            ]
+        )
+        teams = _group_workflow_rows(team_items)
+        shared = {str(item["status_id"]): str(item["category"]) for item in workspace_items}
+        categories: dict[str, dict[str, str]] = {}
+        for team_id in dict.fromkeys(team_ids):
+            own = teams.get(team_id, _WorkflowRows())
+            parent = teams.get(own.parent_id, _WorkflowRows()) if own.parent_id else _WorkflowRows()
+            categories[team_id] = shared | {row.status_id: row.category for row in (*parent.statuses, *own.statuses)}
+        return categories
 
-    def list_workspace_workflows(self, workspace_id: str, team_ids: Sequence[str]) -> WorkspaceWorkflows:
+    def list_workspace_workflows(
+        self, workspace_id: str, team_ids: Sequence[str], *, changed_only: bool = False
+    ) -> WorkspaceWorkflows:
         """Several teams' effective statuses and labels and the workspace's own, from three workspace queries.
 
         Every team's rows share the workspace partition, so one query under the
@@ -1396,6 +1466,10 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
             workspace_id: The workspace the teams belong to.
             team_ids: The teams to resolve. A team with no rows resolves to the
                 workspace statuses and labels alone.
+            changed_only: Whether to leave out of each team the workspace rows it
+                reads exactly as the workspace does. Resolving those costs teams
+                times workspace rows, which a caller that answers only the
+                differences has no use for.
 
         Returns:
             The workspace's statuses and labels as a team that overrides none of
@@ -1413,47 +1487,32 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
             ]
         )
         teams = _group_workflow_rows(team_items)
-        inherited_statuses = [Status.model_validate(dict(item)) for item in workspace_statuses]
-        inherited_labels = [Label.model_validate(dict(item)) for item in workspace_labels]
-        resolved: dict[str, TeamWorkflow] = {}
-        for team_id in dict.fromkeys(team_ids):
-            own = teams.get(team_id, _WorkflowRows())
-            parent = teams.get(own.parent_id, _WorkflowRows()) if own.parent_id else None
-            resolved[team_id] = TeamWorkflow(
-                statuses=effective_statuses(
-                    team_id,
-                    own.statuses,
-                    parent.statuses if parent else [],
-                    inherited_statuses,
-                    own.overrides["status"],
-                    parent.overrides["status"] if parent and inherited_statuses else {},
-                ),
-                labels=effective_labels(
-                    team_id,
-                    own.labels,
-                    parent.labels if parent else [],
-                    inherited_labels,
-                    own.overrides["label"],
-                    parent.overrides["label"] if parent and inherited_labels else {},
-                ),
-            )
-        workspace = TeamWorkflow(
-            statuses=effective_statuses("", [], [], inherited_statuses, {}, {}),
-            labels=effective_labels("", [], [], inherited_labels, {}, {}),
+        statuses = [Status.model_validate(dict(item)) for item in workspace_statuses]
+        labels = [Label.model_validate(dict(item)) for item in workspace_labels]
+        return WorkspaceWorkflows(
+            workspace=_resolve_workflow("", {}, statuses, labels, changed_only=False),
+            teams={
+                team_id: _resolve_workflow(team_id, teams, statuses, labels, changed_only=changed_only)
+                for team_id in dict.fromkeys(team_ids)
+            },
         )
-        return WorkspaceWorkflows(workspace=workspace, teams=resolved)
 
     def _query_workflow_rows(self, workspace_id: str) -> list[Mapping[str, Any]]:
         """Every row under the `team#` prefix that could be a status, label, override or parent pointer."""
+        return self._query_team_rows(
+            workspace_id,
+            Attr("status_id").exists()
+            | Attr("label_id").exists()
+            | Attr("target_id").exists()
+            | Attr("kind").eq(TEAM_PARENT),
+        )
+
+    def _query_team_rows(self, workspace_id: str, condition: ConditionBase) -> list[Mapping[str, Any]]:
+        """Every row under the `team#` prefix that meets a filter condition."""
         return list(
             self._repository.iter_query(
                 Key("workspace_id").eq(workspace_id) & Key("config_key").begins_with(TEAM_KEY_PREFIX),
-                filter_expression=(
-                    Attr("status_id").exists()
-                    | Attr("label_id").exists()
-                    | Attr("target_id").exists()
-                    | Attr("kind").eq(TEAM_PARENT)
-                ),
+                filter_expression=condition,
                 page_size=None,
             )
         )

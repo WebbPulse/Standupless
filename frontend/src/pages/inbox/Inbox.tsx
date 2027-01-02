@@ -1015,7 +1015,11 @@ const RowAction: React.FC<RowActionProps> = ({
   </Tooltip>
 );
 
-/** One subject's notifications as one row: its newest change, who made it, and how many there are. */
+/**
+ * One subject's notifications as one row: its newest change, who made it, and
+ * how many there are. A touch screen shows only the "more" button, whose menu
+ * holds every action, so the title keeps the width the quick buttons would take.
+ */
 const InboxRow: React.FC<InboxRowProps> = ({
   group,
   selected,
@@ -1225,37 +1229,41 @@ const InboxRow: React.FC<InboxRowProps> = ({
               : 'sm:pointer-fine:opacity-0'
           )}
         >
-          {group.unread ? (
-            <RowAction
-              label={`Mark ${subjectName(row)} read`}
-              tip={actionTip('Mark as read', TOGGLE_READ_KEYS)}
-              onClick={onToggleRead}
-            >
-              <LuCheck aria-hidden="true" className="h-3.5 w-3.5" />
-            </RowAction>
-          ) : (
-            <RowAction
-              label={`Mark ${subjectName(row)} unread`}
-              tip={actionTip('Mark as unread', TOGGLE_READ_KEYS)}
-              onClick={onToggleRead}
-            >
-              <LuMailOpen aria-hidden="true" className="h-3.5 w-3.5" />
-            </RowAction>
+          {!coarse && (
+            <>
+              {group.unread ? (
+                <RowAction
+                  label={`Mark ${subjectName(row)} read`}
+                  tip={actionTip('Mark as read', TOGGLE_READ_KEYS)}
+                  onClick={onToggleRead}
+                >
+                  <LuCheck aria-hidden="true" className="h-3.5 w-3.5" />
+                </RowAction>
+              ) : (
+                <RowAction
+                  label={`Mark ${subjectName(row)} unread`}
+                  tip={actionTip('Mark as unread', TOGGLE_READ_KEYS)}
+                  onClick={onToggleRead}
+                >
+                  <LuMailOpen aria-hidden="true" className="h-3.5 w-3.5" />
+                </RowAction>
+              )}
+              <RowAction
+                label={`Snooze ${subjectName(row)}`}
+                tip={actionTip('Snooze', SNOOZE_KEYS)}
+                onClick={onSnooze}
+              >
+                <LuClock aria-hidden="true" className="h-3.5 w-3.5" />
+              </RowAction>
+              <RowAction
+                label={`Remove ${subjectName(row)}`}
+                tip={actionTip('Delete notification', REMOVE_KEYS)}
+                onClick={onRemove}
+              >
+                <LuX aria-hidden="true" className="h-3.5 w-3.5" />
+              </RowAction>
+            </>
           )}
-          <RowAction
-            label={`Snooze ${subjectName(row)}`}
-            tip={actionTip('Snooze', SNOOZE_KEYS)}
-            onClick={onSnooze}
-          >
-            <LuClock aria-hidden="true" className="h-3.5 w-3.5" />
-          </RowAction>
-          <RowAction
-            label={`Remove ${subjectName(row)}`}
-            tip={actionTip('Delete notification', REMOVE_KEYS)}
-            onClick={onRemove}
-          >
-            <LuX aria-hidden="true" className="h-3.5 w-3.5" />
-          </RowAction>
           <Menu
             label={`${subjectName(row)} actions`}
             align="end"

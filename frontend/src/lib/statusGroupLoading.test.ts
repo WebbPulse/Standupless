@@ -7,9 +7,9 @@
 import { describe, expect, it } from 'vitest';
 import type { IssueListFilters } from '../api/issues';
 import {
+  closedGroupTotalQuery,
   groupLoadCount,
   pagesByStatusGroup,
-  sortsWithinLoaded,
   statusGroupPlan,
   statusGroupQuery,
   viewGroupsByStatus,
@@ -140,12 +140,30 @@ describe('statusGroupQuery', () => {
   });
 });
 
-describe('sortsWithinLoaded', () => {
-  it('flags only the sorts the server has no group index for', () => {
-    expect(sortsWithinLoaded('priority_desc')).toBe(false);
-    expect(sortsWithinLoaded('due_asc')).toBe(false);
-    expect(sortsWithinLoaded(undefined)).toBe(false);
-    expect(sortsWithinLoaded('estimate_desc')).toBe(true);
+describe('closedGroupTotalQuery', () => {
+  it('asks for one row of the group, whatever the list sorts by', () => {
+    expect(
+      closedGroupTotalQuery(
+        {
+          team_id: 'team-1',
+          sort: 'priority_desc',
+          reverse: true,
+          completed_by_recency: true,
+          status_category_not: ['backlog'],
+        },
+        'done'
+      )
+    ).toEqual({ team_id: 'team-1', status_id: 'done', limit: 1 });
+  });
+
+  it('counts nothing for a list filtered by more than its statuses', () => {
+    expect(
+      closedGroupTotalQuery({ team_id: 'team-1', assignee_id: 'u1' }, 'done')
+    ).toBeNull();
+    expect(
+      closedGroupTotalQuery({ team_id: 'team-1', q: 'cache' }, 'done')
+    ).toBeNull();
+    expect(closedGroupTotalQuery({ sort: 'updated_desc' }, 'done')).toBeNull();
   });
 });
 
@@ -165,6 +183,11 @@ describe('viewGroupsByStatus', () => {
 describe('groupLoadCount', () => {
   it('shows nothing for a group not read yet', () => {
     expect(groupLoadCount(load({}))).toBeNull();
+  });
+
+  it('shows the total of a group counted but not read yet', () => {
+    expect(groupLoadCount(load({ total: 1240 }))).toBe('1,240');
+    expect(groupLoadCount(load({ total: 0 }))).toBe('0');
   });
 
   it('shows the exact total once page one counted it', () => {

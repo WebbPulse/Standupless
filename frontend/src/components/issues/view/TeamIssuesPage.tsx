@@ -272,10 +272,24 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
     );
   }
 
+  const titleAccessory = (
+    <>
+      <FavoriteButton
+        workspaceId={workspaceId}
+        kind="team"
+        targetId={team.id}
+        title={team.name}
+        preview={{ team_key_prefix: team.key_prefix }}
+      />
+      <TeamIssueScopeTabs current={preset} />
+    </>
+  );
+
   if (!defaultsReady || !displaySettled || !readSent) {
     return (
       <WorkspaceShell
         title={<TeamTitle name={team.name} keyPrefix={team.key_prefix} />}
+        titleAccessory={titleAccessory}
         toolbar={loadingToolbar}
         flush
       >
@@ -292,18 +306,7 @@ export const TeamIssuesPage: React.FC<TeamIssuesPageProps> = ({
       workspaceId={workspaceId}
       slug={slug}
       title={<TeamTitle name={team.name} keyPrefix={team.key_prefix} />}
-      titleAccessory={
-        <>
-          <FavoriteButton
-            workspaceId={workspaceId}
-            kind="team"
-            targetId={team.id}
-            title={team.name}
-            preview={{ team_key_prefix: team.key_prefix }}
-          />
-          <TeamIssueScopeTabs current={preset} />
-        </>
-      }
+      titleAccessory={titleAccessory}
       tabs={
         <>
           <TeamTabs

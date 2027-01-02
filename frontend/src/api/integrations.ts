@@ -12,7 +12,7 @@
  * ever reached from this application.
  */
 
-import apiClient, { isApiErrorWithStatus } from './client';
+import apiClient, { apiHostClient, isApiErrorWithStatus } from './client';
 import { errorCode } from '../lib/errors';
 import type {
   ChannelCreate,
@@ -298,7 +298,7 @@ export const getInstallUrl = async (
   workspaceId: string,
   signal?: AbortSignal
 ): Promise<InstallUrlRead> => {
-  const response = await apiClient.get<InstallUrlRead>(
+  const response = await apiHostClient.get<InstallUrlRead>(
     installUrlPath(workspaceId),
     { ...signalOptions(signal), parse: InstallUrlReadSchema }
   );
@@ -894,7 +894,7 @@ export const getSlackInstallUrl = async (
   workspaceId: string,
   teamId?: string
 ): Promise<InstallUrlRead> => {
-  const response = await apiClient.get<InstallUrlRead>(
+  const response = await apiHostClient.get<InstallUrlRead>(
     slackInstallUrlPath(workspaceId),
     {
       ...(teamId === undefined ? undefined : { query: { team_id: teamId } }),
@@ -1043,7 +1043,7 @@ export const getDiscordInstallUrl = async (
   workspaceId: string,
   teamId?: string
 ): Promise<InstallUrlRead> => {
-  const response = await apiClient.get<InstallUrlRead>(
+  const response = await apiHostClient.get<InstallUrlRead>(
     discordInstallUrlPath(workspaceId),
     {
       ...(teamId === undefined ? undefined : { query: { team_id: teamId } }),
@@ -1079,7 +1079,7 @@ export const getDiscordLink = async (
 export const getDiscordLinkUrl = async (
   workspaceId: string
 ): Promise<DiscordLinkUrlRead> => {
-  const response = await apiClient.get<DiscordLinkUrlRead>(
+  const response = await apiHostClient.get<DiscordLinkUrlRead>(
     discordLinkUrlPath(workspaceId),
     { parse: DiscordLinkUrlReadSchema }
   );

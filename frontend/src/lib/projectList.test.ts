@@ -10,7 +10,9 @@
  * the first, that a team page can keep only the projects it leads, and that
  * the display reads the URL before the saved choice. Manual ordering runs by
  * the stored rank with unplaced projects last, and a drop writes the keys
- * that put a project where it was dropped.
+ * that put a project where it was dropped. While pages are still arriving,
+ * only the first possible group is settled, and only its rows dated before the
+ * last one loaded.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -30,6 +32,7 @@ import {
   parseGrouping,
   parseOrdering,
   resolveDisplay,
+  settledGroups,
   sortProjects,
   withinClosedWindow,
   withinLeadTeams,
@@ -860,5 +863,80 @@ describe('member and date groups', () => {
     expect(parseGrouping('start_date')).toBe('start_date');
     expect(parseDisplayField('rows', 'target_date')).toBe('target_date');
     expect(parseDisplayField('group', 'members')).toBeUndefined();
+  });
+});
+
+describe('settledGroups', () => {
+  const loaded = [
+    project({
+      project_id: 'a',
+      name: 'First',
+      status: 'in_progress',
+      target_date: '2026-10-01',
+    }),
+    project({
+      project_id: 'b',
+      name: 'Second',
+      status: 'planned',
+      target_date: '2026-10-02',
+    }),
+    project({
+      project_id: 'c',
+      name: 'Third',
+      status: 'in_progress',
+      target_date: '2026-10-03',
+    }),
+  ];
+  const possible = groupProjects([], 'status', [], [], { keepEmpty: true });
+
+  /** The settled groups of the given rows under the status grouping. */
+  const settle = (
+    rows: ProjectRead[],
+    ordering: 'target' | 'name' = 'target'
+  ) =>
+    settledGroups({
+      groups: groupProjects(sortProjects(rows, ordering), 'status', [], []),
+      possible,
+      loaded: rows,
+      ordering,
+    });
+
+  it('keeps the first group and holds back the last date loaded', () => {
+    const settled = settle(loaded);
+
+    expect(settled.map((group) => group.label)).toEqual(['In progress']);
+    expect(settled.flatMap((group) => names(group.rows))).toEqual(['First']);
+  });
+
+  it('settles every dated row once undated ones arrive, and no undated one', () => {
+    const settled = settle([
+      ...loaded,
+      project({ project_id: 'd', name: 'Someday', status: 'in_progress' }),
+    ]);
+
+    expect(settled.flatMap((group) => names(group.rows))).toEqual([
+      'First',
+      'Third',
+    ]);
+  });
+
+  it('draws nothing while the first possible group has no rows', () => {
+    expect(settle(loaded.slice(1, 2))).toEqual([]);
+    expect(
+      settle(loaded.map((row) => ({ ...row, status: 'planned' as const })))
+    ).toEqual([]);
+  });
+
+  it('draws nothing in another order, or when rows came out of date order', () => {
+    expect(settle(loaded, 'name')).toEqual([]);
+    expect(settle([...loaded].reverse())).toEqual([]);
+  });
+
+  it('draws nothing under a grouping whose groups are not known yet', () => {
+    const groups = groupProjects(loaded, 'lead', [], []);
+
+    expect(
+      settledGroups({ groups, possible: groups, loaded, ordering: 'target' })
+    ).toEqual([]);
   });
 });

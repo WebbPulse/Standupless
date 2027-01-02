@@ -20,12 +20,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Literal
+from uuid import uuid4
 
 from boto3.dynamodb.conditions import Attr, Key
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from webbpulse.dynamodb import ConditionFailed, Repository
 
 from app.common.db.dynamo.base import as_item, utc_now
+from app.common.db.dynamo.leased_markers import LeasedMarkers, attempts_of
 
 DUE_PARTITION = "issue_reminder#due"
 
@@ -110,7 +112,7 @@ class IssueReminder(BaseModel):
 
 
 class DueReminder(BaseModel):
-    """One due marker the scheduled tick hands to delivery."""
+    """One due marker the scheduled tick hands to delivery, with the token this read would claim it under."""
 
     workspace_id: str
     user_id: str
@@ -118,6 +120,8 @@ class DueReminder(BaseModel):
     entity_id: str
     remind_at: datetime
     marker: str
+    attempts: int = 0
+    claim_token: str = Field(default_factory=lambda: uuid4().hex)
 
     @model_validator(mode="before")
     @classmethod
@@ -142,6 +146,7 @@ class IssueReminderStore:
     def __init__(self, repository: Repository) -> None:
         """Share the `inbox` table's package repository."""
         self._repository = repository
+        self._markers = LeasedMarkers(repository)
 
     def get(self, workspace_id: str, user_id: str, entity_id: str, entity_type: str = "issue") -> IssueReminder | None:
         """One member's pending reminder on one subject, an issue unless `entity_type` says otherwise, or `None`."""
@@ -230,11 +235,12 @@ class IssueReminderStore:
         return True
 
     def due(self, cutoff: datetime, *, limit: int) -> list[DueReminder]:
-        """The oldest reminders due at or before `cutoff`, at most `limit` of them."""
-        page = self._repository.query(
-            Key("ws_user").eq(DUE_PARTITION) & Key("notification_id").lte(f"{_stamp(cutoff)}~"),
-            limit=limit,
-            consistent=True,
+        """The oldest reminders due at or before `cutoff` and not claimed then, at most `limit` of them.
+
+        One waiting to be retried is passed over, so it never keeps a newer one out.
+        """
+        items = self._markers.ready(
+            Key("ws_user").eq(DUE_PARTITION) & Key("notification_id").lte(f"{_stamp(cutoff)}~"), cutoff, limit=limit
         )
         return [
             DueReminder.model_validate(
@@ -246,48 +252,38 @@ class IssueReminderStore:
                     "entity_id": str(item.get("entity_id") or ""),
                     "remind_at": datetime.fromisoformat(str(item["remind_at"])),
                     "marker": str(item["notification_id"]),
+                    "attempts": attempts_of(item),
                 }
             )
-            for item in page.items
+            for item in items
         ]
 
-    def claim(self, due: DueReminder) -> bool:
-        """Take one due marker for this tick, answering whether it was still there.
+    def claim(self, due: DueReminder, now: datetime | None = None) -> bool:
+        """Lease one due marker to this tick, answering whether it was free to take.
 
-        The conditional delete keeps two overlapping ticks from delivering the
-        same reminder twice.
+        The lease keeps two overlapping ticks from delivering the same reminder
+        twice. The marker stays until `finish`, so a tick killed in between is
+        retried once the lease runs out.
         """
-        try:
-            self._repository.delete(
-                {"ws_user": DUE_PARTITION, "notification_id": due.marker},
-                condition=Attr("notification_id").exists(),
-            )
-        except ConditionFailed:
-            return False
-        return True
+        return self._markers.claim(self._marker_key(due), due.claim_token, now or utc_now(), due.attempts)
 
-    def release(self, due: DueReminder) -> None:
-        """Put a claimed marker back, so a delivery that failed is retried on the next tick."""
-        self._repository.put(
-            {
-                "ws_user": DUE_PARTITION,
-                "notification_id": due.marker,
-                "workspace_id": due.workspace_id,
-                "user_id": due.user_id,
-                "issue_id": due.subject,
-                "entity_type": due.entity_type,
-                "entity_id": due.entity_id,
-                "remind_at": _stamp(due.remind_at),
-                "expires_at": _expiry(due.remind_at),
-            }
-        )
+    def set_aside(self, due: DueReminder, now: datetime) -> bool:
+        """Stop retrying a reminder that is out of attempts, answering whether this call did so.
 
-    def finish(self, due: DueReminder) -> bool:
-        """Drop the pending row a delivered marker stood for, unless it was reset meanwhile.
+        The pending row stays until its TTL, so the member still sees it and may set it again.
+        """
+        return self._markers.set_aside(self._marker_key(due), now)
 
-        The delete is conditional on the row still being due at the delivered
-        moment, so a member who moved the reminder while it was being delivered
-        keeps the new one.
+    def _marker_key(self, due: DueReminder) -> dict[str, str]:
+        """The primary key of one due marker."""
+        return {"ws_user": DUE_PARTITION, "notification_id": due.marker}
+
+    def finish(self, due: DueReminder) -> None:
+        """Drop a handled reminder: its pending row, unless it was reset meanwhile, then its marker.
+
+        The row's delete is conditional on it still being due at the handled moment,
+        so a member who moved the reminder while it was being delivered keeps the new
+        one. The marker goes last, so a tick killed in between handles it again.
         """
         try:
             self._repository.delete(
@@ -295,8 +291,8 @@ class IssueReminderStore:
                 condition=Attr("remind_at").eq(_stamp(due.remind_at)),
             )
         except ConditionFailed:
-            return False
-        return True
+            pass
+        self._markers.finish(self._marker_key(due), due.claim_token)
 
     def delete_all(self, workspace_id: str, user_id: str) -> int:
         """Delete every reminder of one member in one workspace, markers included, for the purges."""

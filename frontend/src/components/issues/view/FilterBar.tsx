@@ -100,7 +100,7 @@ import {
   TRIAGE_STATUS_ID,
   TRIAGE_STATUS_NAME,
 } from '../../../lib/triageStatus';
-import { cn, Input } from '@webbpulse/ui';
+import { cn, DateInput, Input } from '@webbpulse/ui';
 import { isApplePlatform } from '../../../lib/platform';
 import type { LinkType } from '../../../types/Api';
 import { estimateChoices } from '../../../lib/validation';
@@ -800,13 +800,11 @@ const DateList: React.FC<{
       footer={
         <label className="flex items-center gap-2 border-t border-line px-2 py-2 text-xs text-text-muted">
           Custom date
-          <Input
-            type="date"
+          <DateInput
             aria-label={`${FILTER_LABELS[field]} ${op} date`}
             className="flex-1"
             value={held === undefined ? '' : resolveDayBound(held)}
-            onChange={(event) => {
-              const day = event.target.value;
+            onValueChange={(day) => {
               if (day !== '') onChange(setDateBound(filters, field, op, day));
             }}
           />

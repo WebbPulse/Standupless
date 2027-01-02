@@ -223,6 +223,47 @@ def test_a_caller_that_does_not_ask_gets_every_team_s_full_lists(
     assert rebuilt == listing
 
 
+def test_a_hidden_workspace_label_group_hides_its_labels_in_the_team_and_its_sub_team(
+    repositories: Any, client: TestClient, workspace: str
+) -> None:
+    """A label no override names is still answered as hidden when an override hides the group it is in."""
+    sign_in(client, OWNER)
+    base = f"/api/workspaces/{workspace}"
+    group = client.post(f"{base}/labels", json={"name": "Area", "color": "#112233", "is_group": True}).json()
+    inside = client.post(f"{base}/labels", json={"name": "Web", "color": "#112233", "parent_id": group["id"]}).json()
+    assert inside["parent_id"] == group["id"]
+    hidden = client.patch(f"{base}/teams/{PARENT}/labels/{group['id']}/override", json={"hidden": True})
+    assert hidden.status_code == 200, hidden.text
+
+    sent = {team["team_id"]: team for team in _body(client)["teams"]}
+    for team_id in (PARENT, CHILD):
+        assert {group["id"], inside["id"]} <= set(sent[team_id]["hidden_label_ids"])
+        listed = client.get(f"{base}/teams/{team_id}/labels").json()["labels"]
+        assert _listing(client)[team_id]["labels"] == listed
+    assert sent[VAULT]["hidden_label_ids"] == []
+
+
+def test_only_the_workspace_rows_a_team_changes_are_resolved_for_it(repositories: Any, workspace: str) -> None:
+    """Asked for the changes, a team's lists hold the full lists' rows minus the ones it reads as the workspace does."""
+    teams = [PARENT, CHILD, VAULT]
+    full = repositories.team_config.list_workspace_workflows(workspace, teams)
+    changed = repositories.team_config.list_workspace_workflows(workspace, teams, changed_only=True)
+
+    assert changed.workspace == full.workspace
+    for team_id in teams:
+        for kind, key in (("statuses", "status_id"), ("labels", "label_id")):
+            shared = {getattr(row, key): row for row in getattr(full.workspace, kind)}
+            kept = getattr(changed.teams[team_id], kind)
+            kept_ids = {getattr(row, key) for row in kept}
+            every = getattr(full.teams[team_id], kind)
+            assert kept == [row for row in every if getattr(row, key) in kept_ids]
+            for row in every:
+                if getattr(row, key) not in kept_ids:
+                    assert row.model_copy(update={"team_id": ""}) == shared[getattr(row, key)]
+    assert [row.name for row in changed.teams[VAULT].labels if row.scope == "workspace"] == []
+    assert [row.name for row in changed.teams[CHILD].statuses if row.scope == "workspace"] == ["Code review"]
+
+
 def test_the_two_shapes_carry_their_own_etags(client: TestClient, workspace: str) -> None:
     """A tag held for one shape never answers a 304 for the other."""
     sign_in(client, OWNER)

@@ -70,7 +70,7 @@ locals {
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.98.0"
+  version = "2.110.0"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"
@@ -89,6 +89,10 @@ module "frontend" {
   api_origin = local.same_origin_api ? {
     domain_name = "api.${local.domain_name}"
   } : null
+
+  api_origin_custom_headers = local.same_origin_api ? {
+    (local.origin_verify_header) = random_password.origin_verify[0].result
+  } : {}
 
   origin_request_policy_id = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
 

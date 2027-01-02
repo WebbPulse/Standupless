@@ -48,7 +48,7 @@ def revoke_account_access(repositories: "Repositories", user_id: str) -> Revocat
             failed.append(name)
             _log.exception(
                 "An account deletion could not revoke one kind of credential.",
-                extra={"event": "account.deletion.revoke_failed", "user_id": user_id, "credential": name},
+                extra={"event": "account.deletion.revoke_failed", "user_id": user_id, "credential_kind": name},
             )
             return 0
 

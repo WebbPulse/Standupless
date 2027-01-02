@@ -8,8 +8,9 @@ rather than a partition read with a filter behind it.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
-from typing import Any, Iterator, Literal, Mapping, get_args
+from typing import Any, Iterable, Iterator, Literal, Mapping, get_args
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
@@ -51,9 +52,13 @@ def personal_view_key(owner_id: str, view_id: str) -> str:
     return f"user#{owner_id}#view#{view_id}"
 
 
+TEAM_VIEWS_PREFIX = "team#"
+"""The sort key prefix every team view of the workspace shares, whatever its team."""
+
+
 def team_view_key(team_id: str, view_id: str) -> str:
     """The sort key of one team's shared view."""
-    return f"team#{team_id}#view#{view_id}"
+    return f"{team_view_prefix(team_id)}{view_id}"
 
 
 def workspace_view_key(view_id: str) -> str:
@@ -81,7 +86,7 @@ def personal_view_prefix(owner_id: str) -> str:
 
 def team_view_prefix(team_id: str) -> str:
     """The sort key prefix every view of one team shares."""
-    return f"team#{team_id}#view#"
+    return f"{TEAM_VIEWS_PREFIX}{team_id}{VIEW_KEY_MARKER}"
 
 
 def view_key_for(owner_id: str, team_id: str | None, view_id: str, *, shared: bool = False) -> str:
@@ -609,6 +614,37 @@ class ViewRepository(DashboardRows):
     def list_for_team(self, workspace_id: str, team_id: str, *, limit: int = 200) -> list[SavedView]:
         """Every shared view of one team, oldest first."""
         return self._list(workspace_id, team_view_prefix(team_id), limit)
+
+    def list_for_teams(self, workspace_id: str, team_ids: Iterable[str], *, limit: int = 200) -> list[SavedView]:
+        """Every shared view of each named team, from one read however many teams are named.
+
+        The read covers the team views of the whole workspace and keeps only the
+        named teams' rows, so a caller names exactly the teams it may answer for.
+        One team is read under its own prefix instead.
+
+        Args:
+            workspace_id: The workspace the teams belong to.
+            team_ids: The teams whose views are wanted.
+            limit: The most views answered for any one team, its oldest.
+
+        Returns:
+            The named teams' views, grouped by team.
+        """
+        wanted = dict.fromkeys(team_ids)
+        if not workspace_id or not wanted:
+            return []
+        if len(wanted) == 1:
+            return self.list_for_team(workspace_id, next(iter(wanted)), limit=limit)
+        taken: Counter[str] = Counter()
+        rows: list[SavedView] = []
+        for item in self._repository.iter_query(
+            Key("workspace_id").eq(workspace_id) & Key("view_key").begins_with(TEAM_VIEWS_PREFIX), page_size=None
+        ):
+            team_id, marker, _ = str(item["view_key"]).removeprefix(TEAM_VIEWS_PREFIX).partition(VIEW_KEY_MARKER)
+            if marker and team_id in wanted and taken[team_id] < limit:
+                taken[team_id] += 1
+                rows.append(SavedView.model_validate(dict(item)))
+        return rows
 
     def list_workspace(self, workspace_id: str, *, limit: int = 200) -> list[SavedView]:
         """Every view shared with the whole workspace, oldest first."""

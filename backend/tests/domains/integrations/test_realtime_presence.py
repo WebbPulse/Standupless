@@ -10,6 +10,8 @@ import json
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError
+from webbpulse.ratelimit import RateLimiter
 
 from app.common.db.dynamo.documents import Document, DocumentBody
 from app.common.db.dynamo.planning import Project, project_key
@@ -245,6 +247,26 @@ def test_messages_past_the_limit_are_dropped(repositories: Any, issues: None, mo
 
     assert send(repositories, FakeSender(), "c-1") == {"statusCode": 429}
     assert repositories.realtime_presence.list_for_entity(WORKSPACE, "issue", ISSUE) == []
+
+
+def test_presence_is_stored_when_the_rate_limiter_cannot_count(
+    repositories: Any, issues: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A limiter outage must not hide viewers, so an uncountable message is served."""
+    counted: list[bool] = []
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        """Raise what a counter write against an unreachable table raises."""
+        counted.append(True)
+        raise ClientError({"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}}, "UpdateItem")
+
+    connected(repositories, ("c-1", MEMBER))
+    monkeypatch.setattr(RateLimiter, "update", unavailable)
+
+    send(repositories, FakeSender(), "c-1")
+
+    assert counted
+    assert len(repositories.realtime_presence.list_for_entity(WORKSPACE, "issue", ISSUE)) == 1
 
 
 def _document(repositories: Any, parent_kind: str, parent_id: str) -> None:

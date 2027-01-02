@@ -164,7 +164,7 @@ import Menu, {
   MenuSeparator,
   MenuShortcut,
 } from '../ui/menu';
-import { Skeleton } from '../ui/skeleton';
+import { SidebarSkeleton } from '../ui/skeleton';
 import ThemeToggle from '../ui/theme-toggle';
 import { TruncatedText } from '../ui/truncated-text';
 import InboxBadge from '../views/InboxBadge';
@@ -1284,8 +1284,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   aria-label="Loading teams"
                   className="space-y-2 px-2 py-1.5"
                 >
-                  <Skeleton className="h-3 w-3/5" />
-                  <Skeleton className="h-3 w-2/5" />
+                  <SidebarSkeleton className="h-3 w-3/5" />
+                  <SidebarSkeleton className="h-3 w-2/5" />
                 </div>
               )}
               {rows.length === 0 && teams !== null && !createTeam.canCreate && (

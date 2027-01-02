@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { NONE, type OrderedIssueRead } from '../api/issues';
 import type { SavedViewDisplayRead } from '../api/views';
-import type { MilestoneRead } from '../types/Api';
+import type { MilestoneRead, StatusRead } from '../types/Api';
 import {
   changeIsNoop,
   applyChange,
@@ -565,6 +565,29 @@ describe('grouping', () => {
       ['Todo', 2],
       ['Done', 1],
     ]);
+  });
+
+  it('orders status groups at one position by name, whichever team is read first', () => {
+    const building: StatusRead = {
+      id: 'st-building',
+      name: 'Building',
+      category: 'started',
+      position: 40,
+    };
+    const waiting: StatusRead = { ...building, id: 'st-wait', name: 'Waiting' };
+    const labels = (statuses: StatusRead[]): string[] =>
+      groupIssues(
+        [
+          issue({ id: 'a', status_id: 'st-wait' }),
+          issue({ id: 'b', status_id: 'st-building' }),
+        ],
+        'status',
+        { ...context, statuses },
+        false
+      ).map((group) => group.label);
+
+    expect(labels([waiting, building])).toEqual(['Building', 'Waiting']);
+    expect(labels([building, waiting])).toEqual(['Building', 'Waiting']);
   });
 
   it('leads a status grouping with the issues waiting in triage', () => {

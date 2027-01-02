@@ -8,7 +8,8 @@
  * Stripe, so each button asks the API for a URL and sends the browser there;
  * the plan itself changes when Stripe's webhook lands, not on the way back.
  * A workspace on an internal comp grant shows that plan as complimentary and is
- * offered neither Checkout nor the portal for it.
+ * offered neither Checkout nor the portal for it. The mobile apps show the plan
+ * and its limits only, with no price and no way to buy or manage a plan.
  */
 
 import React, { useCallback, useState } from 'react';
@@ -46,6 +47,7 @@ import {
 import { canManageMembers } from '../../lib/capabilities';
 import { cn } from '@webbpulse/ui';
 import { errorMessage } from '../../lib/errors';
+import { usePurchasesOffered } from '../../lib/purchases';
 import { LOOKUP_POLL_MS } from '../../lib/polling';
 import { billingKey, storageUsageKey } from '../../lib/queryKeys';
 import type {
@@ -92,6 +94,7 @@ const CurrentPlan: React.FC<{
   busy: boolean;
   onManage: () => void;
 }> = ({ billing, canManage, busy, onManage }) => {
+  const offered = usePurchasesOffered();
   const comped = isComped(billing);
   const status = comped
     ? 'Complimentary'
@@ -115,7 +118,8 @@ const CurrentPlan: React.FC<{
           title="Plan"
           description="What this workspace is on and what it is billed for."
         />
-        {canManage &&
+        {offered &&
+          canManage &&
           !comped &&
           billing.billing_enabled &&
           billing.has_billing_account && (
@@ -349,7 +353,8 @@ const BillingSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const workspaceId = workspace?.id ?? null;
   const canManage = canManageMembers(workspace?.role);
-  const outcome = checkoutOutcome(params.get('checkout'));
+  const offered = usePurchasesOffered();
+  const outcome = offered ? checkoutOutcome(params.get('checkout')) : null;
 
   const auth = useQueryAuth();
   const billingRead = usePolledQuery(
@@ -439,16 +444,16 @@ const BillingSettings: React.FC = () => {
               onManage={manage}
             />
             <Usage billing={billing} storage={storage} />
-            {onFree && !billing.billing_enabled && (
+            {offered && onFree && !billing.billing_enabled && (
               <p className="rounded-md border border-line px-4 py-3 text-sm text-text-muted">
                 Paid plans are not on sale yet. Until they are, the free plan
                 keeps its higher preview limits.
               </p>
             )}
-            {onFree && billing.billing_enabled && canManage && (
+            {offered && onFree && billing.billing_enabled && canManage && (
               <Plans billing={billing} busy={busy} onUpgrade={upgrade} />
             )}
-            {onFree && billing.billing_enabled && !canManage && (
+            {offered && onFree && billing.billing_enabled && !canManage && (
               <p className="text-sm text-text-muted">
                 A workspace owner or admin can upgrade the plan.
               </p>

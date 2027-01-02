@@ -13,9 +13,12 @@ from typing import Any, Iterator
 import pytest
 from fastapi.testclient import TestClient
 from webbpulse.events import EventEnvelope
+from webbpulse.identity.api_keys import mint
 from webbpulse.identity.share_tokens import mint_share_token
 
 from app.common import team_purge
+from app.common.alert_integrations import integration_subject
+from app.common.api.dependencies.authz import ALERT_INTEGRATION_KEY_KIND
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from app.common.db.dynamo.activity import build_activity
@@ -27,6 +30,7 @@ from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import Cycle, Project, ProjectMilestone, cycle_key, milestone_key, project_key
 from app.common.db.dynamo.reactions import build_reaction
 from app.common.db.dynamo.share_links import ShareLinkView, share_capability
+from app.common.db.dynamo.team_alert_integrations import AlertIntegration, integration_key
 from app.common.db.dynamo.views import SavedView, team_view_key
 from app.domains.discussion.consumers import purge as discussion_purge
 from app.domains.integrations.consumers import purge as integrations_purge
@@ -34,6 +38,7 @@ from app.domains.issues.consumers import purge as issues_purge
 from app.domains.planning.consumers import purge as planning_purge
 from app.domains.teams.consumers import purge as teams_purge
 from app.domains.views.consumers import purge as views_purge
+from tests.common.purge_grants import assert_within_grants, recorded_purge_access
 from tests.domains.helpers import OWNER, make_team, make_workspace, sign_in
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -62,6 +67,14 @@ def record(stage: str, *, team_id: str = TEAM, cursor: int = 0) -> dict[str, Any
         scope=WORKSPACE,
     )
     return {"body": envelope.to_json()}
+
+
+@pytest.fixture(autouse=True)
+def stays_within_its_grants(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fail any test in which a purge stage makes a call its role does not allow."""
+    with recorded_purge_access(monkeypatch) as used:
+        yield
+    assert_within_grants(used)
 
 
 @pytest.fixture
@@ -418,3 +431,39 @@ def test_a_replayed_chain_after_the_purge_is_a_no_op(repositories: Any, sent: li
 
     assert step_calls == []
     assert sent == []
+
+
+def test_a_purged_team_loses_its_alert_integration_keys(
+    repositories: Any, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """The teams stage revokes each integration's key, which its role must be allowed to do."""
+    make_workspace(repositories, WORKSPACE, "acme", OWNER)
+    make_team(repositories, WORKSPACE, TEAM, "ABC")
+    minted = mint(
+        user_id=integration_subject(TEAM, "I1"),
+        tenant_id=WORKSPACE,
+        scopes=(),
+        name="Pager",
+        kind=ALERT_INTEGRATION_KEY_KIND,
+        created_by=OWNER,
+    )
+    repositories.api_keys.put(minted.record)
+    integration = AlertIntegration(
+        workspace_id=WORKSPACE,
+        config_key=integration_key(TEAM, "I1"),
+        integration_id="I1",
+        team_id=TEAM,
+        name="Pager",
+        default_policy_id="P1",
+        key_id=minted.record.key_id,
+        created_by=OWNER,
+    )
+    repositories.counters.transact_write([repositories.team_config.create_alert_integration_action(integration)])
+    repositories.teams.mark_deleting(WORKSPACE, TEAM)
+
+    team_purge.start(WORKSPACE, TEAM)
+    drain(repositories, sent)
+
+    revoked = repositories.api_keys.get_by_id(WORKSPACE, minted.record.key_id)
+    assert revoked is None or revoked.is_revoked
+    assert repositories.team_config.list_alert_integrations(WORKSPACE, TEAM) == []

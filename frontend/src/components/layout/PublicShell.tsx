@@ -24,6 +24,7 @@ import { Wordmark } from '../../brand';
 import { useAuth } from '../../hooks/useAuth';
 import { cn } from '@webbpulse/ui';
 import { isAppShell } from '../../lib/shell';
+import { PurchaseOnly } from '../billing/PurchaseOnly';
 import {
   CONTACT_PATH,
   DOWNLOAD_PATH,
@@ -82,9 +83,11 @@ export const PublicNav: React.FC = () => {
               {section.label}
             </Link>
           ))}
-          <Link to={PRICING_PATH} className={NAV_LINK}>
-            Pricing
-          </Link>
+          <PurchaseOnly>
+            <Link to={PRICING_PATH} className={NAV_LINK}>
+              Pricing
+            </Link>
+          </PurchaseOnly>
         </nav>
         <div className="ml-auto flex items-center gap-4">
           <span
@@ -185,11 +188,13 @@ export const PublicFooter: React.FC = () => {
                 </Link>
               </li>
             ))}
-            <li>
-              <Link to={PRICING_PATH} className={FOOTER_LINK}>
-                Pricing
-              </Link>
-            </li>
+            <PurchaseOnly>
+              <li>
+                <Link to={PRICING_PATH} className={FOOTER_LINK}>
+                  Pricing
+                </Link>
+              </li>
+            </PurchaseOnly>
             <li>
               <Link to={DOWNLOAD_PATH} className={FOOTER_LINK}>
                 Download

@@ -50,6 +50,7 @@ from app.common.issue_group_pages import GROUP_SORTS, group_page, group_status
 from app.common.issue_keyed_reads import project_rows
 from app.common.issue_keys import current_all
 from app.common.issue_mentions import record_issue_mentions
+from app.common.issue_outlines import outline_attributes
 from app.common.issue_person_reads import match_subscriptions, person_read
 from app.common.issue_privacy import issue_reader
 from app.common.issue_rules import (
@@ -360,6 +361,9 @@ def list_issues(
     reading stretches under `LIST_FILL_BUDGET` until it holds `limit` matches, so
     it comes back short with a cursor only when that bound stopped the walk.
 
+    The walk reads outlines of the issues it weighs where `outline_attributes`
+    allows it, and only the page's own issues in full; see `walk_page`.
+
     A status category filter reads the statuses of each team only once a row of
     that team is weighed, so a keyed read never pays for teams it finds nothing
     in. `team_categories` lets a caller share its own per-request lookup.
@@ -374,9 +378,11 @@ def list_issues(
 
     require_customer_list_reader(context, wanted.needs_customers, sort)
     wanted = resolve_issue_filter(repositories, context.workspace_id, teams, wanted, sort=sort)
-    person = person_read(repositories, context, wanted, subscribed, teams)
+    outline = outline_attributes(wanted, sort, limit)
+    person = person_read(repositories, context, wanted, subscribed, teams, outline, limit)
     if person.overflows and subscribed:
         wanted = match_subscriptions(repositories, context, wanted)
+        outline = outline_attributes(wanted, sort, limit)
     categories = team_categories or TeamCategories(repositories, context.workspace_id)
     needs_categories = wanted.needs_categories
 
@@ -455,6 +461,7 @@ def list_issues(
         last=unset_value(sort, wanted.customer_index) if reverse else None,
         completed_by_recency=completed_by_recency,
         fill=LIST_FILL_BUDGET,
+        outline=outline if keyed is None or person.outlined else None,
     )
 
 
@@ -464,12 +471,14 @@ def walk_teams(
     teams: list[str],
     start: tuple[int, int],
     budget: int,
+    outline: Optional[Collection[str]] = None,
 ) -> tuple[list[Issue], Optional[tuple[int, int]]]:
     """Read the named teams in turn, newest number first, until the budget is spent.
 
     `start` and the position answered are a team index and the number to read
     below in that team, 0 for its newest. The position is `None` once every team
-    has been read to its end.
+    has been read to its end. `outline` names the only attributes read of each
+    issue, or `None` for all of them.
     """
     team_index, below = start
     rows: list[Issue] = []
@@ -478,7 +487,7 @@ def walk_teams(
         if remaining <= 0:
             return current_all(repositories.teams, rows), (team_index, below)
         chunk = repositories.issues.read_team_newest(
-            workspace_id, teams[team_index], below=below or None, max_items=remaining
+            workspace_id, teams[team_index], below=below or None, max_items=remaining, attributes=outline
         )
         rows.extend(chunk)
         if len(chunk) < remaining:
@@ -506,6 +515,7 @@ def walk_page(
     completed_by_recency: bool = False,
     fill: Optional[FillBudget] = None,
     fills: Optional[Callable[[Issue], bool]] = None,
+    outline: Optional[Collection[str]] = None,
 ) -> tuple[list[Issue], Optional[str]]:
     """One page of the issues `keep` admits, in `key` order, and the next cursor.
 
@@ -531,23 +541,29 @@ def walk_page(
     stretch rereads exactly those issues and its order holds. `fills` narrows which
     kept issues count towards that limit, so weak matches in the first stretch do
     not end the walk before stronger ones further on are read.
+
+    `outline` names the only attributes the walk reads of each issue, which must
+    cover everything `keep`, `key` and `last` look at; `rows` must then be
+    outlines too. The page's issues are read in full before they are answered and
+    `keep` weighs them again, so an outline decides only which issues to read and
+    the place a page ends. One that changed or went away in between is left out.
     """
     position = resume_key(cursor, scope) or {}
     start = (_position(position, "t"), _position(position, "b"))
     offset = _position(position, "o")
-    mark = _decode_place(position.get("p"))
+    mark = decode_place(position.get("p"))
     step = budget or TEAM_SCAN_BUDGET
     stretch = _position(position, "r") or step
     end: Optional[tuple[int, int]] = None
     if rows is None:
-        rows, end = walk_teams(repositories, workspace_id, teams, start, stretch)
+        rows, end = walk_teams(repositories, workspace_id, teams, start, stretch, outline)
     kept = [issue for issue in rows if keep(issue)]
     if fill is not None and offset == 0 and mark is None:
         deadline = time.monotonic() + fill.seconds
         filled = sum(1 for issue in kept if fills is None or fills(issue))
         while end is not None and filled < limit and stretch < fill.rows and time.monotonic() < deadline:
             grow = min(step, fill.rows - stretch)
-            more, end = walk_teams(repositories, workspace_id, teams, end, grow)
+            more, end = walk_teams(repositories, workspace_id, teams, end, grow, outline)
             stretch += grow
             admitted = [issue for issue in more if keep(issue)]
             kept.extend(admitted)
@@ -557,11 +573,11 @@ def walk_page(
         ordered = [issue for issue in ordered if not last(issue)] + [issue for issue in ordered if last(issue)]
     if completed_by_recency:
         ordered = closed_by_recency(ordered)
-    placed = _Placing(key=key, descending=descending, last=last, completed_by_recency=completed_by_recency)
+    placed = Placing(key=key, descending=descending, last=last, completed_by_recency=completed_by_recency)
     begin = placed.index_after(ordered, mark) if mark is not None else offset
     window_rows = ordered[begin : begin + limit]
     if window_rows and begin + len(window_rows) < len(ordered):
-        resume = {"t": start[0], "b": start[1], "p": _encode_place(placed.place(window_rows[-1]))}
+        resume = {"t": start[0], "b": start[1], "p": encode_place(placed.place(window_rows[-1]))}
         if stretch != step:
             resume["r"] = stretch
         next_cursor = encode_start_key(resume, scope=scope)
@@ -569,7 +585,32 @@ def walk_page(
         next_cursor = encode_start_key({"t": end[0], "b": end[1], "o": 0}, scope=scope)
     else:
         next_cursor = None
+    if outline is not None:
+        window_rows = _in_full(repositories, workspace_id, window_rows, keep)
     return window_rows, next_cursor
+
+
+def _in_full(
+    repositories: Repositories, workspace_id: str, outlines: list[Issue], keep: Callable[[Issue], bool]
+) -> list[Issue]:
+    """The whole issues behind a page of outlines, in the page's order, each weighed again by `keep`.
+
+    Args:
+        repositories: The request's repository bundle.
+        workspace_id: The workspace listed.
+        outlines: The page's issues as the walk read them.
+        keep: Whether the caller may read an issue and the filter admits it.
+
+    Returns:
+        The issues still in the team they were walked in and still admitted.
+    """
+    found = repositories.issues.get_many(workspace_id, [issue.issue_id for issue in outlines])
+    whole = [
+        found[issue.issue_id]
+        for issue in outlines
+        if issue.issue_id in found and found[issue.issue_id].team_id == issue.team_id
+    ]
+    return [issue for issue in current_all(repositories.teams, whole) if keep(issue)]
 
 
 def _position(payload: dict[str, Any], name: str) -> int:
@@ -597,7 +638,7 @@ CLOSED_SEGMENT = 2
 
 
 @dataclass(frozen=True)
-class _Placing:
+class Placing:
     """How one walk orders its matches, as places a cursor can record and resume strictly after.
 
     Attributes:
@@ -665,6 +706,34 @@ class _Placing:
             return 0
 
 
+def list_placing(
+    sort: str,
+    *,
+    reverse: bool = False,
+    completed_by_recency: bool = False,
+    ranks: Optional[StatusRanks] = None,
+    customers: Optional[CustomerIndex] = None,
+) -> Placing:
+    """How `list_issues` orders one list, for a caller that records places in that order itself.
+
+    Args:
+        sort: The list's sort.
+        reverse: Whether the sort runs the other way round.
+        completed_by_recency: Whether closed issues are listed last, newest closed first.
+        ranks: The board places the status sort climbs, unused by every other sort.
+        customers: The request counts the customer sorts read.
+
+    Returns:
+        The places of the list's order.
+    """
+    return Placing(
+        key=sort_key(sort, ranks, customers),
+        descending=descending(sort) != reverse,
+        last=unset_value(sort, customers) if reverse else None,
+        completed_by_recency=completed_by_recency,
+    )
+
+
 def _plain(value: Any) -> PlainValue:
     """One sort key value as plain JSON, tagging the types JSON cannot hold.
 
@@ -713,7 +782,7 @@ def _thawed(value: PlainValue) -> Any:
     return value
 
 
-def _encode_place(place: Place) -> str:
+def encode_place(place: Place) -> str:
     """A place as the text a walk cursor carries.
 
     Args:
@@ -725,7 +794,7 @@ def _encode_place(place: Place) -> str:
     return json.dumps([place[0], _plain(place[1])], separators=(",", ":"))
 
 
-def _decode_place(raw: object) -> Optional[Place]:
+def decode_place(raw: object) -> Optional[Place]:
     """A place back from a walk cursor, or `None` when the cursor holds none it can use.
 
     Args:

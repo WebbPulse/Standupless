@@ -596,19 +596,18 @@ def _status(client: TestClient, workspace: str, amr: list[str]) -> int:
     return client.get(f"/api/workspaces/{workspace}").status_code
 
 
-def test_an_apple_sign_in_is_recorded_as_apple() -> None:
+def test_an_apple_sign_in_is_recorded_as_apple(monkeypatch: pytest.MonkeyPatch) -> None:
     """The identity package's own OAuth login, not a claim written by hand, reads back as Apple."""
     from webbpulse.identity.flows import IdentityFlows
 
     from app.common.api.dependencies.authz import sign_in_method_of
 
     issued: dict[str, Any] = {}
-    flow = SimpleNamespace(
-        _hooks=SimpleNamespace(may_authenticate=lambda user: None),
-        _challenge_for=lambda user, amr: None,
-        _issue=lambda user, **kwargs: issued.update(kwargs),
-    )
-    IdentityFlows.issue_for_oauth(cast(Any, flow), {"id": MEMBER}, provider="apple")
+    flows = IdentityFlows.__new__(IdentityFlows)
+    monkeypatch.setattr(flows, "_hooks", SimpleNamespace(may_authenticate=lambda user: None), raising=False)
+    monkeypatch.setattr(flows, "_challenge_for", lambda user, amr: None)
+    monkeypatch.setattr(flows, "_issue", lambda user, **kwargs: issued.update(kwargs))
+    flows.issue_for_oauth({"id": MEMBER}, provider="apple")
     assert sign_in_method_of({"sub": MEMBER, "amr": issued["amr"]}) == "apple"
 
 
