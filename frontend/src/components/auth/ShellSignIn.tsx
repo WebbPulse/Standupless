@@ -15,6 +15,7 @@ import { isDesktopHandoffCallback } from '@webbpulse/auth';
 import { useAuthClient } from '@webbpulse/auth/react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { desktopHandoffSchemes } from '../../config/app';
+import { useRestoreFailure } from '../../hooks/useRestoreFailure';
 import {
   describeDesktopHandoffFailure,
   desktopBridge,
@@ -25,6 +26,7 @@ import {
   watchMobileBrowserClosed,
 } from '../../lib/mobileHandoff';
 import { isMobileShell } from '../../lib/mobile';
+import { SESSION_NOT_RESTORED } from '../../lib/passkeyMfa';
 import { DESKTOP_HANDOFF_FAILED_PARAM } from '../../lib/paths';
 import AuthLayout from '../../pages/authentication/AuthLayout';
 import AuthSubmitButton from '../../pages/authentication/AuthSubmitButton';
@@ -49,6 +51,7 @@ export interface ShellSignInProps {
 /** Sends a signed out person to the browser and waits for them to come back. */
 const ShellSignIn: React.FC<ShellSignInProps> = ({ start }) => {
   const client = useAuthClient();
+  const restore = useRestoreFailure();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [started, setStarted] = useState(false);
@@ -58,7 +61,8 @@ const ShellSignIn: React.FC<ShellSignInProps> = ({ start }) => {
   const failure = describeDesktopHandoffFailure(
     searchParams.get(DESKTOP_HANDOFF_FAILED_PARAM)
   );
-  const message = failure ?? localError;
+  const message =
+    failure ?? localError ?? (restore.failed ? SESSION_NOT_RESTORED : null);
   const waiting = started && message === null;
   const completeSignInLink = desktopBridge()?.completeSignInLink;
 
@@ -72,6 +76,7 @@ const ShellSignIn: React.FC<ShellSignInProps> = ({ start }) => {
   /** Opens the browser, then finishes when it answered with the callback. */
   const openBrowser = async () => {
     setLocalError(null);
+    restore.dismiss();
     setStarted(true);
     if (searchParams.has(DESKTOP_HANDOFF_FAILED_PARAM)) {
       const next = new URLSearchParams(searchParams);

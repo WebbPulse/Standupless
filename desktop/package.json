@@ -23,8 +23,8 @@
     "dist": "npm run build && electron-builder --config electron-builder.config.cjs"
   },
   "dependencies": {
-    "@webbpulse/api-client": "0.38.0",
-    "@webbpulse/auth": "0.45.2",
+    "@webbpulse/api-client": "0.39.0",
+    "@webbpulse/auth": "0.46.0",
     "electron-updater": "6.8.11"
   },
   "devDependencies": {

@@ -34,10 +34,12 @@ import Field from '../../components/ui/field';
 import TextLink, { LINK_CLASS } from '../../components/ui/link';
 import { userAuth } from '../../contexts/userAuth';
 import { useAuth } from '../../hooks/useAuth';
+import { useRestoreFailure } from '../../hooks/useRestoreFailure';
 import { authorizeReturn, loginReturnFor } from '../../lib/authorizeReturn';
 import { errorMessage } from '../../lib/errors';
 import {
   describeSignInFailure,
+  SESSION_NOT_RESTORED,
   type SignInAttempt,
 } from '../../lib/passkeyMfa';
 import {
@@ -81,6 +83,7 @@ const Login: React.FC = () => {
   );
   const returnTo = safeReturnPath(searchParams.get('returnTo'), '/workspaces');
   const { login: seedUser, checkAuthStatus } = useAuth();
+  const restore = useRestoreFailure();
 
   /**
    * Finishes a sign in that already succeeded on the server, fetching the user
@@ -120,7 +123,8 @@ const Login: React.FC = () => {
       error: flow.error,
       message: flow.message,
       canUseCode: offersCode,
-    });
+    }) ??
+    (restore.failed ? SESSION_NOT_RESTORED : null);
 
   /**
    * Moves to the second leg of a challenge issued outside the form. `null`
@@ -133,6 +137,7 @@ const Login: React.FC = () => {
   ) => {
     setCode('');
     setError(null);
+    restore.dismiss();
     flow.beginSecondFactor({ ticket, factors });
   };
 
@@ -201,6 +206,7 @@ const Login: React.FC = () => {
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
+    restore.dismiss();
 
     if (ssoMode && secondLeg === null) {
       await handleSsoSubmit();

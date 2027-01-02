@@ -28,6 +28,20 @@ describe('describeSignInFailure', () => {
     ).toBe('That email address and password did not match an account.');
   });
 
+  it.each(['password', 'code'] as const)(
+    'does not blame the %s when the sign in failed for another reason',
+    (attempt) => {
+      expect(
+        describeSignInFailure({
+          attempt,
+          error: null,
+          message: 'The account is unknown.',
+          canUseCode: true,
+        })
+      ).toBe('Sign-in could not be completed. Try again.');
+    }
+  );
+
   it('asks for another code after a refused code', () => {
     expect(
       describeSignInFailure({
