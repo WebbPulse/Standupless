@@ -23,7 +23,15 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import IssueLink, Repository_, WebhookDelivery, WebhookEndpoint
-from app.common.db.dynamo.team_config import DEFAULT_TRANSITIONS, TRIGGERS, Transition, new_config_id, transition_key
+from app.common.db.dynamo.team_config import (
+    DEFAULT_TRANSITIONS,
+    FINISHED_CATEGORIES,
+    RELEASE_HELD_TRIGGER,
+    TRIGGERS,
+    Transition,
+    new_config_id,
+    transition_key,
+)
 from app.domains.integrations.pr_stacks import StackPosition, stack_positions
 from app.domains.integrations.schemas.integrations import (
     CiState,
@@ -340,14 +348,36 @@ def effective_transitions(
 
     Stored rules replace the defaults entirely rather than merging with them, so a
     team that deliberately disabled the merge transition does not get it back
-    because a default exists for that trigger.
+    because a default exists for that trigger. A `release_held` rule is the
+    exception: it is optional and has no default, so a team that stores nothing
+    else keeps the defaults beside it.
     """
-    if stored:
-        ordered = sorted(
+    ordered = [
+        transition_read(row)
+        for row in sorted(
             stored, key=lambda row: (TRIGGERS.index(row.trigger), bool(row.branch_pattern), row.branch_pattern)
         )
-        return [transition_read(row) for row in ordered]
-    return default_transitions(team_id, statuses)
+    ]
+    if all(row.trigger == RELEASE_HELD_TRIGGER for row in stored):
+        return [*default_transitions(team_id, statuses), *ordered]
+    return ordered
+
+
+def check_release_held_status(trigger: str, status_id: str | None, statuses: Iterable[Any]) -> None:
+    """Refuse a `release_held` rule that would finish the issue the release left open.
+
+    Args:
+        trigger: The rule's trigger; any other trigger passes.
+        status_id: The status the rule moves to, `None` for a rule that moves nothing.
+        statuses: The team's statuses.
+
+    Raises:
+        HTTPException: 422 when the status is completed or cancelled.
+    """
+    if trigger != RELEASE_HELD_TRIGGER or not status_id:
+        return
+    if any(row.status_id == status_id and row.category in FINISHED_CATEGORIES for row in statuses):
+        raise unprocessable("An issue a release leaves open can't move to a completed or cancelled status.")
 
 
 def new_transition(workspace_id: str, team_id: str, rule: TransitionCreate) -> Transition:
@@ -428,6 +458,7 @@ def replace_team_transitions(
         seen.add(key)
         if rule.status_id is not None and rule.status_id not in status_ids:
             raise unprocessable("The status does not belong to this team.")
+        check_release_held_status(rule.trigger, rule.status_id, statuses)
     before = current_transitions(repositories, workspace_id, team_id)
     rows = [new_transition(workspace_id, team_id, rule) for rule in rules]
     stored = repositories.team_config.replace_transitions(workspace_id, team_id, rows)

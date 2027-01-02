@@ -32,6 +32,8 @@ from app.common.core.config import settings
 from app.common.db.dynamo.activity import build_activity
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import IssueLink, PullRequestState, link_key, source_millis
+from app.common.db.dynamo.issues import IssueWriteConflict
+from app.common.db.dynamo.team_config import RELEASE_HELD_TRIGGER
 from app.common.issue_key_search import find_keys
 from app.common.issue_move import find_issue_by_number
 from app.common.issue_triage import accept_on_transition
@@ -1277,6 +1279,10 @@ def _apply_transition(
     into a cancelled status. One its team would refuse to accept, for want of a
     required priority or field, takes the status but stays in triage.
 
+    The `release_held` trigger is the one a team sets to send released but
+    unfinished work back, so it may move an issue backward, never into a finished
+    status.
+
     `closes_bare` is a link that finishes the issue only because the pull request
     named its key bare in its branch or title: it may take a stored rule into a
     completed status as a closing word does, but never the default rule, which
@@ -1317,11 +1323,18 @@ def _apply_transition(
             extra={"event": "integrations.transition_not_closing_skipped"},
         )
         return None
+    if trigger == RELEASE_HELD_TRIGGER and target_status is not None:
+        if target_status.category in linking.FINISHED_CATEGORIES:
+            return None
     if holds and trigger == "pr_merged" and not _held_merge_may_take(rule, statuses):
         return None
-    if target != issue.status_id and (
-        trigger in linking.FORWARD_ONLY_TRIGGERS
-        or _closing_pull_request_merged(repositories, workspace_id, issue.issue_id)
+    if (
+        target != issue.status_id
+        and trigger != RELEASE_HELD_TRIGGER
+        and (
+            trigger in linking.FORWARD_ONLY_TRIGGERS
+            or _closing_pull_request_merged(repositories, workspace_id, issue.issue_id)
+        )
     ):
         by_id = {status.status_id: status for status in statuses}
         if not linking.moves_forward(by_id.get(issue.status_id), by_id.get(target)):
@@ -1515,7 +1528,9 @@ def _note_release_hold(
     close. The issue is flagged with the release, which lists filter on, and an
     activity entry is added. The flag names its pull request and the merge's link
     is marked before the entry, so a redelivered webhook records nothing a second
-    time.
+    time. The delivery that sets the mark also moves the issue when the team has a
+    `release_held` rule. That move answers the hold and so clears the flag, and the
+    entry stays as the record of which release it was.
 
     Args:
         repositories: The repositories, for the team, its rules and the activity.
@@ -1559,7 +1574,62 @@ def _note_release_hold(
             to_value=pull_request,
         )
     )
+    _move_held_issue(repositories, workspace_id, issue, link_id=link_id, base_branch=base_branch, event_at=event_at)
     return True
+
+
+HELD_MOVE_ATTEMPTS = 3
+"""How often a held issue's move is tried when another write lands on the issue in between."""
+
+
+def _move_held_issue(
+    repositories: Repositories,
+    workspace_id: str,
+    issue: Any,
+    *,
+    link_id: str,
+    base_branch: str,
+    event_at: datetime,
+) -> None:
+    """Move an issue a release just held open to the status its team chose for that, if it chose one.
+
+    Called only by the delivery that set the link's release mark, so a redelivery
+    never moves the issue again. The issue is read afresh, since recording the hold
+    wrote to it, and is left alone when its status or team changed meanwhile. The
+    mark is already set by then, so a write conflict is tried again here rather
+    than by the queue; an issue that stays contended keeps its hold and its status.
+
+    Args:
+        repositories: The repositories, for the issue, its rules and the activity.
+        workspace_id: The workspace the delivery resolved to.
+        issue: The issue as read before the hold was recorded.
+        link_id: The release's link to the issue, which records the status applied.
+        base_branch: The branch the release merged into.
+        event_at: When the release merged, which a later hand edit outranks.
+    """
+    for _attempt in range(HELD_MOVE_ATTEMPTS):
+        current = repositories.issues.get_many(workspace_id, [issue.issue_id], consistent=True).get(issue.issue_id)
+        if current is None or (current.status_id, current.team_id) != (issue.status_id, issue.team_id):
+            return
+        try:
+            applied = _apply_transition(
+                repositories,
+                workspace_id,
+                current,
+                RELEASE_HELD_TRIGGER,
+                closes=False,
+                base_branch=base_branch,
+                event_at=event_at,
+            )
+        except IssueWriteConflict:
+            continue
+        if applied is not None:
+            repositories.github.update_link(workspace_id, link_id, applied_status_id=applied)
+        return
+    _log.warning(
+        "Left a held issue in its status because other writes kept landing on it.",
+        extra={"event": "integrations.release_held_move_contended"},
+    )
 
 
 def _brings_unreleased_work(issue: Any, state: str, *, newly_moving: bool, event_at: datetime) -> bool:

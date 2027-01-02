@@ -4071,6 +4071,7 @@ export const TRANSITION_TRIGGERS = [
   'pr_ready_for_review',
   'pr_merged',
   'pr_closed',
+  'release_held',
 ] as const;
 
 /** One pull request event a transition rule may fire on. */
