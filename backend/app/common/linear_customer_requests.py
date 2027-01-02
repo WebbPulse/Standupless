@@ -82,7 +82,7 @@ def customer_requests_step(repositories: Repositories, job: ImportJob, client: L
             extra={
                 "event": "issue.import.linear_customer_requests_skipped",
                 "import_id": job.import_id,
-                "code": exc.code,
+                "error_code": exc.code,
             },
         )
         result.warn("customer_requests", f"Linear would not list customer requests ({exc.code}), left out")
