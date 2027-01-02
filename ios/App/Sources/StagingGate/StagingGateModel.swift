@@ -17,14 +17,16 @@ struct StagingGateModel {
         let server = environment.apiServer
         let gate = StagingGate(host: environment.host, server: server)
         self.gate = gate
+        let api = SessionAPI(
+            server: server,
+            send: gate.sending(through: SessionAPI(server: server).send)
+        )
         app = AppModel(
             host: environment.host,
-            api: SessionAPI(
-                server: server,
-                send: gate.sending(through: SessionAPI(server: server).send)
-            ),
-            vault: InstallBoundVault(KeychainSessionVault(environment: environment)),
-            transport: gate.sending(through: Client.networkTransport(server: server))
+            api: api,
+            vault: InstallBoundVault(KeychainSessionVault(environment: environment), api: api),
+            transport: gate.sending(through: Client.networkTransport(server: server)),
+            clearWebData: WebPageData.clear
         )
     }
 }
