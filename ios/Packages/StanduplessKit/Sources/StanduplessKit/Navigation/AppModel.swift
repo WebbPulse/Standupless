@@ -15,7 +15,10 @@ public final class AppModel {
         /// The saved session cannot be read now, which does not mean signed out.
         case unreadable
 
-        /// Nobody is signed in.
+        /// Nobody is signed in, and what web pages stored in the app is still being removed.
+        case signingOut
+
+        /// Nobody is signed in, and sign-in can show.
         case signedOut
 
         /// Somebody is signed in.
@@ -49,11 +52,17 @@ public final class AppModel {
     /// Sends the API requests, or `nil` to use the network.
     @ObservationIgnored private let transport: (any ClientTransport)?
 
+    /// Removes what web pages stored in the app, such as a web sign-in.
+    @ObservationIgnored private let clearWebData: @MainActor () async -> Void
+
     /// Remembers the last workspace of each account.
     @ObservationIgnored private let lastWorkspaces: LastWorkspaceStore
 
     /// A link that waits for somebody to be signed in.
     @ObservationIgnored private var pendingRoute: Route?
+
+    /// A session that waits for the last account's web data to be gone.
+    @ObservationIgnored private var waitingSession: SignedInSession?
 
     /// The sessions that ended since the launch.
     @ObservationIgnored private var endedSessions: Set<UUID> = []
@@ -66,28 +75,38 @@ public final class AppModel {
     ///   - vault: Where the session is kept between launches.
     ///   - transport: What sends the API requests. Leave it out to use the network.
     ///   - defaults: Where the last workspace of each account is remembered.
+    ///   - clearWebData: Waits until the app's web pages are closed and removes what they stored.
+    ///     Sign-in shows once it returns.
     public init(
         host: String,
         api: SessionAPI,
         vault: any SessionVault,
         transport: (any ClientTransport)? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        clearWebData: @escaping @MainActor () async -> Void
     ) {
         self.host = host
         self.api = api
         self.vault = vault
         self.transport = transport
+        self.clearWebData = clearWebData
         lastWorkspaces = LastWorkspaceStore(defaults: defaults)
     }
 
     /// Creates the model for the environment a build is made for.
     ///
-    /// - Parameter environment: The build's environment.
-    public convenience init(environment: AppEnvironment) {
+    /// - Parameters:
+    ///   - environment: The build's environment.
+    ///   - clearWebData: Waits until the app's web pages are closed and removes what they stored.
+    public convenience init(
+        environment: AppEnvironment,
+        clearWebData: @escaping @MainActor () async -> Void
+    ) {
         self.init(
             host: environment.host,
             api: SessionAPI(server: environment.apiServer),
-            vault: KeychainSessionVault(environment: environment)
+            vault: KeychainSessionVault(environment: environment),
+            clearWebData: clearWebData
         )
     }
 
@@ -96,21 +115,21 @@ public final class AppModel {
         switch phase {
         case .starting, .unreadable:
             break
-        case .signedOut, .signedIn:
+        case .signingOut, .signedOut, .signedIn:
             return
         }
         do {
             if let session = try SignedInSession.restore(services: services) {
                 show(session)
             } else {
-                phase = .signedOut
+                offerSignIn()
             }
         } catch {
             phase = .unreadable
         }
     }
 
-    /// Shows the account that just signed in.
+    /// Shows the account that just signed in, once the last account's web data is gone.
     ///
     /// - Parameter session: The new session, started with ``services``.
     public func signedIn(_ session: SignedInSession) {
@@ -118,7 +137,11 @@ public final class AppModel {
             return
         }
         leftoverSession = nil
-        show(session)
+        if case .signingOut = phase {
+            waitingSession = session
+        } else {
+            show(session)
+        }
     }
 
     /// Opens a universal link. A link that leads nowhere in this app is ignored.
@@ -135,7 +158,7 @@ public final class AppModel {
         await open(Route(pushPath: pushPath))
     }
 
-    /// Signs out the account on screen. Sign-in shows at once, whatever the network does.
+    /// Signs out the account on screen. Its screens close at once, whatever the network does.
     public func signOut() async {
         guard case .signedIn(let account) = phase else {
             return
@@ -193,18 +216,36 @@ public final class AppModel {
     ///
     /// - Parameter id: The session.
     private func noteLeftover(_ id: UUID) {
-        if case .signedOut = phase {
+        switch phase {
+        case .signingOut where waitingSession == nil, .signedOut:
             leftoverSession = id
+        case .starting, .unreadable, .signingOut, .signedIn:
+            break
         }
     }
 
-    /// Shows sign-in when the session on screen is over, and ignores the end of any other.
+    /// Closes every screen, and shows sign-in once the last account's web data is gone.
+    ///
+    /// There is no time limit: the next account could otherwise open the last one's web sign-in.
+    private func offerSignIn() {
+        phase = .signingOut
+        Task {
+            await clearWebData()
+            phase = .signedOut
+            if let session = waitingSession {
+                waitingSession = nil
+                signedIn(session)
+            }
+        }
+    }
+
+    /// Leads to sign-in when the session on screen is over, and ignores the end of any other.
     ///
     /// - Parameter id: The session that is over.
     private func sessionEnded(_ id: UUID) {
         endedSessions.insert(id)
         if case .signedIn(let account) = phase, account.id == id {
-            phase = .signedOut
+            offerSignIn()
         }
     }
 }

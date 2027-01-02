@@ -27,7 +27,7 @@ struct RootView: View {
     /// The screen without its event handlers.
     @ViewBuilder private var content: some View {
         switch model.phase {
-        case .starting:
+        case .starting, .signingOut:
             ProgressView()
         case .unreadable:
             ContentUnavailableView {
