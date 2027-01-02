@@ -34,18 +34,18 @@ public final class BrowserSignInFlow {
     /// - Parameters:
     ///   - environment: The environment to sign in to.
     ///   - web: Shows the page.
-    ///   - send: What sends the requests. Leave it out to use the network.
+    ///   - services: What sends the requests.
     public convenience init(
         environment: AppEnvironment,
         web: any WebAuthenticator,
-        send: SessionAPI.Send? = nil
+        services: SessionServices
     ) {
         self.init(
             api: BrowserSignInAPI(
                 host: environment.host,
                 scheme: environment.urlScheme,
                 server: environment.apiServer,
-                send: send
+                send: services.api.send
             ),
             verifiers: PendingVerifierStore(host: environment.host),
             web: web

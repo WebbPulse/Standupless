@@ -30,7 +30,7 @@ struct SignInView: View {
             BrowserSignInFlow(
                 environment: $0,
                 web: SystemWebAuthenticator(),
-                send: services.api.send
+                services: services
             )
         }
         _browser = State(initialValue: browser)
