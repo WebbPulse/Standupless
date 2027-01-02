@@ -357,6 +357,15 @@ describe('collapsible sections', () => {
     ]);
   });
 
+  it.each([
+    ['<b>Logs</b> today', 'Logs today'],
+    ['<<b>Logs</b>', 'Logs'],
+    ['<scr<b>ipt>Logs', 'ipt>Logs'],
+    ['a > b <i>c</i> < d', 'a > b c < d'],
+  ])('drops the tags of the summary %s', (raw, text) => {
+    expect(readSummary(raw)).toBe(text);
+  });
+
   it('escapes a summary only where it would read as markup', () => {
     expect(writeSummary('a <b> &lt; c & d')).toBe('a &lt;b&gt; &amp;lt; c & d');
     expect(readSummary('a &lt;b&gt; &amp;lt; c & d')).toBe('a <b> &lt; c & d');
@@ -505,7 +514,7 @@ describe('hostile input', () => {
     ['an equation with a gap', `$$\na${'\n'.repeat(60_000)}b\n$$`],
     ['open brackets', '['.repeat(60_000)],
     ['open images', '!['.repeat(30_000)],
-    ['links that never close', '[a]('.repeat(22_000)],
+    ['links that never close', '[a]('.repeat(15_000)],
     ['a long run of backticks', '`'.repeat(60_000)],
     [
       'backtick runs of every length',

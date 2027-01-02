@@ -250,15 +250,27 @@ const SUMMARY_ENTITIES: Record<string, string> = {
 /** An entity the summary reader decodes, so a bare `&` before one is escaped. */
 const SUMMARY_ENTITY = /&(amp|lt|gt|quot|#39|#x27|nbsp);/gi;
 
+/** A text without anything between a `<` and the next `>`. */
+const withoutTags = (raw: string): string => {
+  const kept: string[] = [];
+  let index = 0;
+  while (index < raw.length) {
+    const open = raw.indexOf('<', index);
+    const close = open === -1 ? -1 : raw.indexOf('>', open);
+    if (close === -1) break;
+    kept.push(raw.slice(index, open));
+    index = close + 1;
+  }
+  kept.push(raw.slice(index));
+  return kept.join('');
+};
+
 /**
  * A summary as the text it reads as: tags such as GitHub's `<b>` dropped and
  * the entities the writer uses decoded.
  */
 export const readSummary = (raw: string): string => {
-  const tagsEnd = raw.lastIndexOf('>') + 1;
-  const text =
-    raw.slice(0, tagsEnd).replace(/<[^>]*>/g, '') + raw.slice(tagsEnd);
-  return text
+  return withoutTags(raw)
     .replace(
       SUMMARY_ENTITY,
       (whole, name: string) => SUMMARY_ENTITIES[name.toLowerCase()] ?? whole
