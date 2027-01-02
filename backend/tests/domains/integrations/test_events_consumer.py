@@ -3696,6 +3696,39 @@ def test_a_triage_issue_its_team_would_refuse_takes_the_status_but_stays_in_tria
     assert triage_outcomes(repositories, issue) == []
 
 
+def test_a_merge_that_completes_a_triage_issue_takes_it_out_of_triage_without_its_required_fields(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    status_ids: dict[str, str],
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """STUP-1467: an issue started in triage for want of a priority leaves it once a merge finishes it."""
+    repositories.team_config.put_triage_settings(
+        default_triage_settings(WORKSPACE, TEAM).model_copy(update={"enabled": True, "require_priority": True})
+    )
+    wait_in_triage(repositories, issue)
+    events.handle_record(repositories, sqs_record(pull_request_event(title="Fixes ABC-1")))
+    started = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert started is not None
+    assert started.in_triage is True
+
+    events.handle_record(
+        repositories,
+        sqs_record(pull_request_event(action="closed", merged=True, state="closed", title="Fixes ABC-1")),
+    )
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["completed"]
+    assert moved.in_triage is False
+    rows = repositories.activity.list_for_issue(WORKSPACE, issue.issue_id).items
+    [accepted] = [row for row in rows if row.get("field") == "triage"]
+    assert accepted["to_value"] == "accepted"
+    assert accepted["actor_kind"] == "github"
+
+
 @pytest.mark.parametrize(("body", "expected"), [("", None), ("Fixes ABC-1", "On Staging")])
 def test_a_merge_moves_a_key_its_title_only_mentions_only_when_a_closing_word_names_it(
     repositories: Any,

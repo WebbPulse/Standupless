@@ -22,7 +22,7 @@ from webbpulse.audit import AuditQuery
 
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.gitlab import GitlabConnection, gitlab_connection_key
-from app.common.db.dynamo.team_config import Transition, new_config_id, transition_key
+from app.common.db.dynamo.team_config import Transition, default_triage_settings, new_config_id, transition_key
 from app.domains.integrations.consumers import events
 from app.domains.integrations.gitlab import api, tokens
 from app.domains.integrations.gitlab import events as gitlab_events
@@ -515,6 +515,26 @@ def test_an_opened_merge_request_accepts_a_triage_issue_into_the_rule_status(
     moved = repositories.issues.get(WORKSPACE, issue.issue_id)
     assert moved is not None
     assert moved.status_id == status_ids["started"]
+    assert moved.in_triage is False
+
+
+def test_a_merge_that_completes_a_triage_issue_takes_it_out_of_triage_without_its_required_fields(
+    repositories: Any, connection: GitlabConnection, issue: Any, status_ids: dict[str, str], github_env: None
+) -> None:
+    """A merged merge request that finishes a waiting issue clears it from triage, as GitHub sync does."""
+    repositories.team_config.put_triage_settings(
+        default_triage_settings(WORKSPACE, TEAM).model_copy(update={"enabled": True, "require_priority": True})
+    )
+    row = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert row is not None
+    waiting = {"in_triage": True, "updated_at": utc_now() - timedelta(hours=1)}
+    repositories.issues.replace(row.model_copy(update=waiting))
+
+    _handle(repositories, merge_request(action="merge", state="merged", description="Fixes ABC-1"))
+
+    moved = repositories.issues.get(WORKSPACE, issue.issue_id)
+    assert moved is not None
+    assert moved.status_id == status_ids["completed"]
     assert moved.in_triage is False
 
 
