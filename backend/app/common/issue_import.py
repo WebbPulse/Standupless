@@ -621,7 +621,7 @@ def start_import(
     `ImportInProgress` while another import into the workspace is active, with
     `ImportUnavailable` when the bucket is unset or a deployed environment has no
     queue, and with the plan's 403 when the file's rows do not fit under the
-    workspace's issue cap.
+    workspace's issue cap. Rows that arrive archived need no room.
     """
     from app.common.issue_rules import require_team_member
 
@@ -636,9 +636,9 @@ def start_import(
     now = utc_now()
     if any(job.is_active(now) for job in list_jobs(context.workspace_id, limit=3)):
         raise ImportInProgress("An import into this workspace is already running")
-    issue_usage.require_room(
-        repositories, context.workspace_id, max(1, sum(raw.importable for raw in read_rows(parsed, mapping)))
-    )
+    adding = sum(raw.importable and raw.archived_at is None for raw in read_rows(parsed, mapping))
+    if adding:
+        issue_usage.require_room(repositories, context.workspace_id, adding)
     import_id = new_ulid()
     _save_source(context.workspace_id, import_id, text)
     job = save_job(

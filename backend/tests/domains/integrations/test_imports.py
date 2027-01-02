@@ -802,6 +802,45 @@ def test_a_file_that_exactly_fits_under_the_issue_limit_imports(
     assert repositories.counters.plan_usage(WORKSPACE, "issues").used == 3
 
 
+ARCHIVED_ROWS = (
+    "ID,Title,Status,Archived\n"
+    "ENG-1,Shipped,Done,2026-09-20T06:00:00.000Z\n"
+    "ENG-2,Dropped,Canceled,2026-09-21T06:00:00.000Z\n"
+)
+"""A file whose every row was archived at the source."""
+
+
+def test_archived_rows_need_no_room_when_a_file_import_starts(
+    client: TestClient, repositories: Any, bucket: str, issue_cap: Callable[[int], None]
+) -> None:
+    """Two archived rows and a live one fit in one slot, and two live ones do not."""
+    issue_cap(1)
+    sign_in(client, ADMIN)
+    url = f"/api/workspaces/{WORKSPACE}/imports"
+
+    assert_room_refused(
+        client.post(url, json=body(ARCHIVED_ROWS + "ENG-3,One,Todo,\nENG-4,Two,Todo,\n", preset="linear")), 1
+    )
+    job = client.post(url, json=body(ARCHIVED_ROWS + "ENG-3,One,Todo,\n", preset="linear")).json()
+
+    assert (job["status"], job["created_count"]) == ("completed", 3)
+    assert repositories.issues.count_live(WORKSPACE) == 1
+    assert repositories.counters.plan_usage(WORKSPACE, "issues").used == 1
+
+
+def test_a_file_of_archived_rows_imports_into_a_full_workspace(
+    client: TestClient, repositories: Any, bucket: str, issue_cap: Callable[[int], None]
+) -> None:
+    """A file with nothing live in it takes no slot, so a workspace at its limit still accepts it."""
+    issue_cap(0)
+    sign_in(client, ADMIN)
+
+    job = client.post(f"/api/workspaces/{WORKSPACE}/imports", json=body(ARCHIVED_ROWS, preset="linear")).json()
+
+    assert (job["status"], job["created_count"]) == ("completed", 2)
+    assert repositories.issues.count_live(WORKSPACE) == 0
+
+
 def test_a_file_import_that_loses_its_room_stops_at_the_limit(
     client: TestClient, repositories: Any, queued: list[tuple[str, Any]], issue_cap: Callable[[int], None]
 ) -> None:
