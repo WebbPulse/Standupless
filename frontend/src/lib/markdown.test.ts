@@ -473,3 +473,37 @@ describe('equations', () => {
     expect(parseMarkdown('$$\nx')[0]?.type).toBe('paragraph');
   });
 });
+
+describe('hostile input', () => {
+  /** How long a source takes to parse, in milliseconds. */
+  const parseTime = (source: string): number => {
+    const start = performance.now();
+    parseMarkdown(source);
+    return performance.now() - start;
+  };
+
+  it.each([
+    ['a table rule', `a|b\n-${' '.repeat(60_000)}x`],
+    ['a list marker', `- ${' '.repeat(60_000)}a\u2028b`],
+    [
+      'a wide table of short rows',
+      `${'a|'.repeat(10_000)}a\n${'-|'.repeat(10_000)}-\n${'x\n'.repeat(10_000)}`,
+    ],
+  ])('parses %s the size of a full description quickly', (_, source) => {
+    expect(parseTime(source)).toBeLessThan(1_000);
+  });
+
+  it('keeps every cell written in a table too large to fill', () => {
+    const columns = 200;
+    const [table] = parseMarkdown(
+      `${'a|'.repeat(columns)}a\n${'-|'.repeat(columns)}-\n${'x|y\n'.repeat(200)}`
+    );
+    if (table?.type !== 'table') throw new Error('expected a table');
+    expect(table.rows).toHaveLength(200);
+    expect(table.rows[0]).toHaveLength(columns + 1);
+    expect(table.rows[199]).toEqual([
+      [{ type: 'text', value: 'x' }],
+      [{ type: 'text', value: 'y' }],
+    ]);
+  });
+});

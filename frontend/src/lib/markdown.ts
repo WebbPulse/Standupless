@@ -207,8 +207,8 @@ const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
 const ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
-const LIST_MARKER = /^(\s{0,3})([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
-const TABLE_RULE = /^\s{0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const LIST_MARKER = /^(\s{0,3})([-*+]|\d{1,9}[.)])(\s+)(.*)$/s;
+const TABLE_RULE = /^\s{0,3}\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*(?:\s*\|)?\s*$/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
 const DETAILS_OPEN = /^\s{0,3}<details(?:\s[^>]*)?>\s*(.*)$/i;
 const DETAILS_CLOSE = /^\s{0,3}<\/details>\s*$/i;
@@ -510,9 +510,14 @@ const columnAlignment = (rule: string): ColumnAlignment => {
   return left ? 'left' : null;
 };
 
+/** How many cells a table may hold before its short rows stop being filled. */
+const MAX_FILLED_CELLS = 10_000;
+
 /**
  * The table whose header is at a line, with the line after it, or null. Every
- * row is cut or filled to the header's width, as GitHub does.
+ * row is cut or filled to the header's width, as GitHub does. Past
+ * `MAX_FILLED_CELLS` rows keep only the cells they name, so a wide header over
+ * many short rows cannot multiply into millions of cells.
  */
 const tableAt = (
   lines: string[],
@@ -525,12 +530,19 @@ const tableAt = (
   const alignments = tableCells(rule).map(columnAlignment);
   if (headings.length !== alignments.length) return null;
   const rows: InlineNode[][][] = [];
+  let cellCount = 0;
   let index = start + 2;
   while (index < lines.length) {
     const line = lines[index] ?? '';
     if (isBlank(line) || startsBlock(line)) break;
-    const cells = tableCells(line);
-    rows.push(headings.map((_, column) => parseInline(cells[column] ?? '')));
+    const cells = tableCells(line).slice(0, headings.length);
+    const width = cellCount < MAX_FILLED_CELLS ? headings.length : cells.length;
+    rows.push(
+      Array.from({ length: width }, (_, column) =>
+        parseInline(cells[column] ?? '')
+      )
+    );
+    cellCount += width;
     index += 1;
   }
   return {
