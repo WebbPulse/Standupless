@@ -101,7 +101,7 @@ module "identity" {
 
   users_stream_enabled   = local.image_functions_enabled
   users_table_stream_arn = local.image_functions_enabled ? module.dynamodb.stream_arns["users"] : null
-  identity_function_name = local.image_functions_enabled ? module.lambda_domain["identity"].function_name : null
+  identity_function_name = local.backend_enabled ? module.backend[0].alias_arn : local.image_functions_enabled ? module.lambda_domain["identity"].function_name : null
   users_key_attribute    = "id"
 
   point_in_time_recovery = true

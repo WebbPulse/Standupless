@@ -124,6 +124,12 @@ locals {
             Action   = ["kms:Sign", "kms:GetPublicKey"]
             Resource = module.identity.signing_key_arns
           },
+          {
+            Sid      = "ReadTheUsersStream"
+            Effect   = "Allow"
+            Action   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+            Resource = [module.dynamodb.stream_arns["users"]]
+          },
         ] : item if contains(names, "identity")],
         [for item in [
           {
