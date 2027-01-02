@@ -303,7 +303,7 @@ locals {
 
   backend_integration_names = local.backend_enabled ? ["backend"] : []
 
-  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views"] : []
+  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views", "teams", "issues", "workspaces"] : []
 
   api_route_keys = {
     for key, route in local.lambda_domain_route_keys : key => merge(route, {
