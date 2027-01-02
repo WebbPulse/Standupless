@@ -736,7 +736,7 @@ const DocumentPage: React.FC = () => {
                   {page.can_edit ? 'Start writing...' : 'This page is empty.'}
                 </p>
               ) : (
-                <Markdown source={page.body} className={BODY_CLASS} />
+                <Markdown source={page.body} className={BODY_CLASS} standIn />
               )
             }
           >

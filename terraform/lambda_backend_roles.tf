@@ -278,6 +278,30 @@ locals {
         ] : item if length(local.backend_send_queue_arns[role]) > 0],
         [for item in [
           {
+            Sid      = "ReceiveFromTheConsumedQueues"
+            Effect   = "Allow"
+            Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+            Resource = local.backend_queue_source_arns
+          },
+        ] : item if role == "worker" && length(local.backend_queue_source_arns) > 0],
+        [for item in [
+          {
+            Sid      = "ReadTheConsumedStreams"
+            Effect   = "Allow"
+            Action   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+            Resource = local.backend_stream_source_arns
+          },
+        ] : item if role == "worker" && length(local.backend_stream_source_arns) > 0],
+        [for item in [
+          {
+            Sid      = "ParkFailedStreamRecords"
+            Effect   = "Allow"
+            Action   = ["sqs:SendMessage"]
+            Resource = local.backend_stream_failure_arns
+          },
+        ] : item if role == "worker" && length(local.backend_stream_failure_arns) > 0],
+        [for item in [
+          {
             Sid      = "HoldBackRateLimitedGitHubEvents"
             Effect   = "Allow"
             Action   = ["sqs:ChangeMessageVisibility"]

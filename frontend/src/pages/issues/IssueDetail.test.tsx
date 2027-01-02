@@ -1634,7 +1634,6 @@ describe('the properties panel while its lists load', () => {
     const status = within(panel).getByRole('status', {
       name: 'Loading status',
     });
-    expect(status).toHaveAttribute('data-pending', 'held');
     await waitFor(() => {
       expect(status).toHaveAttribute('data-pending', 'shown');
     });

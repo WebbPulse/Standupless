@@ -735,7 +735,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
                     requests={column.requests}
                     groupKey={column.key}
                   />
-                  <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 pointer-coarse:opacity-100">
+                  <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
                     <Menu
                       label={`${column.label} column`}
                       align="end"

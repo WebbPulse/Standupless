@@ -63,6 +63,7 @@ import Avatar from '../../components/ui/avatar';
 import Button, { IconButton } from '../../components/ui/button';
 import type { ComboboxOption } from '../../components/ui/combobox';
 import Dialog from '../../components/ui/dialog';
+import { containsFloating } from '../../components/ui/floating';
 import EmptyState from '../../components/ui/empty-state';
 import { FAVORITE_SHORTCUT } from '../../components/ui/FavoriteButton';
 import FilterButton from '../../components/ui/filter-button';
@@ -439,7 +440,8 @@ const InitiativeRow: React.FC<InitiativeRowProps> = ({
             ref={forcedHolder}
             className="pointer-events-auto relative z-10 shrink-0"
             onBlur={(event) => {
-              if (event.currentTarget.contains(event.relatedTarget)) return;
+              if (containsFloating(event.currentTarget, event.relatedTarget))
+                return;
               onForcedDone();
             }}
           >

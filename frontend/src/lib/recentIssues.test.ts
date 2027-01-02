@@ -7,6 +7,7 @@
 import { ApiError } from '@webbpulse/api-client';
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from './deviceSession';
 import {
   forgetRecentIssue,
   isUnreadableIssue,
@@ -43,6 +44,8 @@ const failure = (status: number): ApiError =>
 
 beforeEach(() => {
   globalThis.localStorage.clear();
+  resetDeviceSession();
+  joinDeviceSession('user-1');
 });
 
 afterEach(() => {
@@ -81,7 +84,10 @@ describe('recording a recent issue', () => {
   it('keeps each workspace and viewer apart', () => {
     recordRecentIssue('ws-1', 'user-1', issue(1));
     recordRecentIssue('ws-2', 'user-1', issue(2));
-    recordRecentIssue('ws-1', 'user-2', issue(3));
+    globalThis.localStorage.setItem(
+      recentIssuesStorageKey('ws-1', 'user-2') ?? '',
+      JSON.stringify([issue(3)])
+    );
 
     expect(keys('ws-1', 'user-1')).toEqual(['ENG-1']);
     expect(keys('ws-2', 'user-1')).toEqual(['ENG-2']);
@@ -89,11 +95,12 @@ describe('recording a recent issue', () => {
   });
 
   it('records nothing without a viewer', () => {
+    const stored = globalThis.localStorage.length;
     recordRecentIssue('ws-1', undefined, issue(1));
 
     expect(recentIssuesStorageKey('ws-1', undefined)).toBeNull();
     expect(readRecentIssues('ws-1', undefined)).toEqual([]);
-    expect(globalThis.localStorage.length).toBe(0);
+    expect(globalThis.localStorage.length).toBe(stored);
   });
 });
 

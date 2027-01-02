@@ -118,7 +118,8 @@ const plain = (code: string): HighlightNode[] => [
 
 /**
  * Highlights a snippet in its fence language when the highlighter knows it,
- * and by detection otherwise.
+ * and by detection otherwise. Detection that recognizes nothing answers with no
+ * runs at all, so the snippet then stays plain text.
  */
 export const highlightCode = (
   highlighter: Highlighter,
@@ -134,7 +135,9 @@ export const highlightCode = (
     const root = known
       ? highlighter.highlight(language, code)
       : highlighter.highlightAuto(code);
-    return root.children as unknown as HighlightNode[];
+    return root.children.length === 0
+      ? plain(code)
+      : (root.children as unknown as HighlightNode[]);
   } catch {
     return plain(code);
   }

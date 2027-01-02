@@ -706,10 +706,15 @@ module "lambda_domain" {
   dynamodb_stream_event_sources = {
     for key, source in local.lambda_domain_stream_sources[each.key] : key => merge(source, {
       on_failure_destination_arn = aws_sqs_queue.stream_failures[each.key].arn
+      function_name              = lookup(local.backend_event_source_targets, each.key, null)
     })
   }
 
-  sqs_event_sources = local.lambda_domain_sqs_sources[each.key]
+  sqs_event_sources = {
+    for key, source in local.lambda_domain_sqs_sources[each.key] : key => merge(source, {
+      function_name = lookup(local.backend_event_source_targets, each.key, null)
+    })
+  }
 
   log_retention_days           = 7
   log_format                   = "JSON"

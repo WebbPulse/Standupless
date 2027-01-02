@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any, Iterator
 
 import pytest
@@ -523,6 +524,37 @@ def test_a_second_import_updates_instead_of_duplicating(
     assert len(repositories.planning.list_projects(WORKSPACE)) == 1
     names = sorted(label.name for label in repositories.team_config.list_labels(WORKSPACE, TEAM))
     assert names == ["Docs", "Launch"]
+
+
+def moment(value: str) -> datetime:
+    """One of the source's timestamps as the aware datetime an issue stores."""
+    return datetime.fromisoformat(value)
+
+
+def test_an_import_carries_asanas_completion_date(
+    client: TestClient, repositories: Any, bucket: str, asana: FakeAsana
+) -> None:
+    """A completed task keeps the day Asana says it was completed, and an open one has none."""
+    assert start(client).json()["status"] == "completed"
+
+    assert imported(repositories, asana, "1400000000000003").completed_at == moment("2026-09-05T12:00:00+00:00")
+    assert imported(repositories, asana, PLAN).completed_at is None
+
+
+def test_a_second_import_corrects_a_completion_date_an_earlier_one_stamped(
+    client: TestClient, repositories: Any, bucket: str, asana: FakeAsana
+) -> None:
+    """A task stamped with the day of an earlier import takes Asana's completion date."""
+    domain = asana.task("1400000000000003")
+    completed_at = domain["completed_at"]
+    domain["completed_at"] = None
+    start(client)
+    assert imported(repositories, asana, domain["gid"]).completed_at > moment("2026-09-05T12:00:00+00:00")
+    domain["completed_at"] = completed_at
+
+    start(client)
+
+    assert imported(repositories, asana, domain["gid"]).completed_at == moment("2026-09-05T12:00:00+00:00")
 
 
 def test_tasks_imported_into_another_team_are_left_there(

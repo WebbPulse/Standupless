@@ -58,6 +58,27 @@ def test_an_admin_sets_the_preset_by_status_name(client: TestClient, repositorie
     assert by_branch[("pr_opened", None)]["status"] == "In Progress"
 
 
+def test_an_admin_sets_where_a_release_sends_a_held_issue(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """The optional trigger is written and listed like the others, and refuses a status that finishes the issue."""
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
+    rules = [*PRESET, {"trigger": "release_held", "status": "Todo"}]
+
+    answer(tool(client, secret, "set_github_transitions", {"team_id": TEAM, "rules": rules}))
+    listed = answer(tool(client, secret, "list_github_transitions", {"team_id": TEAM}))
+    finishing = [{"trigger": "release_held", "status": "Done"}]
+    refused = refusal(tool(client, secret, "set_github_transitions", {"team_id": TEAM, "rules": finishing}))
+
+    assert listed["rules"][-1] == {
+        "trigger": "release_held",
+        "branch": None,
+        "status_id": status_id_named(repositories, "Todo"),
+        "status": "Todo",
+    }
+    assert "completed or cancelled" in refused
+
+
 def test_an_empty_set_restores_the_defaults(client: TestClient, repositories: Any, workspace: str) -> None:
     """Clearing the rules goes back to the design section 4 behaviour."""
     secret = mint_for(repositories, ADMIN, ("teams:write", "admin"))

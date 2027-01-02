@@ -21,6 +21,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Java
+        id: java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -39,23 +40,31 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Check the formatting
-        run: ./gradlew --no-daemon ktlintCheck
+        id: format
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
+        run: ./gradlew --no-daemon --continue ktlintCheck
 
       - name: Lint every module
+        id: lint
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
         run: >-
           ./gradlew --no-daemon --continue
           :app:lintProductionDebug :app:lintStagingDebug :core:lintDebug :api:lintDebug
 
       - name: Run the unit tests
+        id: unit
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
         run: >-
           ./gradlew --no-daemon --continue
           :app:testProductionDebugUnitTest :app:testStagingDebugUnitTest
           :core:testDebugUnitTest :api:testDebugUnitTest
 
       - name: Build the debug APKs
+        id: build
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon :app:assembleProductionDebug :app:assembleStagingDebug
+          ./gradlew --no-daemon --continue :app:assembleProductionDebug :app:assembleStagingDebug
           AAPT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)/aapt2"
           for ENVIRONMENT in production staging; do
             APK="standupless-native-android-debug-${ENVIRONMENT}.apk"
@@ -65,6 +74,8 @@ jobs:
           done
 
       - name: Upload the production debug APK
+        id: upload-production
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standupless-native-android-debug-production
@@ -73,6 +84,8 @@ jobs:
           path: android/standupless-native-android-debug-production.apk
 
       - name: Upload the staging debug APK
+        id: upload-staging
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standupless-native-android-debug-staging
@@ -92,3 +105,19 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.format.outcome }} Check the formatting
+            ${{ steps.lint.outcome }} Lint every module
+            ${{ steps.unit.outcome }} Run the unit tests
+            ${{ steps.build.outcome }} Build the debug APKs
+            ${{ steps.upload-production.outcome }} Upload the production debug APK
+            ${{ steps.upload-staging.outcome }} Upload the staging debug APK
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"

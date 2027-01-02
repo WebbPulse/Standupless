@@ -30,12 +30,13 @@ seconds after it is written.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
 
-from boto3.dynamodb.conditions import Key
-from webbpulse.dynamodb import Repository
+from boto3.dynamodb.conditions import Attr, Key
+from webbpulse.dynamodb import ConditionFailed, Repository
 
 from app.common.db.dynamo.base import build_repository
 from app.common.db.dynamo.tables import SEARCH_INDEX
@@ -435,6 +436,9 @@ PLANNING_READY_PARTITION = "_migrations"
 PLANNING_READY_KEY = "planning_names"
 """The marker the planning backfill writes once every project, initiative and document is posted."""
 
+PLANNING_READY_SECONDS = 60.0
+"""How long a process trusts a marker it has read, and so how soon search stops using postings once it is cleared."""
+
 
 def planning_term(namespace: str, term: str) -> str:
     """The posting term one word or prefix of a planning row is filed under, in one namespace."""
@@ -552,7 +556,7 @@ class SearchIndexRepository:
     def __init__(self, repository: Repository | None = None) -> None:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(SEARCH_INDEX, repository)
-        self._planning_ready = False
+        self._planning_ready_until = 0.0
 
     def postings(self, workspace_id: str, team_id: str, term: str, *, limit: int = POSTING_CAP) -> list[str]:
         """Every issue id posted under one term in one team."""
@@ -676,19 +680,40 @@ class SearchIndexRepository:
         """Whether every project, initiative and document is posted, so search may answer them from postings.
 
         Read from the marker the planning backfill writes. Until then search keeps
-        matching them against a read of every row. A true answer is kept for the
-        life of this repository, since the marker is never removed.
+        matching them against a read of every row. A true answer is trusted for
+        `PLANNING_READY_SECONDS`, so clearing the marker reaches every running process.
         """
-        if self._planning_ready:
+        if time.monotonic() < self._planning_ready_until:
             return True
         marker = self._repository.get({"ws_team": PLANNING_READY_PARTITION, "term_doc": PLANNING_READY_KEY})
-        self._planning_ready = marker is not None
-        return self._planning_ready
+        if marker is None:
+            return False
+        self._planning_ready_until = time.monotonic() + PLANNING_READY_SECONDS
+        return True
 
     def mark_planning_ready(self) -> None:
         """Record that every project, initiative and document is posted, switching search onto the postings."""
         self._repository.put({"ws_team": PLANNING_READY_PARTITION, "term_doc": PLANNING_READY_KEY})
-        self._planning_ready = True
+        self._planning_ready_until = time.monotonic() + PLANNING_READY_SECONDS
+
+    def clear_planning_ready(self) -> bool:
+        """Delete the marker, moving search back onto its read of every row.
+
+        The postings stay, and the stream keeps them current. Another process stops
+        using them within `PLANNING_READY_SECONDS`.
+
+        Returns:
+            Whether there was a marker to delete.
+        """
+        self._planning_ready_until = 0.0
+        try:
+            self._repository.delete(
+                {"ws_team": PLANNING_READY_PARTITION, "term_doc": PLANNING_READY_KEY},
+                condition=Attr("term_doc").exists(),
+            )
+        except ConditionFailed:
+            return False
+        return True
 
     def delete_team_page(self, workspace_id: str, team_id: str, *, limit: int = 100) -> int:
         """Remove one page of a team's postings and its marker, returning how many went.

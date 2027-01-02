@@ -19,6 +19,7 @@ from webbpulse.identity.email import (
     EmailSender,
     EmailSendFailed,
     SesV2EmailSender,
+    build_ses_client,
 )
 
 from app.common.core.config import settings
@@ -46,7 +47,8 @@ def email_sender() -> EmailSender | None:
     Built on first use rather than at import, so a function with no SES grant and
     no from address never constructs a client. `None` is an ordinary state: local
     runs and the test suite have no SES identity. The SES sender sits behind the
-    per-recipient cap, so every send through `deliver` is counted.
+    per-recipient cap, so every send through `deliver` is counted, and uses the
+    package's client, whose time limit is shorter than a stream consumer's run.
     """
     global _sender, _resolved
     if _resolved:
@@ -57,12 +59,11 @@ def email_sender() -> EmailSender | None:
         _sender = None
         return None
 
-    import boto3
-
     _sender = capped(
         SesV2EmailSender(
-            boto3.client("sesv2", region_name=settings.AWS_REGION or None),
+            build_ses_client(settings.AWS_REGION or None),
             from_address=settings.EMAIL_FROM,
+            from_name=settings.PROJECT_NAME,
             configuration_set=settings.SES_CONFIGURATION_SET or None,
         )
     )

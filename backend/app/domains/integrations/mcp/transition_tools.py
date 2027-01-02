@@ -105,7 +105,8 @@ TRANSITION_TOOLS: tuple[Tool, ...] = (
         name="list_github_transitions",
         description=(
             "List what a team does to a linked issue on each pull request event. A rule with a branch "
-            "holds only for pull requests into a matching branch; uses_defaults means none are stored."
+            "holds only for pull requests into a matching branch; uses_defaults means the opening and merging "
+            "rules are the built-in ones."
         ),
         scopes=("teams:read",),
         schema=object_schema({"team_id": string(TEAM_ARGUMENT)}, required=("team_id",)),
@@ -117,6 +118,8 @@ TRANSITION_TOOLS: tuple[Tool, ...] = (
             "Replace a team's GitHub transition rules. Each rule has a trigger, an optional branch glob "
             "such as main or release/*, and a status by id or name, null to move nothing. A branch rule "
             "beats one without a branch for the same trigger. An empty list restores the defaults. "
+            "The optional release_held trigger fires once when a release ships the last linked pull request "
+            "of an issue that Refs keeps open; its status can't be a completed or cancelled one. "
             "Needs team admin."
         ),
         scopes=("teams:write",),
