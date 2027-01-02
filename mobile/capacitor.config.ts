@@ -17,8 +17,6 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 import { resolveEnvironment } from './src/environment.ts';
 
-throw new Error('planted sync failure');
-
 const env = resolveEnvironment(process.env.STANDUPLESS_MOBILE_ENV);
 
 const config: CapacitorConfig = {
