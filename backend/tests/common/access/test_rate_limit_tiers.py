@@ -368,10 +368,11 @@ def test_a_spent_month_names_itself_and_says_when_it_ends(
     clock.advance(60)
     refused = client.get(path, headers=_headers(sub=OWNER))
     assert refused.status_code == 429
-    detail = refused.json()["detail"]
-    assert detail["error_code"] == rate_limiter.MONTHLY_REQUEST_LIMIT_REACHED
-    assert detail["details"]["limit"] == 2
-    assert detail["details"]["resets_at"].endswith("-01T00:00:00Z")
+    body = refused.json()
+    assert body["error_code"] == rate_limiter.MONTHLY_REQUEST_LIMIT_REACHED
+    assert body["message"].startswith("This workspace has used its 2 API requests for this month.")
+    assert body["details"]["limit"] == 2
+    assert body["details"]["resets_at"].endswith("-01T00:00:00Z")
     assert int(refused.headers["retry-after"]) > 60
 
 
