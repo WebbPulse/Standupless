@@ -28,6 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: Install SwiftLint and XcodeGen
+        id: tools
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -43,22 +44,37 @@ jobs:
           echo "${RUNNER_TEMP}/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Check formatting
+        id: format
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: swift format lint --strict --recursive --configuration .swift-format App Packages
 
       - name: Lint
+        id: lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: swiftlint lint --strict
 
       - name: Test the packages
+        id: unit
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: |
           set -euo pipefail
+          status=0
           for package in Packages/*/; do
-            swift test --package-path "$package"
+            if ! swift test --package-path "$package"; then
+              echo "::error::Tests failed in $package"
+              status=1
+            fi
           done
+          exit "$status"
 
       - name: Generate the Xcode project
+        id: generate
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: xcodegen generate
 
       - name: Build for the simulator
+        id: build
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -90,3 +106,18 @@ jobs:
             dev.standupless.app standupless.dev standupless
           build "Standupless Staging" "Staging Debug" \
             dev.standupless.app.staging staging.standupless.dev standupless-staging
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.format.outcome }} Check formatting
+            ${{ steps.lint.outcome }} Lint
+            ${{ steps.unit.outcome }} Test the packages
+            ${{ steps.generate.outcome }} Generate the Xcode project
+            ${{ steps.build.outcome }} Build for the simulator
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"

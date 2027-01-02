@@ -116,7 +116,7 @@ def check_signing_key(domains: "Sequence[composition.Domain]") -> None:
 
 
 def report_secret_key(domains: "Sequence[composition.Domain]") -> None:
-    """Log whether `SECRET_KEY` is a published literal, where a served domain requires it.
+    """Log whether `SECRET_KEY` is a published literal and long enough, where a served domain requires it.
 
     A function serving no such domain may hold no grant on the app secret, so the key
     is not read there. Elsewhere `check_signing_key` has already resolved and cached it.
