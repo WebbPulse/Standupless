@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+import re
 from typing import Callable, Sequence
 
 import pytest
@@ -18,6 +18,7 @@ from app.common.issue_key_search import (
     find_related,
     own_keys,
 )
+from tests.common.work_steps import CountingPattern, CountingText, Steps, count_pattern_steps
 
 PREFIXES = {"team-a": "ABC", "team-b": ("XYZ", "OLD")}
 
@@ -88,24 +89,38 @@ def test_extract_holds_every_key_a_refs_list_names() -> None:
     assert {key for key, row in found.items() if row.holds_on_merge} == {"ABC-3", "ABC-4"}
 
 
-@pytest.mark.parametrize(
-    "tail",
-    [" " * 50_000 + "x", " " * 50_000 + "an", "\t\n " * 17_000 + "andx", " " * 50_000 + ",x", ", " * 25_000],
-)
-def test_a_long_whitespace_run_after_a_key_is_scanned_in_linear_time(tail: str) -> None:
+def _growth(steps: Steps, run: Callable[[int], object]) -> float:
+    """How many times more steps the 600 characters after the first 200 cost than the 150 before them.
+
+    Comparing what is added leaves out the fixed cost of a run. Work in step with the
+    length gives about 4, and work that grows with its square about 16.
+    """
+    totals: list[int] = []
+    for length in (50, 200, 800):
+        before = steps.total
+        run(length)
+        totals.append(steps.total - before)
+    short, middle, long = totals
+    assert middle - short >= 150
+    return (long - middle) / (middle - short)
+
+
+@pytest.mark.parametrize(("unit", "end"), [(" ", "x"), (" ", "an"), ("\t\n ", "andx"), (" ", ",x"), (", ", "")])
+def test_a_long_whitespace_run_after_a_key_is_scanned_in_linear_time(
+    monkeypatch: pytest.MonkeyPatch, unit: str, end: str
+) -> None:
     """Untrusted pull request text cannot make the list scan backtrack quadratically."""
-    text = "Fixes ABC-1" + tail + " Refs ABC-2" + tail + " Relates to ABC-3" + tail
+    steps = count_pattern_steps(monkeypatch, issue_key_search)
 
-    started = time.perf_counter()
-    closed = find_closing(text, PREFIXES)
-    referenced = find_referencing(text, PREFIXES)
-    related = find_related(text, PREFIXES)
-    elapsed = time.perf_counter() - started
+    def scan(length: int) -> None:
+        """Read the keys after each kind of word, with about `length` characters after each key."""
+        tail = unit * (length // len(unit)) + end
+        text = "Fixes ABC-1" + tail + " Refs ABC-2" + tail + " Relates to ABC-3" + tail
+        assert find_closing(text, PREFIXES) == {("team-a", 1): "fixes"}
+        assert find_referencing(text, PREFIXES) == {("team-a", 2): "refs"}
+        assert find_related(text, PREFIXES) == {("team-a", 3): "relates to"}
 
-    assert closed == {("team-a", 1): "fixes"}
-    assert referenced == {("team-a", 2): "refs"}
-    assert related == {("team-a", 3): "relates to"}
-    assert elapsed < 0.5
+    assert _growth(steps, scan) < 5
 
 
 def _moving(
@@ -152,26 +167,19 @@ def test_a_release_title_moves_every_key_it_lists() -> None:
     assert _moving(commit_messages=["Merge pull request #12 from acme/abc-9-x\n\nShip ABC-1"]) == set()
 
 
-def _best_time(run: Callable[[], object]) -> float:
-    """The fastest of five runs in seconds, which leaves out pauses the machine adds."""
-    times: list[float] = []
-    for _ in range(5):
-        started = time.perf_counter()
-        run()
-        times.append(time.perf_counter() - started)
-    return min(times)
+def test_a_merge_commit_title_behind_a_long_whitespace_run_is_read_in_linear_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A merge commit whose title opens with a long run of spaces cannot stall the push consumer (STUP-1258)."""
+    monkeypatch.setattr(issue_key_search, "MAX_SUBJECT_LENGTH", 1_000_000)
+    steps = count_pattern_steps(monkeypatch, issue_key_search)
 
+    def read(length: int) -> None:
+        """Read a merge commit whose title follows `length` spaces."""
+        message = "Merge pull request #1 from o/b\n\n" + " " * length + "x"
+        assert extract(PREFIXES, commit_messages=[message]) == []
 
-def test_a_merge_commit_title_behind_a_long_whitespace_run_is_read_fast() -> None:
-    """A merge commit whose title opens with 40,000 spaces cannot stall the push consumer (STUP-1258)."""
-    message = "Merge pull request #1 from o/b\n\n" + " " * 40_000 + "x"
-
-    started = time.perf_counter()
-    found = extract(PREFIXES, commit_messages=[message])
-    elapsed = time.perf_counter() - started
-
-    assert found == []
-    assert elapsed < 0.5
+    assert _growth(steps, read) < 5
 
 
 @pytest.mark.parametrize(
@@ -203,32 +211,45 @@ def test_leading_whitespace_does_not_hide_the_keys_a_title_opens_with(title: str
         ("ABC-1", " and", "x"),
     ],
 )
-def test_parse_time_grows_linearly_with_a_near_miss_subject(
+def test_parsing_work_grows_linearly_with_a_near_miss_subject(
     monkeypatch: pytest.MonkeyPatch, head: str, unit: str, tail: str
 ) -> None:
-    """With the length cap lifted, four times the text costs about four times the time, not sixteen."""
+    """With the length cap lifted, four times the text costs about four times the steps, not sixteen."""
     monkeypatch.setattr(issue_key_search, "MAX_SUBJECT_LENGTH", 1_000_000)
+    steps = count_pattern_steps(monkeypatch, issue_key_search)
 
-    def seconds(length: int) -> float:
-        """How long a subject of about `length` characters takes to parse."""
+    def parse(length: int) -> None:
+        """Parse a subject of about `length` characters as a title and as a merge commit's."""
         title = head + unit * (length // len(unit)) + tail
-        message = f"Merge pull request #1 from o/b\n\n{title}"
-        return _best_time(lambda: (own_keys(title), extract(PREFIXES, title=title, commit_messages=[message])))
+        own_keys(title)
+        extract(PREFIXES, title=title, commit_messages=[f"Merge pull request #1 from o/b\n\n{title}"])
 
-    assert seconds(40_000) / seconds(10_000) < 8
+    assert _growth(steps, parse) < 5
 
 
 def test_blank_lines_before_a_merge_commit_title_are_skipped_in_linear_time() -> None:
     """The title is the next non-empty line however many blank ones come first."""
+    steps = Steps()
 
-    def message(blank: int) -> str:
-        """A merge commit with `blank` empty lines before its title."""
-        return "Merge pull request #1 from o/b" + "\n" * blank + "ABC-1: Fix it\nBody"
+    def split(blank: int) -> None:
+        """Split a merge commit with `blank` empty lines before its title."""
+        message = CountingText("Merge pull request #1 from o/b" + "\n" * blank + "ABC-1: Fix it\nBody", steps)
+        assert commit_subject(message) == ("Merge pull request #1 from o/b\nABC-1: Fix it", "Body")
 
-    assert commit_subject(message(40_000)) == ("Merge pull request #1 from o/b\nABC-1: Fix it", "Body")
-    longer = _best_time(lambda: commit_subject(message(40_000)))
-    shorter = _best_time(lambda: commit_subject(message(10_000)))
-    assert longer / shorter < 8
+    assert _growth(steps, split) < 5
+
+
+@pytest.mark.parametrize(
+    "slow",
+    [r"^\s*[\[(]?\s*[A-Z]+-\d+", r"\s*(?:,\s*)?\s*and"],
+    ids=["leading keys before STUP-1258", "whitespace on both sides of an optional comma"],
+)
+def test_the_step_count_shows_a_pattern_that_backtracks_quadratically(slow: str) -> None:
+    """The growth limit would catch a pattern that can split one run of spaces in every possible way."""
+    steps = Steps()
+    pattern = CountingPattern(re.compile(slow), steps)
+
+    assert _growth(steps, lambda length: pattern.match(" " * length + "x")) > 12
 
 
 def test_only_the_ends_of_an_overlong_subject_are_read_for_its_own_keys() -> None:
