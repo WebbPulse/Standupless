@@ -1277,7 +1277,8 @@ def _apply_transition(
     An issue waiting in triage that a rule moves leaves triage through the same
     accept checks a person's accept runs, recorded as an accept, or as a decline
     into a cancelled status. One its team would refuse to accept, for want of a
-    required priority or field, takes the status but stays in triage.
+    required priority or field, takes the status but stays in triage, unless the
+    status is a completed one: finished work always leaves triage.
 
     The `release_held` trigger is the one a team sets to send released but
     unfinished work back, so it may move an issue backward, never into a finished

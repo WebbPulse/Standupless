@@ -455,8 +455,9 @@ def accept_on_transition(repositories: Repositories, moved: Issue, category: Opt
     A pull request or merge request that moves a waiting issue has shown the
     work is real, so the move is an implicit accept, held to the same priority
     and required-field rules a person's accept is. A move into a cancelled
-    status reads as a decline and skips those rules, as a person's would. An
-    issue its team would refuse to accept stays in triage.
+    status reads as a decline and skips those rules, as a person's would. A move
+    into a completed status skips them too, since finished work has nothing left
+    to triage. Any other issue its team would refuse to accept stays in triage.
 
     Args:
         repositories: The tables to read the team and its triage settings from.
@@ -469,7 +470,7 @@ def accept_on_transition(repositories: Repositories, moved: Issue, category: Opt
     """
     if not moved.in_triage:
         return None
-    if category != "cancelled":
+    if category not in ("cancelled", "completed"):
         try:
             check_accept(repositories, moved)
         except HTTPException:
