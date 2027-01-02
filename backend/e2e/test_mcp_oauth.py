@@ -43,7 +43,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from seeded_workspace import WORKSPACE_SLUG
+from seeded_workspace import WORKSPACE_SLUG, find_seeded_workspace
 from test_triage import _grant_standard
 from webbpulse.e2e import E2EEnvironment
 from webbpulse.e2e.client import E2EClient
@@ -1114,6 +1114,40 @@ class TestMcpDeleteTeam:
         )
         again = _rpc(api, token, "tools/call", 4, {"name": "get_team", "arguments": {"team_id": created["team_id"]}})
         assert again["result"]["isError"] is True, "get_team still reads the deleted team."
+
+
+WIDE_SEARCH: Final = "seeded issue 00017"
+"""Text only the seventeenth issue of each seeded team holds, so a search for it walks nearly everything."""
+
+WIDE_SEARCH_RUNS: Final = 5
+"""How many times the wide search runs, so the service's `mcp_tool_timed` lines give a median."""
+
+
+class TestMcpWorkspaceSearch:
+    """A search naming no team, over the seeded power-user workspace, which is only read."""
+
+    @WRITES
+    def test_a_search_naming_no_team_answers_the_same_page_every_time(
+        self, anon: Any, e2e_env: E2EEnvironment, mcp_resource: str
+    ) -> None:
+        """The wide search finds the issues that hold its text, the same ones in the same order each run.
+
+        No time is asserted: the service logs each run's duration and processor time, and
+        those lines are what a change to the search is compared on. The one write is the
+        token's own sign-in.
+        """
+        if e2e_env.is_local or not e2e_env.user_password:
+            pytest.skip("the seeded workspace belongs to the deployed staging durable e2e user")
+        owner = login(anon, e2e_env.user_email, e2e_env.user_password).client
+        token = _mint_token(anon, owner, mcp_resource, find_seeded_workspace(owner).workspace_id)
+        pages = [
+            _tool(owner, token, run, "search_issues", {"query": WIDE_SEARCH, "fields": ["key", "title"]})
+            for run in range(1, WIDE_SEARCH_RUNS + 1)
+        ]
+        found = [[row["key"] for row in page["issues"]] for page in pages]
+        assert found[0], f"the seeded workspace holds no issue matching {WIDE_SEARCH!r}."
+        assert all(WIDE_SEARCH in row["title"] for row in pages[0]["issues"]), pages[0]["issues"]
+        assert all(keys == found[0] for keys in found), f"the same search answered different pages: {found}"
 
 
 def _upload_image(api: Any, workspace_id: str, issue_id: str, filename: str, data: bytes) -> str:

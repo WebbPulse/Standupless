@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import json
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Annotated, Any, Mapping, Optional
 
@@ -307,7 +309,7 @@ def _call_tool(
                 repositories, context.workspace_id, *features_for_tool(FEATURE_OF_TOOL.get(tool.name), checked)
             )
         resolved = resolve_team_arguments(call, administer=tool.administers_team, writes=writes)
-        answered = tool.handler(resolved)
+        answered = _timed(tool.name, lambda: tool.handler(resolved))
         if isinstance(answered, ToolContent):
             return content_result(render(answered.summary), answered.blocks)
         return tool_result(render(answered))
@@ -317,6 +319,36 @@ def _call_tool(
         return tool_result(http_error_message(exc), is_error=True)
     except ValidationError as exc:
         return tool_result(validation_message(exc), is_error=True)
+
+
+def _timed(tool_name: str, run: Callable[[], Any]) -> Any:
+    """Run one tool's handler and log how long it took and how much of that was processor time.
+
+    The gap between the two is time spent waiting, nearly all of it on DynamoDB. The
+    processor time is this thread's own, which the handler runs on from start to end.
+    The line holds the tool's name and the two figures, never an argument or a result.
+
+    Args:
+        tool_name: The tool's name.
+        run: The handler, bound to its call.
+
+    Returns:
+        What the handler answered.
+    """
+    started = time.perf_counter()
+    started_cpu = time.thread_time()
+    try:
+        return run()
+    finally:
+        _log.info(
+            "mcp_tool_timed",
+            extra={
+                "event": "integrations.mcp.tool_timed",
+                "tool": tool_name,
+                "duration_ms": round((time.perf_counter() - started) * 1000),
+                "cpu_ms": round((time.thread_time() - started_cpu) * 1000),
+            },
+        )
 
 
 def _read_only_role() -> ProtocolError:
