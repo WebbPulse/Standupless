@@ -1035,6 +1035,12 @@ export const escalationPoliciesKey = (teamId: string): QueryKey => [
   teamId,
 ];
 
+/** One team's alert integrations. */
+export const alertIntegrationsKey = (teamId: string): QueryKey => [
+  'alert-integrations',
+  teamId,
+];
+
 /** One on-call schedule's overrides. */
 export const oncallOverridesKey = (scheduleId: string): QueryKey => [
   'oncall-overrides',

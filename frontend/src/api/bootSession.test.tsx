@@ -37,6 +37,10 @@ vi.mock('@webbpulse/auth/react', async (importOriginal) => ({
   useQueryAuth: () => ({}),
 }));
 
+vi.mock('../hooks/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'u-1' } }),
+}));
+
 vi.mock('../hooks/useWorkspaceAccent', () => ({
   useWorkspaceAccent: () => undefined,
 }));

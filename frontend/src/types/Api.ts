@@ -1867,6 +1867,22 @@ export interface AuthorRead {
 export type ReactionTarget = 'issue' | 'comment';
 
 /**
+ * What a content report names. A comment carries the issue or the document it
+ * was written on, and an issue needs neither.
+ */
+export interface ContentReportTarget {
+  target_id: string;
+  target_kind: ReactionTarget;
+  issue_id?: string;
+  document_id?: string;
+}
+
+/** The body a content report takes. */
+export interface ContentReportCreate extends ContentReportTarget {
+  reason: string;
+}
+
+/**
  * One emoji's reactions on a target. `count` is the whole group while
  * `user_ids` is capped at the first 20, so the two disagree on a busy target
  * by design and the count is the one to render.
@@ -6878,6 +6894,55 @@ export interface EscalationPolicyBody {
   description: string;
   steps: EscalationStep[];
   repeat: number;
+}
+
+/** Every severity an alert can carry, worst first. */
+export const ALERT_SEVERITIES = [
+  'critical',
+  'error',
+  'warning',
+  'info',
+] as const;
+
+/** How bad an alert is. */
+export type AlertSeverity = (typeof ALERT_SEVERITIES)[number];
+
+/** The escalation policy an alert of these severities starts instead of the default one. */
+export interface AlertRoute {
+  severities: AlertSeverity[];
+  policy_id: string;
+}
+
+/** One alert integration: a named API key and the policies its alerts start. */
+export interface AlertIntegrationRead {
+  integration_id: string;
+  team_id: string;
+  name: string;
+  default_policy_id: string;
+  routes: AlertRoute[];
+  key_id: string;
+  /** The start of the key, which tells keys apart without showing one. */
+  key_prefix: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** An integration with its key, which only a create and a rotate answer with. */
+export interface AlertIntegrationWithSecret extends AlertIntegrationRead {
+  secret: string;
+}
+
+/** Every alert integration of a team. */
+export interface AlertIntegrationListRead {
+  integrations: AlertIntegrationRead[];
+}
+
+/** The body an alert integration create takes, and a patch that replaces every field. */
+export interface AlertIntegrationBody {
+  name: string;
+  default_policy_id: string;
+  routes: AlertRoute[];
 }
 
 /** How a saved view is displayed. `kind` stays fixed; this may change. */

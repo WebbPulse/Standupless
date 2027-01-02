@@ -8,6 +8,7 @@ live_mode                     = false
 products = {
   standard = { name = "Standupless Standard", metadata = { plan = "standard" } }
   business = { name = "Standupless Business", metadata = { plan = "business" } }
+  pro      = { name = "Standupless Pro", metadata = { plan = "pro" } }
 }
 
 prices = {
@@ -39,6 +40,20 @@ prices = {
     recurring   = { interval = "year" }
     metadata    = { plan = "business" }
   }
+  pro_monthly = {
+    product     = "pro"
+    unit_amount = 1000
+    lookup_key  = "pro_monthly"
+    recurring   = { interval = "month" }
+    metadata    = { plan = "pro" }
+  }
+  pro_annual = {
+    product     = "pro"
+    unit_amount = 9600
+    lookup_key  = "pro_annual"
+    recurring   = { interval = "year" }
+    metadata    = { plan = "pro" }
+  }
 }
 
 portal = {
@@ -48,7 +63,7 @@ portal = {
   default_return_url   = "https://staging.standupless.dev/"
   plan_switching = {
     enabled             = true
-    products            = ["standard", "business"]
+    products            = ["pro"]
     adjustable_quantity = { enabled = false, minimum = 1 }
   }
 }

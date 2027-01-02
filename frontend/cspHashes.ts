@@ -3,7 +3,10 @@
  * terraform/cloudfront.tf match the inline scripts the build ships. It hashes
  * every inline script in every HTML document under `dist`, reads the
  * `frontend_inline_script_hashes` list, and fails when a built script is
- * missing from the list or the list holds a hash no document uses.
+ * missing from the list or the list holds a hash no document uses. Hashes the
+ * next or the previous build needs go in `frontend_other_build_script_hashes`,
+ * which this check leaves alone, so both builds are allowed while one replaces
+ * the other.
  */
 
 import { createHash } from 'node:crypto';

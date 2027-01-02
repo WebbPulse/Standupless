@@ -1,0 +1,123 @@
+name: Native Android
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native-android:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        id: java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Restore the Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: native-gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            native-gradle-${{ runner.os }}-
+            gradle-${{ runner.os }}-
+
+      - name: Check the formatting
+        id: format
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
+        run: ./gradlew --no-daemon --continue ktlintCheck
+
+      - name: Lint every module
+        id: lint
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
+        run: >-
+          ./gradlew --no-daemon --continue
+          :app:lintProductionDebug :app:lintStagingDebug :core:lintDebug :api:lintDebug
+
+      - name: Run the unit tests
+        id: unit
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
+        run: >-
+          ./gradlew --no-daemon --continue
+          :app:testProductionDebugUnitTest :app:testStagingDebugUnitTest
+          :core:testDebugUnitTest :api:testDebugUnitTest
+
+      - name: Build the debug APKs
+        id: build
+        if: ${{ !cancelled() && steps.java.outcome == 'success' && steps.gradle-cache.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --continue :app:assembleProductionDebug :app:assembleStagingDebug
+          AAPT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)/aapt2"
+          for ENVIRONMENT in production staging; do
+            APK="standupless-native-android-debug-${ENVIRONMENT}.apk"
+            cp "app/build/outputs/apk/${ENVIRONMENT}/debug/app-${ENVIRONMENT}-debug.apk" "$APK"
+            "$AAPT" dump badging "$APK" | grep -E "^package:|^application-label:"
+            "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" | grep -E 'android:(scheme|host|path|pathPattern)\('
+          done
+
+      - name: Upload the production debug APK
+        id: upload-production
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standupless-native-android-debug-production
+          if-no-files-found: error
+          retention-days: 7
+          path: android/standupless-native-android-debug-production.apk
+
+      - name: Upload the staging debug APK
+        id: upload-staging
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standupless-native-android-debug-staging
+          if-no-files-found: error
+          retention-days: 7
+          path: android/standupless-native-android-debug-staging.apk
+
+      - name: Drop Gradle lock files
+        if: github.ref == 'refs/heads/staging' && steps.gradle-cache.outputs.cache-hit != 'true'
+        run: find ~/.gradle/caches -name '*.lock' -delete
+
+      - name: Save the Gradle cache
+        if: github.ref == 'refs/heads/staging' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.format.outcome }} Check the formatting
+            ${{ steps.lint.outcome }} Lint every module
+            ${{ steps.unit.outcome }} Run the unit tests
+            ${{ steps.build.outcome }} Build the debug APKs
+            ${{ steps.upload-production.outcome }} Upload the production debug APK
+            ${{ steps.upload-staging.outcome }} Upload the staging debug APK
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"

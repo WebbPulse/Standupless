@@ -67,6 +67,7 @@ from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
 from app.common.triage_wake import wake_on_activity
 from app.domains.integrations import github_issues
+from app.domains.integrations.claims import PENDING_STALE, ClaimHeld
 
 _log = logging.getLogger(__name__)
 
@@ -78,8 +79,9 @@ GITHUB_AUTHOR_PREFIX = "github:"
 
 CONFLICT_FIELD = "github_sync_conflict"
 
-PENDING_STALE = timedelta(minutes=2)
-"""How old a `pending` claim must be before another job may take it over."""
+CLOCK_SKEW = timedelta(minutes=1)
+"""How far GitHub's clock may trail ours when looking for what an earlier attempt created."""
+
 
 ISSUE_SYNC_JOB = "github.issue_sync"
 
@@ -789,12 +791,13 @@ def push_issue(repositories: Repositories, job: Mapping[str, Any]) -> None:
     config, token = writable
 
     sync = repositories.github.get_issue_sync(workspace_id, issue.issue_id)
-    if sync is None:
-        if bool(job.get("created")):
-            _create_on_github(repositories, config, issue, token)
-            ensure_backlink(repositories, workspace_id, issue.issue_id, token)
+    if sync is None and not bool(job.get("created")):
         return
-    if sync.state != "linked" or not sync.number or sync.repository_id != config.repository_id:
+    if sync is not None and sync.repository_id != config.repository_id:
+        return
+    if sync is None or (sync.state == "pending" and sync.origin == "standupless"):
+        sync = _create_on_github(repositories, config, issue, token, sync)
+    if sync.state != "linked" or not sync.number:
         return
     if not sync.standupless:
         return
@@ -810,8 +813,100 @@ def push_issue(repositories: Repositories, job: Mapping[str, Any]) -> None:
     ensure_backlink(repositories, workspace_id, issue.issue_id, token)
 
 
-def _create_on_github(repositories: Repositories, config: TeamSync, issue: Issue, token: Callable[[], str]) -> None:
-    """Open the GitHub issue a new team issue mirrors, under a claim so it happens once."""
+def posted_by_app(entry: Mapping[str, Any]) -> bool:
+    """Whether the App's own bot wrote a GitHub issue or comment, or true when its slug is not configured."""
+    slug = settings.GITHUB_APP_SLUG
+    user = entry.get("user")
+    login = str(user.get("login", "")).lower() if isinstance(user, Mapping) else ""
+    return not slug or login == f"{slug}[bot]".lower()
+
+
+def _plain(text: Any) -> str:
+    """A GitHub text with the line endings and outer whitespace GitHub may change removed."""
+    return str(text or "").replace("\r\n", "\n").strip()
+
+
+def posted_copy(
+    comments: Sequence[Mapping[str, Any]],
+    bodies: Sequence[str],
+    written_at: datetime,
+    taken: Callable[[str], bool],
+) -> Mapping[str, Any] | None:
+    """The copy of one comment an earlier attempt already posted, or `None`.
+
+    Args:
+        comments: The comments on the GitHub issue or pull request.
+        bodies: The texts the copy may have been posted with.
+        written_at: When the comment was written here, which its copy cannot predate.
+        taken: Whether a GitHub comment id is already paired with another comment,
+            which tells two identical comments apart.
+
+    Returns:
+        GitHub's record of the copy.
+    """
+    wanted = {_plain(body) for body in bodies}
+    for comment in comments:
+        created = _parse_time(comment.get("created_at"))
+        if (
+            _positive_id(comment.get("id"))
+            and posted_by_app(comment)
+            and _plain(comment.get("body")) in wanted
+            and (created is None or created >= written_at - CLOCK_SKEW)
+            and not taken(str(comment.get("id")))
+        ):
+            return comment
+    return None
+
+
+def _opened_issue(
+    repositories: Repositories, config: TeamSync, issue: Issue, earlier: IssueSync, token: Callable[[], str]
+) -> tuple[Mapping[str, Any], dict[str, Any]] | None:
+    """The GitHub issue an earlier attempt opened without recording it, and the values it was opened with.
+
+    Matched on the App as author, the title and the body, against both the issue
+    as it is now and as it was when the earlier attempt claimed it. One already
+    synced with another issue is never taken.
+    """
+    versions = [version for version in (earlier.standupless, standupless_snapshot(issue)) if version]
+    since = issue.created_at - CLOCK_SKEW
+    for entry in github_issues.list_issues_created_since(token(), config.repository_id, since):
+        number = int(entry.get("number") or 0)
+        if not number or not posted_by_app(entry):
+            continue
+        for version in versions:
+            if (_plain(entry.get("title")), _plain(entry.get("body"))) != (
+                _plain(version["title"]),
+                _plain(version["body"]),
+            ):
+                continue
+            if repositories.github.issue_sync_for_github(issue.workspace_id, config.repository_id, number) is None:
+                return entry, version
+    return None
+
+
+def _create_on_github(
+    repositories: Repositories,
+    config: TeamSync,
+    issue: Issue,
+    token: Callable[[], str],
+    earlier: IssueSync | None,
+) -> IssueSync:
+    """Open the GitHub issue a new team issue mirrors, under a claim so it happens once.
+
+    Args:
+        repositories: The consumer's tables.
+        config: The team's link to its repository.
+        issue: The issue to open on GitHub.
+        token: Mints the installation token on first use.
+        earlier: The claim a failed attempt left, whose GitHub issue is looked
+            for and adopted before another is opened.
+
+    Returns:
+        The linked sync row.
+
+    Raises:
+        ClaimHeld: Another attempt holds a claim that is not stale yet.
+    """
     pending = IssueSync(
         workspace_id=issue.workspace_id,
         github_key=issue_sync_key(issue.issue_id),
@@ -821,42 +916,51 @@ def _create_on_github(repositories: Repositories, config: TeamSync, issue: Issue
         full_name=config.full_name,
         origin="standupless",
         state="pending",
+        standupless=(earlier.standupless if earlier is not None else {}) or standupless_snapshot(issue),
     )
     if not repositories.github.claim_issue_sync(pending, stale_before=utc_now() - PENDING_STALE):
-        return
-    current = repositories.github.get_issue_sync(issue.workspace_id, issue.issue_id) or pending
+        raise ClaimHeld("another attempt is opening this issue on GitHub")
 
-    labels = _label_names(repositories, issue)[0] if config.sync_labels else []
-    assignees = _assignee_logins(repositories, issue.assignee_id, token) or []
-    response = github_issues.create_issue(
-        token(),
-        config.repository_id,
-        title=issue.title,
-        body=issue.body or "",
-        labels=labels,
-        assignees=assignees,
-    )
+    opened = _opened_issue(repositories, config, issue, earlier, token) if earlier is not None else None
+    if opened is not None:
+        response, sent = opened
+    else:
+        sent = standupless_snapshot(issue)
+        labels = _label_names(repositories, issue)[0] if config.sync_labels else []
+        assignees = _assignee_logins(repositories, issue.assignee_id, token) or []
+        response = github_issues.create_issue(
+            token(),
+            config.repository_id,
+            title=issue.title,
+            body=issue.body or "",
+            labels=labels,
+            assignees=assignees,
+        )
     statuses = repositories.team_config.list_statuses(issue.workspace_id, issue.team_id)
     state, reason = github_state_for(statuses, issue.status_id)
     number = int(response.get("number") or 0)
-    if state == "closed" and number:
+    if state == "closed" and number and str(response.get("state") or "open") != "closed":
         response = github_issues.update_issue(
             token(), config.repository_id, number, {"state": state, "state_reason": reason}
         )
-    repositories.github.save_issue_sync(
-        current.model_copy(
+    saved = repositories.github.save_issue_sync(
+        pending.model_copy(
             update={
                 "number": number,
                 "node_id": str(response.get("node_id") or ""),
                 "html_url": str(response.get("html_url") or ""),
                 "state": "linked",
                 "github": github_snapshot(response),
-                "standupless": standupless_snapshot(issue),
+                "standupless": sent,
             }
         ),
-        expected_version=current.version,
+        expected_version=pending.version,
     )
-    _log.info("Opened a GitHub issue for a new issue.", extra={"event": "integrations.sync.created"})
+    _log.info(
+        "Opened a GitHub issue for a new issue.",
+        extra={"event": "integrations.sync.created", "adopted": opened is not None},
+    )
+    return saved
 
 
 def _escape(text: str) -> str:
@@ -907,7 +1011,7 @@ def _push_issue_comment(repositories: Repositories, comment: Comment) -> None:
         return
 
     existing = repositories.github.get_comment_sync(workspace_id, issue_id, comment.comment_id)
-    if existing is None:
+    if existing is None or (existing.state == "pending" and existing.origin == "standupless"):
         pending = CommentSync(
             workspace_id=workspace_id,
             github_key=comment_sync_key(issue_id, comment.comment_id),
@@ -918,13 +1022,23 @@ def _push_issue_comment(repositories: Repositories, comment: Comment) -> None:
             body=comment.body,
         )
         if not repositories.github.claim_comment_sync(pending, stale_before=utc_now() - PENDING_STALE):
-            return
-        response = github_issues.create_comment(
-            token(),
-            sync.repository_id,
-            sync.number,
-            outbound_comment_body(repositories, comment.author_id, comment.body, comment.anchor),
-        )
+            raise ClaimHeld("another attempt is posting this comment to GitHub")
+        body = outbound_comment_body(repositories, comment.author_id, comment.body, comment.anchor)
+        found = None
+        if existing is not None:
+            earlier = outbound_comment_body(repositories, comment.author_id, existing.body, comment.anchor)
+            found = posted_copy(
+                github_issues.list_comments(token(), sync.repository_id, sync.number),
+                (body, earlier),
+                comment.created_at,
+                lambda found_id: repositories.github.comment_sync_for_github(workspace_id, found_id) is not None,
+            )
+        if found is None:
+            response = github_issues.create_comment(token(), sync.repository_id, sync.number, body)
+        elif _plain(found.get("body")) != _plain(body):
+            response = github_issues.update_comment(token(), sync.repository_id, str(found.get("id")), body)
+        else:
+            response = found
         repositories.github.save_comment_sync(
             pending.model_copy(update={"github_comment_id": str(response.get("id", "")), "state": "linked"})
         )
@@ -1027,13 +1141,8 @@ def _backlink_target(
 
 def _posted_backlink(comments: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """A backlink the App already posted, found by its marker and its bot author."""
-    slug = settings.GITHUB_APP_SLUG
-    bot = f"{slug}[bot]".lower() if slug else ""
     for comment in comments:
-        user = comment.get("user")
-        login = str(user.get("login", "")).lower() if isinstance(user, Mapping) else ""
-        mine = not bot or login == bot
-        if mine and is_backlink(str(comment.get("body") or "")) and _positive_id(comment.get("id")):
+        if posted_by_app(comment) and is_backlink(str(comment.get("body") or "")) and _positive_id(comment.get("id")):
             return comment
     return None
 
@@ -1051,6 +1160,9 @@ def ensure_backlink(
     post runs under a claim, and first looks for a marked comment from the App, so
     a job that died after posting and before saving adopts that comment rather
     than posting a second one.
+
+    Raises:
+        ClaimHeld: Another attempt holds a claim that is not stale yet.
     """
     target = _backlink_target(repositories, workspace_id, issue_id)
     if target is None:
@@ -1088,7 +1200,7 @@ def ensure_backlink(
         number=sync.number,
     )
     if not repositories.github.claim_backlink(claim, stale_before=utc_now() - PENDING_STALE):
-        return
+        raise ClaimHeld("another attempt is posting this issue's backlink")
     found = _posted_backlink(github_issues.list_comments(mint(), sync.repository_id, sync.number))
     if found is not None:
         comment_id = str(found.get("id", ""))

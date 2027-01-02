@@ -38,6 +38,7 @@ import Button from '../../components/ui/button';
 import Spinner from '../../components/ui/spinner';
 import LeaveWorkspaceDialog from '../../components/workspace/LeaveWorkspaceDialog';
 import { useAuth } from '../../hooks/useAuth';
+import { useLostWorkspaceCleanup } from '../../hooks/useLostWorkspaceCleanup';
 import { useListKeyboardNav } from '../../hooks/useListKeyboardNav';
 import { cn } from '@webbpulse/ui';
 import { roleLabel as memberRoleLabel } from '../../lib/capabilities';
@@ -73,7 +74,7 @@ const Workspaces: React.FC = () => {
   const resuming = !browsing && wantsResume(location.state);
   const [leaving, setLeaving] = useState<WorkspaceRead | null>(null);
 
-  const { data, error, isLoading } = usePolledQuery(
+  const { data, error, isLoading, lastUpdatedAt } = usePolledQuery(
     ({ signal }) => listWorkspaces(signal),
     {
       parse: WorkspaceReadArraySchema,
@@ -82,6 +83,7 @@ const Workspaces: React.FC = () => {
       auth,
     }
   );
+  useLostWorkspaceCleanup(user?.id, data, lastUpdatedAt);
 
   const {
     data: joinableData,

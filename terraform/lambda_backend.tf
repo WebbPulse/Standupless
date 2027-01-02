@@ -33,13 +33,32 @@ locals {
       for name in names : lookup(local.backend_worker_alias_overrides, name, trimsuffix(name, "-consumer"))
     ])
   }
+
+  backend_queue_consumers = [
+    "integrations-events-consumer",
+    "integrations-dispatch-consumer",
+    "integrations-email-consumer",
+    "integrations-import-consumer",
+    "workspaces-export-consumer",
+  ]
+
+  backend_queue_source_arns = local.backend_enabled ? sort(distinct(flatten([
+    for name in local.backend_queue_consumers : [for source in values(lookup(local.lambda_domain_sqs_sources, name, {})) : source.queue_arn]
+  ]))) : []
+
+  backend_queue_targets = local.backend_enabled ? merge([
+    for worker, names in local.backend_worker_functions : {
+      for name in names : name => module.backend[0].workers[worker].extra_alias_arns[lookup(local.backend_worker_alias_overrides, name, trimsuffix(name, "-consumer"))]
+      if contains(local.backend_queue_consumers, name)
+    }
+  ]...) : {}
 }
 
 module "backend" {
   count = local.backend_enabled ? 1 : 0
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-api"
-  version = "2.89.0"
+  version = "2.110.0"
 
   name        = local.prefix
   description = "Standupless ${var.environment} API, every HTTP domain in one function behind the Lambda Web Adapter"

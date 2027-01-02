@@ -741,7 +741,10 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
             {rows.map((item) => {
               if (item.type === 'session') {
                 return (
-                  <li key={item.id} className="relative z-10 py-2">
+                  <li
+                    key={item.id}
+                    className="relative z-10 py-2 has-[[role=dialog]]:z-50 has-[[role=menu]]:z-50"
+                  >
                     <AgentSessionCard
                       workspaceId={workspaceId}
                       session={item.session}
@@ -786,7 +789,10 @@ export const IssueTimeline: React.FC<IssueTimelineProps> = ({
                 );
               }
               return (
-                <li key={item.id} className="relative z-10 py-2">
+                <li
+                  key={item.id}
+                  className="relative z-10 py-2 has-[[role=dialog]]:z-50 has-[[role=menu]]:z-50"
+                >
                   <CommentCard
                     comment={item.comment}
                     replies={item.replies}

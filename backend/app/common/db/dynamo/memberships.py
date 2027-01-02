@@ -545,11 +545,13 @@ class MembershipRepository:
         """Delete every row this table holds for one workspace, for the workspace purge."""
         return delete_partition(self._repository, MEMBERSHIPS, workspace_id)
 
-    def get(self, workspace_id: str, user_id: str) -> Membership | None:
+    def get(self, workspace_id: str, user_id: str, *, consistent: bool = False) -> Membership | None:
         """This user's workspace membership, or `None` when they are not a member."""
         if not workspace_id or not user_id:
             return None
-        item = self._repository.get({"workspace_id": workspace_id, "member_key": workspace_member_key(user_id)})
+        item = self._repository.get(
+            {"workspace_id": workspace_id, "member_key": workspace_member_key(user_id)}, consistent=consistent
+        )
         return _as_membership(item) if item is not None else None
 
     def get_team_membership(self, workspace_id: str, team_id: str, user_id: str) -> Membership | None:

@@ -7,7 +7,7 @@ resource "random_password" "origin_verify" {
 
 module "app_secrets" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
-  version = "2.89.0"
+  version = "2.110.0"
 
   name_prefix = local.prefix
 

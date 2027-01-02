@@ -267,6 +267,29 @@ def test_a_failed_compose_is_retried_after_a_growing_wait(
     assert [message.subject for message in recorder.sent] == ["[ENG-1] Issue 1"]
 
 
+def test_a_slow_flush_keeps_its_window_until_lambda_would_kill_it(
+    repositories: Any, workspace: str, recorder: RecordingEmailSender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tick that starts as a slow flush nears the worker's 150 second timeout mails nothing itself."""
+    now = datetime.now(timezone.utc)
+    repositories.inbox.digests.add(_entry(1, workspace_id=workspace), now=now - timedelta(hours=1))
+    render = digest_module.render_digest
+    overlapping: list[int] = []
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        """Run another tick 150 seconds into the flush before rendering."""
+        if not overlapping:
+            overlapping.append(-1)
+            overlapping[0] = flush_due(repositories, now + timedelta(seconds=150)).windows
+        return render(*args, **kwargs)
+
+    monkeypatch.setattr(digest_module, "render_digest", slow)
+
+    assert flush_due(repositories, now).sent == 1
+    assert overlapping == [0]
+    assert len(recorder.sent) == 1
+
+
 @pytest.mark.parametrize("step", ["clear", "finish"])
 @pytest.mark.parametrize("held", [False, True])
 def test_a_cleanup_that_keeps_failing_never_mails_twice(
