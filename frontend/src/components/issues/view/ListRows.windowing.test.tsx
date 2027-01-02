@@ -373,6 +373,17 @@ describe('ListRows places', () => {
 
     expect(placeOf('iss-2')).toEqual(['2', '-1']);
   });
+
+  it('moves an unchanged row down when one lands above it', () => {
+    const rows = issues(4);
+    const view = render(tree(todo(rows.slice(1)), null));
+    expect(placeOf('iss-2')).toEqual(['1', '3']);
+
+    view.rerender(tree(todo(rows.slice(0, 3)), null));
+
+    expect(placeOf('iss-2')).toEqual(['2', '3']);
+    expect(placeOf('iss-3')).toEqual(['3', '3']);
+  });
 });
 
 describe('ListRows scroll anchoring', () => {
