@@ -137,6 +137,26 @@ def test_a_page_resumes_after_the_last_row_even_when_rows_above_it_move(
     assert ids["active_started"] in after
 
 
+def test_closing_the_last_row_of_a_page_skips_nothing(client: TestClient, repositories: Any, workspace: str) -> None:
+    """The next page starts after the place the last row held, not after the Completed section it moved to."""
+    ids = _seed(client, repositories, workspace)
+    params = {"assignee_id": "me", "totals_by": "focus", "limit": 3}
+    first = client.get(f"/api/workspaces/{workspace}/issues", params=params).json()
+    read = [row["id"] for row in first["issues"]]
+    last = first["issues"][-1]
+    completed = _statuses(repositories, workspace, last["team_id"])["completed"]
+    moved = client.patch(f"/api/workspaces/{workspace}/issues/{last['id']}", json={"status_id": completed})
+    assert moved.status_code == 200, moved.text
+
+    rest = client.get(
+        f"/api/workspaces/{workspace}/issues", params={**params, "limit": 50, "cursor": first["next_cursor"]}
+    ).json()
+
+    after = [row["id"] for row in rest["issues"]]
+    assert set(read) | set(after) == set(ids.values())
+    assert set(read) & set(after) <= {last["id"]}
+
+
 def test_focus_on_a_list_with_no_single_person_reads_it_plainly(client: TestClient, workspace: str) -> None:
     """A fanned out list has no keyed rows to section, so it reads as it would without Focus rather than walk whole."""
     sign_in(client, OWNER)

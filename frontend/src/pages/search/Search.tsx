@@ -7,7 +7,8 @@
  *
  * The term, team, kind and status filter live in the address, so a search can
  * be shared, survives a reload and comes back on the back button. Typing
- * replaces the entry rather than pushing one per keystroke.
+ * replaces the entry rather than pushing one per keystroke, and the page holds
+ * the term itself, so an address that lands late never undoes a keystroke.
  *
  * An exact issue key short circuits to that issue, since typing a key is the
  * most common search and the index is not the right answer for it.
@@ -45,12 +46,7 @@ import {
   LuSearch,
   LuX,
 } from 'react-icons/lu';
-import {
-  Link,
-  useLocation,
-  useNavigate,
-  useSearchParams,
-} from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { searchAll } from '../../api/views';
 import ProjectStatusGlyph from '../../components/planning/ProjectStatusGlyph';
 import { ErrorAlert } from '../../components/ui/alert';
@@ -63,6 +59,7 @@ import { SelectField } from '../../components/ui/select';
 import Spinner from '../../components/ui/spinner';
 import { StatusIcon } from '../../components/ui/StatusIcon';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
+import { useHeldSearchParams } from '../../hooks/useHeldSearchParams';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
@@ -242,7 +239,7 @@ export const Search: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const auth = useQueryAuth();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useHeldSearchParams();
 
   const term = params.get('q') ?? '';
   const teamId = params.get('team') ?? '';

@@ -9,7 +9,12 @@
  */
 
 import type { CountState } from '@webbpulse/api-client';
-import type { IssueListFilters, ListGroupTotalsBy } from '../api/issues';
+import {
+  ME,
+  NONE,
+  type IssueListFilters,
+  type ListGroupTotalsBy,
+} from '../api/issues';
 import type { StatusRead } from '../types/Api';
 import { FOCUS_FIELD } from './focusGrouping';
 import { statusGroupKey, type GroupField, type ViewState } from './issueView';
@@ -48,7 +53,31 @@ export const groupTotalsBy = (
 };
 
 /**
- * A list's query with its page one asked to count the view's groups.
+ * Whether a list is one person's assigned, created or subscribed issues across
+ * teams, the lists the server can page by status group because it reads that
+ * person's rows together.
+ *
+ * @param query - The list's filters.
+ * @returns True when one person keys the list and no team narrows it.
+ */
+const listsOnePerson = (query: IssueListFilters): boolean => {
+  const named = (value: string | string[] | undefined): boolean => {
+    const values = value === undefined ? [] : [value].flat();
+    return values.length === 1 && values[0] !== NONE;
+  };
+  if (query.team_id !== undefined || query.match === 'any') return false;
+  return (
+    query.subscriber_id === ME ||
+    named(query.assignee_id) ||
+    named(query.creator_id)
+  );
+};
+
+/**
+ * A list's query with its page one asked to count the view's groups. A list
+ * of one person's issues grouped by status is also paged in group order, so
+ * rows only ever arrive in or below the group being read; a board keeps its
+ * own order, since its columns sit side by side and all show at once.
  *
  * @param query - The list's filters and sort.
  * @param state - The view's layout and grouping.
@@ -58,7 +87,10 @@ export const withGroupTotals = (
   query: IssueListFilters,
   state: Pick<ViewState, 'layout' | 'groupBy'>
 ): IssueListFilters => {
-  const by = groupTotalsBy(topGroupField(state));
+  const field = topGroupField(state);
+  if (field === 'status' && state.layout === 'list' && listsOnePerson(query))
+    return { ...query, totals_by: 'status' };
+  const by = groupTotalsBy(field);
   return by === undefined ? query : { ...query, totals_by: by };
 };
 

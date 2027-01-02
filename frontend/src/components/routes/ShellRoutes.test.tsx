@@ -8,7 +8,9 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
+import { PurchaseRoute } from '../billing/PurchaseOnly';
 import { ShellGuestGate, ShellPublicRoute, ShellStart } from './ShellRoutes';
+import { enterMobileApp, leaveMobileApp } from '../../lib/mobileAppTesting';
 
 const useAuthMock = vi.fn<() => AuthContextType>();
 
@@ -80,6 +82,10 @@ beforeEach(() => {
 
 afterEach(() => {
   delete (window as { standuplessDesktop?: unknown }).standuplessDesktop;
+});
+
+afterEach(() => {
+  leaveMobileApp();
 });
 
 describe('ShellStart', () => {
@@ -175,5 +181,33 @@ describe('ShellGuestGate', () => {
     renderGate();
     expect(screen.getByText('browser sign-in screen')).toBeInTheDocument();
     expect(screen.queryByText('web sign in form')).not.toBeInTheDocument();
+  });
+});
+
+describe('PurchaseRoute', () => {
+  /** Mounts the pricing page as the app's route table does. */
+  const renderPricing = () =>
+    render(
+      <MemoryRouter initialEntries={['/pricing']}>
+        <Routes>
+          <Route path="/" element={<p>start</p>} />
+          <Route element={<PurchaseRoute />}>
+            <Route element={<ShellPublicRoute />}>
+              <Route path="/pricing" element={<p>pricing page</p>} />
+            </Route>
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+
+  it('shows the pricing page on the web', () => {
+    renderPricing();
+    expect(screen.getByText('pricing page')).toBeInTheDocument();
+  });
+
+  it('goes to the start in the mobile app', () => {
+    enterMobileApp();
+    renderPricing();
+    expect(screen.getByText('start')).toBeInTheDocument();
   });
 });

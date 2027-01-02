@@ -45,6 +45,13 @@ export const installFakeIntersectionObserver = (): void => {
   vi.stubGlobal('IntersectionObserver', FakeObserver);
 };
 
+/** Takes every watched target out of reach, the way scrolling back up does. */
+export const scrollListEndOutOfReach = (): void => {
+  for (const watch of [...watchers]) {
+    watch([{ isIntersecting: false }]);
+  }
+};
+
 /** Brings every watched target into reach. */
 export const scrollListEndIntoReach = (): void => {
   for (const watch of [...watchers]) {

@@ -36,7 +36,7 @@ import {
 } from './store';
 import { StoreMessageSchema, type SyncIssue } from './types';
 import type { IssueFieldPatch } from './writes';
-import { wipeLocalStores } from './wipe';
+import { discardLostWorkspaces, wipeLocalStores } from './wipe';
 
 const USER = 'user-1';
 const WS = 'ws-1';
@@ -403,6 +403,62 @@ describe('LocalStore schema and wipe', () => {
     expect(leader.mirror.issues.size).toBe(0);
     expect(follower.mirror.issues.size).toBe(0);
     expect(leader.leading).toBe(false);
+  });
+});
+
+describe('LocalStore lost access', () => {
+  /** Writes what a first load cut off partway leaves: a page of a team's issues and no record of the team. */
+  const leaveCutOffLoad = async (): Promise<void> => {
+    const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+    await db.write({ putIssues: [syncIssue('x1', 'lost')] });
+    db.close();
+  };
+
+  it('drops the rows of a lost team whose first load was cut off', async () => {
+    await leaveCutOffLoad();
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1']);
+    expect(store.mirror.issues.has('x1')).toBe(false);
+  });
+
+  it('drops them on a pull when the store was already bootstrapped', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    first.close();
+    await leaveCutOffLoad();
+    const store = await openTab();
+    await store.whenIdle();
+    expect(store.mirror.issues.has('x1')).toBe(true);
+
+    await store.pull();
+
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1']);
+    expect(store.mirror.issues.has('x1')).toBe(false);
+  });
+
+  it('closes and empties the store of a lost workspace, and no other', async () => {
+    const lost = await openTab();
+    const kept = await openTab({ workspaceId: 'ws-2' });
+    await lost.whenIdle();
+    await kept.whenIdle();
+
+    await discardLostWorkspaces(USER, ['ws-2'], {
+      factory,
+      openChannel: hub.open,
+    });
+
+    await vi.waitFor(() => {
+      expect(lost.mirror.issues.size).toBe(0);
+    });
+    expect(lost.leading).toBe(false);
+    expect(kept.mirror.issues.size).toBe(4);
+    expect(kept.leading).toBe(true);
+    expect((await factory.databases()).map((info) => info.name)).toEqual([
+      localStoreName(USER, 'ws-2'),
+    ]);
   });
 });
 

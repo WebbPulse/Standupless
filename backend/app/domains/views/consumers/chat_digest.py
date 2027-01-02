@@ -26,8 +26,11 @@ from app.common.chat_digests import (
     queue_chat_digest,
 )
 from app.common.db.dynamo.inbox import Notification
+from app.common.db.dynamo.leased_markers import MAX_ATTEMPTS
 from app.common.db.dynamo.notify_digests import DigestEntry, DueDigest
 from app.common.db.dynamo.users import User
+from app.common.stream_deadline import Expiring, current_deadline
+from app.domains.views.consumers.digest import give_up
 
 _log = logging.getLogger(__name__)
 
@@ -105,37 +108,46 @@ def compose(repositories: Repositories, due: DueDigest, entries: list[DigestEntr
     )
 
 
-def flush_window(repositories: Repositories, due: DueDigest) -> bool:
+def flush_window(repositories: Repositories, due: DueDigest, now: datetime | None = None) -> bool:
     """Claim, queue and clear one due window, answering whether a job was queued.
 
-    A failure before the job is queued puts the window back for the next run.
+    A failed or killed flush keeps its claim, so the window is tried again when that
+    runs out, and is set aside once it is out of attempts.
     """
+    moment = now or datetime.now(timezone.utc)
     store = repositories.inbox.chat_digests
-    if not store.claim(due):
+    if due.attempts >= MAX_ATTEMPTS:
+        give_up(store, due, moment)
         return False
-    try:
-        entries = store.entries(due)
-        digest = compose(repositories, due, entries)
-        queued = queue_chat_digest(digest) if digest is not None else False
-    except Exception:
-        store.release(due)
-        raise
-    store.clear(due, entries)
+    if not store.claim(due, moment):
+        return False
+    entries = store.entries(due)
+    digest = compose(repositories, due, entries)
+    queued = queue_chat_digest(digest) if digest is not None else False
+    store.settle(due, entries, moment)
     return queued
 
 
-def flush_due_chats(repositories: Repositories, now: datetime | None = None) -> int:
+def flush_due_chats(
+    repositories: Repositories, now: datetime | None = None, *, deadline: Expiring | None = None
+) -> int:
     """Queue every chat window that closed at least `FLUSH_GRACE` before `now`, answering how many went.
 
-    One window failing is logged and skipped, so it never holds up the rest.
+    One window failing is logged and skipped, so it never holds up the rest. Windows
+    left when `deadline` expires keep their markers for the next run.
     """
+    budget = deadline or current_deadline()
     moment = now or datetime.now(timezone.utc)
     queued = 0
     failed = 0
-    windows = repositories.inbox.chat_digests.due(moment - FLUSH_GRACE, limit=FLUSH_BATCH)
+    deferred = 0
+    windows = repositories.inbox.chat_digests.due(moment - FLUSH_GRACE, limit=FLUSH_BATCH, now=moment)
     for due in windows:
+        if budget.expired():
+            deferred += 1
+            continue
         try:
-            if flush_window(repositories, due):
+            if flush_window(repositories, due, moment):
                 queued += 1
         except Exception:
             failed += 1
@@ -151,6 +163,7 @@ def flush_due_chats(repositories: Repositories, now: datetime | None = None) -> 
                 "windows": len(windows),
                 "queued": queued,
                 "failed": failed,
+                "deferred": deferred,
             },
         )
     return queued

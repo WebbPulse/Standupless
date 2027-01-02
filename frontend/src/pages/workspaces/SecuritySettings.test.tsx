@@ -11,7 +11,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
   ApprovedDomainRead,
@@ -23,6 +23,11 @@ import type {
   WorkspaceRole,
 } from '../../types/Api';
 import SecuritySettings from './SecuritySettings';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const getAuthPolicy = vi.fn<() => Promise<AuthPolicyRead>>();
 const updateAuthPolicy =
@@ -156,6 +161,10 @@ beforeEach(() => {
   getAuthPolicy.mockResolvedValue(policy());
 });
 
+afterEach(() => {
+  leaveMobileApp();
+});
+
 describe('the workspace security page', () => {
   it('turns the two-factor requirement on for an admin with their own factor', async () => {
     updateAuthPolicy.mockResolvedValue(policy({ require_two_factor: true }));
@@ -209,6 +218,18 @@ describe('the workspace security page', () => {
     for (const link of screen.getAllByRole('link', { name: 'View plans' })) {
       expect(link).toHaveAttribute('href', '/w/engineering/settings/billing');
     }
+  });
+
+  it('sells nothing in the mobile app', async () => {
+    enterMobileApp();
+    getAuthPolicy.mockResolvedValue(policy({ available: false }));
+    const { container } = renderPage();
+    expect(
+      await screen.findAllByText(/Not included in this workspace's plan/)
+    ).toHaveLength(2);
+    expect(
+      sellingContent(container.querySelector('main') ?? container)
+    ).toEqual([]);
   });
 
   it('always lets an admin turn the requirement off', async () => {

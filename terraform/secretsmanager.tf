@@ -1,3 +1,10 @@
+resource "random_password" "origin_verify" {
+  count = local.same_origin_api ? 1 : 0
+
+  length  = 48
+  special = false
+}
+
 module "app_secrets" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/app-secrets"
   version = "2.89.0"
@@ -9,8 +16,11 @@ module "app_secrets" {
   secrets = {
     "app" = {
       description             = "JSON map of runtime secrets read by the Lambda API at cold start"
-      version                 = 3
+      version                 = local.same_origin_api ? 4 : 3
       json_preserve_unmanaged = true
+      json = local.same_origin_api ? {
+        ORIGIN_VERIFY_SECRET = random_password.origin_verify[0].result
+      } : {}
       json_generate = {
         mfa_master_key = {
           format = "bytes32-base64"

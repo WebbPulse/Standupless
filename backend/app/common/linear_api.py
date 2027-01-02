@@ -309,6 +309,7 @@ query Issues($team: String!, $first: Int!, $after: String) {
     issues(first: $first, after: $after, includeArchived: true) {
       nodes {
         id identifier url title description priority estimate dueDate createdAt
+        startedAt completedAt canceledAt archivedAt
         state { id name type }
         assignee { email }
         creator { email }

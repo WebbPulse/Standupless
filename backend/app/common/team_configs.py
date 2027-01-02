@@ -29,7 +29,7 @@ from app.common.api.schemas.teams import LabelRead, StatusRead, TeamMemberRead
 from app.common.cycle_writes import with_gaps
 from app.common.db.dynamo.memberships import Membership
 from app.common.db.dynamo.planning import Cycle
-from app.common.db.dynamo.team_config import TeamWorkflow, WorkspaceWorkflows
+from app.common.db.dynamo.team_config import Label, Status, TeamWorkflow, WorkspaceWorkflows
 from app.common.db.dynamo.teams import Team
 from app.common.db.dynamo.users import User
 from app.common.member_status import status_for
@@ -75,7 +75,11 @@ def list_team_configs(
     memberships: list[Membership] = []
     gather_reads(
         [
-            lambda: resolved.append(repositories.team_config.list_workspace_workflows(workspace_id, team_ids)),
+            lambda: resolved.append(
+                repositories.team_config.list_workspace_workflows(
+                    workspace_id, team_ids, changed_only=share_workspace_rows
+                )
+            ),
             lambda: cycles.extend(repositories.planning.list_workspace_cycles(workspace_id)),
             lambda: memberships.extend(repositories.memberships.list_all_team_memberships(workspace_id)),
         ]
@@ -133,8 +137,8 @@ def list_team_configs(
                 team_id=team.team_id,
                 statuses=_differing(team_statuses.get(team.team_id, []), workspace_statuses),
                 labels=_differing(team_labels.get(team.team_id, []), workspace_labels),
-                hidden_status_ids=_hidden_ids(team_statuses.get(team.team_id, []), workspace_statuses),
-                hidden_label_ids=_hidden_ids(team_labels.get(team.team_id, []), workspace_labels),
+                hidden_status_ids=_hidden_ids(workflows.teams[team.team_id].statuses, workspace_statuses),
+                hidden_label_ids=_hidden_ids(workflows.teams[team.team_id].labels, workspace_labels),
                 members=members[team.team_id],
                 cycles=team_cycles[team.team_id],
             )
@@ -174,10 +178,10 @@ def _differing(rows: Sequence[Row], workspace: Sequence[Row]) -> list[Row]:
     return [row for row in rows if shared.get(row.id) != row]
 
 
-def _hidden_ids(rows: Sequence[Row], workspace: Sequence[Row]) -> list[str]:
-    """The ids of the workspace rows a team does not show, in the workspace list's order."""
-    shown = {row.id for row in rows}
-    return [row.id for row in workspace if row.id not in shown]
+def _hidden_ids(rows: Sequence[Status] | Sequence[Label], workspace: Sequence[Row]) -> list[str]:
+    """The ids of the workspace rows a team hides, in the workspace list's order."""
+    hidden = {row.status_id if isinstance(row, Status) else row.label_id for row in rows if row.hidden}
+    return [row.id for row in workspace if row.id in hidden]
 
 
 def _cycles(team: Team, chain: list[Cycle]) -> list[CycleRead]:

@@ -151,10 +151,40 @@ def test_connect_reads_a_bearer_header_too(repositories: Any, workspace: str) ->
     assert websocket.handle_event(repositories, event, verifier)["statusCode"] == 200
 
 
+def subprotocol_event(offered: str, *, header: str = "Sec-WebSocket-Protocol", **query: str) -> dict[str, Any]:
+    """A `$connect` offering a token as a subprotocol, the way the web app opens its socket."""
+    return ws_event(
+        "$connect",
+        "c-1",
+        headers={header: f"standupless.v1, standupless.bearer.{offered}"},
+        queryStringParameters={"workspace_id": WORKSPACE, **query},
+    )
+
+
+@pytest.mark.parametrize("header", ["Sec-WebSocket-Protocol", "sec-websocket-protocol"])
+def test_connect_reads_a_token_offered_as_a_subprotocol(repositories: Any, workspace: str, header: str) -> None:
+    """A browser's token comes outside the URL, and the answer selects the other subprotocol, never the token."""
+    response = websocket.handle_event(repositories, subprotocol_event(f"token-{MEMBER}", header=header), verifier)
+
+    assert response == {"statusCode": 200, "headers": {"Sec-WebSocket-Protocol": "standupless.v1"}}
+    [row] = repositories.realtime_connections.list_for_workspace(WORKSPACE)
+    assert row.user_id == MEMBER
+
+
+def test_a_bad_subprotocol_token_is_not_rescued_by_a_good_query_token(repositories: Any, workspace: str) -> None:
+    """The offered token is the one checked, so a refused one cannot fall back to the URL."""
+    response = websocket.handle_event(repositories, subprotocol_event("forged", token=f"token-{MEMBER}"), verifier)
+
+    assert response == {"statusCode": 401}
+    assert repositories.realtime_connections.list_for_workspace(WORKSPACE) == []
+
+
 @pytest.mark.parametrize(
     ("event", "status"),
     [
         (connect_event("c-1", None), 401),
+        (subprotocol_event(""), 401),
+        (subprotocol_event(f"token-{OUTSIDER}"), 403),
         (ws_event("$connect", "c-1", queryStringParameters={"token": "forged", "workspace_id": WORKSPACE}), 401),
         (connect_event("c-1", MEMBER, workspace_id=None), 400),
         (connect_event("c-1", OUTSIDER), 403),

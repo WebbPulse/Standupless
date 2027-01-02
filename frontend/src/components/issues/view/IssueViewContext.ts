@@ -127,7 +127,8 @@ export interface IssueViewEnv {
    */
   groupLoad?: ((groupKey: string) => StatusGroupLoad | undefined) | undefined;
   /**
-   * The paging of a list read as one query, whose foot reads its next page.
+   * The paging of a list read as one query, whose next page the feet of its
+   * open groups read.
    * Unset for a list read one status group at a time.
    */
   listLoad?: StatusGroupLoad | undefined;

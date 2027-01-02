@@ -16,6 +16,7 @@ racing the consumer cannot restore a count the consumer already moved.
 from __future__ import annotations
 
 from datetime import date, datetime
+from functools import partial
 from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
 from boto3.dynamodb.conditions import Attr, Key
@@ -407,6 +408,19 @@ def index_start_key(
     if not all(isinstance(value, str) for value in payload.values()) or payload["workspace_id"] != workspace_id:
         return None
     return dict(payload)
+
+
+INDEX_PAGE_ROWS = 500
+"""The most rows one read of a paged index list asks for."""
+
+PREFIX_RANGE_ROWS = 10
+"""The rows one query may read for each of the projects' prefixes it answers at once."""
+
+PREFIX_RANGE_MIN = 4
+"""The fewest prefixes worth reading as one range rather than one by one."""
+
+KEY_RANGE_END = "\uffff"
+"""A character above every one a sort key uses, closing a range after the last key under a prefix."""
 
 
 def milestone_prefix(project_id: str) -> str:
@@ -2023,9 +2037,9 @@ class PlanningRepository:
     def list_relations_of_projects(self, workspace_id: str, project_ids: Iterable[str]) -> list[ProjectRelation]:
         """Every dependency either end of which is one of `project_ids`, oldest first.
 
-        Two prefix queries per project, run concurrently: its own dependencies under
-        `project_relation#<id>#` and the ones blocking it under its blocked-by rows.
-        The reads grow with the projects asked about, not with the workspace. Until
+        Two ranges read side by side, each as `_read_prefixes` reads it: the
+        projects' own dependencies under `project_relation#<id>#` and the ones
+        blocking them under their blocked-by rows. Until
         the blocked-by backfill has run, the blocked-by rows may be missing, so this
         falls back to every dependency of the workspace.
 
@@ -2041,14 +2055,14 @@ class PlanningRepository:
             return []
         if not self.blocked_by_ready():
             return [row for row in self.list_project_relations(workspace_id) if any(map(row.involves, wanted))]
-        prefixes = [
-            prefix
-            for project_id in wanted
-            for prefix in (project_relation_prefix(project_id), blocked_by_prefix(project_id))
-        ]
-        pages = gather_reads([self._prefix_reader(workspace_id, prefix) for prefix in prefixes])
+        sides = gather_reads(
+            [
+                partial(self._read_prefixes, workspace_id, [prefix_of(project_id) for project_id in wanted])
+                for prefix_of in (project_relation_prefix, blocked_by_prefix)
+            ]
+        )
         found: dict[str, ProjectRelation] = {}
-        for item in (item for page in pages for item in page):
+        for item in (item for pages in sides for page in pages for item in page):
             if is_project_relation(item):
                 relation = as_project_relation(item)
             elif is_blocked_by(item):
@@ -2144,10 +2158,47 @@ class PlanningRepository:
 
         return read
 
+    def _read_prefixes(self, workspace_id: str, prefixes: list[str]) -> list[list[dict[str, Any]]]:
+        """Every row under each of several sort key prefixes of one kind, in as few queries as the rows allow.
+
+        Most projects have no milestone or dependency, so a query for each mostly
+        finds nothing. One bounded query over the range from the first prefix to the
+        last answers them all when the range is short. Where it holds more than
+        `PREFIX_RANGE_ROWS` rows a prefix, the prefixes the query did not get
+        through are read one by one. So the cost is bounded by how many prefixes
+        are asked for, never by the workspace.
+
+        Args:
+            workspace_id: The partition read.
+            prefixes: The prefixes wanted, in sort order and none a prefix of another.
+
+        Returns:
+            Each prefix's rows in sort key order, in the order of `prefixes`.
+        """
+        if len(prefixes) < PREFIX_RANGE_MIN:
+            return gather_reads([self._prefix_reader(workspace_id, prefix) for prefix in prefixes])
+        page = self._repository.query(
+            Key("workspace_id").eq(workspace_id)
+            & Key("planning_key").between(prefixes[0], f"{prefixes[-1]}{KEY_RANGE_END}"),
+            limit=PREFIX_RANGE_ROWS * len(prefixes),
+        )
+        found: dict[str, list[dict[str, Any]]] = {prefix: [] for prefix in prefixes}
+        for item in page.items:
+            kind, project_id = str(item["planning_key"]).split("#", 2)[:2]
+            rows = found.get(f"{kind}#{project_id}#")
+            if rows is not None:
+                rows.append(item)
+        if page.has_more:
+            reached = str(page.items[-1]["planning_key"]) if page.items else ""
+            unread = [prefix for prefix in prefixes if reached < prefix or reached.startswith(prefix)]
+            rest = gather_reads([self._prefix_reader(workspace_id, prefix) for prefix in unread])
+            found.update(zip(unread, rest, strict=True))
+        return [found[prefix] for prefix in prefixes]
+
     def list_milestones_of_projects(
         self, workspace_id: str, project_ids: Iterable[str]
     ) -> dict[str, list[ProjectMilestone]]:
-        """The milestones of each of `project_ids`, in manual order, one prefix query per project run concurrently.
+        """The milestones of each of `project_ids`, in manual order, read as `_read_prefixes` reads them.
 
         Args:
             workspace_id: The workspace the projects belong to.
@@ -2159,7 +2210,7 @@ class PlanningRepository:
         wanted = sorted(set(project_ids))
         if not workspace_id or not wanted:
             return {}
-        pages = gather_reads([self._prefix_reader(workspace_id, milestone_prefix(project_id)) for project_id in wanted])
+        pages = self._read_prefixes(workspace_id, [milestone_prefix(project_id) for project_id in wanted])
         return {
             project_id: sorted((as_milestone(item) for item in page if is_milestone(item)), key=milestone_order)
             for project_id, page in zip(wanted, pages, strict=True)
@@ -3257,7 +3308,8 @@ class PlanningRepository:
         `workspace_id-project_order-index`, which holds current project rows alone;
         before it, one query under the workspace's project prefix, stranded rows
         filtered out. Either is followed across every page with no row cap: ids sort
-        oldest first, so a cap would drop the newest projects.
+        oldest first, so a cap would drop the newest projects. Every row is wanted, so
+        each page is as large as DynamoDB answers.
 
         Args:
             workspace_id: The workspace whose projects are read.
@@ -3268,10 +3320,13 @@ class PlanningRepository:
         if not workspace_id:
             return []
         if self.project_order_ready():
-            items = self._repository.iter_query(Key("workspace_id").eq(workspace_id), index_name=PROJECT_ORDER_INDEX)
+            items = self._repository.iter_query(
+                Key("workspace_id").eq(workspace_id), index_name=PROJECT_ORDER_INDEX, page_size=None
+            )
         else:
             items = self._repository.iter_query(
                 Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(PROJECT_KEY_PREFIX),
+                page_size=None,
             )
         rows = [as_project(item) for item in items if is_current_project(item)]
         return sorted(rows, key=lambda row: (row.target_date is None, row.target_date or "", row.project_id))
@@ -3286,11 +3341,10 @@ class PlanningRepository:
     ) -> tuple[list[Project], dict[str, Any] | None]:
         """One page of the workspace's projects that `keep` accepts, in the project list's order.
 
-        Reads `workspace_id-project_order-index` from `start_key` in pages of
-        `limit + 1` rows until `limit` accepted projects are found and one more
-        accepted project shows the list goes on, so the rows read grow with the page
-        and the rows `keep` turns away, never with the workspace. Only valid once
-        `project_order_ready` answers true.
+        Reads `workspace_id-project_order-index` from `start_key` until `limit`
+        accepted projects are found and one more accepted project shows the list goes
+        on, so the rows read grow with the page and the rows `keep` turns away, never
+        with the workspace. Only valid once `project_order_ready` answers true.
 
         Args:
             workspace_id: The workspace whose projects are read.
@@ -3325,8 +3379,11 @@ class PlanningRepository:
     ) -> tuple[list[_Row], dict[str, Any] | None]:
         """One page of the rows of a workspace-hashed index that `keep` accepts, in the index's order.
 
-        Reads the index from `start_key` in pages of `limit + 1` rows until `limit`
-        accepted rows are found and one more accepted row shows the list goes on.
+        Reads the index from `start_key` until `limit` accepted rows are found and one
+        more accepted row shows the list goes on. The first read takes `limit + 1`
+        rows and each one after it twice the last, up to `INDEX_PAGE_ROWS`, so a list
+        whose first rows are mostly turned away costs a few reads rather than one for
+        every `limit` rows, and never reads much past twice what it had to.
 
         Args:
             workspace_id: The workspace whose rows are read.
@@ -3346,11 +3403,12 @@ class PlanningRepository:
         rows: list[_Row] = []
         last_key: dict[str, Any] | None = None
         resume = dict(start_key) if start_key else None
+        reading = limit + 1
         while True:
             page = self._repository.query(
                 Key("workspace_id").eq(workspace_id),
                 index_name=index_name,
-                limit=limit + 1,
+                limit=reading,
                 start_key=resume,
             )
             for item in page.items:
@@ -3364,6 +3422,7 @@ class PlanningRepository:
             if not page.has_more:
                 return rows, None
             resume = page.last_evaluated_key
+            reading = max(reading, min(reading * 2, INDEX_PAGE_ROWS))
 
     def project_order_ready(self) -> bool:
         """Whether every project row carries `project_order`, so the project list index is whole.

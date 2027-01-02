@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 from app.common.chat_digests import CHAT_DIGEST_JOB, CHAT_KINDS, ChatDigest, queue_chat_digest
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.chat_routes import ChatRoute
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE, MAX_ATTEMPTS, RETRY_DELAYS
 from app.common.db.dynamo.notify_digests import CHAT_DIGEST_WINDOW, DIGEST_WINDOW
+from app.common.stream_deadline import Deadline
 from app.domains.views.consumers import chat_digest as chat_module
 from app.domains.views.consumers.chat_digest import flush_due_chats
 from app.domains.views.consumers.notify import handle_record
@@ -86,6 +88,114 @@ def test_a_linked_member_gets_one_batch_with_the_issue_and_the_line(
     assert digest.inbox_url
 
     assert _flush(repositories) == 0
+
+
+def test_a_chat_window_whose_flush_was_killed_is_queued_once_the_claim_runs_out(
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    queued: list[ChatDigest],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kill between the claim and the queue leaves the window, held only until the lease ends."""
+
+    class Killed(BaseException):
+        """Stands in for Lambda ending the process, which no `except Exception` cleanup sees."""
+
+    def kill(*_: Any, **__: Any) -> bool:
+        """Stand in for a queue call the function timeout interrupts."""
+        raise Killed
+
+    _link(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Ship chat", assignee_id=MEMBER)
+    handle_record(repositories, assignment(workspace, issue["id"]))
+    with monkeypatch.context() as patch:
+        patch.setattr(chat_module, "queue_chat_digest", kill)
+        with pytest.raises(Killed):
+            _flush(repositories)
+    assert _flush(repositories) == 0
+
+    late = datetime.now(timezone.utc) + timedelta(hours=1) + CLAIM_LEASE + timedelta(seconds=5)
+    assert flush_due_chats(repositories, late) == 1
+    assert flush_due_chats(repositories, late) == 0
+    assert len(queued) == 1
+
+
+@pytest.mark.parametrize("step", ["clear", "finish"])
+def test_a_chat_cleanup_that_fails_never_queues_twice(
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    queued: list[ChatDigest],
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+) -> None:
+    """Once queued, a chat window is only cleaned up by its retries."""
+
+    def fail(*_: Any, **__: Any) -> None:
+        """Stand in for a cleanup write that fails."""
+        raise RuntimeError("write failed")
+
+    _link(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Ship chat", assignee_id=MEMBER)
+    handle_record(repositories, assignment(workspace, issue["id"]))
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    with monkeypatch.context() as patch:
+        patch.setattr(repositories.inbox.chat_digests, step, fail)
+        flush_due_chats(repositories, now)
+        flush_due_chats(repositories, now + timedelta(minutes=5))
+
+    assert flush_due_chats(repositories, now + timedelta(minutes=15)) == 0
+    assert repositories.inbox.chat_digests.due(now + timedelta(days=1), limit=10) == []
+    assert len(queued) == 1
+
+
+def test_a_chat_window_out_of_attempts_is_set_aside(
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    statuses: Any,
+    queued: list[ChatDigest],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A chat window that always fails is tried a fixed number of times, then left alone."""
+    tries: list[int] = []
+
+    def fail(*_: Any, **__: Any) -> bool:
+        """Count the try, then fail."""
+        tries.append(1)
+        raise RuntimeError("queue failed")
+
+    _link(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Ship chat", assignee_id=MEMBER)
+    handle_record(repositories, assignment(workspace, issue["id"]))
+    monkeypatch.setattr(chat_module, "queue_chat_digest", fail)
+    now = datetime.now(timezone.utc) + timedelta(hours=1)
+    for tick in range(MAX_ATTEMPTS + 3):
+        flush_due_chats(repositories, now + tick * (RETRY_DELAYS[-1] + timedelta(minutes=1)))
+
+    assert len(tries) == MAX_ATTEMPTS
+    assert queued == []
+
+
+def test_a_chat_flush_out_of_time_leaves_the_windows_for_the_next(
+    issues_client: TestClient, workspace: str, repositories: Any, statuses: Any, queued: list[ChatDigest]
+) -> None:
+    """A chat window is never started once the deadline has passed, and stays unclaimed."""
+    _link(repositories, workspace)
+    sign_in(issues_client, OWNER)
+    issue = seed_issue(issues_client, workspace, title="Ship chat", assignee_id=MEMBER)
+    handle_record(repositories, assignment(workspace, issue["id"]))
+    closed = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    assert flush_due_chats(repositories, closed, deadline=Deadline(0)) == 0
+    assert queued == []
+    assert _flush(repositories) == 1
 
 
 def test_nothing_is_held_without_a_working_link(

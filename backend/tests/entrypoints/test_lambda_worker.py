@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from webbpulse.events import register_stream_consumer
 
 from app import lambda_worker
+from app.common.agent_updates import INVALID_INVOCATION
 from app.lambda_worker import (
     Dispatcher,
     UnknownWorkerAlias,
@@ -162,7 +163,8 @@ def test_every_consumer_entrypoint_has_an_alias() -> None:
         for path in APP_ROOT.glob("domains/*/consumers/*_entrypoint.py")
     }
     routed = set(lambda_worker.WORKER_ROUTES.values())
-    assert on_disk | {"app.domains.issues.entrypoint"} == routed
+    outside_consumers = {"app.domains.issues.entrypoint", "app.domains.workspaces.agents_entrypoint"}
+    assert on_disk | outside_consumers == routed
     assert len(routed) == len(lambda_worker.WORKER_ROUTES)
 
 
@@ -185,6 +187,15 @@ def test_a_real_consumer_answers_an_empty_batch(alias: str) -> None:
     """The real entrypoints build, start and answer through the dispatcher."""
     dispatch = Dispatcher()
     assert dispatch({"Records": []}, Context(f"{FUNCTION}:{alias}")) == {"batchItemFailures": []}
+
+
+def test_the_agents_alias_returns_the_consumers_reply() -> None:
+    """The synchronous agents invocation gets the consumer's own reply back, not a batch answer."""
+    dispatch = Dispatcher()
+
+    reply = dispatch({"unexpected": True}, Context(f"{FUNCTION}:workspaces-agents"))
+
+    assert reply == {"status": 400, "agent": None, "detail": INVALID_INVOCATION}
 
 
 @pytest.mark.parametrize(

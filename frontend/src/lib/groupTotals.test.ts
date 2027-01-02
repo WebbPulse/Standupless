@@ -43,6 +43,35 @@ describe('withGroupTotals', () => {
     expect(countedKeysOf(FOCUS_FIELD, 'urgent', STATUSES)).toEqual(['urgent']);
   });
 
+  it.each([
+    { assignee_id: 'me' },
+    { creator_id: 'me' },
+    { subscriber_id: 'me' },
+    { assignee_id: ['user-1'] },
+  ])('pages one person grouped by status in group order: %o', (query) => {
+    expect(
+      withGroupTotals(query, { layout: 'list', groupBy: 'status' })
+    ).toEqual({ ...query, totals_by: 'status' });
+  });
+
+  it.each([
+    { team_id: 't', assignee_id: 'me' },
+    { assignee_id: ['user-1', 'user-2'] },
+    { assignee_id: 'none' },
+    { project_id: 'p' },
+  ])('leaves a list no one person keys in its own order: %o', (query) => {
+    expect(withGroupTotals(query, { layout: 'list', groupBy: 'status' })).toBe(
+      query
+    );
+  });
+
+  it('leaves a board of one person in its own order', () => {
+    const query = { creator_id: 'me' };
+    expect(withGroupTotals(query, { layout: 'board', groupBy: 'none' })).toBe(
+      query
+    );
+  });
+
   it('leaves other groupings alone', () => {
     const query = { team_id: 't' };
     expect(

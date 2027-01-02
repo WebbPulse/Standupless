@@ -45,6 +45,7 @@ import {
 } from './names';
 import {
   StoreMessageSchema,
+  DiscardMessageSchema,
   WipeMessageSchema,
   type BodyEntry,
   type ChannelLike,
@@ -319,7 +320,11 @@ export class LocalStore {
 
     this.wipe = this.options.openChannel(LOCAL_STORE_WIPE_CHANNEL);
     this.wipe.listen((data) => {
-      if (WipeMessageSchema.safeParse(data).success) {
+      const discard = DiscardMessageSchema.safeParse(data);
+      if (
+        WipeMessageSchema.safeParse(data).success ||
+        (discard.success && discard.data.names.includes(this.databaseName))
+      ) {
         this.close();
         this.mirror.clear();
       }
@@ -556,7 +561,9 @@ export class LocalStore {
    * a higher revision replace the ones held, removed rows go with their
    * descriptions, a team no longer readable is purged with its cursor and every
    * description cached for it, a new team is bootstrapped, and a team the feed
-   * cannot carry forward is bootstrapped again on its own.
+   * cannot carry forward is bootstrapped again on its own. Rows of a team whose
+   * first load was cut off have no cursor to send, so they are purged unless the
+   * answer names the team as readable.
    *
    * @param signal - Aborted when this tab stops leading.
    */
@@ -574,6 +581,10 @@ export class LocalStore {
     if (signal.aborted || this.closed) return;
 
     const removedTeams = new Set(answer.teams_removed);
+    const known = new Set([...Object.keys(cursors), ...answer.teams_added]);
+    for (const issue of this.mirror.issues.values()) {
+      if (!known.has(issue.team_id)) removedTeams.add(issue.team_id);
+    }
     const remove = new Set<string>();
     const upsert = new Map<string, SyncIssue>();
     const teams: TeamMeta[] = [];
@@ -798,12 +809,14 @@ export class LocalStore {
     const gone = [...this.mirror.teams.keys()].filter(
       (id) => !access.includes(id)
     );
-    if (gone.length > 0) {
-      const removed = [...this.mirror.issues.values()]
-        .filter((issue) => gone.includes(issue.team_id))
-        .map((issue) => issue.id);
-      await this.commit({ kind: 'issues', upsert: [], remove: removed });
-      await this.commit({ kind: 'teams', upsert: [], remove: gone });
+    const unreadable = [...this.mirror.issues.values()]
+      .filter((issue) => !access.includes(issue.team_id))
+      .map((issue) => issue.id);
+    if (gone.length > 0 || unreadable.length > 0) {
+      await this.commitAll([
+        { kind: 'issues', upsert: [], remove: unreadable },
+        { kind: 'teams', upsert: [], remove: gone },
+      ]);
     }
     const pending = access.filter(
       (id) => this.mirror.teams.get(id)?.cursor == null

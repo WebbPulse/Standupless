@@ -4,7 +4,9 @@ STUP-764, STUP-767, STUP-769 and STUP-771 fixed how the app lays out inside the 
 Android shells. Their unit and guard tests pin the CSS rules and class names, but none of
 them renders the result at phone size, so a change that keeps the class and breaks the
 layout would pass them. These cases render it. STUP-1308 adds the issue list row, whose
-title a parent key and a run of chips used to cover.
+title a parent key and a run of chips used to cover. STUP-1440 and STUP-1441 add the page
+header, whose buttons used to cover the page's name and each other, and the inbox row, whose
+buttons used to leave its title a letter or two.
 
 Each case runs in a phone context: a 390x844 viewport with `is_mobile` and `has_touch`,
 which makes Chromium match `(pointer: coarse)` the way a touch screen does. The shell's
@@ -192,6 +194,69 @@ ROW_LAYOUT_SCRIPT: Final = """
 }
 """
 """How wide a row draws its title, and what else in the row covers it or leaves the row."""
+
+HEADER_WIDTHS: Final = (360, 402, 440)
+"""The phone widths a page header is measured at, in CSS pixels."""
+
+HEADER_LAYOUT_SCRIPT: Final = """
+(heading) => {
+  const bar = heading.closest('header').firstElementChild;
+  const box = (element) => {
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return { left, top, right, bottom };
+  };
+  const shared = (one, other) => ({
+    left: Math.max(one.left, other.left),
+    top: Math.max(one.top, other.top),
+    right: Math.min(one.right, other.right),
+    bottom: Math.min(one.bottom, other.bottom),
+  });
+  const seen = ({ left, top, right, bottom }) => right - left > 1 && bottom - top > 1;
+  const name = (element) => element.getAttribute('aria-label') || element.textContent;
+  const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
+  let text = walker.nextNode();
+  for (let node = text; node !== null; node = walker.nextNode()) {
+    if (node.data.length > text.data.length) text = node;
+  }
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  const full = box(range);
+  let drawn = full;
+  for (let node = text.parentElement; node !== bar; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX !== 'visible') drawn = shared(drawn, box(node));
+  }
+  const controls = [...bar.querySelectorAll('a, button')].filter((element) => seen(box(element)));
+  const pairs = controls.flatMap((one, index) => controls.slice(index + 1).map((other) => [one, other]));
+  return {
+    title: text.data,
+    fullWidth: full.right - full.left,
+    drawnWidth: drawn.right - drawn.left,
+    controls: controls.length,
+    overTitle: controls
+      .filter((element) => !element.contains(text) && seen(shared(box(element), drawn)))
+      .map(name),
+    overlapping: pairs
+      .filter(([one, other]) => !one.contains(other) && !other.contains(one))
+      .filter(([one, other]) => seen(shared(box(one), box(other))))
+      .map(([one, other]) => `${name(one)} and ${name(other)}`),
+    outside: controls
+      .filter((element) => box(element).right > window.innerWidth + 1 || box(element).left < -1)
+      .map(name),
+  };
+}
+"""
+"""How much of a page's name its header draws, and which controls cover it, each other or the edge."""
+
+INBOX_SCREENS: Final = {"phone": (402, 874), "tablet": (1032, 1376)}
+"""The touch screens an inbox row is measured on, as width and height in CSS pixels."""
+
+MIN_INBOX_TITLE_WIDTH: Final = 120
+"""The narrowest an inbox row's title may be drawn, in pixels, about twenty characters."""
+
+INBOX_TITLE_SCRIPT: Final = """
+(row) => row.querySelector("button[data-hover='parent'] .truncate").getBoundingClientRect().width
+"""
+"""The width an inbox row gives its title, in pixels."""
 
 HAS_FOCUS_SCRIPT: Final = "(element) => element.contains(document.activeElement)"
 """True when the element or something inside it holds the document's focus."""
@@ -783,3 +848,107 @@ def test_crowded_issue_rows_keep_a_readable_title(
         if layout["outside"] or layout["overflow"] > TOLERANCE:
             problems.append(f"{name}: {layout['outside']} leave the row, which overflows by {layout['overflow']}px")
     assert not problems, f"at {width}px wide: " + "; ".join(problems)
+
+
+@pytest.fixture(scope="module")
+def header_paths(api: Any, phone_workspace: PhoneWorkspace) -> dict[str, str]:
+    """The pages whose headers crowd a phone: a team's list and board, a saved view and a cycle.
+
+    Args:
+        api: The signed-in API client.
+        phone_workspace: The seeded workspace.
+
+    Returns:
+        Each page's route by what it is.
+    """
+    base = f"/api/workspaces/{phone_workspace.workspace_id}"
+    team_key = "PHHDR"
+    team = _created(api.post(f"{base}/teams", json={"name": "Phone headers", "key_prefix": team_key}), "team")
+    team_id = _identifier(team, "id", "team_id")
+    view = _created(
+        api.post(f"{base}/views", json={"name": "Phone header view", "team_id": team_id, "shared": True}), "view"
+    )
+    settings = {"enabled": True, "duration_weeks": 1, "cooldown_weeks": 0, "upcoming_count": 2}
+    _created(api.patch(f"{base}/teams/{team_id}/cycle-settings", json=settings), "cycle settings")
+    cycles = _created(api.get(f"{base}/cycles", params={"team_id": team_id}), "cycle list")["cycles"]
+    active = next(cycle for cycle in cycles if cycle["status"] == "active")
+    root = f"/w/{phone_workspace.slug}"
+    return {
+        "team list": f"{root}/team/{team_key}",
+        "team board": f"{root}/team/{team_key}/board",
+        "saved view": f"{root}/views/{_identifier(view, 'view_id', 'id')}",
+        "cycle": f"{root}/team/{team_key}/cycles/{_identifier(active, 'cycle_id', 'id')}",
+    }
+
+
+@pytest.mark.parametrize("width", HEADER_WIDTHS)
+def test_page_headers_keep_the_name_readable_and_the_buttons_apart(
+    phone_page: Page, header_paths: dict[str, str], width: int
+) -> None:
+    """STUP-1440: a phone header draws the page's name, and no button covers it, another button or the edge.
+
+    Args:
+        phone_page: The phone page.
+        header_paths: The pages to measure.
+        width: The phone width to measure at.
+    """
+    phone_page.set_viewport_size({"width": width, "height": PHONE_HEIGHT})
+    problems: list[str] = []
+    for name, path in header_paths.items():
+        phone_page.goto(path)
+        _assert_mobile_shell(phone_page)
+        phone_page.get_by_role("button", name="New issue", exact=True).first.wait_for(state="visible")
+        layout = phone_page.get_by_role("heading", level=1).first.evaluate(HEADER_LAYOUT_SCRIPT)
+        if layout["drawnWidth"] + TOLERANCE < min(MIN_TITLE_WIDTH, layout["fullWidth"]):
+            problems.append(f"{name}: {layout['title']!r} is drawn {layout['drawnWidth']}px wide")
+        problems.extend(f"{name}: {control} covers the name" for control in layout["overTitle"])
+        problems.extend(f"{name}: {pair} overlap" for pair in layout["overlapping"])
+        problems.extend(f"{name}: {control} leaves the screen" for control in layout["outside"])
+    assert not problems, f"at {width}px wide: " + "; ".join(problems)
+
+
+@pytest.mark.parametrize("screen", sorted(INBOX_SCREENS))
+def test_inbox_rows_keep_a_readable_title_on_touch_screens(
+    phone_page: Page, phone_workspace: PhoneWorkspace, screen: str
+) -> None:
+    """STUP-1441: an inbox row leaves its title readable beside the buttons a touch screen shows.
+
+    The run has one user, and nobody is notified of their own changes, so the inbox read is
+    answered with a notification about a seeded issue.
+
+    Args:
+        phone_page: The phone page.
+        phone_workspace: The seeded workspace.
+        screen: Which screen in `INBOX_SCREENS` to measure on.
+    """
+    notification = {
+        "notification_id": "phone-notification",
+        "workspace_id": phone_workspace.workspace_id,
+        "kind": "mentioned",
+        "issue_id": phone_workspace.parent_id,
+        "issue_key": phone_workspace.parent_key,
+        "issue_title": CROWDED_TITLE,
+        "team_id": "phone-team",
+        "comment_id": None,
+        "actor_id": "phone-actor",
+        "actor_name": "Grace",
+        "unread": True,
+        "created_at": "2026-09-17T00:00:00Z",
+        "expires_at": 4102444800,
+    }
+    phone_page.route(
+        re.compile(r"/api/workspaces/[^/]+/inbox(\?|$)"),
+        lambda route: route.fulfill(json={"notifications": [notification], "next_cursor": None}),
+    )
+    width, height = INBOX_SCREENS[screen]
+    phone_page.set_viewport_size({"width": width, "height": height})
+    phone_page.goto(f"/w/{phone_workspace.slug}/inbox")
+    _assert_mobile_shell(phone_page)
+    row = phone_page.locator("[data-notification-id='phone-notification']")
+    row.wait_for(state="visible")
+    title_width = float(row.evaluate(INBOX_TITLE_SCRIPT))
+    assert title_width >= MIN_INBOX_TITLE_WIDTH, f"on a {screen} the row's title is {title_width}px wide"
+
+    row.get_by_role("button", name=re.compile("^More actions for ")).click()
+    for action in ("Mark as read", "Snooze", "Delete"):
+        phone_page.get_by_role("menuitem", name=re.compile(f"^{action}")).wait_for(state="visible")

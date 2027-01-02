@@ -15,7 +15,10 @@ import pytest
 from fastapi.testclient import TestClient
 from webbpulse.identity.email import RecordingEmailSender
 
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE, MAX_ATTEMPTS, RETRY_DELAYS
 from app.common.email import reset_email_sender
+from app.common.stream_deadline import Deadline
+from app.domains.views.consumers import issue_reminders as issue_reminders_module
 from app.domains.views.consumers.digest import NOTIFY_DIGEST_SOURCE
 from app.domains.views.consumers.issue_reminders import run_issue_reminders
 from app.domains.views.consumers.notify import handle_record
@@ -192,6 +195,93 @@ def test_a_due_reminder_lands_in_the_inbox_once(
     assert client.get(f"/api/workspaces/{workspace}/inbox/reminders").json()["reminders"] == []
     assert len(recorder.sent) == 1
     assert "reminded" in recorder.sent[0].text
+
+
+class Killed(BaseException):
+    """Stands in for Lambda ending the process, which no `except Exception` cleanup sees."""
+
+
+def _kill(*args: Any, **kwargs: Any) -> Any:
+    """Stand in for a delivery the function timeout interrupts."""
+    raise Killed
+
+
+def test_a_reminder_whose_tick_was_killed_is_delivered_once_the_claim_runs_out(
+    client: TestClient,
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kill after the claim leaves the marker, held from other ticks only until the lease ends."""
+    issue = _issue(issues_client, workspace)
+    moment = _soon()
+    sign_in(client, MEMBER)
+    _set(client, workspace, issue["id"], moment)
+    with monkeypatch.context() as patch:
+        patch.setattr(issue_reminders_module, "_deliver", _kill)
+        with pytest.raises(Killed):
+            run_issue_reminders(repositories, moment)
+
+    assert run_issue_reminders(repositories, moment) == 0
+
+    late = moment + CLAIM_LEASE + timedelta(seconds=5)
+    assert run_issue_reminders(repositories, late) == 1
+    assert repositories.inbox.reminders.due(late, limit=10) == []
+
+
+def test_failing_reminders_do_not_hold_up_a_healthy_one_and_are_set_aside(
+    client: TestClient,
+    issues_client: TestClient,
+    workspace: str,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A full batch of failures is passed over on the next tick, and each is dropped once out of attempts."""
+    moment = _soon()
+    sign_in(issues_client, OWNER)
+    issues = [seed_issue(issues_client, workspace, title=f"Issue {number}") for number in range(3)]
+    sign_in(client, MEMBER)
+    for offset, issue in enumerate(issues):
+        _set(client, workspace, issue["id"], moment + timedelta(minutes=offset))
+    healthy = issues[-1]["id"]
+    deliver = issue_reminders_module._deliver
+    tries: list[str] = []
+
+    def deliver_unless_broken(repos: Any, due: Any) -> bool:
+        """Fail for every issue but the healthy one."""
+        if due.issue_id == healthy:
+            return deliver(repos, due)
+        tries.append(due.issue_id)
+        raise RuntimeError("delivery failed")
+
+    monkeypatch.setattr(issue_reminders_module, "_deliver", deliver_unless_broken)
+    monkeypatch.setattr(issue_reminders_module, "DELIVERY_BATCH", 2)
+    start = moment + timedelta(minutes=5)
+
+    assert run_issue_reminders(repositories, start) == 0
+    assert run_issue_reminders(repositories, start + timedelta(minutes=1)) == 1
+    for tick in range(1, MAX_ATTEMPTS + 3):
+        run_issue_reminders(repositories, start + tick * (RETRY_DELAYS[-1] + timedelta(minutes=1)))
+
+    assert len(tries) == 2 * MAX_ATTEMPTS
+    aside = [item for item in caplog.records if getattr(item, "event", "") == "views.issue_reminders.set_aside"]
+    assert [getattr(item, "workspace_id") for item in aside] == [workspace, workspace]
+    assert all(MEMBER not in str(item.__dict__) for item in aside)
+
+
+def test_a_tick_out_of_time_leaves_its_reminders_for_the_next(
+    client: TestClient, issues_client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """No reminder is started once the deadline has passed, and it stays unclaimed."""
+    issue = _issue(issues_client, workspace)
+    moment = _soon()
+    sign_in(client, MEMBER)
+    _set(client, workspace, issue["id"], moment)
+
+    assert run_issue_reminders(repositories, moment, deadline=Deadline(0)) == 0
+    assert run_issue_reminders(repositories, moment) == 1
 
 
 def test_the_reminder_reads_as_a_reminder(

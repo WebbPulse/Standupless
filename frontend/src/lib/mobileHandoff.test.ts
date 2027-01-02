@@ -52,6 +52,9 @@ vi.mock('@webbpulse/auth', async (importOriginal) => {
 });
 
 const LAUNCH_URL = 'https://app.example/desktop/handoff?challenge=challenge';
+
+/** The launch URL with the mark that keeps prices off the page. */
+const SHEET_URL = `${LAUNCH_URL}&in-app=1`;
 const CALLBACK = 'standupless://auth/handoff?code=abc';
 
 /** What the page passes the client to redeem a code. */
@@ -169,7 +172,7 @@ describe('startMobileBrowserSignIn', () => {
 
   it('opens a tab on Android and leaves the callback to the app URL', async () => {
     await expect(startMobileBrowserSignIn('standupless')).resolves.toBeNull();
-    expect(native.browserOpen).toHaveBeenCalledWith({ url: LAUNCH_URL });
+    expect(native.browserOpen).toHaveBeenCalledWith({ url: SHEET_URL });
     expect(native.start).not.toHaveBeenCalled();
     expect(mobileHandoffVerifier.hasPending()).toBe(true);
   });
@@ -181,7 +184,7 @@ describe('startMobileBrowserSignIn', () => {
       CALLBACK
     );
     expect(native.start).toHaveBeenCalledWith({
-      url: LAUNCH_URL,
+      url: SHEET_URL,
       callbackScheme: 'standupless',
     });
     expect(native.browserOpen).not.toHaveBeenCalled();
@@ -199,7 +202,7 @@ describe('startMobileBrowserSignIn', () => {
       Object.assign(new Error('missing'), { code: 'UNIMPLEMENTED' })
     );
     await expect(startMobileBrowserSignIn('standupless')).resolves.toBeNull();
-    expect(native.browserOpen).toHaveBeenCalledWith({ url: LAUNCH_URL });
+    expect(native.browserOpen).toHaveBeenCalledWith({ url: SHEET_URL });
   });
 
   it('passes on the person closing the iOS sheet', async () => {
