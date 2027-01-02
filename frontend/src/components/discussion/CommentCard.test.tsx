@@ -400,6 +400,31 @@ const resolved = {
   resolution: { resolved_by: 'user-2', resolved_at: '2026-10-24T11:00:00Z' },
 };
 
+describe('reporting a comment', () => {
+  it('offers the report on a comment by someone else', async () => {
+    const user = userEvent.setup();
+    renderCard([], { author_id: 'user-2' });
+
+    await user.click(screen.getByRole('button', { name: 'Comment actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Report…' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Report comment' })
+    ).toBeInTheDocument();
+  });
+
+  it('does not offer to report a comment of your own', async () => {
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(screen.getByRole('button', { name: 'Comment actions' }));
+
+    expect(
+      screen.queryByRole('menuitem', { name: 'Report…' })
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe('resolving a thread', () => {
   it('resolves an open thread from its root menu', async () => {
     const user = userEvent.setup();
