@@ -567,6 +567,14 @@ class ConnectedAppWorkspaceRead(TypedDict):
     scopes: list[str]
 
 
+class ContentReportCreate(TypedDict):
+    document_id: NotRequired[str | None]
+    issue_id: NotRequired[str | None]
+    reason: NotRequired[str]
+    target_id: str
+    target_kind: Literal["issue", "comment"]
+
+
 class ConversionRequest(TypedDict):
     code: str
     state: str
