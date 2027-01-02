@@ -4,6 +4,8 @@
  * page can scroll to the matching element without giving headings ids.
  */
 
+import { closesFence, openingFence } from './codeFence';
+
 /** One heading in the outline. */
 export interface OutlineEntry {
   /** 1, 2 or 3, from the number of `#` marks. */
@@ -15,7 +17,6 @@ export interface OutlineEntry {
 }
 
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(?![ \t])(.*)$/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Where a text ends once the given characters are dropped from its end. */
 const endBefore = (text: string, end: number, dropped: string): number => {
@@ -46,14 +47,15 @@ export const outlineOf = (markdown: string): OutlineEntry[] => {
   const entries: OutlineEntry[] = [];
   let fence: string | null = null;
   for (const line of markdown.split('\n')) {
-    const opener = FENCE.exec(line);
-    if (opener !== null) {
-      const mark = opener[1] ?? '';
-      if (fence === null) fence = mark.charAt(0).repeat(3);
-      else if (mark.startsWith(fence)) fence = null;
+    if (fence !== null) {
+      if (closesFence(line, fence)) fence = null;
       continue;
     }
-    if (fence !== null) continue;
+    const opened = openingFence(line);
+    if (opened !== null) {
+      fence = opened.mark;
+      continue;
+    }
     const match = HEADING.exec(line);
     if (match === null) continue;
     const level = (match[1] ?? '').length;

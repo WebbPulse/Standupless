@@ -21,6 +21,11 @@ describe('outlineOf', () => {
     expect(outlineOf(markdown)).toEqual([{ level: 2, text: 'Real', index: 0 }]);
   });
 
+  it('skips headings after a shorter fence inside the code', () => {
+    const markdown = '````md\n```\n# not a heading\n````\n\n## Real';
+    expect(outlineOf(markdown)).toEqual([{ level: 2, text: 'Real', index: 0 }]);
+  });
+
   it('reads a heading without its inline Markdown', () => {
     expect(
       outlineOf('## Ship **v2** with [docs](https://x.test) and `api`')

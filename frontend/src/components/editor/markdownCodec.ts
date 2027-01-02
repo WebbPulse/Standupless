@@ -15,10 +15,11 @@ import { soleSource } from './markdownSource';
 
 /**
  * Fenced code, inline code and block equations, which the output clean up
- * must not touch.
+ * must not touch. A fence closes at the next run of the same length, so a
+ * shorter one inside the code is part of it.
  */
 const CODE =
-  /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|^\$\$\n[\s\S]*?\n\$\$$)/m;
+  /(?<![`~])(`{3,}|~{3,})(?![`~])[\s\S]*?(?<![`~])\1(?![`~])|`[^`\n]*`|^\$\$\n[\s\S]*?\n\$\$$/gm;
 
 /** A run of blank lines longer than the one that separates two blocks. */
 const BLANK_RUN = /\n{3,}/g;
@@ -56,13 +57,17 @@ const bareSelfLinks = (part: string): string =>
  * lines in the editor store as a single paragraph break. Code and equations
  * keep their blank lines.
  */
-const tidyOutput = (markdown: string): string =>
-  markdown
-    .split(CODE)
-    .map((part, index) =>
-      index % 2 === 1 ? part : bareSelfLinks(part).replace(BLANK_RUN, '\n\n')
-    )
-    .join('');
+const tidyOutput = (markdown: string): string => {
+  const tidy = (part: string): string =>
+    bareSelfLinks(part).replace(BLANK_RUN, '\n\n');
+  let output = '';
+  let end = 0;
+  for (const match of markdown.matchAll(CODE)) {
+    output += tidy(markdown.slice(end, match.index)) + match[0];
+    end = match.index + match[0].length;
+  }
+  return output + tidy(markdown.slice(end));
+};
 
 /**
  * The editor's document as the Markdown stored for it. Tiptap pads the end of
