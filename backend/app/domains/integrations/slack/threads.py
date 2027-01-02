@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import timedelta
 from typing import Any, Mapping
 
 from webbpulse.dynamodb import ConditionFailed
@@ -44,6 +43,7 @@ from app.common.thread_resolution import reopen_on_reply
 from app.common.triage_wake import wake_on_activity
 from app.domains.integrations.channels.messages import clip, excerpt, slack_escape
 from app.domains.integrations.chat.people import NotLinked, member_context
+from app.domains.integrations.claims import PENDING_STALE
 from app.domains.integrations.slack import install
 from app.domains.integrations.slack.api import SlackError
 from app.domains.integrations.slack.filters import thread_reply_wanted
@@ -52,8 +52,6 @@ from app.domains.integrations.slack.people import email_of
 _log = logging.getLogger(__name__)
 
 THREAD_COMMENT_JOB = "slack.thread_comment"
-
-PENDING_STALE = timedelta(minutes=2)
 
 ROOT_BODY = (
     "Synced with the Slack thread this issue was created from. "

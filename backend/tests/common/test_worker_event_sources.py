@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
+from app.domains.integrations import claims, issue_sync, thread_sync
+from app.domains.integrations.slack import status_posts, threads
 from app.lambda_worker import WORKER_ROUTES
 
 TERRAFORM = Path(__file__).resolve().parents[2].parent / "terraform"
@@ -98,6 +101,35 @@ def test_a_worker_finishes_before_its_queue_redelivers(consumer: str) -> None:
 
     assert queue, f"sqs.tf declares no {QUEUE_MODULES[consumer]}"
     assert timeout <= _number(queue.group(1), r"visibility_timeout_seconds\s+= (\d+)")
+
+
+@pytest.mark.parametrize("consumer", ["integrations-events-consumer", "integrations-dispatch-consumer"])
+def test_a_write_claim_outlives_the_worker_and_frees_before_the_first_redelivery(consumer: str) -> None:
+    """A job can only take over a claim whose holder Lambda has already killed.
+
+    A claim shorter than the worker's timeout would let two jobs write the same comment or
+    message. One longer than the queue's visibility timeout would spend redeliveries on
+    a claim nobody holds.
+
+    Args:
+        consumer: A consumer whose jobs claim their outbound writes.
+    """
+    timeout = _number(_source("lambda_backend.tf"), r"^    events = \{.*?^      timeout\s+= (\d+)$")
+    queue = re.search(rf'^module "{QUEUE_MODULES[consumer]}" \{{\n(.*?)^\}}', _source("sqs.tf"), re.S | re.M)
+
+    assert queue, f"sqs.tf declares no {QUEUE_MODULES[consumer]}"
+    visibility = _number(queue.group(1), r"visibility_timeout_seconds\s+= (\d+)")
+    assert timeout < claims.PENDING_STALE.total_seconds() < visibility
+
+
+@pytest.mark.parametrize("module", [issue_sync, thread_sync, status_posts, threads])
+def test_every_outbound_write_shares_one_claim_limit(module: ModuleType) -> None:
+    """No module keeps a claim limit of its own that the worker's timeout could pass.
+
+    Args:
+        module: A module that claims outbound writes.
+    """
+    assert vars(module)["PENDING_STALE"] is claims.PENDING_STALE
 
 
 def test_the_mappings_are_retargeted_in_place() -> None:

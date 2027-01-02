@@ -67,6 +67,7 @@ from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
 from app.common.triage_wake import wake_on_activity
 from app.domains.integrations import github_issues
+from app.domains.integrations.claims import PENDING_STALE
 
 _log = logging.getLogger(__name__)
 
@@ -77,9 +78,6 @@ GITHUB_AUTHOR_PREFIX = "github:"
 """The author id prefix of a comment written on GitHub by someone with no linked account."""
 
 CONFLICT_FIELD = "github_sync_conflict"
-
-PENDING_STALE = timedelta(minutes=2)
-"""How old a `pending` claim must be before another job may take it over."""
 
 ISSUE_SYNC_JOB = "github.issue_sync"
 

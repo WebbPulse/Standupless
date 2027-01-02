@@ -35,6 +35,7 @@ from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.slack_threads import SlackThreadLink
 from app.common.issue_keys import current
 from app.domains.integrations.channels.messages import clip, slack_escape
+from app.domains.integrations.claims import PENDING_STALE
 from app.domains.integrations.slack import install
 from app.domains.integrations.slack.api import SlackError
 from app.domains.integrations.slack.threads import RETRYABLE_ERRORS
@@ -47,8 +48,6 @@ STATUS_POST_JOB = "slack.status_post"
 DEBOUNCE_SECONDS = 60
 
 SCHEDULE_STALE = timedelta(minutes=15)
-
-PENDING_STALE = timedelta(minutes=2)
 
 HISTORY_SLACK = timedelta(seconds=5)
 
