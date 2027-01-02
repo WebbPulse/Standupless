@@ -55,6 +55,8 @@ class FakeLinear:
     project_relations: list[dict[str, Any]] = field(default_factory=list)
     customers: list[dict[str, Any]] = field(default_factory=list)
     customer_needs: list[dict[str, Any]] = field(default_factory=list)
+    custom_views: list[dict[str, Any]] = field(default_factory=list)
+    users: list[dict[str, Any]] = field(default_factory=list)
     states: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     templates: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     labels: list[dict[str, Any]] = field(default_factory=list)
@@ -289,6 +291,18 @@ class FakeLinear:
         """The workspace's customer requests, which Linear calls needs."""
         needs = list(self.customer_needs)
         return {"customerNeeds": self._connection(needs, variables.get("first"), variables.get("after"))}
+
+    def _op_CustomViews(self, variables: dict[str, Any]) -> dict[str, Any]:
+        """The workspace's saved views, personal ones of the key's owner included."""
+        return {"customViews": self._connection(self.custom_views, variables.get("first"), variables.get("after"))}
+
+    def _op_ViewLabels(self, variables: dict[str, Any]) -> dict[str, Any]:
+        """Every label the key can read, with the team it belongs to."""
+        return {"issueLabels": self._connection(self.labels, variables.get("first"), variables.get("after"))}
+
+    def _op_Users(self, variables: dict[str, Any]) -> dict[str, Any]:
+        """Every person in the workspace."""
+        return {"users": self._connection(self.users, variables.get("first"), variables.get("after"))}
 
 
 def ref(node: dict[str, Any]) -> dict[str, Any]:

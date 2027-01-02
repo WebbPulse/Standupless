@@ -9,7 +9,8 @@ milestones and updates, its issues with their comments, and then a second walk
 over the issues for sub-issue and relation links, and finally the workspace's
 initiatives, the dependencies between its projects, its customers, with
 their statuses and tiers mapped onto the workspace's own lists, and those
-customers' requests, which `linear_customer_requests` writes. `phase_index` and
+customers' requests, which `linear_customer_requests` writes, and its shared
+issue views, which `linear_views` writes. `phase_index` and
 `after` say where it is, and `cursor` counts the steps so the queue's
 duplicate guard works unchanged. Two phases per team are the admin's choice: one
 opens the team's walk by creating a status for each Linear workflow state the
@@ -135,6 +136,10 @@ COUNT_NAMES: tuple[str, ...] = (
     "customer_requests_on_projects",
     "customer_requests_without_issue",
     "customer_requests_without_customer",
+    "views",
+    "views_personal",
+    "views_not_issues",
+    "views_blocked",
 )
 """The tallies a Linear import keeps, which the status read and the summary show."""
 
@@ -163,11 +168,12 @@ TRANSIENT_CODES = frozenset({"unreachable", "unavailable"})
 PROJECT_DEPENDENCY_TYPES = frozenset({"dependency", "blocks"})
 """The Linear project relation types that are a dependency between two projects."""
 
-WORKSPACE_PHASES: tuple[str, ...] = ("initiatives", "project_relations", "customers", "customer_requests")
+WORKSPACE_PHASES: tuple[str, ...] = ("initiatives", "project_relations", "customers", "customer_requests", "views")
 """What the import reads once for the workspace after every team: dependencies need every project written.
 
-Customers and then their requests come last, since a request needs its customer and
-its issue written, and a job queued before they were read keeps its place.
+Customers and then their requests come after those, since a request needs its
+customer and its issue written. Views come last, since their filters name
+what every other phase wrote. A job queued before a phase existed keeps its place.
 """
 
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -634,6 +640,10 @@ def run_step(repositories: Any, job: Any, client: LinearClient) -> StepResult:
         from app.common.linear_customer_requests import customer_requests_step
 
         return customer_requests_step(repositories, job, client)
+    if phase == "views":
+        from app.common.linear_views import views_step
+
+        return views_step(repositories, job, client)
     mapping = job.linear_teams[index]
     context = _team_context(repositories, job.workspace_id, mapping.team_id)
     handlers = {
@@ -1788,7 +1798,8 @@ def run_linear_page(repositories: Any, job: Any) -> Any:
 
     The job is read again before its progress is saved, so a cancel that landed
     while the step ran is kept rather than overwritten. A refused key fails the job
-    at once, since no retry can fix it.
+    at once, since no retry can fix it. The views phase's problems go ahead of the
+    rest, so a view left out is named even when earlier phases filled the list.
     """
     from app.common.issue_import import MAX_PROBLEMS, fail, load_job, notify, save_job
 
@@ -1811,7 +1822,8 @@ def run_linear_page(repositories: Any, job: Any) -> Any:
     if after is None:
         phase_index += 1
     done = phase_index >= len(phases(job))
-    problems = [*job.problems, *result.problems]
+    views = phases(job)[job.phase_index][0] == "views"
+    problems = [*result.problems, *job.problems] if views else [*job.problems, *result.problems]
     updated = save_job(
         job.model_copy(
             update={

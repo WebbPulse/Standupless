@@ -131,8 +131,9 @@ IMPORT_REPOSITORIES: tuple[str, ...] = (
     "relations",
     "planning",
     "customers",
+    "views",
 )
-"""What the import job writes: issues, keys, activity, subscriptions, labels, the notice, and Linear's extras."""
+"""What the import job writes: issues, keys, activity, subscriptions, labels, the notice and Linear's extras."""
 
 IMPORT_READ_REPOSITORIES: tuple[str, ...] = ("workspaces", "memberships", "users", "teams", "github", "oauth_links")
 """What the import job only reads: the team, its members, their accounts, and the GitHub App's rows."""

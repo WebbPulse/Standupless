@@ -403,6 +403,37 @@ query CustomerNeeds($first: Int!, $after: String) {
 }
 """
 
+CUSTOM_VIEWS_QUERY = """
+query CustomViews($first: Int!, $after: String) {
+  customViews(first: $first, after: $after) {
+    nodes {
+      id name description shared modelName filterData createdAt
+      owner { email }
+      team { id parent { id parent { id parent { id parent { id } } } } }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+VIEW_LABELS_QUERY = """
+query ViewLabels($first: Int!, $after: String) {
+  issueLabels(first: $first, after: $after) {
+    nodes { id name isGroup parent { id name } team { id } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+USERS_QUERY = """
+query Users($first: Int!, $after: String) {
+  users(first: $first, after: $after, includeDisabled: true) {
+    nodes { id email }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
 PROJECT_RELATIONS_QUERY = """
 query ProjectRelations($first: Int!, $after: String) {
   projectRelations(first: $first, after: $after) {

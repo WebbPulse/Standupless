@@ -1117,6 +1117,37 @@ describe('the issue import page', () => {
     ).toBeInTheDocument();
   });
 
+  it('lists the saved views a Linear import wrote and left out, and why', async () => {
+    const reason =
+      'View "My team" left out: creator has no Standupless equivalent';
+    listIssueImports.mockResolvedValue([
+      job({
+        kind: 'linear',
+        file_name: '',
+        created_count: 4,
+        updated_count: 0,
+        counts: {
+          views: 3,
+          views_blocked: 1,
+          views_personal: 2,
+          views_not_issues: 1,
+        },
+        problem_count: 1,
+        problems: [
+          { row: 0, field: 'views', message: reason, severity: 'warning' },
+        ],
+      }),
+    ]);
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /4 issues created, 3 saved views, 1 saved view left out \(see problems\), 2 personal views left out, 1 view that does not list issues left out/
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(reason))).toBeInTheDocument();
+  });
+
   it('shows a running Linear import reading customer requests', async () => {
     listIssueImports.mockResolvedValue([
       job({

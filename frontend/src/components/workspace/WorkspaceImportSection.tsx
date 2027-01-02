@@ -186,6 +186,7 @@ const PHASE_LABELS: Record<string, string> = {
   project_relations: 'Linking project dependencies',
   customers: 'Reading customers',
   customer_requests: 'Reading customer requests',
+  views: 'Reading saved views',
 };
 
 /** How many steps every Linear team takes before the optional ones, matching the server's phase list. */
@@ -232,6 +233,22 @@ const LINEAR_TALLIES: {
     noun: 'customer request left out because its customer was not imported',
     plural:
       'customer requests left out because their customers were not imported',
+  },
+  { name: 'views', noun: 'saved view' },
+  {
+    name: 'views_blocked',
+    noun: 'saved view left out (see problems)',
+    plural: 'saved views left out (see problems)',
+  },
+  {
+    name: 'views_personal',
+    noun: 'personal view left out',
+    plural: 'personal views left out',
+  },
+  {
+    name: 'views_not_issues',
+    noun: 'view that does not list issues left out',
+    plural: 'views that do not list issues left out',
   },
 ];
 

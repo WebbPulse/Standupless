@@ -197,7 +197,9 @@ def check_sub_group(group_by: Optional[str], sub_group_by: Optional[str]) -> Non
         raise unprocessable("sub_group_by must differ from group_by")
 
 
-def create_saved_view(repositories: Repositories, context: AuthzContext, payload: ViewCreate) -> SavedView:
+def create_saved_view(
+    repositories: Repositories, context: AuthzContext, payload: ViewCreate, *, view_id: Optional[str] = None
+) -> SavedView:
     """Save a new view, personal unless it names a team or is shared.
 
     A team view needs the caller to be a member of that team, so a reader cannot
@@ -206,7 +208,8 @@ def create_saved_view(repositories: Repositories, context: AuthzContext, payload
     project view stores its projects arrangement and none of the issue display
     fields, and an issue view refuses a projects arrangement. An issue view's team
     filter values are stored as the team ids they name, so a key rename keeps
-    the view on its teams.
+    the view on its teams. An importer passes an issue view's `view_id` so a
+    later import finds it; anyone else gets a new one.
     """
     projects = payload.entity == "projects"
     check_filter(payload.filter, payload.entity)
@@ -217,7 +220,7 @@ def create_saved_view(repositories: Repositories, context: AuthzContext, payload
     check_sub_group(payload.group_by, payload.sub_group_by)
 
     window = completed_window_of(payload.completed_window, payload.show_completed)
-    view_id = new_view_id()
+    view_id = view_id or new_view_id()
     view = SavedView(
         workspace_id=context.workspace_id,
         view_key=view_key_for(context.user_id, payload.team_id, view_id, shared=payload.shared),

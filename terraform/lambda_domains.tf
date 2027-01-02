@@ -215,7 +215,7 @@ locals {
       secrets     = true
       ses         = false
       memory      = 1024
-      tables      = ["issues", "counters", "activity", "team_config", "subscriptions", "inbox", "comments", "relations", "planning", "rate-limits"]
+      tables      = ["issues", "counters", "activity", "team_config", "subscriptions", "inbox", "comments", "relations", "planning", "views", "rate-limits"]
       read_tables = ["workspaces", "memberships", "users", "teams", "github", "oauth-links"]
     }
   } : {}
