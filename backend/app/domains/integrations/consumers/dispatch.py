@@ -30,6 +30,7 @@ from app.common.chat_digests import CHAT_DIGEST_JOB
 from app.common.composition.consumers import CONSUMERS
 from app.common.core.config import settings
 from app.common.cycle_announcements import CHANNEL_CYCLE_JOB
+from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import IssueLink
 from app.common.project_cadence import CHANNEL_UPDATE_DUE_JOB
 from app.common.standup import CHANNEL_STANDUP_JOB
@@ -48,6 +49,9 @@ _MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~@:])")
 
 LINKED_ISSUES_HEADING = "Linked issues:"
 """The first line of the write-back comment, which is how a retry finds one it already posted."""
+
+WRITE_BACK_PASSES = 3
+"""How many times one job writes a pull request whose links keep changing under it."""
 
 LEGACY_DELIVER_JOB = "webhook.deliver"
 """The job kind the first webhook release queued, which named an event rather than a delivery."""
@@ -317,52 +321,42 @@ def _current_keys(keys: Iterable[str], links: Sequence[IssueLink]) -> list[str]:
         links: Every link of the pull request, detached ones included.
 
     Returns:
-        The job's keys without those a later delivery detached, and with those
-        the newest delivery names.
+        The keys of the links still attached that the job or the newest delivery
+        names. A key with no link is left out, because its link was deleted.
     """
+    wanted = set(keys)
     newest = max((link.pr_updated_ms for link in links), default=0)
-    detached = {link.issue_key for link in links if link.detached}
-    named = {link.issue_key for link in links if not link.detached and link.pr_updated_ms == newest}
-    return sorted((set(keys) - detached) | named)
+    return sorted(
+        {
+            link.issue_key
+            for link in links
+            if not link.detached and (link.issue_key in wanted or link.pr_updated_ms == newest)
+        }
+    )
 
 
 def _write_back(repositories: Repositories, job: Mapping[str, Any]) -> None:
-    """Comment the linked issues on the pull request and set the check run.
+    """Write one pull request's linked issues comment and check run, one job at a time.
 
-    Skipped entirely when the link already carries this state, which is what keeps
-    a redelivery from posting a second identical comment. The comment's id is saved
-    before the check run is set, and a pull request with no saved id is searched
-    for the App's comment first, so a retry after a failure or a lost answer edits
-    that comment instead of posting another. The issues listed are the ones the
-    pull request names now, so a late job cannot put back one that was removed or
-    drop one that was added. The check run is set by
-    `head_sha`, so GitHub itself replaces rather than duplicates it. The repository
-    is addressed by id, so a rename between the delivery and the job changes
-    nothing; a job queued before jobs carried the id is dropped, and the pull
-    request's next delivery queues it again. Issue titles are written only to a
-    private repository; a public one gets each key and its status.
+    The pull request is claimed before its links are read and until the ids are
+    saved, so two jobs never both post and an older job never overwrites a newer
+    one. A job that fails keeps its claim until it goes stale, because GitHub may
+    still be applying the call that failed. The repository is addressed by id, so
+    a rename between the delivery and the job changes nothing; a job queued before
+    jobs carried the id is dropped, and the pull request's next delivery queues it
+    again.
+
+    Raises:
+        ClaimHeld: Another job holds the pull request, so the queue must keep this one.
     """
+    from app.domains.integrations.issue_sync import PENDING_STALE, ClaimHeld
+
     workspace_id = str(job.get("workspace_id", ""))
-    keys = [str(key) for key in (job.get("keys") or [])]
-    link_ids = [str(link_id) for link_id in (job.get("link_ids") or [])]
-    if not workspace_id or not keys:
+    if not workspace_id or not job.get("keys"):
         return
 
     installation = repositories.github.get_installation(workspace_id)
     if installation is None:
-        return
-
-    links = [repositories.github.get_link(workspace_id, link_id) for link_id in link_ids]
-    present = [link for link in links if link is not None]
-    if (
-        present
-        and len(present) == len(link_ids)
-        and all(link.detached or (link.comment_id and link.check_run_id) for link in present)
-    ):
-        _log.info(
-            "Skipped a write-back that is already current.",
-            extra={"event": "integrations.writeback.skipped"},
-        )
         return
 
     repository_id = str(job.get("repository_id", ""))
@@ -374,48 +368,103 @@ def _write_back(repositories: Repositories, job: Mapping[str, Any]) -> None:
         )
         return
 
-    linked = repositories.github.list_links_for_pr(workspace_id, str(job.get("pr_node_id", ""))) or present
-    keys = _current_keys(keys, linked)
-    if not keys:
-        return
-    existing = next((link for link in linked if link.comment_id), None)
-    body = _linked_issues_body(
-        repositories, workspace_id, keys, linked, show_titles=_shows_titles(repositories, workspace_id, job)
+    claim = repositories.github.claim_write_back(
+        workspace_id, repository_id, pr_number, stale_before=utc_now() - PENDING_STALE
     )
-    head_sha = str(job.get("head_sha", ""))
+    if claim is None:
+        raise ClaimHeld("another job is writing back to this pull request")
+    _write_back_claimed(repositories, job, workspace_id, repository_id, pr_number, str(installation.installation_id))
+    repositories.github.release_write_back(workspace_id, repository_id, pr_number, claim)
 
-    comment_id = existing.comment_id if existing is not None else None
-    check_run_id = next((link.check_run_id for link in present if link.check_run_id), None)
-    token = github_issues.installation_token(str(installation.installation_id))
+
+def _write_back_claimed(
+    repositories: Repositories,
+    job: Mapping[str, Any],
+    workspace_id: str,
+    repository_id: str,
+    pr_number: int,
+    installation_id: str,
+) -> None:
+    """Comment the linked issues on a claimed pull request and set the check run.
+
+    Skipped when every link of the job is gone, detached or already carries both
+    ids, which is what keeps a redelivery from writing again. The comment's id is
+    saved before the check run is set, and a pull request with no saved id is
+    searched for the App's comment first, so a retry after a failure or a lost
+    answer edits that comment instead of posting another. The issues listed are
+    the ones the pull request names now, so a late job cannot put back one that
+    was removed or drop one that was added. GitHub cannot make an edit conditional,
+    so the links are read just before the first write and again after each one, and
+    the write is repeated when they changed. Issue titles are written only to a
+    private repository; a public one gets each key and its status.
+
+    Args:
+        repositories: The consumer's bundle.
+        job: The write-back job.
+        workspace_id: The workspace writing back.
+        repository_id: GitHub's id of the repository.
+        pr_number: The pull request's number.
+        installation_id: The installation to mint a token for.
+
+    Raises:
+        RuntimeError: The links changed during every pass, so the queue must run the job again.
+    """
+    link_ids = {str(link_id) for link_id in (job.get("link_ids") or [])}
+    pr_node_id = str(job.get("pr_node_id", ""))
+    linked = repositories.github.list_links_for_pr(workspace_id, pr_node_id)
+    written = [link for link in linked if link.link_id in link_ids and not link.detached]
+    if all(link.comment_id and link.check_run_id for link in written):
+        _log.info(
+            "Skipped a write-back that is already current.",
+            extra={"event": "integrations.writeback.skipped"},
+        )
+        return
+
+    head_sha = str(job.get("head_sha", ""))
+    comment_id = next((link.comment_id for link in linked if link.comment_id), None)
+    check_run_id = next((link.check_run_id for link in written if link.check_run_id), None)
+    show_titles = _shows_titles(repositories, workspace_id, job)
+    token = github_issues.installation_token(installation_id)
     if not comment_id:
         comment_id = _posted_write_back(github_issues.list_comments(token, repository_id, pr_number))
-    if comment_id:
-        github_issues.update_comment(token, repository_id, comment_id, body)
+
+    queued_keys = [str(key) for key in job["keys"]]
+    linked = repositories.github.list_links_for_pr(workspace_id, pr_node_id)
+    keys = _current_keys(queued_keys, linked)
+    for _pass in range(WRITE_BACK_PASSES):
+        if not keys:
+            return
+        body = _linked_issues_body(repositories, workspace_id, keys, linked, show_titles=show_titles)
+        if comment_id:
+            github_issues.update_comment(token, repository_id, comment_id, body)
+        else:
+            comment_id = str(github_issues.create_comment(token, repository_id, pr_number, body)["id"])
+        for link in written:
+            if link.comment_id != comment_id:
+                repositories.github.save_write_back(workspace_id, link.link_id, comment_id=comment_id)
+
+        if head_sha:
+            check_run = github_issues.create_check_run(
+                token,
+                repository_id,
+                name=CHECK_NAME,
+                head_sha=head_sha,
+                conclusion="success",
+                title=f"{len(keys)} linked issue{'s' if len(keys) != 1 else ''}",
+                summary=body,
+            )
+            check_run_id = str(check_run["id"])
+
+        linked = repositories.github.list_links_for_pr(workspace_id, pr_node_id)
+        listed, keys = keys, _current_keys(queued_keys, linked)
+        if keys == listed:
+            break
     else:
-        comment_id = str(github_issues.create_comment(token, repository_id, pr_number, body)["id"])
-    written = [link for link in present if not link.detached]
-    for link in written:
-        if link.comment_id != comment_id:
-            repositories.github.update_link(workspace_id, link.link_id, comment_id=comment_id)
-
-    if head_sha:
-        check_run = github_issues.create_check_run(
-            token,
-            repository_id,
-            name=CHECK_NAME,
-            head_sha=head_sha,
-            conclusion="success",
-            title=f"{len(keys)} linked issue{'s' if len(keys) != 1 else ''}",
-            summary=body,
-        )
-        check_run_id = str(check_run["id"])
+        raise RuntimeError("the pull request's links kept changing while they were written back")
 
     for link in written:
-        repositories.github.update_link(
-            workspace_id,
-            link.link_id,
-            comment_id=comment_id,
-            check_run_id=check_run_id,
+        repositories.github.save_write_back(
+            workspace_id, link.link_id, comment_id=comment_id, check_run_id=check_run_id
         )
 
 

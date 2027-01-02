@@ -7,13 +7,15 @@ rather than reaching api.github.com.
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import timedelta
+from typing import Any, Callable
 
 import pytest
 from webbpulse.integrations.github import GitHubError
 
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.github import IssueLink, link_key
+from app.domains.integrations import issue_sync
 from app.domains.integrations.consumers import dispatch
 from tests.domains.integrations.conftest import (
     APP_SLUG,
@@ -150,6 +152,7 @@ def test_a_retried_write_back_never_comments_twice(
     issue: Any,
     github: FakeGithub,
     github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
     failed: str,
 ) -> None:
     """A retry after a failed check run or a lost comment answer edits the one comment."""
@@ -157,6 +160,7 @@ def test_a_retried_write_back_never_comments_twice(
     github.failures[failed] = dispatch.github_issues.GitHubUnavailable("no answer")
     with pytest.raises(dispatch.github_issues.GitHubUnavailable):
         dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+    monkeypatch.setattr(issue_sync, "PENDING_STALE", timedelta(0))
 
     dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
 
@@ -252,6 +256,171 @@ def test_a_write_back_before_the_removed_issue_is_detached_leaves_it_out(
     dispatch.handle_record(repositories, sqs_record(writeback_job([added], keys=["ABC-3"])))
 
     assert "ABC-2" not in github.updates[0][2]
+
+
+def run_once_during(
+    monkeypatch: pytest.MonkeyPatch, github: FakeGithub, name: str, action: Callable[[], None], *, after: bool
+) -> None:
+    """Run `action` once, just before or just after the first call of one GitHub function."""
+    real = getattr(github, name)
+    ran: list[bool] = []
+
+    def interleaved(*args: Any, **kwargs: Any) -> Any:
+        """Make the call with the other job running beside it."""
+        if ran:
+            return real(*args, **kwargs)
+        ran.append(True)
+        if not after:
+            action()
+        answer = real(*args, **kwargs)
+        if after:
+            action()
+        return answer
+
+    monkeypatch.setattr(dispatch.github_issues, name, interleaved)
+
+
+@pytest.mark.parametrize(("name", "after"), [("list_comments", True), ("create_comment", False)])
+def test_two_copies_of_a_write_back_at_once_write_once(
+    repositories: Any,
+    installed: str,
+    github: FakeGithub,
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    after: bool,
+) -> None:
+    """The second copy stays on the queue while the first writes, then finds nothing to do."""
+    job = sqs_record(writeback_job([put_link(repositories, "one", comment_id=None, check_run_id=None)]))
+
+    def second_copy() -> None:
+        """Run the same job again."""
+        with pytest.raises(issue_sync.ClaimHeld):
+            dispatch.handle_record(repositories, job)
+
+    run_once_during(monkeypatch, github, name, second_copy, after=after)
+    dispatch.handle_record(repositories, job)
+    dispatch.handle_record(repositories, job)
+
+    assert len(github.comments) == 1
+    assert len(github.check_runs) == 1
+    assert github.updates == []
+
+
+@pytest.mark.parametrize("name", ["installation_token", "update_comment"])
+def test_an_older_write_back_never_overwrites_a_newer_one(
+    repositories: Any,
+    installed: str,
+    github: FakeGithub,
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """An edit's job waits for the older job, so its list is the one left on the pull request."""
+    old = put_link(repositories, "old", comment_id="501", check_run_id=None, pr_updated_ms=1)
+    jobs: list[dict[str, Any]] = []
+
+    def edit() -> None:
+        """Swap ABC-1 for ABC-3 and run the edit's job."""
+        added = put_link(repositories, "new", comment_id=None, check_run_id=None, issue_key="ABC-3", pr_updated_ms=2)
+        assert repositories.github.detach_link(WORKSPACE, old, 2)
+        jobs.append(sqs_record(writeback_job([added], keys=["ABC-3"])))
+        with pytest.raises(issue_sync.ClaimHeld):
+            dispatch.handle_record(repositories, jobs[0])
+
+    run_once_during(monkeypatch, github, name, edit, after=False)
+    dispatch.handle_record(repositories, sqs_record(writeback_job([old])))
+    dispatch.handle_record(repositories, jobs[0])
+
+    assert "ABC-3" in github.updates[-1][2]
+    assert "ABC-1" not in github.updates[-1][2]
+    assert repositories.github.get_link(WORKSPACE, old).check_run_id is None
+
+
+@pytest.mark.parametrize("name", ["installation_token", "update_comment", "create_check_run"])
+def test_an_issue_removed_while_a_write_back_runs_is_left_out(
+    repositories: Any,
+    installed: str,
+    github: FakeGithub,
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """An edit that only removes an issue queues nothing to write, so the running job corrects itself."""
+    kept = put_link(repositories, "kept", comment_id="501", check_run_id=None, pr_updated_ms=1)
+    gone = put_link(repositories, "gone", comment_id="501", check_run_id=None, issue_key="ABC-2", pr_updated_ms=1)
+
+    def remove() -> None:
+        """Detach ABC-2."""
+        assert repositories.github.detach_link(WORKSPACE, gone, 2)
+
+    run_once_during(monkeypatch, github, name, remove, after=False)
+    dispatch.handle_record(repositories, sqs_record(writeback_job([kept, gone], keys=["ABC-1", "ABC-2"])))
+
+    assert "ABC-1" in github.updates[-1][2]
+    assert "ABC-2" not in github.updates[-1][2]
+    assert github.summaries[-1] == github.updates[-1][2]
+    assert repositories.github.get_link(WORKSPACE, kept).check_run_id == "601"
+    assert repositories.github.get_link(WORKSPACE, gone).check_run_id is None
+
+
+def test_a_write_back_whose_links_never_settle_stays_on_the_queue(
+    repositories: Any, installed: str, github: FakeGithub, github_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that could not write a list that held still is not marked as done."""
+    link_id = put_link(repositories, "one", comment_id="501", check_run_id=None, pr_updated_ms=1)
+    real = github.update_comment
+
+    def update_and_edit(*args: Any) -> dict[str, Any]:
+        """Add another issue during every edit."""
+        number = len(github.updates) + 2
+        put_link(
+            repositories,
+            f"issue-{number}",
+            comment_id=None,
+            check_run_id=None,
+            issue_key=f"ABC-{number}",
+            pr_updated_ms=number,
+        )
+        return real(*args)
+
+    monkeypatch.setattr(dispatch.github_issues, "update_comment", update_and_edit)
+    with pytest.raises(RuntimeError, match="kept changing"):
+        dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+
+    assert len(github.updates) == dispatch.WRITE_BACK_PASSES
+    assert repositories.github.get_link(WORKSPACE, link_id).check_run_id is None
+
+
+def test_a_claim_left_by_a_dead_write_back_is_taken_over(
+    repositories: Any, installed: str, github: FakeGithub, github_env: None
+) -> None:
+    """A fresh claim keeps the job on the queue, and the holder's late release cannot free the new one."""
+    link_id = put_link(repositories, "one", comment_id=None, check_run_id=None)
+    store = repositories.github
+    dead = store.claim_write_back(WORKSPACE, REPOSITORY_ID, 7, stale_before=utc_now())
+    with pytest.raises(issue_sync.ClaimHeld):
+        dispatch.handle_record(repositories, sqs_record(writeback_job([link_id])))
+
+    taken = store.claim_write_back(WORKSPACE, REPOSITORY_ID, 7, stale_before=utc_now() + timedelta(seconds=1))
+    store.release_write_back(WORKSPACE, REPOSITORY_ID, 7, dead)
+
+    assert taken is not None
+    assert store.claim_write_back(WORKSPACE, REPOSITORY_ID, 7, stale_before=utc_now() - timedelta(minutes=2)) is None
+
+
+@pytest.mark.parametrize("others_written", [True, False])
+def test_a_late_write_back_never_lists_an_issue_whose_link_is_gone(
+    repositories: Any, installed: str, github: FakeGithub, github_env: None, others_written: bool
+) -> None:
+    """A link a team purge removed is not put back, whether or not the job has other links to write."""
+    check_run_id = "601" if others_written else None
+    kept = put_link(repositories, "b", comment_id="501", check_run_id=check_run_id, issue_key="ABC-2")
+
+    dispatch.handle_record(repositories, sqs_record(writeback_job(["PR_node#gone", kept], keys=["ABC-1", "ABC-2"])))
+
+    assert len(github.updates) == (0 if others_written else 1)
+    assert all("ABC-1" not in body and "ABC-2" in body for _, _, body in github.updates)
 
 
 def test_a_write_back_comments_and_sets_the_check_run(
