@@ -714,6 +714,39 @@ def writebacks(enqueued: list[tuple[str, Any]]) -> int:
     return sum(1 for _url, envelope in enqueued if envelope.payload.get("kind") == "github.writeback")
 
 
+@pytest.mark.parametrize("title", ["Tidy up", "ABC-999 never existed"])
+def test_removing_the_last_issue_queues_a_write_back_with_no_keys(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+    title: str,
+) -> None:
+    """The comment still lists the issue, so a job follows the detach that says there are none."""
+    events.handle_record(repositories, sqs_record(pull_request_event(updated_at=github_time(-2))))
+    edit = pull_request_event(action="edited", title=title, branch="tidy", updated_at=github_time(-1))
+
+    events.handle_record(repositories, sqs_record(edit))
+
+    jobs = [envelope.payload for _url, envelope in enqueued if envelope.payload.get("kind") == "github.writeback"]
+    assert [job["keys"] for job in jobs] == [["ABC-1"], []]
+    assert stored_link(repositories, issue)["detached"] is True
+
+
+def test_a_pull_request_that_never_named_an_issue_queues_no_write_back(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    enqueued: list[tuple[str, Any]],
+    github_env: None,
+) -> None:
+    """There is no comment to correct."""
+    events.handle_record(repositories, sqs_record(pull_request_event(title="Tidy up", branch="tidy")))
+
+    assert writebacks(enqueued) == 0
+
+
 def test_a_redriven_open_after_the_merge_leaves_the_link_merged(
     repositories: Any,
     installed: str,
