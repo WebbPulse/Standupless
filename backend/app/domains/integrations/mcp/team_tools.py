@@ -1091,7 +1091,9 @@ def _team_fields(required_name: bool) -> Mapping[str, Any]:
             "IANA timezone such as America/Los_Angeles, UTC by default. Cycles start, end and roll over at "
             "midnight in it, and the standup digest defaults to it. A sub-team inherits its parent's"
         ),
-        "private": boolean("Whether only team members can see the team and its issues; needs a paid plan to turn on"),
+        "private": boolean(
+            "Whether only team members can see the team and its issues; turning it on needs a plan with private teams"
+        ),
         "parent_team_id": nullable(PARENT_ARGUMENT if required_name else f"{PARENT_ARGUMENT}; {PARENT_CLEARED}"),
     }
 

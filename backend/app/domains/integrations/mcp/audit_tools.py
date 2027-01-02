@@ -93,7 +93,7 @@ AUDIT_TOOLS: tuple[Tool, ...] = (
         "webhooks, Slack, Discord and webhook channels, GitHub sync, transition and pinned repository settings, "
         "and workspace creation, each with event_label, actor, client, IP, target and before and after values. "
         "Filter by actor, event and a date range. Needs "
-        "workspace owner or admin and a paid plan.",
+        "workspace owner or admin and a plan that includes the audit log.",
         scopes=("settings:read", "admin"),
         schema=object_schema(
             {
