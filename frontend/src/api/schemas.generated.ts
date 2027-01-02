@@ -4679,6 +4679,8 @@ export const TransitionReadSchema = z.looseObject({
   team_id: z.string(),
   transition_id: z.string(),
   trigger: z.string(),
+  wait_check: z.string().nullable().default(null),
+  wait_environment: z.string().nullable().default(null),
 });
 
 /** What a matching rule does; `team_id` moves the issue to that team. */

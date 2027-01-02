@@ -36,13 +36,12 @@ from app.common.db.dynamo.issues import IssueWriteConflict
 from app.common.db.dynamo.team_config import RELEASE_HELD_TRIGGER
 from app.common.issue_key_search import find_keys
 from app.common.issue_move import find_issue_by_number
-from app.common.issue_triage import accept_on_transition
 from app.common.push import deliver_push
-from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
-from app.domains.integrations import linking, pr_labels, pr_resync, pr_status
+from app.domains.integrations import linking, pr_labels, pr_resync, pr_status, verified_moves
 from app.domains.integrations.consumers.deferral import deferring_waits
 from app.domains.integrations.deployments import DEPLOYMENT_RECHECK_EVENT
+from app.domains.integrations.issue_moves import move_issue
 from app.domains.integrations.pr_summary import refresh_for_pr
 from app.domains.integrations.service import effective_transitions
 
@@ -289,12 +288,16 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
         pr_status.handle_review(repositories, workspace_id, body)
     elif event == "check_run":
         pr_status.handle_check_run(repositories, workspace_id, body, settings.GITHUB_APP_SLUG)
+        verified_moves.handle_check_run(repositories, workspace_id, body)
     elif event == pr_status.RECONCILE_EVENT:
         pr_status.handle_reconcile(repositories, workspace_id, body, settings.GITHUB_APP_SLUG)
     elif event == "deployment_status":
         from app.domains.integrations.deployments import handle_deployment_status
 
         handle_deployment_status(repositories, workspace_id, body)
+        verified_moves.handle_deployment_status(repositories, workspace_id, body)
+    elif event == verified_moves.MERGE_RECHECK_EVENT:
+        verified_moves.handle_recheck(repositories, workspace_id, body)
     elif event == DEPLOYMENT_RECHECK_EVENT:
         from app.domains.integrations.deployments import handle_deployment_recheck
 
@@ -659,6 +662,14 @@ def _handle_pull_request(
                 holds=held,
                 base_branch=base_branch,
                 event_at=event_at,
+                merge=verified_moves.MergedCommit(
+                    installation_id=verified_moves.installation_id_of(body),
+                    repository_id=repository_id,
+                    repository_full_name=str(repository.get("full_name", "")),
+                    sha=str(pull_request.get("merge_commit_sha") or ""),
+                    base_branch=base_branch,
+                    link_id=link_id,
+                ),
             )
             if applied is not None:
                 repositories.github.update_link(workspace_id, link_id, applied_status_id=applied)
@@ -1253,6 +1264,7 @@ def _apply_transition(
     closes_bare: bool = False,
     actor_kind: str = GITHUB,
     source: str = GITHUB,
+    merge: verified_moves.MergedCommit | None = None,
 ) -> str | None:
     """Move one issue if a rule says to and nobody has moved it since.
 
@@ -1292,6 +1304,11 @@ def _apply_transition(
     `actor_kind` and `source` attribute the move, GitHub's by default; a GitLab
     merge request moves an issue as the system, since GitLab is not a change
     source of its own.
+
+    `merge` is the commit a GitHub pull request merged as. A rule that waits for a
+    verified deploy passes every check here and then leaves the move pending on
+    that commit instead of making it. A GitLab merge names none, since what a rule
+    waits for is GitHub's to report, and moves its issue at once.
     """
     if is_retired(repositories.teams.get(workspace_id, issue.team_id)):
         _log.info(
@@ -1345,36 +1362,17 @@ def _apply_transition(
             )
             return None
 
-    previous = issue.status_id
-    moved = issue.model_copy(
-        update={"status_id": target, "updated_at": utc_now(), "updated_by": None, "updated_source": source}
-    )
-    triage_outcome = accept_on_transition(repositories, moved, target_status.category if target_status else None)
-    if moved.in_triage and target == previous:
+    if merge is not None and trigger == "pr_merged" and (rule.wait_environment or rule.wait_check):
+        verified_moves.hold(
+            repositories,
+            issue,
+            target,
+            merge,
+            environment=rule.wait_environment or "",
+            check=rule.wait_check or "",
+        )
         return None
-    apply_sla(repositories, issue, moved)
-    repositories.issues.replace(moved)
-    changes = [("status_id", previous, target)] if target != previous else []
-    if triage_outcome is not None:
-        changes.append(("triage", "pending", triage_outcome))
-    repositories.activity.record_many(
-        [
-            build_activity(
-                workspace_id,
-                issue.team_id,
-                issue.issue_id,
-                actor_kind,
-                "field_changed",
-                actor_kind=actor_kind,
-                source=source,
-                field=field,
-                from_value=before,
-                to_value=after,
-            )
-            for field, before, after in changes
-        ]
-    )
-    return target
+    return move_issue(repositories, issue, target, target_status, actor_kind=actor_kind, source=source)
 
 
 def _closing_pull_request_merged(repositories: Repositories, workspace_id: str, issue_id: str) -> bool:

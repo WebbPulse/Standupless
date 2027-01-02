@@ -73,10 +73,28 @@ def test_an_admin_sets_where_a_release_sends_a_held_issue(
     assert listed["rules"][-1] == {
         "trigger": "release_held",
         "branch": None,
+        "wait_environment": None,
+        "wait_check": None,
         "status_id": status_id_named(repositories, "Todo"),
         "status": "Todo",
     }
     assert "completed or cancelled" in refused
+
+
+def test_an_admin_sets_what_a_merge_waits_for(client: TestClient, repositories: Any, workspace: str) -> None:
+    """A rule's environment and check are set and listed back."""
+    secret = mint_for(repositories, ADMIN, ("teams:write", "teams:read", "admin"))
+    rule = {
+        "trigger": "pr_merged",
+        "branch": "main",
+        "status": "Done",
+        "wait_environment": "production",
+        "wait_check": "e2e (production)",
+    }
+    saved = answer(tool(client, secret, "set_github_transitions", {"team_id": TEAM, "rules": [rule]}))
+    [row] = saved["rules"]
+    assert (row["wait_environment"], row["wait_check"]) == ("production", "e2e (production)")
+    assert answer(tool(client, secret, "list_github_transitions", {"team_id": TEAM})) == saved
 
 
 def test_an_empty_set_restores_the_defaults(client: TestClient, repositories: Any, workspace: str) -> None:

@@ -120,6 +120,11 @@ def test_transition_rules_are_recorded_as_readable_lines(client: TestClient, wor
     assert row.before is not None and row.before["using_defaults"] is True
     assert row.after == {"rules": [f"pr_merged into main: {done.name}"], "using_defaults": False}
 
+    waiting = [{**rules[0], "wait_environment": "production", "wait_check": "e2e"}]
+    assert client.put(TRANSITIONS, json={"rules": waiting}).status_code == 200
+    lines = [entry.after["rules"] for entry in logged(repositories, "github.transitions_changed") if entry.after]
+    assert [f"pr_merged into main: {done.name} after production and e2e"] in lines
+
 
 def test_pinning_and_unpinning_a_repository_are_recorded(
     client: TestClient, workspace: str, repositories: Any, installed: str

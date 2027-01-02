@@ -3738,6 +3738,8 @@ class TransitionCreate(TypedDict, closed=True):
     branch_pattern: NotRequired[str | None]
     status_id: NotRequired[str | None]
     trigger: str
+    wait_check: NotRequired[str | None]
+    wait_environment: NotRequired[str | None]
 
 
 class TransitionRead(TypedDict):
@@ -3747,6 +3749,8 @@ class TransitionRead(TypedDict):
     team_id: str
     transition_id: str
     trigger: str
+    wait_check: NotRequired[str | None]
+    wait_environment: NotRequired[str | None]
 
 
 class TransitionSet(TypedDict, closed=True):
@@ -3756,6 +3760,8 @@ class TransitionSet(TypedDict, closed=True):
 class TransitionUpdate(TypedDict, closed=True):
     branch_pattern: NotRequired[str | None]
     status_id: NotRequired[str | None]
+    wait_check: NotRequired[str | None]
+    wait_environment: NotRequired[str | None]
 
 
 class TriageAccept(TypedDict):

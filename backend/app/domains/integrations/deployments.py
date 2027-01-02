@@ -64,6 +64,12 @@ SOURCE = releases.GITHUB_DEPLOYMENT
 
 SUCCESS = "success"
 
+DEPLOYMENT_FAILURES = frozenset({"failure", "error"})
+"""The deployment states that end a deploy without shipping it."""
+
+DEPLOYMENT_ENDINGS = DEPLOYMENT_FAILURES | {SUCCESS}
+"""The deployment states that say how a deploy ended."""
+
 DEPLOYMENT_RECHECK_EVENT = "standupless.recheck_deployment"
 """The events queue message that judges a held deployment again."""
 
