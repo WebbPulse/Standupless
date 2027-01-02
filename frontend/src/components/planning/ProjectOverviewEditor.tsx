@@ -233,7 +233,7 @@ export const ProjectOverviewEditor: React.FC<ProjectOverviewEditorProps> = ({
               {canEdit ? PLACEHOLDER : 'No description.'}
             </p>
           ) : (
-            <Markdown source={body} className={BODY_CLASS} />
+            <Markdown source={body} className={BODY_CLASS} standIn />
           )
         }
       >
