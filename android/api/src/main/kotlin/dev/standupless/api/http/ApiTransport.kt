@@ -97,14 +97,14 @@ internal class ApiTransport(
     private suspend fun exchange(request: ApiRequest): Answer {
         val unsigned = httpRequest(request)
         val token = tokens.current()
-        val first = client.newCall(unsigned.signedWith(token)).answer()
+        val first = client.newCall(unsigned.signedWith(token)).answer(::readAnswer)
         val newToken =
             if (first.status == 401 && token != null) tokens.replacing(token) else null
         val last =
             if (newToken == null) {
                 first
             } else {
-                client.newCall(unsigned.signedWith(newToken)).answer()
+                client.newCall(unsigned.signedWith(newToken)).answer(::readAnswer)
             }
         if (last.status !in 200..299) throw last.failure()
         return last
@@ -198,30 +198,33 @@ private fun Request.signedWith(token: AccessToken?): Request {
 /**
  * Sends a call without blocking, and cancels it with the coroutine.
  *
- * @return the answer, whatever its status.
+ * @param T what is read from the answer.
+ * @param read reads the answer, whatever its status.
+ * @return what was read.
  * @throws ApiException when there was no complete answer.
  */
-private suspend fun Call.answer(): Answer = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { cancel() }
-    enqueue(
-        object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                continuation.resumeWithException(ApiException.Connection(e))
-            }
+internal suspend fun <T> Call.answer(read: (Response) -> T): T =
+    suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(ApiException.Connection(e))
+                }
 
-            override fun onResponse(call: Call, response: Response) {
-                val answer =
-                    try {
-                        response.use(::readAnswer)
-                    } catch (error: IOException) {
-                        continuation.resumeWithException(ApiException.Connection(error))
-                        return
-                    }
-                continuation.resume(answer)
-            }
-        },
-    )
-}
+                override fun onResponse(call: Call, response: Response) {
+                    val answer =
+                        try {
+                            response.use(read)
+                        } catch (error: IOException) {
+                            continuation.resumeWithException(ApiException.Connection(error))
+                            return
+                        }
+                    continuation.resume(answer)
+                }
+            },
+        )
+    }
 
 /**
  * Reads the whole of an answer.

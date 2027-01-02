@@ -107,7 +107,15 @@ private fun StringBuilder.appendModel(model: Model, unions: List<String>) {
         val default = property.default?.let { expression -> " = $expression" }.orEmpty()
         appendLine("    public val ${memberName(property.jsonName)}: ${property.type}$default,")
     }
-    appendLine(if (unions.isEmpty()) ")" else ") : ${unions.joinToString()}")
+    val end = if (unions.isEmpty()) ")" else ") : ${unions.joinToString()}"
+    if (model.properties.none(Property::isSecret)) {
+        appendLine(end)
+        return
+    }
+    appendLine("$end {")
+    appendDoc("Describes the value without revealing the token in it.", "    ")
+    appendLine("    override fun toString(): String = ${quoted("${model.name}(redacted)")}")
+    appendLine("}")
 }
 
 /**
