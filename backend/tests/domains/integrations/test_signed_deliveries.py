@@ -187,6 +187,22 @@ def test_a_declared_length_over_the_cap_is_not_read() -> None:
     assert asyncio.run(_run(messages, headers)) == (False, messages, 0)
 
 
+def test_a_declared_length_too_long_to_read_counts_as_over_the_cap() -> None:
+    """A length with thousands of digits is treated as oversized instead of raising."""
+    messages = [_part(b"hi", more=False)]
+    headers = [(b"content-length", b"9" * 5000), (b"x-hub-signature-256", signature(b"hi").encode())]
+
+    assert asyncio.run(_run(messages, headers)) == (False, messages, 0)
+
+
+def test_a_declared_length_that_is_not_a_number_is_ignored() -> None:
+    """A superscript digit is no length, so the body is read up to the cap and verified."""
+    messages = [_part(b"hi", more=False)]
+    headers = [(b"content-length", b"\xb2"), (b"x-hub-signature-256", signature(b"hi").encode())]
+
+    assert asyncio.run(_run(messages, headers)) == (True, messages, 1)
+
+
 def test_reading_stops_when_a_streamed_body_crosses_the_cap() -> None:
     """A body with no declared length is read only until it is over the cap, and is unmarked."""
     messages = [_part(b"x" * 6, more=True), _part(b"x" * 6, more=True), _part(b"x", more=False)]

@@ -18,6 +18,8 @@ from typing import Final
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.common.bounded_digits import ID_DIGITS, bounded_int
+
 __all__ = ["SignedDeliveryMiddleware", "is_signed_delivery"]
 
 _SIGNED_SCOPE_KEY: Final = "standupless.signed_github_delivery"
@@ -80,8 +82,7 @@ class SignedDeliveryMiddleware:
             return
         headers = Headers(scope=scope)
         secret = self.secret()
-        declared = headers.get("content-length", "")
-        if not secret or (declared.isdigit() and int(declared) > self.max_body_bytes):
+        if not secret or _declares_over(headers, self.max_body_bytes):
             await self.app(scope, receive, send)
             return
         messages, body = await self._read(receive)
@@ -114,6 +115,26 @@ class SignedDeliveryMiddleware:
             chunks.append(chunk)
             if not message.get("more_body", False):
                 return messages, b"".join(chunks)
+
+
+def _declares_over(headers: Headers, limit: int) -> bool:
+    """Whether the `Content-Length` header declares more than `limit` bytes.
+
+    A number too long to read counts as over. A value that is not a number declares nothing,
+    so the body is read and held to the cap as it arrives.
+
+    Args:
+        headers: The request headers.
+        limit: The largest body accepted, in bytes.
+
+    Returns:
+        True when the declared size is over the limit.
+    """
+    declared = headers.get("content-length", "").strip()
+    if not declared.isdecimal():
+        return False
+    size = bounded_int(declared, ID_DIGITS)
+    return size is None or size > limit
 
 
 def _signed(body: bytes, headers: Headers, secret: str) -> bool:
