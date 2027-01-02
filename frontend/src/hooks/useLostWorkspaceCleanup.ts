@@ -27,12 +27,14 @@ export const discardLostWorkspaceData = async (
   await Promise.allSettled([
     discardLostNamespaces(userId, workspaceIds),
     import('../lib/localStore/wipe').then(async (wipe) => {
-      await wipe.discardLostWorkspaces(
-        userId,
-        isLocalStoreEnabled() ? workspaceIds : []
-      );
       const factory = wipe.browserIndexedDb();
-      if (factory !== null) await wipe.discardOtherUsers(factory, userId);
+      await Promise.allSettled([
+        wipe.discardLostWorkspaces(
+          userId,
+          isLocalStoreEnabled() ? workspaceIds : []
+        ),
+        factory === null ? [] : wipe.discardOtherUsers(factory, userId),
+      ]);
     }),
   ]);
 };
