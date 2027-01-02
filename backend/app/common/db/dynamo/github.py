@@ -1259,6 +1259,61 @@ class GithubRepository:
             return False
         return True
 
+    def merge_pr_check(
+        self, state: PullRequestState, sha: str, name: str, entry: CheckEntry
+    ) -> PullRequestState | None:
+        """Write one check of one tracked commit without replacing the rest of the row.
+
+        Checks of different names never conflict, so a burst of them on one pull
+        request needs no retry between them. The version still moves, so a racing
+        `save_pr_state` loses and folds the check in rather than erasing it.
+
+        Args:
+            state: The row the check belongs to, read for its key only.
+            sha: The commit the check ran on, which the stored row must already track.
+            name: The check's name.
+            entry: The run to record.
+
+        Returns:
+            The row as stored after the write, or `None` when the stored row does not
+            track the commit or already holds a newer run of the check.
+        """
+        item_key = {"workspace_id": state.workspace_id, "github_key": state.github_key}
+        newer = "#checks.#sha.#name.#run < :run"
+        same_run = (
+            "#checks.#sha.#name.#run = :run AND (#checks.#sha.#name.#status <> :completed OR :status = :completed)"
+        )
+        try:
+            item = self._repository.update(
+                item_key,
+                update_expression="SET #checks.#sha.#name = :entry, #updated = :updated ADD #version :one",
+                expression_names={
+                    "#checks": "checks",
+                    "#sha": sha,
+                    "#name": name,
+                    "#run": "check_run_id",
+                    "#status": "status",
+                    "#updated": "updated_at",
+                    "#version": "version",
+                },
+                expression_values={
+                    ":entry": entry.model_dump(mode="json"),
+                    ":run": entry.check_run_id,
+                    ":status": entry.status,
+                    ":completed": "completed",
+                    ":updated": utc_now().isoformat(),
+                    ":one": 1,
+                },
+                condition=(
+                    "attribute_exists(#checks.#sha) AND "
+                    f"(attribute_not_exists(#checks.#sha.#name) OR {newer} OR ({same_run}))"
+                ),
+                return_values="ALL_NEW",
+            )
+        except ConditionFailed:
+            return None
+        return PullRequestState.model_validate(dict(item)) if item is not None else None
+
     def get_pr_states(self, workspace_id: str, keys: Sequence[tuple[str, int]]) -> list[PullRequestState]:
         """The named pull requests' state rows that exist, by repository id and number."""
         wanted = list(dict.fromkeys((repository_id, number) for repository_id, number in keys if repository_id))
