@@ -2,7 +2,8 @@
 
 A clock also counts whatever else the machine is doing, so a ratio of two timings fails
 on a busy runner. The steps counted here are the same on every run: one for each
-instruction a backtracking matcher executes, and one for each line read or copied.
+instruction a backtracking matcher executes, and one for each line or character that
+reading, copying or shifting touches.
 """
 
 from __future__ import annotations
@@ -248,6 +249,7 @@ class CountingPattern:
 
     def match(self, text: str, position: int = 0) -> re.Match[str] | None:
         """Match at `position`, as `re.Pattern.match` does."""
+        text = str(text)
         found = self._pattern.match(text, position)
         end = _run(self._program, text, position, self._steps)
         assert end == (found.end() if found else None)
@@ -255,6 +257,7 @@ class CountingPattern:
 
     def search(self, text: str, position: int = 0) -> re.Match[str] | None:
         """Find the first match from `position` on, as `re.Pattern.search` does."""
+        text = str(text)
         found = self._pattern.search(text, position)
         for start in range(position, len(text) + 1):
             end = _run(self._program, text, start, self._steps)
@@ -298,7 +301,7 @@ def count_pattern_steps(monkeypatch: pytest.MonkeyPatch, module: ModuleType) -> 
 
 
 class _CountingLines(list[str]):
-    """Lines that count each one read or copied."""
+    """Lines that count each one read, copied or shifted along."""
 
     def __init__(self, lines: list[str], steps: Steps) -> None:
         """Hold the lines and the total to add to."""
@@ -326,9 +329,34 @@ class _CountingLines(list[str]):
         self._steps.total += 1
         return super().__getitem__(index)
 
+    def _count_from(self, index: int) -> None:
+        """Count every line from `index` on, which a change there moves along."""
+        start = index if index >= 0 else len(self) + index
+        self._steps.total += max(len(self) - max(start, 0), 1)
+
+    def pop(self, index: SupportsIndex = -1, /) -> str:
+        """Take a line out, counting it and the lines after it."""
+        self._count_from(index.__index__())
+        return super().pop(index)
+
+    def insert(self, index: SupportsIndex, line: str, /) -> None:
+        """Put a line in, counting it and the lines after it."""
+        self._count_from(index.__index__())
+        super().insert(index, line)
+
+    def remove(self, line: str, /) -> None:
+        """Take out the first line equal to this one, counting every line."""
+        self._count_from(0)
+        super().remove(line)
+
+    def __delitem__(self, index: SupportsIndex | slice, /) -> None:
+        """Delete lines, counting from the first one deleted."""
+        self._count_from(index.indices(len(self))[0] if isinstance(index, slice) else index.__index__())
+        super().__delitem__(index)
+
 
 class CountingText(str):
-    """Text whose lines count each one read or copied."""
+    """Text that counts each character copied out of it, and each of its lines read, copied or shifted."""
 
     steps: Steps
 
@@ -346,10 +374,35 @@ class CountingText(str):
         counting.steps = steps
         return counting
 
+    def _copied(self, text: str) -> CountingText:
+        """Count the characters of a copy, which counts in turn."""
+        self.steps.total += max(len(text), 1)
+        return CountingText(text, self.steps)
+
+    def __getitem__(self, index: SupportsIndex | slice) -> CountingText:
+        """Copy one character or several."""
+        return self._copied(super().__getitem__(index))
+
     def strip(self, chars: str | None = None, /) -> CountingText:
-        """Strip the ends, still counting the lines of what is left."""
-        return CountingText(super().strip(chars), self.steps)
+        """Copy the text without its ends."""
+        return self._copied(super().strip(chars))
+
+    def lstrip(self, chars: str | None = None, /) -> CountingText:
+        """Copy the text without its start."""
+        return self._copied(super().lstrip(chars))
+
+    def rstrip(self, chars: str | None = None, /) -> CountingText:
+        """Copy the text without its end."""
+        return self._copied(super().rstrip(chars))
+
+    def removeprefix(self, prefix: str, /) -> CountingText:
+        """Copy the text without a prefix."""
+        return self._copied(super().removeprefix(prefix))
+
+    def removesuffix(self, suffix: str, /) -> CountingText:
+        """Copy the text without a suffix."""
+        return self._copied(super().removesuffix(suffix))
 
     def splitlines(self, keepends: bool = False) -> list[str]:
-        """Split into lines that count each one read or copied."""
+        """Split into lines that count each one read, copied or shifted."""
         return _CountingLines(super().splitlines(keepends), self.steps)

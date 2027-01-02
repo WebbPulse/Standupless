@@ -220,7 +220,7 @@ def test_parsing_work_grows_linearly_with_a_near_miss_subject(
 
     def parse(length: int) -> None:
         """Parse a subject of about `length` characters as a title and as a merge commit's."""
-        title = head + unit * (length // len(unit)) + tail
+        title = CountingText(head + unit * (length // len(unit)) + tail, steps)
         own_keys(title)
         extract(PREFIXES, title=title, commit_messages=[f"Merge pull request #1 from o/b\n\n{title}"])
 
@@ -287,3 +287,40 @@ def test_a_real_key_beside_an_oversized_one_is_still_read() -> None:
         ("ABC-2", 2, True),
         ("XYZ-999999999", 999999999, True),
     ]
+
+
+def _drop_first_lines(text: CountingText) -> None:
+    """Skip blank lines by taking each one off the front of the list."""
+    lines = text.splitlines()
+    while lines and not lines[0]:
+        lines.pop(0)
+
+
+def _delete_first_lines(text: CountingText) -> None:
+    """Skip blank lines by deleting each one from the front of the list."""
+    lines = text.splitlines()
+    while lines and not lines[0]:
+        del lines[0]
+
+
+def _copy_lines(text: CountingText) -> None:
+    """Skip blank lines by copying the rest once for each."""
+    lines = text.splitlines()
+    while lines and not lines[0]:
+        lines = lines[1:]
+
+
+def _copy_text(text: CountingText) -> None:
+    """Skip leading whitespace by copying the rest once for each character."""
+    while text[:1].isspace():
+        text = text[1:]
+
+
+@pytest.mark.parametrize("skip", [_drop_first_lines, _delete_first_lines, _copy_lines, _copy_text])
+def test_the_step_count_shows_text_that_is_shifted_or_copied_quadratically(
+    skip: Callable[[CountingText], None],
+) -> None:
+    """The growth limit would catch a loop that moves the rest of the text once for each thing it skips."""
+    steps = Steps()
+
+    assert _growth(steps, lambda length: skip(CountingText("\n" * length + "x", steps))) > 12
