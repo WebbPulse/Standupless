@@ -16,6 +16,10 @@ Failed sign-ins are recorded only for an account that exists, and at most a few
 times per account in a window, so a password spray cannot flood the log and the
 log never says whether an address has an account.
 
+The sink also takes a session's phones off push as it ends, which is the one place
+every route that ends a session reaches. Push checks the session again before each
+send, so a phone this misses still hears nothing.
+
 Every write is best effort: a failed audit row is logged and never fails the
 sign-in or the revocation it describes.
 """
@@ -216,6 +220,17 @@ def _write(
             _log.warning("session_audit_failed", extra={"event": event, "workspace_id": workspace_id}, exc_info=True)
 
 
+def _forget_push_devices(record: "RefreshTokenRecord") -> None:
+    """Remove the phones a session registered, never raising."""
+    from app.common.api.dependencies.repositories import build_bundle
+
+    try:
+        devices = build_bundle(("inbox",), name="identity-push-devices").inbox.push_devices
+        devices.remove_for_session(record.user_id, record.family_id)
+    except Exception as exc:
+        _log.warning("session_push_removal_failed", extra={"error_type": type(exc).__name__})
+
+
 def _lookup_name(client_names: ClientNames | None, client_id: str) -> str:
     """The registered name of an OAuth client, or empty when it cannot be read."""
     if not client_id or client_names is None:
@@ -282,11 +297,12 @@ class SessionAuditSink(IgnoreIdentityEvents):
         )
 
     def on_refresh_token_revoked(self, record: RefreshTokenRecord) -> None:
-        """Record `session.revoked` for the live family this call ended.
+        """Take the ended session's phones off push, then record `session.revoked`.
 
         Args:
             record: The family's newest generation as it was before the revocation.
         """
+        _forget_push_devices(record)
         revoker = _route_revoker(record.user_id)
         client_id = _client_id(record.device)
         client_name = _lookup_name(self._client_names, client_id)

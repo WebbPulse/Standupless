@@ -5,7 +5,7 @@
  */
 
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelHub } from '../../test/localStore';
 import { openLocalDatabase } from './database';
 import { LOCAL_STORE_WIPE_CHANNEL, localStoreName } from './names';
@@ -173,6 +173,37 @@ describe('discardOtherUsers', () => {
     expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
       JSON.stringify([theirs])
     );
+  });
+});
+
+describe('a delete a frozen tab holds up', () => {
+  it('keeps only its own name in the index while the others go', async () => {
+    const held = localStoreName('u2', 'w1');
+    const free = localStoreName('u3', 'w1');
+    await create(held);
+    await create(free);
+    registerLocalStore(held);
+    registerLocalStore(free);
+    const frozen = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = factory.open(held);
+      request.onsuccess = () => {
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        reject(request.error ?? new Error('Could not open the database'));
+      };
+    });
+
+    const discarding = discardOtherUsers(factory, 'u1');
+    await vi.waitFor(() => {
+      expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
+        JSON.stringify([held])
+      );
+    });
+
+    frozen.close();
+    expect((await discarding).sort()).toEqual([held, free].sort());
+    expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBeNull();
   });
 });
 

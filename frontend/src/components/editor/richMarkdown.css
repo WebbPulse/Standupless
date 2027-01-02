@@ -68,6 +68,10 @@
   @apply overflow-x-auto rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs leading-5 text-text;
 }
 
+.rich-markdown pre[data-markdown-source] {
+  @apply break-words whitespace-pre-wrap;
+}
+
 .rich-markdown pre code {
   @apply rounded-none bg-transparent p-0 text-xs;
 }

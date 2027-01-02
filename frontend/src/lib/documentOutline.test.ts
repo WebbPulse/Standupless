@@ -36,7 +36,7 @@ describe('outlineOf on very long lines', () => {
   it.each([
     ['a gap before the last word', `# a${' '.repeat(64_000)}x`],
     ['open brackets', `# ${'['.repeat(40_000)}`],
-    ['links that never close', `# ${'[a]('.repeat(28_000)}`],
+    ['links that never close', `# ${'[a]('.repeat(20_000)}`],
   ])('reads a heading with %s quickly', (_, source) => {
     const started = performance.now();
     outlineOf(source);

@@ -25,6 +25,9 @@ A consumer's queue or stream batch is never counted either. The Lambda Web Adapt
 posts it to the events path with no caller behind it, so every consumer shared one
 anonymous default bucket, and a refused batch answered 429 inside a successful
 invocation, which the event source mapping reads as handled and deletes (STUP-327).
+
+A GitHub delivery whose signature `SignedDeliveryMiddleware` verified is not counted
+either. One that fails the signature is, per IP, like any anonymous request.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from fastapi.responses import JSONResponse, Response
 from webbpulse.http import client_ip
 from webbpulse.ratelimit import LimitClass, principal_identity, rate_limit_headers
 
+from app.common.api.middleware.signed_deliveries import is_signed_delivery
 from app.common.core.config import settings
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -264,7 +268,7 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     """The configured shared middleware: plan tiers first, then the per-IP classes.
 
     `tiers` defaults to the product's plan-tier limits; pass `tiers=None` to count only
-    the classes. An event source batch skips the limiter entirely.
+    the classes. An event source batch and a signed GitHub delivery skip the limiter entirely.
     """
     from webbpulse.ratelimit import rate_limit_middleware as shared_middleware
 
@@ -284,8 +288,8 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     )
 
     async def middleware(request: Request, call_next: Any) -> Response:
-        """Pass an event source batch straight through, count everything else and explain a spent quota."""
-        if is_event_source_batch(request):
+        """Pass batches and signed deliveries straight through, count the rest and explain a spent quota."""
+        if is_event_source_batch(request) or is_signed_delivery(request.scope):
             return await call_next(request)
         response = await limited(request, call_next)
         decision: RateLimitDecision | None = getattr(request.state, "rate_limit_decision", None)

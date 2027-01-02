@@ -13,6 +13,9 @@ import re
 from pathlib import Path
 
 import pytest
+from webbpulse.identity import REFRESH_FAMILY_INDEX
+
+from app.common.db.dynamo.push_devices import device_partition
 
 TERRAFORM = Path(__file__).resolve().parents[2].parent / "terraform"
 
@@ -132,6 +135,42 @@ def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -
     assert precondition, "backend_runtime carries no precondition"
     assert "local.backend_role_integrations_functions[each.key]" in precondition.group(1)
     assert 'contains(local.backend_role_write_tables[each.key], "users")' in precondition.group(1)
+
+
+def test_every_function_that_pushes_reads_the_sessions_it_checks() -> None:
+    """Push reads a phone's session before each send, so a sender without the grant sends nothing."""
+    readers = _local_list(_source("identity.tf"), "identity_session_reader_domains")
+
+    assert set(readers) == {"views", "views-notify-consumer", "integrations-events-consumer"}
+    for name in ("lambda_domains.tf", "lambda_backend_roles.tf"):
+        statement = _source(name).split('"ReadSessionsBeforeAPush"')[1].split("}")[0]
+        assert "local.identity_session_read_actions" in statement
+        assert "local.identity_session_read_arns" in statement
+
+
+def test_senders_read_one_session_at_a_time() -> None:
+    """Session rows hold addresses and devices, so no sender may scan them or reach another index."""
+    identity = _source("identity.tf")
+    roles = _source("lambda_backend_roles.tf")
+    arns = identity.split("identity_session_read_arns = [")[1].split("\n  ]")[0]
+
+    assert _local_list(identity, "identity_session_read_actions") == ["dynamodb:GetItem", "dynamodb:Query"]
+    assert re.findall(r"/index/([^\"]+)", arns) == [REFRESH_FAMILY_INDEX]
+    assert "refresh-tokens-read-" not in identity
+    assert (
+        "refresh-tokens"
+        not in roles.split("backend_identity_table_grants = {")[1].split("backend_dynamodb_chunk_size")[0]
+    )
+
+
+def test_every_function_that_ends_sessions_may_remove_their_phones_and_nothing_else() -> None:
+    """Sign-out runs in functions with no inbox grant, so theirs reaches the device rows only."""
+    assert _local_list(_source("identity.tf"), "identity_session_ender_domains") == ["identity", "workspaces"]
+    statement = _source("lambda_domains.tf").split('"RemovePhonesOfEndedSessions"')[1].split("},\n      ] : []")[0]
+
+    assert 'Action   = ["dynamodb:DeleteItem", "dynamodb:Query"]' in statement
+    assert f'"dynamodb:LeadingKeys" = ["{device_partition("*")}"]' in statement
+    assert re.search(r'Null\s+= \{ "dynamodb:LeadingKeys" = "false" \}', statement)
 
 
 def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() -> None:

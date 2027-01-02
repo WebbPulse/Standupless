@@ -5,8 +5,10 @@ failure mode. Both are calls to somebody else's HTTP endpoint, both are slow, an
 both must not be able to fail a transaction that has already been committed, so
 both are queued rather than called from a request or from the events consumer.
 
-A GitHub job that fails raises, the event source mapping redelivers it, and the
-dead-letter queue is what catches an API that has been broken for a day. A webhook
+A GitHub job that is rate limited, unanswered or waiting for another attempt's claim
+goes back to the queue with a delay, for up to a day. One that fails for any other
+reason raises, the event source mapping redelivers it, and the dead-letter queue
+catches it once its receives are spent. A webhook
 attempt never raises for a receiver's failure: it records the attempt in the
 delivery log and queues the next one itself with a backoff delay, because a
 customer's broken receiver is expected rather than an incident.
@@ -35,6 +37,7 @@ from app.common.db.dynamo.github import IssueLink, WriteBack, written_back_key
 from app.common.project_cadence import CHANNEL_UPDATE_DUE_JOB
 from app.common.standup import CHANNEL_STANDUP_JOB
 from app.domains.integrations import github_issues
+from app.domains.integrations.consumers.deferral import deferring_waits
 from app.domains.integrations.outbound.delivery import ATTEMPT_JOB, run_attempt
 
 _log = logging.getLogger(__name__)
@@ -516,8 +519,9 @@ def build_router(repositories: Repositories | None = None) -> APIRouter:
     router = APIRouter()
 
     def consume(record: Mapping[str, Any]) -> None:
-        """Handle one record against this domain's bundle."""
-        handle_record(bundle, record)
+        """Handle one record against this domain's bundle, deferring one that has to wait for GitHub."""
+        with deferring_waits():
+            handle_record(bundle, record)
 
     register_stream_consumer(router, consume, log_event="integrations.dispatch.batch")
     return router

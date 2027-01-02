@@ -244,10 +244,12 @@ def limits_free_workspaces(creator: User) -> bool:
 def takes_free_slot(workspace: Workspace) -> bool:
     """Whether this workspace uses up its owner's one Free workspace.
 
-    A paid or comped workspace does not, and neither does one being deleted or
-    scheduled for deletion.
+    A paid or comped workspace does not, and neither does one whose purge has started.
+    One only scheduled for deletion still does, because cancelling the deletion brings
+    it back. Were it free, creating and scheduling in turn would leave a person with any
+    number of Free workspaces.
     """
-    return plan_of(workspace) == DEFAULT_PLAN and workspace.deletion_scheduled_at is None and not workspace.is_purging
+    return plan_of(workspace) == DEFAULT_PLAN and not workspace.is_purging
 
 
 def e2e_exempt(workspace: Workspace | str | None) -> bool:

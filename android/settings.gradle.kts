@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "standupless-android"
 
-include(":app", ":core", ":api")
+include(":app", ":core", ":api", ":api-generator")

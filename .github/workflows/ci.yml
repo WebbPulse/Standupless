@@ -67,6 +67,7 @@ jobs:
             android:
               - 'android/**'
               - 'backend/openapi.json'
+              - 'ios/Packages/StanduplessAPI/Sources/StanduplessAPI/openapi-generator-config.yaml'
               - 'mobile/package.json'
               - '.github/workflows/ci.yml'
               - '.github/workflows/native-android.yml'
@@ -703,11 +704,11 @@ jobs:
     with:
       working-directory: backend
       browser-channel: chromium
+      extra-browsers: webkit
       install-command: >-
         uv lock --check &&
         uv sync --locked --group e2e &&
-        uv run --no-sync python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))" &&
-        uv run --no-sync python -m playwright install --with-deps webkit
+        uv run --no-sync python -c "import importlib.metadata as m; print('webbpulse', m.version('webbpulse'))"
       pytest-args: "-o addopts="
       page-budget-config: ""
       visual-review: ${{ needs.changes.outputs.frontend == 'true' }}

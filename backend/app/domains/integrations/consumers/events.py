@@ -41,7 +41,7 @@ from app.common.push import deliver_push
 from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
 from app.domains.integrations import linking, pr_labels, pr_resync, pr_status
-from app.domains.integrations.consumers import rate_limits
+from app.domains.integrations.consumers.deferral import deferring_waits
 from app.domains.integrations.deployments import DEPLOYMENT_RECHECK_EVENT
 from app.domains.integrations.pr_summary import refresh_for_pr
 from app.domains.integrations.service import effective_transitions
@@ -1708,14 +1708,9 @@ def build_router(repositories: Repositories | None = None) -> APIRouter:
     router = APIRouter()
 
     def consume(record: Mapping[str, Any]) -> None:
-        """Handle one record against this domain's bundle, holding a rate-limited one back as GitHub asked."""
-        try:
+        """Handle one record against this domain's bundle, deferring one that has to wait for GitHub."""
+        with deferring_waits():
             handle_record(bundle, record)
-        except Exception as error:
-            delay = rate_limits.retry_delay(error)
-            if delay is not None:
-                rate_limits.defer(record, delay)
-            raise
 
     register_stream_consumer(router, consume, log_event="integrations.events.batch")
     return router

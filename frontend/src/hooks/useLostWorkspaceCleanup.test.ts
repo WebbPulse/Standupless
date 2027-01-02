@@ -120,4 +120,15 @@ describe('useLostWorkspaceCleanup', () => {
       );
     });
   });
+
+  it('deletes an earlier person’s databases while a frozen tab holds up this person’s', async () => {
+    discardLostWorkspaces.mockReturnValueOnce(new Promise(() => undefined));
+    renderCleanup(listed('ws-1'), Date.now() + 1);
+    await waitFor(() => {
+      expect(discardOtherUsers).toHaveBeenCalledWith(
+        globalThis.indexedDB,
+        'u-1'
+      );
+    });
+  });
 });

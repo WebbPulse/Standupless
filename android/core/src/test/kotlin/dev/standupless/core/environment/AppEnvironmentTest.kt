@@ -20,6 +20,12 @@ class AppEnvironmentTest {
         assertEquals("standupless-staging://auth/handoff", staging.signInReturnUrl)
     }
 
+    /** The API's host is its address without the scheme. */
+    @Test
+    fun readsTheApiHostFromItsAddress() {
+        assertEquals("api.staging.standupless.dev", staging.apiHost)
+    }
+
     /** A host has to be bare, so links cannot be built on a full URL. */
     @Test
     fun rejectsAHostThatIsNotBare() {
