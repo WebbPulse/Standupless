@@ -26,16 +26,29 @@ import {
   type StubAuthClient,
 } from '@webbpulse/auth/testing';
 import { useAuth } from '../hooks/useAuth';
+import {
+  DEVICE_SESSION_STORAGE_KEY,
+  endDeviceSession,
+  mayStoreFor,
+  resetDeviceSession,
+} from '../lib/deviceSession';
 import { keepInviteToken, keptInviteToken } from '../lib/inviteToken';
 import type { UserRead } from '../types/Api';
 import { AuthProvider } from './AuthContext';
 
 const clearQueryPersistence = vi.fn(() => Promise.resolve());
+const stopQueryPersistence = vi.fn();
 
 vi.mock('../lib/queryPersistence', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   clearQueryPersistence: () => clearQueryPersistence(),
+  stopQueryPersistence: () => {
+    stopQueryPersistence();
+  },
 }));
+
+const reloadPage = vi.hoisted(() => vi.fn());
+vi.mock('../lib/reloadPage', () => ({ reloadPage }));
 
 /** The client the provider is handed, replaced per test. */
 let client: StubAuthClient<UserRead>;
@@ -77,7 +90,9 @@ const renderProvider = () =>
   );
 
 beforeEach(() => {
+  resetDeviceSession();
   clearQueryPersistence.mockClear();
+  stopQueryPersistence.mockClear();
   client = createStubAuthClient<UserRead>({ user: USER });
   setPolledQueryData(STATUSES_KEY, [{ id: 'st-1' }]);
 });
@@ -109,13 +124,46 @@ describe('the cached reads across sign out', () => {
     });
   });
 
-  it('are left alone for a visitor who was never signed in', () => {
+  it('are deleted again on a browser whose session had ended', async () => {
+    endDeviceSession();
     client = createStubAuthClient<UserRead>('signed-out');
 
     renderProvider();
 
-    expect(getPolledQueryData(STATUSES_KEY)).toEqual([{ id: 'st-1' }]);
+    await waitFor(() => {
+      expect(clearQueryPersistence).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe('what an earlier session left behind', () => {
+  it('is deleted when the server answers that nobody is signed in', async () => {
+    client = createStubAuthClient<UserRead>('signed-out');
+
+    renderProvider();
+
+    await waitFor(() => {
+      expect(clearQueryPersistence).toHaveBeenCalledTimes(1);
+    });
+    expect(mayStoreFor('u-1')).toBe(false);
+  });
+
+  it('is left to the new session when this tab finds out late', async () => {
+    renderProvider();
+    globalThis.localStorage.setItem(
+      DEVICE_SESSION_STORAGE_KEY,
+      JSON.stringify({ owner: 'u-2', id: 'later' })
+    );
+
+    act(() => {
+      client.moveTo('signed-out');
+    });
+
+    await waitFor(() => {
+      expect(stopQueryPersistence).toHaveBeenCalled();
+    });
     expect(clearQueryPersistence).not.toHaveBeenCalled();
+    expect(reloadPage).toHaveBeenCalled();
   });
 });
 

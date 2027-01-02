@@ -6,6 +6,7 @@
 
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from './deviceSession';
 import { openLocalDatabase } from './localStore/database';
 import { localStoreName } from './localStore/names';
 import {
@@ -93,6 +94,8 @@ describe('queryPersistence', () => {
   beforeEach(() => {
     globalThis.localStorage.clear();
     store = createMemoryQueryCacheStore();
+    resetDeviceSession();
+    joinDeviceSession('u-1');
   });
 
   afterEach(async () => {
