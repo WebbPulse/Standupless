@@ -11,6 +11,7 @@ import { openLocalDatabase } from './database';
 import { LOCAL_STORE_WIPE_CHANNEL, localStoreName } from './names';
 import {
   LOCAL_STORE_REGISTRY_KEY,
+  discardLostWorkspaces,
   discardOtherUsers,
   discardStaleVersions,
   listLocalStores,
@@ -171,6 +172,68 @@ describe('discardOtherUsers', () => {
     expect(await discardOtherUsers(refusing, 'u1')).toEqual([]);
     expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
       JSON.stringify([theirs])
+    );
+  });
+});
+
+describe('discardLostWorkspaces', () => {
+  it('deletes only this person’s databases for workspaces they lost, naming them to every tab', async () => {
+    const lost = localStoreName('u1', 'w2');
+    await create(localStoreName('u1', 'w1'));
+    await create(lost);
+    await create(localStoreName('u2', 'w2'));
+    await create('standupless:u1:w2');
+
+    const deleted = await discardLostWorkspaces('u1', ['w1'], {
+      factory,
+      openChannel: hub.open,
+    });
+
+    expect(deleted).toEqual([lost]);
+    expect(await names()).toEqual(
+      [
+        'standupless:u1:w2',
+        localStoreName('u1', 'w1'),
+        localStoreName('u2', 'w2'),
+      ].sort()
+    );
+    expect(hub.posted).toEqual([
+      {
+        name: LOCAL_STORE_WIPE_CHANNEL,
+        message: { type: 'discard', names: [lost] },
+      },
+    ]);
+  });
+
+  it('deletes all of this person’s databases when no workspace is left', async () => {
+    await create(localStoreName('u1', 'w1'));
+    await create(localStoreName('u1', 'w2'));
+    await create(localStoreName('u2', 'w1'));
+
+    await discardLostWorkspaces('u1', [], { factory, openChannel: hub.open });
+
+    expect(await names()).toEqual([localStoreName('u2', 'w1')]);
+  });
+
+  it('never rejects and keeps a database it could not delete in the index', async () => {
+    const lost = localStoreName('u1', 'w2');
+    registerLocalStore(lost);
+    const refusing = Object.assign(factory, {
+      deleteDatabase: (): IDBOpenDBRequest => {
+        throw new DOMException('refused');
+      },
+    });
+
+    await expect(
+      discardLostWorkspaces('u1', [], {
+        factory: refusing,
+        openChannel: () => {
+          throw new Error('no channels');
+        },
+      })
+    ).resolves.toEqual([]);
+    expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
+      JSON.stringify([lost])
     );
   });
 });

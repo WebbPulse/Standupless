@@ -124,6 +124,12 @@ export type StoreMessage = z.infer<typeof StoreMessageSchema>;
 /** The message every tab's store closes and forgets itself on, sent on sign out. */
 export const WipeMessageSchema = z.object({ type: z.literal('wipe') });
 
+/** The message the stores it names close and forget themselves on, sent when a workspace is lost. */
+export const DiscardMessageSchema = z.object({
+  type: z.literal('discard'),
+  names: z.array(z.string()),
+});
+
 /** A broadcast channel, narrowed to what the store uses, so tests can pass an in-memory one. */
 export interface ChannelLike {
   /** Sends a message to every other listener on the channel. */
