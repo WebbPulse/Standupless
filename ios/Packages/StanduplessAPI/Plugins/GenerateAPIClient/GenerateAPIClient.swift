@@ -39,23 +39,22 @@ struct GenerateAPIClient: BuildToolPlugin {
         let normalized = context.pluginWorkDirectoryURL.appending(path: "openapi.json")
         let output = context.pluginWorkDirectoryURL.appending(path: "GeneratedSources")
         let generator = try context.tool(named: "swift-openapi-generator").url
-        return [
-            .buildCommand(
-                displayName: "Generating the API client",
-                executable: try context.tool(named: "NormalizeSchema").url,
-                arguments: [
-                    schema.path(percentEncoded: false),
-                    normalized.path(percentEncoded: false),
-                    generator.path(percentEncoded: false),
-                    "generate", normalized.path(percentEncoded: false),
-                    "--config", configuration.path(percentEncoded: false),
-                    "--output-directory", output.path(percentEncoded: false),
-                    "--plugin-source", "build",
-                ],
-                inputFiles: [link, schema, configuration, generator],
-                outputFiles: Self.generatedFiles.map { output.appending(path: $0) }
-            )
-        ]
+        let command = Command.buildCommand(
+            displayName: "Generating the API client",
+            executable: try context.tool(named: "NormalizeSchema").url,
+            arguments: [
+                schema.path(percentEncoded: false),
+                normalized.path(percentEncoded: false),
+                generator.path(percentEncoded: false),
+                "generate", normalized.path(percentEncoded: false),
+                "--config", configuration.path(percentEncoded: false),
+                "--output-directory", output.path(percentEncoded: false),
+                "--plugin-source", "build",
+            ],
+            inputFiles: [link, schema, configuration, generator],
+            outputFiles: Self.generatedFiles.map { output.appending(path: $0) }
+        )
+        return [command]
     }
 
     /// Finds one of the target's files.

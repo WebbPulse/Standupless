@@ -40,24 +40,35 @@ final class RedirectingProtocol: URLProtocol {
         if url.path() == "/moved" {
             respond(to: url, status: 200, headers: ["Content-Type": "application/json"])
             client?.urlProtocol(self, didLoad: Data(#"{"workspaces":[]}"#.utf8))
-        } else if let target = URL(string: location),
-            let response = HTTPURLResponse(
-                url: url,
-                statusCode: 302,
-                httpVersion: nil,
-                headerFields: ["Location": location]
-            )
-        {
-            var next = request
-            next.url = target
-            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        } else if let target = URL(string: location) {
+            redirect(from: url, to: target)
         }
         client?.urlProtocolDidFinishLoading(self)
     }
 
     /// Does nothing, because every answer is complete at once.
     override func stopLoading() {}
+
+    /// Offers a redirect, then completes the redirect response in case it is refused.
+    ///
+    /// - Parameters:
+    ///   - url: The URL that was requested.
+    ///   - target: Where the redirect leads.
+    private func redirect(from url: URL, to target: URL) {
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 302,
+            httpVersion: nil,
+            headerFields: ["Location": target.absoluteString]
+        )
+        guard let response else {
+            return
+        }
+        var next = request
+        next.url = target
+        client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    }
 
     /// Sends the response headers.
     ///
