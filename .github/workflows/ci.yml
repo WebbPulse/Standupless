@@ -242,27 +242,56 @@ jobs:
             --namespace @webbpulse --region us-west-2
 
       - name: Install dependencies
+        id: install
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: npm ci
 
       - name: Lint
+        id: lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint
 
       - name: Check formatting
+        id: format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run format:check
 
       - name: Type check
+        id: typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run type-check
 
       - name: Unit tests
+        id: unit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test
 
       - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
 
       - name: Audit production dependencies
+        id: audit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm audit --omit=dev --audit-level=moderate
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.lint.outcome }} Lint
+            ${{ steps.format.outcome }} Check formatting
+            ${{ steps.typecheck.outcome }} Type check
+            ${{ steps.unit.outcome }} Unit tests
+            ${{ steps.build.outcome }} Build
+            ${{ steps.audit.outcome }} Audit production dependencies
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   desktop-mac:
     name: Desktop macOS package
@@ -364,20 +393,29 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
 
       - name: Install dependencies
+        id: install
         run: npm ci
 
       - name: Check formatting
+        id: format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run format:check
 
       - name: Type check
+        id: typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run type-check
 
       - name: Sync the native project
+        id: sync
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           STANDUPLESS_MOBILE_ENV: ${{ matrix.environment }}
         run: npx cap sync ios
 
       - name: Build the simulator app
+        id: build
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         working-directory: mobile/ios/App
         env:
           ENVIRONMENT: ${{ matrix.environment }}
@@ -403,12 +441,29 @@ jobs:
           ditto -c -k --keepParent "$APP" "standupless-ios-simulator-${ENVIRONMENT}.zip"
 
       - name: Upload the simulator app
+        id: upload
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standupless-ios-simulator-${{ matrix.environment }}
           if-no-files-found: error
           retention-days: 7
           path: mobile/ios/App/standupless-ios-simulator-${{ matrix.environment }}.zip
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.format.outcome }} Check formatting
+            ${{ steps.typecheck.outcome }} Type check
+            ${{ steps.sync.outcome }} Sync the native project
+            ${{ steps.build.outcome }} Build the simulator app
+            ${{ steps.upload.outcome }} Upload the simulator app
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   mobile-android:
     name: Mobile Android (${{ matrix.environment }})
@@ -455,18 +510,25 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Install dependencies
+        id: install
         run: npm ci
 
       - name: Sync the native project
+        id: sync
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           STANDUPLESS_MOBILE_ENV: ${{ matrix.environment }}
         run: npx cap sync android
 
       - name: Run the Android unit tests
+        id: unit
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         working-directory: mobile/android
         run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Build the debug APK
+        id: build
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         working-directory: mobile/android
         env:
           ENVIRONMENT: ${{ matrix.environment }}
@@ -480,12 +542,28 @@ jobs:
           cp "$APK" "standupless-android-debug-${ENVIRONMENT}.apk"
 
       - name: Upload the debug APK
+        id: upload
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standupless-android-debug-${{ matrix.environment }}
           if-no-files-found: error
           retention-days: 7
           path: mobile/android/standupless-android-debug-${{ matrix.environment }}.apk
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.sync.outcome }} Sync the native project
+            ${{ steps.unit.outcome }} Run the Android unit tests
+            ${{ steps.build.outcome }} Build the debug APK
+            ${{ steps.upload.outcome }} Upload the debug APK
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   frontend-paths:
     name: Frontend paths match backend routes
