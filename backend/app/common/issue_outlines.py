@@ -127,6 +127,26 @@ SORT_ATTRIBUTES: Mapping[str, frozenset[str]] = {
 }
 """What each sort reads beyond `OUTLINE_ATTRIBUTES`; a sort left out is not outlined."""
 
+SPARE_ATTRIBUTES: frozenset[str] = frozenset({"priority", "updated_at", "completed_at", "cancelled_at"})
+"""What a text search leaves out of its outlines unless its own filter or sort reads it."""
+
+_SEARCH_CONDITIONS: Mapping[str, frozenset[str]] = CONDITION_ATTRIBUTES | {
+    "priorities": frozenset({"priority"}),
+    "priorities_not": frozenset({"priority"}),
+    "updated_before": frozenset({"updated_at"}),
+    "updated_after": frozenset({"updated_at"}),
+    "completed_before": frozenset({"completed_at", "updated_at"}),
+    "completed_after": frozenset({"completed_at", "updated_at"}),
+}
+
+_SEARCH_SORTS: Mapping[str, frozenset[str]] = SORT_ATTRIBUTES | {
+    "updated_desc": frozenset({"updated_at"}),
+    "priority_desc": frozenset({"priority"}),
+    "completed_desc": frozenset({"completed_at"}),
+    "status_asc": frozenset({"priority"}),
+    "links_desc": SORT_ATTRIBUTES["links_desc"] | {"updated_at"},
+}
+
 
 def _unset(field: Field[Any], value: object) -> bool:
     """Whether one filter field holds its default, and so sets no condition."""
@@ -134,18 +154,20 @@ def _unset(field: Field[Any], value: object) -> bool:
     return value == default
 
 
-def _condition_attributes(wanted: IssueFilter) -> Optional[frozenset[str]]:
-    """What a filter and its groups read beyond the outline, or `None` when a condition is not outlined."""
+def _condition_attributes(
+    wanted: IssueFilter, table: Mapping[str, frozenset[str]] = CONDITION_ATTRIBUTES
+) -> Optional[frozenset[str]]:
+    """What a filter and its groups read by `table`, or `None` when it does not name one of their conditions."""
     needed: set[str] = set()
     for field in fields(wanted):
         if _unset(field, getattr(wanted, field.name)):
             continue
-        attributes = CONDITION_ATTRIBUTES.get(field.name)
+        attributes = table.get(field.name)
         if attributes is None:
             return None
         needed |= attributes
     for group in wanted.groups:
-        attributes = _condition_attributes(group)
+        attributes = _condition_attributes(group, table)
         if attributes is None:
             return None
         needed |= attributes
@@ -169,3 +191,25 @@ def outline_attributes(wanted: IssueFilter, sort: str, limit: int) -> Optional[f
     if limit > OUTLINE_PAGE_LIMIT or ordering is None or conditions is None:
         return None
     return OUTLINE_ATTRIBUTES | ordering | conditions
+
+
+def search_attributes(wanted: IssueFilter, sort: str, limit: int) -> Optional[frozenset[str]]:
+    """The attributes a text search's walk needs to read of each issue, or `None` when it needs whole issues.
+
+    An outline with the description, which a search matches whole, and without the
+    `SPARE_ATTRIBUTES` the filter and sort do not read: a search weighs every issue
+    of every team, so each attribute it decodes for nothing is paid thousands of times.
+
+    Args:
+        wanted: The resolved filter.
+        sort: The search's sort, which also breaks ties when the closest match leads.
+        limit: The page size asked for.
+
+    Returns:
+        The attribute names, or `None` wherever `outline_attributes` answers it.
+    """
+    outline = outline_attributes(wanted, sort, limit)
+    conditions = _condition_attributes(wanted, _SEARCH_CONDITIONS)
+    if outline is None or conditions is None:
+        return None
+    return (outline - SPARE_ATTRIBUTES) | conditions | _SEARCH_SORTS[sort] | {"body"}

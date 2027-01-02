@@ -59,6 +59,7 @@ from app.common.issue_filters import UnknownStatusCategory, build_issue_filter, 
 from app.common.issue_keys import current
 from app.common.issue_links import create_link, delete_link, delete_link_by_id, list_links
 from app.common.issue_move import move_issue
+from app.common.issue_outlines import search_attributes
 from app.common.issue_privacy import can_see_issue, issue_reader
 from app.common.issue_rules import (
     TRIAGE_STATUS_ID,
@@ -733,6 +734,7 @@ def _search_issues(call: ToolCall) -> Any:
         last=unset_value(sort, wanted.customer_index) if reverse else None,
         fill=SEARCH_FILL_BUDGET,
         fills=word.whole_in if word is not None and closest_first else None,
+        outline=search_attributes(wanted, sort, page_limit),
     )
     return {
         "issues": summaries_json(call, found, fields),
