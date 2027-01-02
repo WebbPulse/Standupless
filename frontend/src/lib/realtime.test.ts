@@ -196,6 +196,17 @@ describe('noticeTargets', () => {
       noticeTargets(parseNotice(wire({ kind: 'config', id: 'status#s1' }))!)
     ).toEqual({ keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] });
   });
+
+  it('marks the triage summary when a team turns triage on or off', () => {
+    expect(
+      noticeTargets(parseNotice(wire({ kind: 'config', id: 'triage#t1' }))!)
+    ).toEqual({
+      keys: [],
+      prefixes: [],
+      delayedKeys: [['triage-summary', WS]],
+      delayedPrefixes: [],
+    });
+  });
 });
 
 describe('live keys', () => {
@@ -354,6 +365,15 @@ describe('RealtimeConnection', () => {
     expect(readsOf(['triage-summary', WS])).toBe(0);
     latest().deliver(wire({ id: 'iss-2', triage: true }));
     latest().deliver(wire({ id: 'iss-3', triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('reads the triage summary once when a team turns triage on, with no issue change', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ kind: 'config', id: 'triage#t1' }));
     await vi.advanceTimersByTimeAsync(20000);
     expect(readsOf(['triage-summary', WS])).toBe(1);
   });

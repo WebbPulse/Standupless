@@ -118,6 +118,9 @@ const KINDS: readonly NoticeKind[] = [
 
 const ACTIONS: readonly NoticeAction[] = ['created', 'updated', 'removed'];
 
+/** How the id of a team's triage settings starts in a `config` notice. */
+const TRIAGE_CONFIG_PREFIX = 'triage#';
+
 /** Reads one socket message as a change notice, or null for anything else. */
 export const parseNotice = (data: unknown): ChangeNotice | null => {
   let value: unknown = data;
@@ -241,7 +244,14 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
         delayedPrefixes: [],
       };
     case 'config':
-      return { keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] };
+      return {
+        keys: [],
+        prefixes: [],
+        delayedKeys: id.startsWith(TRIAGE_CONFIG_PREFIX)
+          ? [triageSummaryKey(ws)]
+          : [],
+        delayedPrefixes: [],
+      };
   }
 };
 
