@@ -22,7 +22,7 @@ from app.common.db.dynamo.github import (
     link_key,
     written_back_key,
 )
-from app.domains.integrations import issue_sync
+from app.domains.integrations import github_issues, issue_sync
 from app.domains.integrations.consumers import dispatch
 from tests.domains.integrations.conftest import (
     APP_SLUG,
@@ -30,6 +30,7 @@ from tests.domains.integrations.conftest import (
     REPOSITORY_FULL_NAME,
     REPOSITORY_ID,
     WORKSPACE,
+    queued_job,
     sqs_record,
 )
 
@@ -710,6 +711,49 @@ def test_a_write_back_comments_and_sets_the_check_run(
     assert github.check_runs == [(REPOSITORY_ID, "deadbeef")]
     assert github.installations == [INSTALLATION_ID]
     assert github.clients == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        github_issues.GitHubRateLimited("slow down", retry_after=1800.0),
+        github_issues.GitHubUnavailable("did not answer"),
+    ],
+)
+def test_a_write_back_that_must_wait_goes_back_to_the_queue_until_its_claim_is_free(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    github: FakeGithub,
+    github_env: None,
+    error: Exception,
+) -> None:
+    """Neither the refused call nor the claim it leaves behind counts as a failure."""
+    link_id = put_link(repositories, issue.issue_id, comment_id=None, check_run_id=None)
+    github.failures["create_check_run"] = error
+    job = queued_job(writeback_job([link_id]))
+    router = dispatch.build_router(repositories)
+
+    assert job.consume(router) == []
+    assert job.sent_back() == 1
+    assert job.consume(router) == []
+    assert job.sent_back() == 2
+
+
+def test_a_write_back_github_refuses_outright_is_reported_failed(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    github: FakeGithub,
+    github_env: None,
+) -> None:
+    """A refusal that waiting cannot fix still spends a receive and can reach the dead letter queue."""
+    link_id = put_link(repositories, issue.issue_id, comment_id=None, check_run_id=None)
+    github.failures["create_check_run"] = GitHubError("refused", method="POST", path="/check-runs", status_code=422)
+    job = queued_job(writeback_job([link_id]))
+
+    assert job.consume(dispatch.build_router(repositories)) == [job.record["messageId"]]
+    assert job.sent_back() == 0
 
 
 def test_a_github_error_raises_so_the_queue_retries_and_marks_nothing(

@@ -34,7 +34,7 @@ internal fun RootScreen(environment: AppEnvironment, modifier: Modifier = Modifi
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium,
                 )
-                Text(text = environment.name.id, style = MaterialTheme.typography.bodyMedium)
+                Text(text = environment.apiHost, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

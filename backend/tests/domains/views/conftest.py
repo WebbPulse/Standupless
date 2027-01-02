@@ -116,3 +116,16 @@ def seed_issue(issues_client: TestClient, workspace_id: str, **payload: Any) -> 
     response = issues_client.post(f"/api/workspaces/{workspace_id}/issues", json=body)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+@pytest.fixture
+def refresh_tokens(dynamo_tables: None) -> None:
+    """The identity package's `refresh-tokens` table, which push reads a session's state from."""
+    from webbpulse.identity import REFRESH_TOKENS_TABLE
+    from webbpulse.identity.storage import TABLES as IDENTITY_TABLES
+
+    from app.common.core.config import settings
+    from app.common.db.dynamo.client import get_client
+
+    spec = next(spec for spec in IDENTITY_TABLES if spec.logical_name == REFRESH_TOKENS_TABLE)
+    get_client().create_table(**spec.create_table_request(settings.dynamodb_table_prefix))

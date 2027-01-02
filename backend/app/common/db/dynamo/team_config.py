@@ -1923,7 +1923,9 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
         Deletes a page at a time until each prefix reads empty, so a team of any
         size is purged and a retry after a crash resumes where the last one stopped.
         The cycle settings go first, so a deleting team stops being stocked with
-        cycles by the scheduled job straight away.
+        cycles by the scheduled job straight away. Alert integrations stay, because
+        their rows name the API keys the team purge still has to revoke; its last
+        stage removes them with `delete_team_alert_integrations`.
         """
         removed = 0
         if self.get_cycle_settings(workspace_id, team_id) is not None:
@@ -1955,7 +1957,6 @@ class TeamConfigRepository(StandupRows, TemplateRows, RecurringRows, OncallRows,
         removed += self.delete_team_recurring(workspace_id, team_id, batch=batch)
         removed += self.delete_team_oncall(workspace_id, team_id)
         removed += self.delete_team_escalation_policies(workspace_id, team_id)
-        removed += self.delete_team_alert_integrations(workspace_id, team_id)
         removed += self.delete_team_templates(workspace_id, team_id, batch=batch)
         for prefix in (
             status_prefix(team_id),

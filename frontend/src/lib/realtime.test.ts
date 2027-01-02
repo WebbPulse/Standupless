@@ -214,6 +214,19 @@ describe('RealtimeConnection', () => {
   let invalidated: QueryKey[][];
   let tokens: boolean[];
   let connection: RealtimeConnection;
+  let inboxWatched: boolean;
+
+  /** Hides or shows the page, as switching tabs does. */
+  const setVisibility = (state: DocumentVisibilityState): void => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  /** How many flushes named a key. */
+  const readsOf = (key: QueryKey): number =>
+    invalidated.filter((keys) =>
+      serialized(keys).includes(serializeQueryKey(key))
+    ).length;
 
   /** The newest socket the connection opened. */
   const latest = (): FakeSocket => sockets[sockets.length - 1]!;
@@ -223,6 +236,7 @@ describe('RealtimeConnection', () => {
     sockets = [];
     invalidated = [];
     tokens = [];
+    inboxWatched = false;
     connection = new RealtimeConnection({
       url: 'wss://realtime.example/staging',
       workspaceId: WS,
@@ -245,6 +259,7 @@ describe('RealtimeConnection', () => {
       heartbeatMs: 1000,
       baseBackoffMs: 1000,
       maxBackoffMs: 8000,
+      watchesInbox: () => inboxWatched,
     });
   });
 
@@ -252,6 +267,7 @@ describe('RealtimeConnection', () => {
     connection.stop();
     clearLiveKeysForTests();
     clearIssueRefs();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -339,6 +355,73 @@ describe('RealtimeConnection', () => {
         serialized(keys).includes(serializeQueryKey(['inbox-counts', WS]))
       )
     ).toBe(true);
+  });
+
+  it('reads nothing for notices while hidden and everything once when shown', async () => {
+    trackLiveKey(['issue-collection', WS, 'team', '{}']);
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    for (let index = 0; index < 3; index += 1) {
+      latest().deliver(wire());
+      await vi.advanceTimersByTimeAsync(20000);
+    }
+    expect(invalidated).toHaveLength(0);
+    setVisibility('visible');
+    expect(invalidated).toHaveLength(1);
+    expect(readsOf(['issue-collection', WS, 'team', '{}'])).toBe(1);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(invalidated).toHaveLength(1);
+  });
+
+  it('keeps reading a watched inbox count while hidden, and only that', async () => {
+    inboxWatched = true;
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    latest().deliver(wire());
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(invalidated).toEqual([[['inbox-counts', WS]]]);
+    setVisibility('visible');
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('leaves the counts to their own wait when shown just after a notice', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    latest().deliver(wire());
+    await vi.advanceTimersByTimeAsync(1000);
+    setVisibility('visible');
+    expect(readsOf(['issue', WS, 'iss-1'])).toBe(1);
+    expect(readsOf(['inbox-counts', WS])).toBe(0);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+  });
+
+  it('holds the re-read after a reconnect until the page is shown', async () => {
+    trackLiveKey(['comments', 'iss-9']);
+    trackLiveKey(['inbox-counts', WS]);
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    latest().drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    latest().open();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invalidated).toHaveLength(0);
+    setVisibility('visible');
+    expect(readsOf(['comments', 'iss-9'])).toBe(1);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
   });
 
   it('reconnects with doubling backoff and refreshes the token after a refused handshake', async () => {

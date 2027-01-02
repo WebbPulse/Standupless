@@ -18,10 +18,10 @@ class MainActivityTest {
     val compose: AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity> =
         createAndroidComposeRule<MainActivity>()
 
-    /** The root screen names the app and the environment the flavor targets. */
+    /** The root screen names the app and the API the flavor talks to. */
     @Test
-    fun showsTheAppNameAndEnvironment() {
+    fun showsTheAppNameAndApiHost() {
         compose.onNodeWithText(compose.activity.getString(R.string.app_name)).assertIsDisplayed()
-        compose.onNodeWithText(BuildConfig.FLAVOR).assertIsDisplayed()
+        compose.onNodeWithText(buildEnvironment.apiHost).assertIsDisplayed()
     }
 }

@@ -78,7 +78,7 @@ def authenticate(repositories: Repositories, presented: str | None) -> Sender:
     work again.
 
     Args:
-        repositories: A bundle carrying `api_keys` and `team_config`.
+        repositories: A bundle carrying `api_keys`, `team_config` and `teams`.
         presented: The bearer credential, or `None` when the request carried none.
 
     Returns:
@@ -146,8 +146,14 @@ def apply_event(repositories: Repositories, sender: Sender, body: AlertEventBody
 
 
 def _integration_of(repositories: Repositories, record: ApiKeyRecord) -> AlertIntegration | None:
-    """The integration a key's metadata names, or `None` when it is gone."""
+    """The integration a key's metadata names, or `None` when it or its team is gone.
+
+    A deleted team keeps its integration rows until the purge has revoked their
+    keys, so the team's own row decides whether the integration still counts.
+    """
     team_id = str(record.metadata.get(TEAM_ID_METADATA, ""))
+    if repositories.teams.get(record.tenant_id, team_id) is None:
+        return None
     integration_id = str(record.metadata.get(INTEGRATION_ID_METADATA, ""))
     return repositories.team_config.get_alert_integration(record.tenant_id, team_id, integration_id)
 

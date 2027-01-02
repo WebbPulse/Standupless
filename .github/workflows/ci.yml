@@ -67,6 +67,7 @@ jobs:
             android:
               - 'android/**'
               - 'backend/openapi.json'
+              - 'ios/Packages/StanduplessAPI/Sources/StanduplessAPI/openapi-generator-config.yaml'
               - 'mobile/package.json'
               - '.github/workflows/ci.yml'
               - '.github/workflows/native-android.yml'

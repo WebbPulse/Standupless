@@ -6,21 +6,23 @@ minute with one synthetic record, the consumer route hands it here, and every
 window that closed at least `FLUSH_GRACE` ago is claimed, rendered and mailed.
 
 Claiming leases the window's due marker, so two overlapping flushes never mail one
-window twice, and the marker is deleted only after the send, so a flush Lambda
-kills part way, or one that fails, is retried once the lease runs out. Each try
-waits longer than the last, a waiting window never holds up the ones behind it,
-and one out of attempts is set aside with an error logged. What was mailed is
-recorded before any of it is cleaned up, so a failed cleanup is finished later
-without mailing it again. A flush starts no window once its time is spent, so a
-kill between a send and that record, the one way a window could be mailed again,
-takes a single window outlasting the reserve. The recipient's email preference and team visibility are checked again
-here, so switching email off or losing access during the window is honoured, and
-so is each entry's inbox row: one read, archived or deleted before the flush is
-dropped from the email, and a window with nothing left sends nothing, as in
+window twice, and the marker is deleted only after the send, so a flush Lambda kills
+part way, or one that fails, is retried once the lease runs out. Each try waits longer
+than the last, a waiting window never holds up the ones behind it, and one out of
+attempts is set aside with an error logged. What was mailed is recorded before any of it
+is cleaned up, so a failed cleanup is finished later without mailing it again. A flush
+starts no window once its time is spent, so a kill between a send and that record, the
+one way a window could be mailed again, takes a single window outlasting the reserve. A
+window the provider turned away for now is a failed one too, while a message it may have
+taken is never sent again. The recipient's email preference and team visibility are
+checked again here, so switching email off or losing access during the window is
+honoured, and so is each entry's inbox row: one read, archived or deleted before the
+flush is dropped from the email, and a window with nothing left sends nothing, as in
 Linear.
 
 A person who chose immediate email skips the window: `send_immediately` mails
-each notification on its own as it is written.
+each notification on its own as it is written, and only one the provider turned away
+for now waits for a window.
 
 A person who paused notifications or is outside their working hours has their
 emails held instead, whichever format they chose. Every flush re-reads each held
@@ -41,7 +43,7 @@ from webbpulse.identity.email import EmailMessage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.leased_markers import MAX_ATTEMPTS
 from app.common.db.dynamo.notify_digests import DigestEntry, DigestStore, DueDigest
-from app.common.email import deliver, with_reply_to
+from app.common.email import DeliveryOutcome, attempt_delivery, with_reply_to
 from app.common.email_replies import mint_reply_address
 from app.common.email_unsubscribe import unsubscribe_links
 from app.common.notification_pause import held_until
@@ -65,6 +67,10 @@ FLUSH_BATCH = 50
 
 Whatever is left is the oldest work for the next run a minute later.
 """
+
+
+class DigestRefusedForNow(Exception):
+    """The provider did not take a window's email and may take it on a later try."""
 
 
 def is_digest_flush(record: Mapping[str, Any]) -> bool:
@@ -201,17 +207,24 @@ def replyable(entry: DigestEntry) -> bool:
     return bool(entry.issue_id) and entry.kind not in UNREPLYABLE_KINDS
 
 
-def _send(message: EmailMessage | None) -> bool:
-    """Hand one composed email to SES, answering whether there was one to send."""
+def _send(message: EmailMessage | None) -> DeliveryOutcome:
+    """Hand one composed email to SES, answering what became of it, `dropped` when there was none to send."""
     if message is None:
-        return False
+        return "dropped"
     kind = message.tags.get("kind", "digest") if message.tags else "digest"
-    return deliver(message, event=f"views.notify.email.{kind}")
+    return attempt_delivery(message, event=f"views.notify.email.{kind}")
 
 
 def send_immediately(repositories: Repositories, entry: DigestEntry) -> bool:
-    """Mail one notification on its own now, for a person who chose immediate email."""
-    return _send(_compose(repositories, entry.workspace_id, entry.recipient_id, [entry], check_inbox=False))
+    """Mail one notification on its own now, for a person who chose immediate email, answering whether it went.
+
+    One the provider turned away for now joins the person's open digest window, whose
+    flush tries it again with the digest's own waits and limit.
+    """
+    outcome = _send(_compose(repositories, entry.workspace_id, entry.recipient_id, [entry], check_inbox=False))
+    if outcome == "refused_for_now":
+        repositories.inbox.digests.add(entry)
+    return outcome == "sent"
 
 
 def give_up(store: DigestStore, due: DueDigest, now: datetime) -> None:
@@ -237,6 +250,10 @@ def flush_window(repositories: Repositories, due: DueDigest, now: datetime | Non
     claim, so it is tried again when that runs out, and is set aside once it is out of
     attempts. An entry that arrives late re-opens the marker and is mailed on its own
     rather than repeating what already went.
+
+    Raises:
+        DigestRefusedForNow: When the provider turned the email away for now. Nothing is
+            settled, so the window is tried again like any other that fails.
     """
     moment = now or datetime.now(timezone.utc)
     store = repositories.inbox.digests
@@ -246,9 +263,11 @@ def flush_window(repositories: Repositories, due: DueDigest, now: datetime | Non
     if not store.claim(due, moment):
         return False
     entries = store.entries(due)
-    sent = _send(_compose(repositories, due.workspace_id, due.recipient_id, entries))
+    outcome = _send(_compose(repositories, due.workspace_id, due.recipient_id, entries))
+    if outcome == "refused_for_now":
+        raise DigestRefusedForNow("The email provider turned the digest away for now.")
     store.settle(due, entries, moment)
-    return sent
+    return outcome == "sent"
 
 
 def released(repositories: Repositories, now: datetime) -> list[DueDigest]:

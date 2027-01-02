@@ -8,6 +8,7 @@ team's partition of the sparse project index for that project, one key read a te
 
 from __future__ import annotations
 
+import threading
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -29,6 +30,8 @@ from tests.domains.issues.conftest import OTHER_TEAM, TEAM, create_issue
 def _issue_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[Counter[str]]:
     """Tally the issues table's queries by index, and the rows they answered under `rows`.
 
+    The list queries each team on its own thread, so the tally is added to under a lock.
+
     Args:
         monkeypatch: The patcher that owns the wrap and undoes it.
 
@@ -36,6 +39,7 @@ def _issue_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[Counter[str]]:
         The tally, filled as the block reads.
     """
     tally: Counter[str] = Counter()
+    lock = threading.Lock()
     issues_table = table_name(ISSUES)
     original = BaseClient._make_api_call  # pyright: ignore[reportPrivateUsage]
 
@@ -43,8 +47,9 @@ def _issue_queries(monkeypatch: pytest.MonkeyPatch) -> Iterator[Counter[str]]:
         """Make the call, and tally a query on the issues table."""
         response = original(self, operation_name, api_params)
         if operation_name == "Query" and api_params.get("TableName") == issues_table:
-            tally[str(api_params.get("IndexName", "table"))] += 1
-            tally["rows"] += len(response.get("Items", []))
+            with lock:
+                tally[str(api_params.get("IndexName", "table"))] += 1
+                tally["rows"] += len(response.get("Items", []))
         return response
 
     with monkeypatch.context() as patch:

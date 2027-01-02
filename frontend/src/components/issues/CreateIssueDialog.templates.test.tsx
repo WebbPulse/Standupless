@@ -543,6 +543,10 @@ describe('a template with sub-issues', () => {
     await user.click(
       screen.getByRole('button', { name: 'Remove sub-issue 1' })
     );
+    const description = await findDescription();
+    await waitFor(() => {
+      expect(description).toHaveFocus();
+    });
     await user.type(titleBox(), 'v2');
     await user.keyboard('{Control>}{Enter}{/Control}');
 

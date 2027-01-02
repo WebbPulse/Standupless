@@ -16,7 +16,9 @@ struct RouteTests {
             ("/w/acme/issues/stup-809", .issue(workspace: "acme", key: "STUP-809")),
             ("/w/acme/issues/STUP%2D809", .issue(workspace: "acme", key: "STUP-809")),
             ("/w/acme/issues/STUP-809?from=mail", .issue(workspace: "acme", key: "STUP-809")),
+            ("/w/acme/issues/STUP-809/", .issue(workspace: "acme", key: "STUP-809")),
             ("/w/acme/inbox", .inbox(workspace: "acme", notification: nil)),
+            ("/w/acme/inbox/?n=01M", .inbox(workspace: "acme", notification: "01M")),
             ("/w/acme/inbox?n=01MBA5HJ", .inbox(workspace: "acme", notification: "01MBA5HJ")),
             ("/w/acme/inbox?n=01%4DBA5HJ", .inbox(workspace: "acme", notification: "01MBA5HJ")),
             ("/w/acme/inbox?x=1&n=01M#top", .inbox(workspace: "acme", notification: "01M")),
@@ -33,7 +35,7 @@ struct RouteTests {
         "Ignores other paths",
         arguments: [
             "", "/", "/w", "/w/acme", "/w/acme/", "/w/acme/issues", "/w/acme/issues/",
-            "/w/acme/issues/STUP-809/", "/w/acme/issues/STUP-809/edit", "/w/acme/inbox/",
+            "/w/acme/issues/STUP-809//", "/w/acme/issues/STUP-809/edit", "/w/acme/inbox//",
             "//w/acme/inbox", "/w//inbox", "/W/acme/inbox", "/w/acme/Inbox",
             "/w/acme/settings", "/w/acme/settings/billing", "/pricing", "w/acme/inbox",
             "/w/ACME/inbox", "/w/ac/inbox", "/w/a%C3%A9me/inbox", "/w/a%CC%81cme/inbox",

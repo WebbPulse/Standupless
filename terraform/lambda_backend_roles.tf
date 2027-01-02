@@ -87,6 +87,14 @@ locals {
           arns    = flatten([for table in local.backend_identity_table_grants[role].read : [module.identity.table_arns[table], "${module.identity.table_arns[table]}/index/*"]])
         }
       } : {},
+      length(setintersection(local.backend_role_functions[role], local.identity_session_reader_domains)) > 0 && !contains(local.backend_identity_write_tables[role], "refresh-tokens") ? {
+        "${role}-session-read" = {
+          role    = role
+          sid     = "ReadSessionsBeforeAPush"
+          actions = local.identity_session_read_actions
+          arns    = local.identity_session_read_arns
+        }
+      } : {},
     )
   ]...)
 
