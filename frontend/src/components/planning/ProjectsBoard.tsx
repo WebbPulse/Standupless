@@ -64,6 +64,7 @@ import UpdateDueBadge from './UpdateDueBadge';
 import PlanningDatePicker from './PlanningDatePicker';
 import { PriorityPicker } from '../issues/PropertyPickers';
 import { IconButton } from '../ui/button';
+import { containsFloating } from '../ui/floating';
 import { Menu, MenuItem } from '../ui/menu';
 import { useTruncationTooltip } from '../ui/truncated-text';
 import type { PopoverTriggerProps } from '../ui/popover';
@@ -270,7 +271,7 @@ const BoardCard: React.FC<BoardCardProps> = ({
       }}
       onBlur={(event) => {
         if (forced === null) return;
-        if (event.currentTarget.contains(event.relatedTarget)) return;
+        if (containsFloating(event.currentTarget, event.relatedTarget)) return;
         onForcedDone();
       }}
       className={cn(
