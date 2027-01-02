@@ -25,6 +25,7 @@ import { estimateBytes } from './eviction';
 import {
   LOCAL_STORE_SCHEMA_VERSION,
   changeChannelName,
+  leaderLockName,
   localStoreName,
 } from './names';
 import { PULL_FALLBACK_DOWN_MS } from './puller';
@@ -121,6 +122,24 @@ const holdFrozen = (name: string): Promise<IDBDatabase> =>
  */
 const databaseNames = async (): Promise<(string | undefined)[]> =>
   (await factory.databases()).map((info) => info.name);
+
+/**
+ * Holds the leader lock as a tab still closing does, so no store can lead yet.
+ *
+ * @returns Releases the lock.
+ */
+const holdLeaderLock = (): (() => void) => {
+  let release: () => void = () => undefined;
+  const closing = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  void locks.request(
+    leaderLockName(USER, WS),
+    { signal: new AbortController().signal },
+    () => closing
+  );
+  return release;
+};
 
 /**
  * Reads what the database holds, through a connection of its own.
@@ -358,6 +377,63 @@ describe('LocalStore leadership', () => {
 
     expect(leader.mirror.teams.get('eng')?.completeness).toBe('full');
     expect(await storedIssueIds()).toContain('e9');
+  });
+
+  it('reads closed work asked for before the reloaded tab leads', async () => {
+    const before = await openTab({ tabId: 'a' });
+    await before.whenIdle();
+    before.close();
+    const release = holdLeaderLock();
+    const reloaded = await openTab({ tabId: 'b' });
+
+    await reloaded.requestClosed('eng');
+    expect(reloaded.leading).toBe(false);
+    release();
+
+    await vi.waitFor(() => {
+      expect(reloaded.mirror.teams.get('eng')?.completeness).toBe('full');
+    });
+    expect(await storedIssueIds()).toContain('e9');
+    expect(reloaded.mirror.teams.get('ops')?.completeness).toBe('active');
+  });
+
+  it('asks the next leader again for closed work no leader heard of', async () => {
+    const before = await openTab({ tabId: 'a' });
+    await before.whenIdle();
+    before.close();
+    const release = holdLeaderLock();
+    const next = await openTab({ tabId: 'b' });
+    const follower = await openTab({ tabId: 'c' });
+
+    await follower.requestClosed('eng');
+    release();
+
+    await vi.waitFor(() => {
+      expect(follower.mirror.issues.has('e9')).toBe(true);
+    });
+    expect(next.leading).toBe(true);
+    expect(follower.leading).toBe(false);
+  });
+
+  it('does not ask a later leader for closed work already read', async () => {
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b' });
+    await leader.whenIdle();
+    await follower.requestClosed('eng');
+    await vi.waitFor(() => {
+      expect(follower.mirror.teams.get('eng')?.completeness).toBe('full');
+    });
+    const pagesBefore = source.pageCalls.length;
+    const viewedAt = follower.mirror.teams.get('eng')?.last_viewed_at;
+
+    leader.close();
+    await vi.waitFor(() => {
+      expect(follower.leading).toBe(true);
+    });
+    await follower.whenIdle();
+
+    expect(source.pageCalls).toHaveLength(pagesBefore);
+    expect(follower.mirror.teams.get('eng')?.last_viewed_at).toBe(viewedAt);
   });
 
   it('ignores a broadcast that does not parse', async () => {
