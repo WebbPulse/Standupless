@@ -115,6 +115,15 @@ def purge_grants() -> dict[str, Access]:
             allowed |= {(action, table) for table in shared - IDENTITY_TABLES for action in read}
         grants[stage] = allowed
 
+    narrowed = _found(r"^      integrations-purge-consumer = (.*?)^      \}\)", purges, "integrations purge stage")
+    grants["integrations"] = {
+        (action, table)
+        for key, actions in (("tables", write), ("read_tables", read))
+        for table in _strings(_found(rf"^        {key}\s*= \[(.*?)\]", narrowed, f"integrations purge {key}"))
+        - IDENTITY_TABLES
+        for action in actions
+    }
+
     additional = re.findall(
         r"for name in local\.(\w+) :\n.*?tables\s*= \[(.*?)\]\n\s*actions\s*= (.*?)\n\s*\}", identity, re.S
     )
