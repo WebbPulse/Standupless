@@ -75,11 +75,32 @@ def _locate(repositories: Repositories, context: AuthzContext, payload: ContentR
     return _Located(path=f"issues/{quote(issue.key, safe='')}{anchor}", author_id=comment.author_id, text=comment.body)
 
 
+def _not_sent() -> HTTPException:
+    """The 503 for a report support did not receive."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail={
+            "error_code": "REPORT_NOT_SENT",
+            "message": "A content report could not be sent to support.",
+        },
+    )
+
+
 def _hold_to_limit(user_id: str) -> None:
-    """Count one report against its sender, or a 429 once they are at the hourly limit."""
+    """Count one report against its sender.
+
+    Args:
+        user_id: The person reporting.
+
+    Raises:
+        HTTPException: A 429 once they are at the hourly limit, and a 503
+            `REPORT_NOT_SENT` when the count cannot be read.
+    """
     decision = RateLimiter(namespace=RATE_LIMIT_NAMESPACE).check(user_id, limit=REPORTS_PER_HOUR, window_seconds=3600)
     if decision.allowed:
         return
+    if decision.failed_closed:
+        raise _not_sent()
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         detail={
@@ -100,7 +121,7 @@ def send_report(repositories: Repositories, context: AuthzContext, payload: Cont
     Raises:
         HTTPException: A 403 for an API key or token, a 404 for content the caller
             cannot see, a 429 at the hourly limit, and a 503 `REPORT_NOT_SENT` when
-            the email did not go.
+            the email did not go or the sender's count could not be read.
     """
     refuse_api_key_actor(context)
     located = _locate(repositories, context, payload)
@@ -136,10 +157,4 @@ def send_report(repositories: Repositories, context: AuthzContext, payload: Cont
         },
     )
     if not sent:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "error_code": "REPORT_NOT_SENT",
-                "message": "A content report could not be sent to support.",
-            },
-        )
+        raise _not_sent()

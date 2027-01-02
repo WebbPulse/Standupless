@@ -29,6 +29,11 @@ COMMENT_BODY = "Marker <b>words</b> for @nobody in ENG-999\n> Their reason: forg
 
 
 @pytest.fixture(autouse=True)
+def counted_reports(rate_limits_table: None) -> None:
+    """Give every test the rate limit table, without which each report is refused."""
+
+
+@pytest.fixture(autouse=True)
 def fixed_origin(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the frontend origin, which the link and the support address derive from."""
     monkeypatch.setattr(settings, "FRONTEND_URL", ORIGIN)
@@ -316,19 +321,6 @@ def test_an_api_key_cannot_report(
     assert recorder.sent == []
 
 
-@pytest.fixture
-def rate_limits_table(workspace: str) -> None:
-    """The rate limit table, without which the limiter allows every request."""
-    from webbpulse.dynamodb import table_name
-    from webbpulse.ratelimit import RATE_LIMIT_TABLE
-
-    from app.common.db.dynamo.client import get_client
-    from app.common.db.dynamo.tables import RATE_LIMITS
-
-    get_client().create_table(**RATE_LIMITS.create_table_request(table_name(RATE_LIMIT_TABLE)))
-
-
-@pytest.mark.usefixtures("rate_limits_table")
 def test_reports_are_limited_per_person(client: TestClient, workspace: str, issue: Any, recorder: Any) -> None:
     """One person is stopped at the hourly limit and pointed at the address, and another is not."""
     sign_in(client, MEMBER)
@@ -344,6 +336,23 @@ def test_reports_are_limited_per_person(client: TestClient, workspace: str, issu
     assert SUPPORT in refused.json()["message"]
     assert other.status_code == 204
     assert len(recorder.sent) == REPORTS_PER_HOUR + 1
+
+
+def test_a_report_that_cannot_be_counted_is_not_sent(
+    client: TestClient, workspace: str, issue: Any, recorder: Any
+) -> None:
+    """With the count unreachable the caller is told it was not sent, never that they sent too many."""
+    from app.common.db.dynamo.client import get_client, table_name
+    from app.common.db.dynamo.tables import RATE_LIMITS
+
+    sign_in(client, MEMBER)
+    get_client().delete_table(TableName=table_name(RATE_LIMITS))
+
+    response = report(client, workspace, target_kind="issue", target_id=issue.issue_id)
+
+    assert response.status_code == 503
+    assert response.json()["error_code"] == "REPORT_NOT_SENT"
+    assert recorder.sent == []
 
 
 def test_a_report_that_was_not_sent_says_so(client: TestClient, workspace: str, issue: Any) -> None:
