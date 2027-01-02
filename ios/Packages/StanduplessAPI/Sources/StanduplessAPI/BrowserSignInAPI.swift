@@ -107,7 +107,7 @@ public struct BrowserSignInAPI: Sendable {
         }
         let (data, response) = try await post(body)
         guard
-            let result = try? JSONDecoder().decode(Result.self, from: data),
+            let result = try? JSONDecoder().decode(ExchangeResult.self, from: data),
             !result.accessToken.isEmpty,
             let refreshToken = RefreshToken(response: response)
         else {
@@ -151,40 +151,38 @@ public struct BrowserSignInAPI: Sendable {
     }
 }
 
-extension BrowserSignInAPI {
-    /// The body that redeems a code.
-    private struct Exchange: Encodable {
-        /// The code.
-        let code: String
+/// The body that redeems a code.
+private struct Exchange: Encodable {
+    /// The code.
+    let code: String
 
-        /// The secret behind the challenge.
-        let codeVerifier: String
+    /// The secret behind the challenge.
+    let codeVerifier: String
 
-        /// The scheme the code was made for.
-        let scheme: String
+    /// The scheme the code was made for.
+    let scheme: String
 
-        /// The names the server uses.
-        enum CodingKeys: String, CodingKey {
-            /// The code's key.
-            case code
+    /// The names the server uses.
+    enum CodingKeys: String, CodingKey {
+        /// The code's key.
+        case code
 
-            /// The verifier's key.
-            case codeVerifier = "code_verifier"
+        /// The verifier's key.
+        case codeVerifier = "code_verifier"
 
-            /// The scheme's key.
-            case scheme
-        }
+        /// The scheme's key.
+        case scheme
     }
+}
 
-    /// The part of the answer that is read.
-    private struct Result: Decodable {
-        /// The access token.
-        let accessToken: String
+/// The part of the answer that is read.
+private struct ExchangeResult: Decodable {
+    /// The access token.
+    let accessToken: String
 
-        /// The names the server uses.
-        enum CodingKeys: String, CodingKey {
-            /// The access token's key.
-            case accessToken = "access_token"
-        }
+    /// The names the server uses.
+    enum CodingKeys: String, CodingKey {
+        /// The access token's key.
+        case accessToken = "access_token"
     }
 }

@@ -1,8 +1,33 @@
 import Foundation
 import Testing
-import os
+
+import struct os.OSAllocatedUnfairLock
 
 @testable import StanduplessAPI
+
+/// An answer to a code that signs nobody in.
+struct BrowserRefusal: Sendable {
+    /// The status code.
+    let status: Int
+
+    /// The body.
+    let body: String
+
+    /// The error it has to become.
+    let error: BrowserSignInError
+
+    /// Creates an answer.
+    ///
+    /// - Parameters:
+    ///   - status: The status code.
+    ///   - body: The body.
+    ///   - error: The error it has to become.
+    init(_ status: Int, _ body: String, _ error: BrowserSignInError) {
+        self.status = status
+        self.body = body
+        self.error = error
+    }
+}
 
 /// Covers the handoff page's address, its callback and the trade of its code.
 @Suite("Browser sign-in API")
@@ -90,21 +115,21 @@ struct BrowserSignInAPITests {
     @Test(
         "Tells a sign-in from every other answer",
         arguments: [
-            (200, "<html>", .unusableAnswer),
-            (200, "{}", .unusableAnswer),
-            (200, #"{"access_token":""}"#, .unusableAnswer),
-            (302, "", .refused(status: 302)),
-            (400, #"{"error_code":"HANDOFF_INVALID"}"#, .codeNotAccepted),
-            (403, "{}", .refused(status: 403)),
-            (404, #"{"error_code":"HANDOFF_DISABLED"}"#, .refused(status: 404)),
-            (429, "{}", .refused(status: 429)),
-            (503, "{}", .refused(status: 503)),
-        ] as [(Int, String, BrowserSignInError)]
+            BrowserRefusal(200, "<html>", .unusableAnswer),
+            BrowserRefusal(200, "{}", .unusableAnswer),
+            BrowserRefusal(200, #"{"access_token":""}"#, .unusableAnswer),
+            BrowserRefusal(302, "", .refused(status: 302)),
+            BrowserRefusal(400, #"{"error_code":"HANDOFF_INVALID"}"#, .codeNotAccepted),
+            BrowserRefusal(403, "{}", .refused(status: 403)),
+            BrowserRefusal(404, #"{"error_code":"HANDOFF_DISABLED"}"#, .refused(status: 404)),
+            BrowserRefusal(429, "{}", .refused(status: 429)),
+            BrowserRefusal(503, "{}", .refused(status: 503)),
+        ]
     )
-    func readsRefusals(status: Int, body: String, error: BrowserSignInError) async throws {
-        let api = try api { try Self.answer($0, status, body) }
+    func readsRefusals(refusal: BrowserRefusal) async throws {
+        let api = try api { try Self.answer($0, refusal.status, refusal.body) }
 
-        await #expect(throws: error) {
+        await #expect(throws: refusal.error) {
             try await api.redeem(Secret("c1"), verifier: Secret("v1"))
         }
     }

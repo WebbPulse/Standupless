@@ -53,9 +53,8 @@ final class SystemWebAuthenticator: WebAuthenticator {
 }
 
 /// Tells the system which window to show the page over.
-private final class WebAuthenticationAnchor: NSObject,
-    ASWebAuthenticationPresentationContextProviding
-{
+@MainActor
+private final class WebAuthenticationAnchor: NSObject {
     /// The window.
     private let window: UIWindow
 
@@ -65,7 +64,9 @@ private final class WebAuthenticationAnchor: NSObject,
     init(window: UIWindow) {
         self.window = window
     }
+}
 
+extension WebAuthenticationAnchor: ASWebAuthenticationPresentationContextProviding {
     /// Answers the window.
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         window
