@@ -373,14 +373,21 @@ _VIEWS_READ_REPOSITORIES = (
 
 
 def _discussion_routers() -> "Sequence[RouterSpec]":
-    """The discussion domain: comments, reactions, attachments and agent sessions.
+    """The discussion domain: comments, reactions, attachments, agent sessions and content reports.
 
     Nested under a workspace rather than an issue for the two id-addressed groups,
     because a comment and an attachment are reached by their own id while the issue
     that partitions them rides along as a query parameter. Every route still starts
     from an issue, so visibility is decided against one team.
     """
-    from app.domains.discussion.endpoints import agent_sessions, attachments, comments, document_comments, reactions
+    from app.domains.discussion.endpoints import (
+        agent_sessions,
+        attachments,
+        comments,
+        document_comments,
+        reactions,
+        reports,
+    )
 
     return [
         (comments.router, "/workspaces", ("discussion",)),
@@ -388,6 +395,7 @@ def _discussion_routers() -> "Sequence[RouterSpec]":
         (reactions.router, "/workspaces", ("discussion",)),
         (attachments.router, "/workspaces", ("discussion",)),
         (agent_sessions.router, "/workspaces", ("discussion",)),
+        (reports.router, "/workspaces", ("discussion",)),
     ]
 
 

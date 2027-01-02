@@ -23,6 +23,10 @@ _TEARDOWN: Final[str] = (
 """Why the team delete route reads as uncovered although the suite calls it."""
 
 UNCOVERED_BY_DESIGN: Final[dict[tuple[str, str], str]] = {
+    ("POST", "/api/workspaces/{workspace_id}/reports"): (
+        "every call emails the support address, so a run would put a false report in front of "
+        "a person each time, and staging's sandboxed mail refuses that address."
+    ),
     ("POST", "/api/github/webhooks"): (
         "GitHub posts this directly with an HMAC over the raw body. The runner holds no "
         "webhook secret, and forging one would assert about this test's own signing rather "

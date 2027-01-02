@@ -66,6 +66,10 @@ STORAGE_RESOURCE = "storage"
 
 GUESTS_RESOURCE = "guests"
 
+FREE_WORKSPACES_RESOURCE = "free_workspaces"
+
+FREE_WORKSPACES_PER_PERSON = 1
+
 MIB = 1024**2
 
 GIB = 1024**3
@@ -219,6 +223,25 @@ def creates_e2e_workspaces(user: User) -> bool:
     from webbpulse.identity import is_e2e_user
 
     return is_e2e_user(user, settings.e2e_identity_settings)
+
+
+def limits_free_workspaces(creator: User) -> bool:
+    """Whether the one Free workspace limit applies to a workspace this person creates.
+
+    Only while Pro is on sale, and never to an e2e user where the e2e exemption applies.
+    """
+    if not settings.pro_on_sale:
+        return False
+    return not (settings.plan_limit_e2e_exemption_active and creates_e2e_workspaces(creator))
+
+
+def takes_free_slot(workspace: Workspace) -> bool:
+    """Whether this workspace uses up its owner's one Free workspace.
+
+    A paid or comped workspace does not, and neither does one being deleted or
+    scheduled for deletion.
+    """
+    return plan_of(workspace) == DEFAULT_PLAN and workspace.deletion_scheduled_at is None and not workspace.is_purging
 
 
 def e2e_exempt(workspace: Workspace | str | None) -> bool:
