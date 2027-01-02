@@ -593,11 +593,16 @@ class SearchIndexRepository:
         for item in items:
             yield str(item["term_doc"]).split("#", 1)[1]
 
-    def iter_team(self, workspace_id: str, team_id: str) -> Iterator[tuple[str, str]]:
-        """Every posting of one team as `(term, doc)`, for a reindex to compare against what it should hold."""
+    def iter_team(self, workspace_id: str, team_id: str, *, consistent: bool = False) -> Iterator[tuple[str, str]]:
+        """Every posting of one team as `(term, doc)`, for a reindex to compare against what it should hold.
+
+        `consistent` reads strongly consistently.
+        """
         if not workspace_id or not team_id:
             return
-        items = self._repository.iter_query(Key("ws_team").eq(search_partition(workspace_id, team_id)))
+        items = self._repository.iter_query(
+            Key("ws_team").eq(search_partition(workspace_id, team_id)), consistent=consistent
+        )
         for item in items:
             term, separator, doc = str(item["term_doc"]).partition("#")
             if separator and term and doc:
