@@ -24,6 +24,7 @@ from app.common.api.schemas.issues import TITLE_MAX, IssueCreate
 from app.common.db.dynamo.discord import DiscordInstallation
 from app.common.issue_privacy import can_see_issue
 from app.common.issue_writes import create_issue
+from app.common.plan_limits import refusal_text
 from app.domains.integrations.channels.messages import clip, discord_escape
 from app.domains.integrations.chat import issues as chat_issues
 from app.domains.integrations.discord import people
@@ -277,8 +278,8 @@ def _create(
         return ephemeral(f"A title is 1 to {TITLE_MAX} characters.")
     try:
         issue = create_issue(repositories, context, payload)
-    except HTTPException:
-        return ephemeral("You cannot create issues in this team.")
+    except HTTPException as exc:
+        return ephemeral(refusal_text(exc, "You cannot create issues in this team."))
     summary = chat_issues.summarize(repositories, issue)
     _log.info("Created an issue from Discord.", extra={"event": "integrations.discord.issue_created"})
     return ephemeral(f"Created {summary.key}.", [issue_embed(summary)])

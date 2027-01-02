@@ -318,3 +318,27 @@ def test_the_backfill_stamps_old_rows_writes_memberships_and_switches_the_list(
     assert again.skipped == 3
     assert [row["initiative_id"] for row in listed] == ids
     assert [row["project_ids"] for row in listed] == [[project_id], [project_id], []]
+
+
+def test_the_backfill_keeps_an_initiative_edited_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """An initiative moved to a new date between the scan and its stamp keeps the order that edit saved."""
+    sign_in(client, MEMBER)
+    initiative_id = _create(client, workspace, name="Moved", target_date="2026-05-01")["initiative_id"]
+    store = repositories.planning._repository
+    key = {"workspace_id": WORKSPACE, "planning_key": initiative_key(initiative_id)}
+    scanned = store.get(key)[INITIATIVE_ORDER_ATTRIBUTE]
+    store.remove_attributes(key, [INITIATIVE_ORDER_ATTRIBUTE])
+    stored = list(store.iter_scan())
+    edited = client.patch(
+        f"/api/workspaces/{workspace}/initiatives/{initiative_id}", json={"target_date": "2026-09-01"}
+    )
+    saved = store.get(key)[INITIATIVE_ORDER_ATTRIBUTE]
+
+    tally = run(repositories.planning, stored, dry_run=False)
+
+    assert edited.status_code == 200, edited.text
+    assert saved != scanned
+    assert store.get(key)[INITIATIVE_ORDER_ATTRIBUTE] == saved
+    assert (tally.stamped, tally.changed, tally.unstamped) == (0, 1, 0)

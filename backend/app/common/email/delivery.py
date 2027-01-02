@@ -63,6 +63,7 @@ def email_sender() -> EmailSender | None:
         SesV2EmailSender(
             boto3.client("sesv2", region_name=settings.AWS_REGION or None),
             from_address=settings.EMAIL_FROM,
+            from_name=settings.PROJECT_NAME,
             configuration_set=settings.SES_CONFIGURATION_SET or None,
         )
     )

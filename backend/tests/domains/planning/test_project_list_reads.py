@@ -40,6 +40,7 @@ from app.common.db.dynamo.planning import (
     project_key,
     project_relation_key,
 )
+from scripts import backfill_project_order_index
 from scripts.backfill_project_blocked_by import run as run_blocked_by
 from scripts.backfill_project_blocked_by import settle
 from scripts.backfill_project_order_index import run
@@ -440,6 +441,94 @@ def test_the_backfill_stamps_old_rows_and_switches_the_list_onto_the_index(
     assert (dry.stamped, tally.stamped, again.stamped) == (5, 5, 0)
     assert tally.skipped == 4 * STRANDED_PER_PROJECT
     assert listed == sorted(ids[1:]) + [template]
+
+
+def _strip_order(repositories: Any, project_id: str) -> None:
+    """Take `project_order` off one project, as a row saved before the index has it.
+
+    Args:
+        repositories: The bundle holding the planning repository.
+        project_id: The project to strip.
+    """
+    repositories.planning._repository.remove_attributes(
+        {"workspace_id": WORKSPACE, "planning_key": project_key(project_id)}, [PROJECT_ORDER_ATTRIBUTE]
+    )
+
+
+def test_the_backfill_keeps_a_target_date_edited_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A project moved to a new date between the scan and its stamp keeps the order that edit saved."""
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Moved", target_date="2026-05-01")["project_id"]
+    _strip_order(repositories, project_id)
+    stored = list(repositories.planning._repository.iter_scan())
+    edited = client.patch(f"/api/workspaces/{workspace}/projects/{project_id}", json={"target_date": "2026-09-01"})
+
+    tally = run(repositories.planning, stored, dry_run=False)
+
+    assert edited.status_code == 200, edited.text
+    row = repositories.planning._get(WORKSPACE, project_key(project_id))
+    assert row[PROJECT_ORDER_ATTRIBUTE] == f"0#2026-09-01#{project_id}"
+    assert (tally.stamped, tally.skipped, tally.changed, tally.unstamped) == (0, 1, 1, 0)
+
+
+def test_the_backfill_stamps_a_changed_row_from_its_second_read(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A row that changed since the scan and still lacks the right order is stamped in the same run."""
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Moved", target_date="2026-05-01")["project_id"]
+    row = dict(repositories.planning._get(WORKSPACE, project_key(project_id)))
+    _strip_order(repositories, project_id)
+
+    tally = run(repositories.planning, [row | {PROJECT_ORDER_ATTRIBUTE: "1#stale"}], dry_run=False)
+
+    after = repositories.planning._get(WORKSPACE, project_key(project_id))
+    assert after[PROJECT_ORDER_ATTRIBUTE] == f"0#2026-05-01#{project_id}"
+    assert (tally.stamped, tally.skipped, tally.changed, tally.unstamped) == (1, 0, 1, 0)
+
+
+def test_the_backfill_skips_a_project_deleted_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A project deleted between the scan and its stamp is not brought back."""
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Gone", target_date="2026-05-01")["project_id"]
+    _strip_order(repositories, project_id)
+    stored = list(repositories.planning._repository.iter_scan())
+    repositories.planning._repository.delete({"workspace_id": WORKSPACE, "planning_key": project_key(project_id)})
+
+    tally = run(repositories.planning, stored, dry_run=False)
+
+    assert repositories.planning._get(WORKSPACE, project_key(project_id)) is None
+    assert (tally.stamped, tally.skipped, tally.unstamped) == (0, 1, 0)
+
+
+def test_the_marker_waits_while_a_row_keeps_changing(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row that changes under every attempt is reported unstamped, and the list is not switched over."""
+    planning = repositories.planning
+    marker = {"workspace_id": MIGRATION_PARTITION, "planning_key": PROJECT_ORDER_READY_KEY}
+    planning._repository.delete(marker)
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Busy", target_date="2026-05-01")["project_id"]
+    _strip_order(repositories, project_id)
+    monkeypatch.setenv("DYNAMODB_TABLE_PREFIX", "restored-after-the-test")
+    monkeypatch.setattr("app.common.db.dynamo.planning.PlanningRepository", lambda: planning)
+    monkeypatch.setattr(backfill_project_order_index, "stored_rows", lambda: list(planning._repository.iter_scan()))
+    monkeypatch.setattr(backfill_project_order_index, "index_status", lambda _name: "ACTIVE")
+    with monkeypatch.context() as busy:
+        busy.setattr(planning, "stamp_project_order", lambda _item: None)
+        held = backfill_project_order_index.main(["--stage", "test"])
+        marked_while_busy = planning._repository.get(marker)
+
+    finished = backfill_project_order_index.main(["--stage", "test"])
+
+    assert (held, marked_while_busy) == (1, None)
+    assert finished == 0
+    assert planning._repository.get(marker) is not None
 
 
 def test_the_blocked_by_backfill_writes_missing_rows_and_switches_the_page_onto_them(
