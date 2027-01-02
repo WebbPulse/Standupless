@@ -48,6 +48,7 @@ const storedOwner = (): unknown =>
 
 beforeEach(() => {
   globalThis.localStorage.clear();
+  globalThis.sessionStorage.clear();
   resetDeviceSession();
 });
 
@@ -129,6 +130,33 @@ describe('a refresh', () => {
 
     expect((await send(REFRESH, { method: 'POST' })).status).toBe(200);
     expect(mayStoreFor('u-1')).toBe(true);
+  });
+
+  it('reloads once at most when the clock makes an old sign out look new', async () => {
+    const pageStart = Date.now() - 8 * 60 * 60 * 1000;
+    fromAnotherTab({ owner: null, id: 'two', at: Date.now() - 1000 });
+    const send = withDeviceSession(() => Promise.resolve(tokenFor('u-1')));
+
+    resetDeviceSession(pageStart);
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(401);
+
+    resetDeviceSession(pageStart);
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(200);
+  });
+
+  it('takes a first token when the time origin lags behind the clock', async () => {
+    const lag = 8 * 60 * 60 * 1000;
+    vi.spyOn(performance, 'timeOrigin', 'get').mockReturnValue(
+      Date.now() - lag
+    );
+    fromAnotherTab({ owner: null, id: 'two', at: Date.now() - lag / 2 });
+    vi.resetModules();
+    const fresh = await import('./sessionFetch');
+    const send = fresh.withDeviceSession(() =>
+      Promise.resolve(tokenFor('u-1'))
+    );
+
+    expect((await send(REFRESH, { method: 'POST' })).status).toBe(200);
   });
 
   it('refuses a first token after hearing of a sign out storage never showed', async () => {

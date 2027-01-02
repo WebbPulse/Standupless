@@ -35,6 +35,9 @@ const LEGACY_ISSUE_DRAFTS = 'standupless.issueDraft.';
 /** What the marks of the last row notified about start with. */
 const NOTIFIED_MARKS = 'standupless.desktopNotifications.last.';
 
+/** Where a tab keeps the last sign out it refused a first refresh for. */
+const REFUSED_SIGN_OUT = 'standupless.refusedSignOut';
+
 /** How long an unsent draft waits for its account to sign in again. */
 const DRAFT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -90,6 +93,24 @@ const readDeviceSession = (): DeviceSession | null => {
 };
 
 /**
+ * Whether this tab has not yet refused the sign out an entry records. It says
+ * so once for each sign out, so a wrong clock costs one reload at most.
+ *
+ * @param id - The entry's id.
+ * @returns Whether it is the first time, false when the tab cannot remember.
+ */
+const isFirstRefusal = (id: string): boolean => {
+  try {
+    const storage = globalThis.sessionStorage;
+    if (storage.getItem(REFUSED_SIGN_OUT) === id) return false;
+    storage.setItem(REFUSED_SIGN_OUT, id);
+    return storage.getItem(REFUSED_SIGN_OUT) === id;
+  } catch {
+    return false;
+  }
+};
+
+/**
  * The id of the entry a page starts out knowing. A sign out written after the
  * page began loading is not known to it, since its first refresh may have been
  * sent before that.
@@ -102,14 +123,18 @@ const knownAtStart = (pageStart: number): string | null => {
   if (entry === null) return null;
   const at = entry.at ?? 0;
   const endedSince = entry.owner === null && at > pageStart && at <= Date.now();
-  return endedSince ? null : entry.id;
+  return endedSince && isFirstRefusal(entry.id) ? null : entry.id;
 };
 
 /**
  * The id of the entry as this tab last knew it: when the page loaded, and
- * after each change of its own. Null stands for a missing entry.
+ * after each change of its own. Null stands for a missing entry. The page's
+ * start is counted back from the clock, because `performance.timeOrigin` can
+ * fall hours behind it once the computer has slept.
  */
-let known: string | null = knownAtStart(globalThis.performance.timeOrigin);
+let known: string | null = knownAtStart(
+  Date.now() - globalThis.performance.now()
+);
 
 /** The channel this tab listens on, or null while it listens to none. */
 let channel: ChannelLike | null = null;
