@@ -348,7 +348,7 @@ def list_issues(
 
     A filter on one person, or `subscribed` for the caller's own subscriptions,
     reads that person's index instead of every team, and a filter on named
-    projects reads each team's partition of the project index for them; the mode is part of the
+    projects reads each project's issues from the project index; the mode is part of the
     cursor scope, since the keyed and fanned out sets differ. A person holding more
     issues than one keyed read gathers is listed from the teams like any other
     filter, so every match is reached across the pages. `include_sub_teams`
