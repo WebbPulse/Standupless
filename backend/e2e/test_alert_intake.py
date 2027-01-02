@@ -100,9 +100,12 @@ def intake_team(
         _created_id(minted, "alert integration", "integration_id")
         yield IntakeTeam(workspace_id=workspace_id, team_path=team_path, secret=str(minted.json()["secret"]))
     finally:
-        if team_path:
-            api.delete(team_path)
-        schedule_workspace_deletion(workspace_id)
+        try:
+            if team_path:
+                deleted = api.delete(team_path)
+                assert deleted.status_code == 204, f"deleting {team_path} answered {deleted.status_code}"
+        finally:
+            schedule_workspace_deletion(workspace_id)
 
 
 def _event(action: str, summary: str = "e2e intake check is down") -> dict[str, Any]:
