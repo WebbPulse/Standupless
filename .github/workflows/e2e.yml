@@ -99,6 +99,7 @@ jobs:
     with:
       sha: ${{ inputs.sha }}
       deploy-workflows: "Deploy Backend, Frontend Deploy"
+      staging-turns: true
       working-directory: backend
       install-command: uv sync --locked --group e2e && uv run --no-sync python -I scripts/write_page_budget_gate.py page-budget.json page-budget.gate.json
       browser-channel: chromium

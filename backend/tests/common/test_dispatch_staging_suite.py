@@ -178,3 +178,9 @@ def test_every_deploy_job_waits_for_its_turn(workflow: str) -> None:
         name for name, block in blocks.items() if name != "turn" and not re.search(r"^    needs:", block, re.MULTILINE)
     ]
     assert without == []
+
+
+def test_only_the_staging_suite_expects_deploys_to_take_turns() -> None:
+    staging, production = (WORKFLOWS / "e2e.yml").read_text(encoding="utf-8").split("\n  production:\n", 1)
+    assert "\n      staging-turns: true\n" in staging
+    assert "staging-turns" not in production
