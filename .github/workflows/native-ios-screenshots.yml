@@ -1,0 +1,154 @@
+name: Native iOS screenshots
+
+on:
+  pull_request:
+    types: [labeled]
+  push:
+    branches: [staging]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/native-ios-screenshots.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ios-screenshots-${{ github.ref }}-${{ github.event.label.name || github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    name: Capture iPhone and iPad
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ios-screenshots'
+    runs-on: xcode-27
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ios
+    env:
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "${RUNNER_TEMP}/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Restore the Swift package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: native-swiftpm-${{ runner.os }}-${{ hashFiles('ios/Packages/*/Package.resolved') }}
+          restore-keys: native-swiftpm-${{ runner.os }}-
+
+      - name: Generate the Xcode project
+        run: xcodegen generate --spec screenshots.yml
+
+      - name: Choose the simulators
+        id: devices
+        run: |
+          set -euo pipefail
+          devices=$(xcrun simctl list devices available --json)
+          choose() {
+            jq -er --arg name "$1" '
+              [.devices | to_entries[]
+                | select(.key | test("SimRuntime\\.iOS-"))
+                | (.key | [scan("[0-9]+") | tonumber]) as $version
+                | .value[] | select(.name | test($name))
+                | {version: $version, name, udid}]
+              | max_by([.version, .name])
+              | "\(.udid) \(.name), iOS \(.version | map(tostring) | join("."))"
+            ' <<< "$devices"
+          }
+          iphone=$(choose '^iPhone [0-9]+$')
+          ipad=$(choose '^iPad Pro 13')
+          printf '### Simulators\n- %s\n- %s\n' "${iphone#* }" "${ipad#* }" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "iphone=${iphone%% *}"
+            echo "ipad=${ipad%% *}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Start the simulators
+        env:
+          IPHONE: ${{ steps.devices.outputs.iphone }}
+          IPAD: ${{ steps.devices.outputs.ipad }}
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$IPHONE"
+          xcrun simctl boot "$IPAD"
+
+      - name: Build
+        run: |
+          xcodebuild build-for-testing \
+            -project StanduplessScreenshots.xcodeproj \
+            -scheme StanduplessScreenshots \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -skipPackagePluginValidation
+
+      - name: Check that the sample data can be found in a build
+        run: |
+          set -euo pipefail
+          for marker in SampleBackend SCREENSHOT_SIGNED_OUT; do
+            grep -rl "$marker" build/Build/Products/Debug-iphonesimulator/StanduplessScreenshots.app
+          done
+
+      - name: Take the screenshots
+        id: capture
+        env:
+          IPHONE: ${{ steps.devices.outputs.iphone }}
+          IPAD: ${{ steps.devices.outputs.ipad }}
+        run: |
+          xcodebuild test-without-building \
+            -project StanduplessScreenshots.xcodeproj \
+            -scheme StanduplessScreenshots \
+            -destination "id=$IPHONE" \
+            -destination "id=$IPAD" \
+            -disable-concurrent-destination-testing \
+            -parallel-testing-enabled NO \
+            -derivedDataPath build \
+            -resultBundlePath build/screenshots.xcresult
+
+      - name: Name the pictures
+        if: ${{ !cancelled() && steps.capture.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool export attachments \
+            --path build/screenshots.xcresult --output-path build/attachments
+          mkdir -p build/screenshots
+          jq -r '
+            .[].attachments[]
+            | select(.suggestedHumanReadableName | test("^(iphone|ipad)-"))
+            | [.exportedFileName, (.suggestedHumanReadableName | sub("_[0-9]+_[0-9A-Fa-f-]+(?=\\.)"; ""))]
+            | @tsv
+          ' build/attachments/manifest.json |
+            while IFS=$'\t' read -r file name; do
+              cp "build/attachments/$file" "build/screenshots/$name"
+            done
+          {
+            echo '### Screenshots'
+            find build/screenshots -type f -exec basename {} \; | sort | sed 's/^/- /'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the pictures
+        if: ${{ !cancelled() && steps.capture.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standupless-native-ios-screenshots
+          if-no-files-found: error
+          retention-days: 7
+          path: ios/build/screenshots

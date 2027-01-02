@@ -1,6 +1,7 @@
 included:
   - App
   - Packages
+  - Screenshots
 excluded:
   - Packages/*/.build
 opt_in_rules:
