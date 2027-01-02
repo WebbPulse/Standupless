@@ -317,16 +317,25 @@ const rowTest = (
   };
 };
 
+/** The list row made from each stored row, which is replaced and never changed in place. */
+const listRows = new WeakMap<SyncIssue, OrderedIssueRead>();
+
 /**
  * A stored row as the list route answers it, with no description: a list
- * never shows one, and the store keeps descriptions apart.
+ * never shows one, and the store keeps descriptions apart. The same stored row
+ * answers with the same list row, so a list that regroups or sorts again does
+ * not compare every issue field by field to find that none changed.
  *
  * @param issue - The stored row.
  * @returns The list row.
  */
 const listRow = (issue: SyncIssue): OrderedIssueRead => {
+  const made = listRows.get(issue);
+  if (made !== undefined) return made;
   const { revision: _revision, ...row } = issue;
-  return { ...row, body: null };
+  const next = { ...row, body: null };
+  listRows.set(issue, next);
+  return next;
 };
 
 /**

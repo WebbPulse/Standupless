@@ -12,6 +12,7 @@ import type {
   IssueListFilters,
   IssueListSort,
   ListGroupTotalsBy,
+  OrderedIssueRead,
 } from '../../api/issues';
 import { syncIssue, syncReference } from '../../test/localStore';
 import { sortIssues } from '../issueView';
@@ -90,6 +91,32 @@ describe('readLocalIssues', () => {
     expect(read?.issues.map((issue) => issue.id)).toEqual(['1']);
     expect(read?.issues[0]?.body).toBeNull();
     expect(read?.issues[0]).not.toHaveProperty('revision');
+  });
+
+  it('answers an unchanged row with the same object, and a changed one with a new object', () => {
+    hold([syncIssue('1', 'eng'), syncIssue('2', 'eng')]);
+    const rowOf = (id: string): OrderedIssueRead | undefined =>
+      readLocalIssues(mirror, { team_id: 'eng' })?.issues.find(
+        (issue) => issue.id === id
+      );
+    const first = rowOf('1');
+    const second = rowOf('2');
+
+    mirror.apply({
+      kind: 'issues',
+      upsert: [{ ...syncIssue('2', 'eng'), title: 'Renamed' }],
+      remove: [],
+    });
+
+    expect(first).toBeDefined();
+    expect(rowOf('1')).toBe(first);
+    expect(rowOf('2')).not.toBe(second);
+    expect(rowOf('2')?.title).toBe('Renamed');
+
+    mirror.overlay('edit-1', '1', { title: 'Edited' });
+    expect(rowOf('1')?.title).toBe('Edited');
+    mirror.drop('edit-1');
+    expect(rowOf('1')).toBe(first);
   });
 
   it('filters on the edits laid over a row, not the row stored', () => {
