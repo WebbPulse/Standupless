@@ -8,10 +8,11 @@ every caller has already done its real work by the time a message is rendered.
 from __future__ import annotations
 
 import logging
-from typing import Iterator
+from typing import Iterator, Self
 
 import pytest
-from webbpulse.identity.email import EmailMessage, RecordingEmailSender
+from botocore.config import Config
+from webbpulse.identity.email import SES_READ_TIMEOUT, EmailMessage, RecordingEmailSender
 
 from app.common.core.config import settings
 from app.common.email import allowed_recipient, deliver, reset_email_sender
@@ -137,6 +138,12 @@ class _RecordingSesClient:
     def __init__(self) -> None:
         """Start with no requests."""
         self.requests: list[dict[str, object]] = []
+        self.read_timeouts: list[float] = []
+
+    def build(self, service: str, *, region_name: str | None = None, config: Config | None = None) -> Self:
+        """Stand in for `boto3.client`, keeping how long the client would wait for an answer."""
+        self.read_timeouts.append((config or Config()).read_timeout)
+        return self
 
     def send_email(self, **request: object) -> dict[str, str]:
         """Keep the request and answer as SES does."""
@@ -149,7 +156,7 @@ def test_mail_goes_out_under_the_product_name(monkeypatch: pytest.MonkeyPatch) -
     client = _RecordingSesClient()
     monkeypatch.setattr(settings, "EMAIL_ENABLED", True)
     monkeypatch.setattr(settings, "EMAIL_FROM", "no-reply@example.com")
-    monkeypatch.setattr("boto3.client", lambda *args, **kwargs: client)
+    monkeypatch.setattr("boto3.client", client.build)
     monkeypatch.setattr("app.common.email.delivery.capped", lambda sender: sender)
     reset_email_sender(None)
     try:
@@ -160,3 +167,4 @@ def test_mail_goes_out_under_the_product_name(monkeypatch: pytest.MonkeyPatch) -
     assert [request["FromEmailAddress"] for request in client.requests] == [
         f"{settings.PROJECT_NAME} <no-reply@example.com>"
     ]
+    assert client.read_timeouts == [SES_READ_TIMEOUT]
