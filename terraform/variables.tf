@@ -304,6 +304,12 @@ variable "identity_e2e_user_ids" {
   }
 }
 
+variable "monthly_request_cap_enabled" {
+  description = "Whether the monthly request quota is enforced while Pro is on sale. Sets MONTHLY_REQUEST_CAP_ENABLED on every function. Turning it off needs no code deploy and leaves Pro on sale."
+  type        = bool
+  default     = true
+}
+
 variable "personal_request_cap_enabled" {
   description = "Whether a person's API requests outside any workspace count on a daily quota. Sets PERSONAL_REQUEST_CAP_ENABLED on every function. Turning it off leaves only the limits per minute. A change takes effect once it is applied and Deploy Backend has run, because the functions that answer requests serve a published version."
   type        = bool

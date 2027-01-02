@@ -318,9 +318,9 @@ def issue_limit_of(workspace: Workspace | str | None) -> int | None:
 def monthly_requests_of(workspace: Workspace | str | None) -> int | None:
     """How many API requests this workspace may make in a UTC calendar month, or `None` for no cap.
 
-    Nobody is capped unless Pro is on sale.
+    Nobody is capped unless Pro is on sale and the cap is switched on.
     """
-    if not settings.pro_on_sale:
+    if not settings.monthly_request_cap_on:
         return None
     if _pro_era_free(workspace):
         return PRO_ERA_FREE_MONTHLY_REQUESTS

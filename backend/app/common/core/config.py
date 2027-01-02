@@ -523,6 +523,14 @@ class Settings(BaseServiceSettings):
         ),
     )
 
+    MONTHLY_REQUEST_CAP_ENABLED: bool = Field(
+        default=True,
+        description=(
+            "Whether the monthly request quota is enforced while Pro is on sale. Off, no plan "
+            "has one and Pro stays on sale."
+        ),
+    )
+
     PLAN_LIMIT_E2E_EXEMPTION: bool = Field(
         default=False,
         description=(
@@ -566,6 +574,11 @@ class Settings(BaseServiceSettings):
     def pro_on_sale(self) -> bool:
         """Whether Pro is the one plan on sale: billing is on and so is the Pro switch."""
         return self.BILLING_ENABLED and self.BILLING_PRO_ENABLED
+
+    @property
+    def monthly_request_cap_on(self) -> bool:
+        """Whether workspaces have a monthly request quota right now."""
+        return self.pro_on_sale and self.MONTHLY_REQUEST_CAP_ENABLED
 
     @property
     def plan_limit_e2e_exemption_active(self) -> bool:

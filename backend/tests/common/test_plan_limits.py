@@ -175,6 +175,15 @@ def test_free_drops_to_its_smaller_limits_only_while_pro_is_on_sale(monkeypatch:
     assert monthly_requests_of("free") == 50_000
 
 
+def test_the_monthly_switch_lifts_only_the_request_cap(pro_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Off, Free and Pro have no monthly number and every other Free limit stays."""
+    monkeypatch.setattr(settings, "MONTHLY_REQUEST_CAP_ENABLED", False)
+    assert monthly_requests_of("free") is None
+    assert monthly_requests_of("pro") is None
+    assert limit_for("free", LimitedResource.MEMBERS) == 3
+    assert issue_limit_of("free") == 500
+
+
 def test_a_comp_does_not_keep_the_seats_of_an_ended_subscription(pro_on: None) -> None:
     """A Pro comp pools over one seat once the subscription it sat beside is no longer paid."""
     ended = Workspace(name="Acme", slug="acme", plan="free", subscription_status="canceled", billed_seats=40)
