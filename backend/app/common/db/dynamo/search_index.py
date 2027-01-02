@@ -279,8 +279,15 @@ class SearchQuery:
         return bool(self.words & held) or (prefix is not None and any(token.startswith(prefix) for token in held))
 
     def matches_text(self, *parts: str | None) -> bool:
-        """Whether some text, tokenized as the index tokenizes it, matches the query."""
-        return self.matches(_tokens(*parts))
+        """Whether some text, tokenized as the index tokenizes it, matches the query.
+
+        A term is always a run of the lowercased text, so text missing one as a plain
+        substring is turned away before the much slower split into tokens.
+        """
+        texts = [part.lower() for part in parts if part]
+        if not self or not all(any(term in text for text in texts) for term in self.highlights):
+            return False
+        return self.matches(_tokens(*texts))
 
     def prefix_in(self, *parts: str | None) -> bool:
         """Whether some text holds a word the prefix starts, true when there is no prefix."""
