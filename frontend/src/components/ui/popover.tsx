@@ -19,6 +19,7 @@ import { UNPLACED, useAnchoredPlacement } from './anchoredPlacement';
 import {
   FLOATING_OWNER,
   containsFloating,
+  topmostContainer,
   useFloatingContainer,
 } from './floating';
 
@@ -124,8 +125,7 @@ export const Popover: React.FC<PopoverProps> = ({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const focused = document.activeElement;
       if (panel.current?.contains(focused) === true) return;
-      const modal = document.querySelector('[aria-modal="true"]');
-      if (modal !== null && !modal.contains(root.current)) return;
+      if (!topmostContainer().contains(root.current)) return;
       event.preventDefault();
       event.stopPropagation();
       close(

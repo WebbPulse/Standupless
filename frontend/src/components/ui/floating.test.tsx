@@ -85,6 +85,51 @@ const DialogWithMenu: React.FC<{ onClose: () => void }> = ({ onClose }) => (
   </MemoryRouter>
 );
 
+/** A picker in a dialog, or in a second dialog opened from the first. */
+const DialogWithPicker: React.FC<{ nested: boolean }> = ({ nested }) => {
+  const [inner, setInner] = useState(false);
+  const picker = (
+    <Popover
+      label="Pick"
+      trigger={(props) => (
+        <button type="button" {...props}>
+          Open picker
+        </button>
+      )}
+    >
+      <p>Heading</p>
+      <button type="button">Choice</button>
+    </Popover>
+  );
+  return (
+    <MemoryRouter>
+      <Dialog open onClose={() => undefined} title="Outer">
+        <button
+          type="button"
+          onClick={() => {
+            setInner(true);
+          }}
+        >
+          More
+        </button>
+        {nested ? (
+          <Dialog
+            open={inner}
+            onClose={() => {
+              setInner(false);
+            }}
+            title="Inner"
+          >
+            {picker}
+          </Dialog>
+        ) : (
+          picker
+        )}
+      </Dialog>
+    </MemoryRouter>
+  );
+};
+
 const actions = () => screen.getByRole('button', { name: 'Actions' });
 
 describe('a menu and the dialog it opens', () => {
@@ -264,4 +309,22 @@ describe('Popover', () => {
     await user.click(screen.getByText('Elsewhere'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  it.each([
+    { where: 'a dialog', nested: false, title: 'Outer' },
+    { where: 'a second dialog', nested: true, title: 'Inner' },
+  ])(
+    'closes alone on Escape in $where after a press on its heading',
+    async ({ nested, title }) => {
+      const user = userEvent.setup();
+      render(<DialogWithPicker nested={nested} />);
+      if (nested)
+        await user.click(screen.getByRole('button', { name: 'More' }));
+      await user.click(screen.getByRole('button', { name: 'Open picker' }));
+      await user.click(screen.getByText('Heading'));
+      await user.keyboard('{Escape}');
+      expect(screen.queryByText('Heading')).toBeNull();
+      expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+    }
+  );
 });

@@ -958,7 +958,7 @@ export const ProjectsBoard: React.FC<ProjectsBoardProps> = ({
         <span className="text-xs text-text-faint tabular-nums">
           {String(column.rows.length)}
         </span>
-        <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 pointer-coarse:opacity-100">
+        <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
           <Menu
             label={`${column.label} column`}
             align="end"
