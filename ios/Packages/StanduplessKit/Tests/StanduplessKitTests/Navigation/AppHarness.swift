@@ -13,6 +13,12 @@ struct AppHarness {
     /// The saved session.
     let vault: FakeVault
 
+    /// Counts how often the app reads the saved session.
+    let reads: CountingVault
+
+    /// The sign-in service.
+    let sessions = FakeServer()
+
     /// Creates an app that has not started yet.
     ///
     /// - Parameters:
@@ -27,11 +33,14 @@ struct AppHarness {
     ) throws {
         self.vault = vault
         let server = try #require(APIServer(appHost: "standupless.dev"))
-        let sessions = FakeServer()
+        let reads = CountingVault(vault)
+        self.reads = reads
         model = AppModel(
             host: "standupless.dev",
-            api: SessionAPI(server: server) { try await sessions.answer($0) },
-            vault: vault,
+            api: SessionAPI(server: server) { [sessions] in
+                try await sessions.answer($0)
+            },
+            vault: reads,
             transport: backend,
             defaults: try defaults ?? Self.emptyDefaults()
         )

@@ -48,14 +48,38 @@ struct AppModelTests {
         #expect(app.account?.id == app.vault.stored?.id)
     }
 
-    /// Coming back to the app must not replace the account on screen.
-    @Test("Restores the session once")
-    func startsOnce() throws {
+    /// The view asks again each time the app becomes active. A second restore would make a second
+    /// store that uses the same refresh token, which ends the session.
+    @Test("Restores the session once per launch")
+    func startsOnce() async throws {
         _ = try app.makeSession()
         app.model.start()
         let first = try #require(app.account)
         app.model.start()
         #expect(app.account === first)
+        #expect(app.reads.loads == 1)
+
+        await app.model.signOut()
+        app.model.start()
+        #expect(app.account == nil)
+        #expect(app.reads.loads == 1)
+    }
+
+    /// Sign-in shows only once the old session is gone from the device.
+    @Test("Signs the old session out before the next sign-in")
+    func signsOutFirst() async throws {
+        let first = try await app.signIn()
+        app.model.start()
+        #expect(app.account === first)
+
+        await app.model.signOut()
+        #expect(app.account == nil)
+        #expect(app.vault.stored == nil)
+        #expect(await app.sessions.log == ["logout r0"])
+
+        let second = try await app.signIn()
+        #expect(second.id != first.id)
+        #expect(app.vault.stored?.id == second.id)
     }
 
     /// Sign-out shows sign-in and removes the session.
