@@ -519,6 +519,33 @@ def test_api_errors_show_the_envelope_message(runner: CliRunner, api: respx.Mock
     assert "Issue not found (HTTP 404 not_found)" in result.stderr
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_spent_month_names_the_reset_and_is_not_retried(
+    runner: CliRunner, api: respx.MockRouter, nested: bool
+) -> None:
+    """The refusal prints its sentence and code once, whether or not `detail` wraps it."""
+    message = "This workspace has used its 50,000 API requests for this month. The count starts again on 1 February."
+    refusal = {"message": message, "error_code": "MONTHLY_REQUEST_LIMIT_REACHED", "details": {"limit": 50000}}
+    route = api.get(f"/api/workspaces/{WS}/issues").respond(
+        429, json={"detail": refusal} if nested else refusal, headers={"Retry-After": "2600000"}
+    )
+    result = invoke(runner, "issue", "list")
+    assert result.exit_code == 1
+    assert route.call_count == 1
+    assert f"{message} (HTTP 429 MONTHLY_REQUEST_LIMIT_REACHED)" in " ".join(result.stderr.split())
+
+
+def test_a_plan_limit_names_the_limit(runner: CliRunner, api: respx.MockRouter) -> None:
+    """A plan refusal keeps the server's sentence, which names the limit and the plan."""
+    message = "The Free plan includes 500 unarchived issues. Archive one or upgrade to Pro."
+    api.get(f"/api/workspaces/{WS}/issues").respond(
+        403, json={"message": message, "error_code": "PLAN_LIMIT_REACHED", "details": {"limit": 500, "plan": "free"}}
+    )
+    result = invoke(runner, "issue", "list")
+    assert result.exit_code == 1
+    assert f"{message} (HTTP 403 PLAN_LIMIT_REACHED)" in " ".join(result.stderr.split())
+
+
 def test_team_list(runner: CliRunner, api: respx.MockRouter) -> None:
     """Teams list with their key prefix."""
     result = invoke(runner, "team", "list")

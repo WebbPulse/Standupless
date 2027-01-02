@@ -160,6 +160,8 @@ def _raise_for(response: httpx.Response) -> None:
     except ValueError:
         body = None
     if isinstance(body, dict):
+        if isinstance(body.get("detail"), dict):
+            body = body["detail"]
         message = str(body.get("message") or body.get("detail") or message)
         error_code = body.get("error_code")
         request_id = body.get("request_id")

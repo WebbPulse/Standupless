@@ -69,7 +69,7 @@ def test_a_plan_without_the_audit_log_is_refused_by_name(client: TestClient, rep
     audit.record_system(repositories, WORKSPACE, "plan.changed")
     secret = mint_for(repositories, ADMIN, SCOPES)
 
-    assert "Business plan" in refusal(tool(client, secret, "list_audit_events"))
+    assert "not included in this workspace's plan" in refusal(tool(client, secret, "list_audit_events"))
 
 
 def test_a_member_cannot_read_the_log(client: TestClient, repositories: Any, workspace: str) -> None:
