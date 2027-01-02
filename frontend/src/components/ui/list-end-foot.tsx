@@ -61,6 +61,7 @@ export const ListEndFoot: React.FC<ListEndFootProps> = ({
   const trigger = useListEndTrigger({
     hasMore: hasMore && !failed,
     loading: isFetching,
+    pageCount: loadedCount,
     onLoadMore,
     rootMargin: LIST_END_REACH,
   });

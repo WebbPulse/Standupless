@@ -4,8 +4,16 @@
  * after a failure, and counts the loaded rows as "N+" while more remain.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
+import type React from 'react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   installFakeIntersectionObserver,
@@ -30,6 +38,55 @@ const props = (overrides: Partial<ListEndFootProps>): ListEndFootProps => ({
   ...overrides,
 });
 
+/** How many pages {@link QuickList} holds. */
+const QUICK_PAGES = 4;
+
+/** How a {@link QuickList} read ends. */
+type QuickOutcome = 'rows' | 'empty' | 'error';
+
+/** Props for {@link QuickList}. */
+interface QuickListProps {
+  /** Called once for each read. */
+  onRead?: () => void;
+  /** How every read ends. */
+  outcome?: QuickOutcome;
+}
+
+/**
+ * A list whose reads end before the wait for them is ever drawn, which is what
+ * a busy browser can do to a fast read: the start and the end of the read
+ * reach the screen together.
+ */
+const QuickList: React.FC<QuickListProps> = ({ onRead, outcome = 'rows' }) => {
+  const [pages, setPages] = useState(1);
+  const [isFetching, setIsFetching] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  return (
+    <ListEndFoot
+      {...props({
+        hasMore: pages < QUICK_PAGES,
+        isFetching,
+        error,
+        loadedCount: pages * 50,
+        onLoadMore: () => {
+          onRead?.();
+          setIsFetching(true);
+          if (outcome === 'rows') setPages((loaded) => loaded + 1);
+          if (outcome === 'error') setError(new Error('Offline'));
+          setIsFetching(false);
+        },
+      })}
+    />
+  );
+};
+
+/** Lets every read and redraw that is still to come happen. */
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 50));
+  });
+};
+
 beforeEach(() => {
   installFakeIntersectionObserver();
 });
@@ -47,6 +104,53 @@ describe('ListEndFoot', () => {
     expect(onLoadMore).not.toHaveBeenCalled();
     await reachListEnd();
     expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads on to the last page when each page lands before its wait is drawn', async () => {
+    render(<QuickList />);
+
+    await reachListEnd();
+    await waitFor(() => {
+      expect(screen.getByText('200 notifications')).toBeInTheDocument();
+    });
+  });
+
+  it('asks for each page once and stops at the last one', async () => {
+    const onRead = vi.fn();
+    render(<QuickList onRead={onRead} />);
+
+    await reachListEnd();
+    await screen.findByText('200 notifications');
+    await settle();
+    expect(onRead).toHaveBeenCalledTimes(QUICK_PAGES - 1);
+  });
+
+  it.each<QuickOutcome>(['empty', 'error'])(
+    'does not ask again by itself after a quick read ends with: %s',
+    async (outcome) => {
+      const onRead = vi.fn();
+      render(<QuickList onRead={onRead} outcome={outcome} />);
+
+      await reachListEnd();
+      await settle();
+      expect(onRead).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('asks once when the rows are drawn before the wait ends', async () => {
+    const onLoadMore = vi.fn();
+    const { rerender } = render(<ListEndFoot {...props({ onLoadMore })} />);
+    await reachListEnd();
+
+    rerender(<ListEndFoot {...props({ onLoadMore, isFetching: true })} />);
+    rerender(
+      <ListEndFoot
+        {...props({ onLoadMore, isFetching: true, loadedCount: 100 })}
+      />
+    );
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    rerender(<ListEndFoot {...props({ onLoadMore, loadedCount: 100 })} />);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
 
   it('reads at once where the browser has no observer', async () => {
