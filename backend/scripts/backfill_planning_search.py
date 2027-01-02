@@ -11,8 +11,11 @@ was edited in the meantime would never be taken away again. Every workspace is
 therefore read again once all of them are posted, and whatever no longer matches
 is corrected, until a read finds nothing to correct. Only then is the marker written.
 
-Idempotent: a posting is a row whose whole content is its key, so a second run
-puts the same rows again and changes nothing. Run it once per environment, after
+What is already posted is read first, so a run also takes away the stale postings
+an earlier one left. A dry run counts them as `stale`, and the ones not posted yet
+as `missing`.
+
+Idempotent: a second run finds every posting in place and writes nothing. Run it once per environment, after
 the planning stream is wired to the search consumer there, so every later write
 keeps the postings current. A run limited by `--workspace` or `--dry-run` never
 writes the marker.
@@ -20,6 +23,10 @@ writes the marker.
 Usage, from backend/:
     python scripts/backfill_planning_search.py --stage staging --dry-run
     python scripts/backfill_planning_search.py --stage staging
+    python scripts/backfill_planning_search.py --stage staging --clear-marker
+
+`--clear-marker` is the way back: it deletes the marker alone, and every running
+process returns to reading every row within a minute. The postings stay.
 
 It prints counts only, never ids or text.
 """
@@ -55,6 +62,8 @@ class Tally:
         initiatives: Initiatives posted.
         documents: Documents posted.
         postings: Postings those rows hold.
+        missing: Those postings that were not stored yet.
+        stale: Stored postings that no row holds any more.
         corrected: Rows whose text changed while the run was posting, put right afterwards.
         settled: Whether the last read found every posted row current.
     """
@@ -63,6 +72,8 @@ class Tally:
     initiatives: int = 0
     documents: int = 0
     postings: int = 0
+    missing: int = 0
+    stale: int = 0
     corrected: int = 0
     settled: bool = True
 
@@ -76,6 +87,8 @@ class Tally:
         self.initiatives += other.initiatives
         self.documents += other.documents
         self.postings += other.postings
+        self.missing += other.missing
+        self.stale += other.stale
 
 
 @dataclass
@@ -167,18 +180,43 @@ def post_terms(
     return written
 
 
-def index_workspace(repositories: Any, workspace_id: str) -> WorkspaceTerms:
-    """Post every project, initiative and document of one workspace under its planning slot.
+def stored_terms(repositories: Any, workspace_id: str) -> dict[str, set[str]]:
+    """Read the terms posted now for every planning row of one workspace.
+
+    Args:
+        repositories: A bundle carrying the search index repository.
+        workspace_id: The workspace to read.
+
+    Returns:
+        Each posted name mapped to its terms.
+    """
+    from app.common.db.dynamo.search_index import PLANNING
+
+    stored: dict[str, set[str]] = {}
+    for term, doc in repositories.search_index.iter_team(workspace_id, PLANNING):
+        stored.setdefault(doc, set()).add(term)
+    return stored
+
+
+def index_workspace(repositories: Any, workspace_id: str, *, dry_run: bool = False) -> WorkspaceTerms:
+    """Make the postings of one workspace's projects, initiatives and documents match its rows.
 
     Args:
         repositories: A bundle carrying the planning, documents, teams and search index repositories.
         workspace_id: The workspace to post.
+        dry_run: Count the differences and write nothing.
 
     Returns:
-        What was posted.
+        The terms its rows hold and the counts.
     """
+    stored = stored_terms(repositories, workspace_id)
     found = read_terms(repositories, workspace_id)
-    post_terms(repositories, workspace_id, found.terms, {})
+    for doc in found.terms.keys() | stored.keys():
+        now, before = found.terms.get(doc, set()), stored.get(doc, set())
+        found.tally.missing += len(now - before)
+        found.tally.stale += len(before - now)
+    if not dry_run:
+        post_terms(repositories, workspace_id, found.terms, stored)
     return found
 
 
@@ -228,7 +266,7 @@ def run(repositories: Any, workspaces: Sequence[str], *, dry_run: bool, mark_rea
     tally = Tally()
     posted: dict[str, WorkspaceTerms] = {}
     for workspace_id in workspaces:
-        found = read_terms(repositories, workspace_id) if dry_run else index_workspace(repositories, workspace_id)
+        found = index_workspace(repositories, workspace_id, dry_run=dry_run)
         tally.add(found.tally)
         posted[workspace_id] = found
     if not dry_run:
@@ -251,18 +289,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--stage", required=True, help="The environment whose tables to read, such as staging")
     parser.add_argument("--workspace", action="append", default=[], help="Limit the run to this workspace id")
     parser.add_argument("--dry-run", action="store_true", help="Count what would be written and write nothing")
+    parser.add_argument("--clear-marker", action="store_true", help="Delete the marker alone and post nothing")
     arguments = parser.parse_args(argv)
+    if arguments.clear_marker and (arguments.workspace or arguments.dry_run):
+        parser.error("--clear-marker takes no --workspace or --dry-run")
     os.environ["DYNAMODB_TABLE_PREFIX"] = f"standupless-{arguments.stage}"
     from app.common.api.dependencies.repositories import ALL_REPOSITORY_NAMES, build_bundle
 
     repositories = build_bundle(ALL_REPOSITORY_NAMES, name="backfill-planning-search")
+    if arguments.clear_marker:
+        print("marker cleared" if repositories.search_index.clear_planning_ready() else "no marker to clear")
+        return 0
     workspaces = arguments.workspace or workspace_ids()
     tally = run(repositories, workspaces, dry_run=arguments.dry_run, mark_ready=not arguments.workspace)
     print(
         ("dry-run " if arguments.dry_run else "")
         + f"workspaces={len(workspaces)} projects={tally.projects} initiatives={tally.initiatives}"
-        + f" documents={tally.documents} postings_written={tally.postings}"
-        + f" corrected={tally.corrected}"
+        + f" documents={tally.documents} postings={tally.postings}"
+        + f" missing={tally.missing} stale={tally.stale} corrected={tally.corrected}"
         + (" marked_ready" if tally.settled and not arguments.workspace and not arguments.dry_run else "")
     )
     if not tally.settled:

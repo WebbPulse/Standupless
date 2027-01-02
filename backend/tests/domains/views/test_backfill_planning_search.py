@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from app.common.db.dynamo import search_index
 from app.common.db.dynamo.documents import Document, DocumentBody
 from app.common.db.dynamo.planning import Initiative, Project, as_project_item, initiative_key, project_key
 from app.common.db.dynamo.search_index import (
@@ -162,7 +163,65 @@ def test_a_workspace_limited_dry_run_counts_writes_nothing_and_leaves_search_unm
     assert main(["--stage", stage, "--workspace", WORKSPACE, "--dry-run"]) == 0
 
     printed = capsys.readouterr().out.strip()
-    assert printed.startswith("dry-run workspaces=1 projects=1 initiatives=1 documents=1 postings_written=")
+    assert printed.startswith("dry-run workspaces=1 projects=1 initiatives=1 documents=1 postings=")
+    assert " missing=0 " not in printed
+    assert " stale=0 " in printed
     assert "marked_ready" not in printed
     assert _posted(repositories, PROJECT_NAME, "zephyr") == []
     assert not repositories.search_index.planning_ready()
+
+
+def test_a_run_removes_the_stale_postings_an_earlier_one_left(dynamo_tables: None, repositories: Any) -> None:
+    """A name no row holds is counted by a dry run, left alone by it, and removed by a real run."""
+    _seed(repositories)
+    run(repositories, [WORKSPACE], dry_run=False, mark_ready=False)
+    gone = "01JB000000000000000000PJT9"
+    for doc in (PROJECT, gone):
+        repositories.search_index.add(WORKSPACE, PLANNING, planning_term(PROJECT_NAME, "nebula"), doc)
+
+    counted = run(repositories, [WORKSPACE], dry_run=True, mark_ready=False)
+
+    assert (counted.missing, counted.stale) == (0, 2)
+    assert _posted(repositories, PROJECT_NAME, "nebula") == [PROJECT, gone]
+
+    run(repositories, [WORKSPACE], dry_run=False, mark_ready=False)
+
+    assert _posted(repositories, PROJECT_NAME, "nebula") == []
+    assert _posted(repositories, PROJECT_NAME, "zephyr") == [PROJECT]
+
+
+def test_clearing_the_marker_deletes_it_alone_and_can_be_repeated(
+    dynamo_tables: None, repositories: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One command takes search off the postings, which stay, and a second says there was nothing to clear."""
+    from app.common.core.config import settings
+
+    _seed(repositories)
+    run(repositories, [WORKSPACE], dry_run=False, mark_ready=True)
+    command = ["--stage", settings.dynamodb_table_prefix.removeprefix("standupless-"), "--clear-marker"]
+
+    assert main(command) == 0
+    assert main(command) == 0
+
+    assert capsys.readouterr().out.splitlines() == ["marker cleared", "no marker to clear"]
+    assert _posted(repositories, PROJECT_NAME, "zephyr") == [PROJECT]
+
+
+def test_a_running_process_stops_using_postings_soon_after_the_marker_is_cleared(
+    dynamo_tables: None, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process that has read the marker trusts it for a bounded time, then sees that it is gone."""
+    clock = [1000.0]
+    monkeypatch.setattr(search_index.time, "monotonic", lambda: clock[0])
+    serving = repositories.search_index
+    operator = search_index.SearchIndexRepository()
+    operator.mark_planning_ready()
+    assert serving.planning_ready()
+
+    assert operator.clear_planning_ready()
+
+    assert not operator.planning_ready()
+    clock[0] += search_index.PLANNING_READY_SECONDS - 1
+    assert serving.planning_ready()
+    clock[0] += 1
+    assert not serving.planning_ready()
