@@ -27,8 +27,8 @@ export interface GroupPaging {
   load: StatusGroupLoad | undefined;
   /** The whole list's paging, when it is read as one query. */
   listLoad: StatusGroupLoad | undefined;
-  /** The view's layout and grouping. */
-  state: Pick<ViewState, 'layout' | 'groupBy'>;
+  /** The view's layout, grouping and the options that hide rows. */
+  state: Pick<ViewState, 'layout' | 'groupBy' | 'showSubIssues' | 'completed'>;
   /** Every status the view knows. */
   statuses: IssueContext['statuses'];
 }
@@ -52,6 +52,46 @@ export const knownUnread = (
   return group.field === 'none'
     ? knownUnreadInGroup(listLoad)
     : knownUnreadInListGroup(listLoad, state, group.key, statuses);
+};
+
+/**
+ * Whether the display options can hide rows of a group once they are read. The
+ * server's totals count those rows, so they say nothing exact about how many
+ * will show. The completed window hides closed issues only, so it leaves a
+ * group of an open status alone.
+ *
+ * @param group - The group.
+ * @param state - The options that hide rows.
+ * @returns True when a row still to be read may never show.
+ */
+const mayHideRows = (
+  { field, category }: Pick<IssueGroup, 'field' | 'category'>,
+  { showSubIssues, completed }: GroupPaging['state']
+): boolean => {
+  if (!showSubIssues) return true;
+  if (completed === 'all') return false;
+  return (
+    field !== 'status' ||
+    category === undefined ||
+    category === 'completed' ||
+    category === 'cancelled'
+  );
+};
+
+/**
+ * How many rows a group will show beyond the ones already read.
+ *
+ * @param group - The group.
+ * @param paging - How the group and its list are read.
+ * @returns The rows left to show, zero once all are read, or null when not
+ *   known or when the display options may hide some of them.
+ */
+export const unreadToShow = (
+  group: Pick<IssueGroup, 'key' | 'field' | 'category'>,
+  paging: GroupPaging
+): number | null => {
+  const unread = knownUnread(group, paging);
+  return unread !== 0 && mayHideRows(group, paging.state) ? null : unread;
 };
 
 /**

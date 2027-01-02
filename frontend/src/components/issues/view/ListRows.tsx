@@ -110,9 +110,9 @@ import {
 } from './reservedRows';
 import { placeListFeet } from './listFeet';
 import {
-  knownUnread,
   rowPlaces,
   unreadInPart,
+  unreadToShow,
   type SetPlace,
 } from './setPlaces';
 import {
@@ -1634,7 +1634,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
         const { load, listLoad, whole, unloaded } = footOf({ group, subs });
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
-        const unread = knownUnread(group, {
+        const unread = unreadToShow(group, {
           load,
           listLoad: env.listLoad,
           state: env.state,

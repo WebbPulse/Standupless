@@ -83,7 +83,14 @@ import {
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import { BoardColumnCell } from './BoardColumnCell';
 import { placeListFeet } from './listFeet';
-import { knownUnread, setSize, unreadInPart, type SetPlace } from './setPlaces';
+import {
+  knownUnread,
+  setSize,
+  unreadInPart,
+  unreadToShow,
+  type GroupPaging,
+  type SetPlace,
+} from './setPlaces';
 import { CardHeights, type CardFocusHandlers } from './windowCards';
 
 /** Where a dragged card would land. */
@@ -364,15 +371,14 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
   ).cards;
 
   const { listLoad } = env;
-  const knownUnreadIn = (column: IssueGroup): number | null =>
-    knownUnread(column, {
-      load: groupLoad?.(column.key),
-      listLoad,
-      state,
-      statuses: context.statuses,
-    });
+  const pagingOf = (column: IssueGroup): GroupPaging => ({
+    load: groupLoad?.(column.key),
+    listLoad,
+    state,
+    statuses: context.statuses,
+  });
   const unreadIn = (column: IssueGroup): number =>
-    laneField === 'none' ? (knownUnreadIn(column) ?? 0) : 0;
+    laneField === 'none' ? (knownUnread(column, pagingOf(column)) ?? 0) : 0;
   const feet =
     listLoad === undefined || !columns.some((column) => unreadIn(column) > 0)
       ? null
@@ -510,10 +516,10 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     const paging =
       load ?? (feet?.keys.has(column.key) === true ? listLoad : undefined);
     const unread = unreadIn(column);
-    const known = knownUnreadIn(column);
+    const toShow = unreadToShow(column, pagingOf(column));
     const size = setSize(
       cell.issues.length,
-      laneField === 'none' ? known : unreadInPart(known)
+      laneField === 'none' ? toShow : unreadInPart(toShow)
     );
     return (
       <BoardColumnCell

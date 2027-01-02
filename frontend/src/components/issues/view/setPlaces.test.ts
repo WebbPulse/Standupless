@@ -11,6 +11,7 @@ import {
   rowPlaces,
   setSize,
   unreadInPart,
+  unreadToShow,
   type GroupPaging,
 } from './setPlaces';
 
@@ -49,6 +50,14 @@ const load = (overrides: Partial<StatusGroupLoad> = {}): StatusGroupLoad => ({
   ...overrides,
 });
 
+/** A list grouped by status whose display options hide nothing. */
+const SHOWS_ALL: GroupPaging['state'] = {
+  layout: 'list',
+  groupBy: 'status',
+  showSubIssues: true,
+  completed: 'all',
+};
+
 /**
  * How a list grouped by status is read.
  *
@@ -58,7 +67,7 @@ const load = (overrides: Partial<StatusGroupLoad> = {}): StatusGroupLoad => ({
 const paging = (overrides: Partial<GroupPaging> = {}): GroupPaging => ({
   load: undefined,
   listLoad: undefined,
-  state: { layout: 'list', groupBy: 'status' },
+  state: SHOWS_ALL,
   statuses: [{ id: 'a', name: 'Todo', category: 'unstarted', position: 0 }],
   ...overrides,
 });
@@ -95,6 +104,49 @@ describe('knownUnread', () => {
     expect(
       knownUnread(TODO, paging({ listLoad: load({ hasMore: false }) }))
     ).toBe(0);
+  });
+});
+
+describe('unreadToShow', () => {
+  const OPEN = { ...TODO, category: 'unstarted' } as const;
+  const DONE = {
+    key: 'completed:done',
+    field: 'status',
+    category: 'completed',
+  } as const;
+  const CANCELLED = { ...DONE, category: 'cancelled' } as const;
+  const noSubs = { ...SHOWS_ALL, showSubIssues: false };
+  const recent = { ...SHOWS_ALL, completed: 'past_week' } as const;
+
+  it('is the unread count while nothing is hidden', () => {
+    expect(unreadToShow(DONE, paging({ load: load() }))).toBe(70);
+  });
+
+  it('is unknown in every group while sub-issues are hidden', () => {
+    for (const group of [OPEN, DONE, ALL]) {
+      expect(
+        unreadToShow(group, paging({ load: load(), state: noSubs }))
+      ).toBeNull();
+    }
+  });
+
+  it('is unknown where the completed window can hide rows', () => {
+    const windowed = paging({ load: load(), state: recent });
+
+    expect(unreadToShow(DONE, windowed)).toBeNull();
+    expect(unreadToShow(CANCELLED, windowed)).toBeNull();
+    expect(unreadToShow(ALL, windowed)).toBeNull();
+    expect(
+      unreadToShow({ key: 'high', field: 'priority' }, windowed)
+    ).toBeNull();
+    expect(unreadToShow(OPEN, windowed)).toBe(70);
+  });
+
+  it('is zero once the group is read, whatever is hidden', () => {
+    const read = load({ hasMore: false });
+
+    expect(unreadToShow(DONE, paging({ load: read, state: noSubs }))).toBe(0);
+    expect(unreadToShow(DONE, paging({ load: read, state: recent }))).toBe(0);
   });
 });
 
