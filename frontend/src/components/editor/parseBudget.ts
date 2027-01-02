@@ -53,7 +53,7 @@ const OPENINGS: Readonly<Record<string, RegExp>> = {
 /** The blank line or heading that ends a paragraph, whatever follows it. */
 const PARAGRAPH_END = /\n(?: *\n| {0,3}#{1,6}[ \t])/;
 
-/** The text up to the end of the paragraph or table it starts in. */
+/** The text up to the end of the paragraph it starts in. */
 const ownParagraph = (src: string): string => {
   const end = PARAGRAPH_END.exec(src);
   return end === null ? src : src.slice(0, end.index + 1);
@@ -163,9 +163,15 @@ export const boundReading = (instance: Marked): ParseBudget => {
         if (token !== undefined) budget.spend(1, 'codeBlock');
         return token;
       },
+      code(src) {
+        const token = builtIn.code.call(this, src);
+        if (token !== undefined) budget.spend(1, 'codeBlock');
+        return token;
+      },
       table(src) {
         if (!TABLE_OPENING.test(src)) return undefined;
-        const own = ownParagraph(src);
+        const own = this.rules.block.table.exec(src)?.[0];
+        if (own === undefined) return undefined;
         budget.spend(own.length, 'block');
         const rows = own.split('\n');
         if (rows[1]?.includes('|') !== true) return false;

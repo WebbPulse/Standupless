@@ -59,6 +59,27 @@ describe('the time the editor takes over a long text', () => {
     expect(took).toBeLessThan(PROMPT_MS);
   });
 
+  it.each([
+    ['quotes', '>', 'markdownSource'],
+    ['rules', '---', 'table'],
+    ['lists', '-', 'table'],
+    ['indented code', '    a', 'markdownSource'],
+  ])('opens and saves tables parted by %s promptly', (_, line, longest) => {
+    const piece = `a|\`b|c\`\n-|-\n${line}\n`;
+    const count = Math.floor(LONGEST / piece.length);
+
+    for (const [tables, kind] of [
+      [Math.floor(count / 2), 'table'],
+      [count, longest],
+    ] as const) {
+      const { kinds, saved, took } = openAndSave(piece.repeat(tables));
+
+      expect([...kinds][0]).toBe(kind);
+      expect(saved.match(/b\\?\|c/g)).toHaveLength(tables);
+      expect(took).toBeLessThan(PROMPT_MS);
+    }
+  });
+
   it('opens an ordinary long text formatted', () => {
     const section = [
       '## Plan\n\nA line with **bold**, *emphasis*, `code` and a [link](https://example.com).',
