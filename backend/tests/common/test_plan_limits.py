@@ -23,28 +23,31 @@ from app.common.plan_limits import (
     PREVIEW_FREE_GUESTS_PER_SEAT,
     PREVIEW_FREE_LIMITS,
     PREVIEW_FREE_STORAGE_BYTES,
+    PRO_ERA_FREE_LIMITS,
     LimitedResource,
     check_guests,
     check_limit,
     check_storage,
     guest_allowance,
     guests_per_seat_of,
+    issue_limit_of,
     limit_for,
+    monthly_requests_of,
     storage_limit_of,
 )
 
 
 def test_every_plan_caps_every_resource() -> None:
     """Every plan has a number for every limited resource, so no create route reads a gap."""
-    assert set(PLAN_LIMITS) == {"free", "standard", "business"}
-    for limits in (*PLAN_LIMITS.values(), PREVIEW_FREE_LIMITS):
+    assert set(PLAN_LIMITS) == {"free", "standard", "pro", "business"}
+    for limits in (*PLAN_LIMITS.values(), PREVIEW_FREE_LIMITS, PRO_ERA_FREE_LIMITS):
         assert set(limits) == set(LimitedResource)
     assert set(PLAN_STORAGE_BYTES) == set(PLAN_LIMITS) == set(PLAN_GUESTS_PER_SEAT)
 
 
 def test_each_tier_is_at_least_as_generous_as_the_one_below() -> None:
     """Upgrading never lowers a ceiling."""
-    for lower_plan, higher_plan in (("free", "standard"), ("standard", "business")):
+    for lower_plan, higher_plan in (("free", "standard"), ("standard", "business"), ("free", "pro")):
         for resource in LimitedResource:
             assert PLAN_LIMITS[lower_plan][resource] <= PLAN_LIMITS[higher_plan][resource]
         assert PLAN_STORAGE_BYTES[lower_plan] <= PLAN_STORAGE_BYTES[higher_plan]
@@ -146,3 +149,72 @@ def test_free_admits_no_guests_once_billing_is_on(monkeypatch: pytest.MonkeyPatc
     detail = cast(dict[str, Any], caught.value.detail)
     assert detail["details"]["limit"] == 0
     assert "does not include guests" in detail["message"]
+
+
+@pytest.fixture
+def pro_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Billing on with Pro as the plan on sale."""
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+
+
+def test_free_drops_to_its_smaller_limits_only_while_pro_is_on_sale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Pro switch alone changes nothing; with billing on too, Free reads the new ceilings."""
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    assert limit_for("free", LimitedResource.MEMBERS) == PREVIEW_FREE_LIMITS[LimitedResource.MEMBERS]
+    assert issue_limit_of("free") is None
+    assert monthly_requests_of("free") is None
+
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+
+    assert limit_for("free", LimitedResource.MEMBERS) == 3
+    assert limit_for("free", LimitedResource.TEAMS) == 1
+    assert limit_for("free", LimitedResource.AGENTS) == 1
+    assert storage_limit_of("free") == 500 * 1024**2
+    assert issue_limit_of("free") == 500
+    assert monthly_requests_of("free") == 50_000
+
+
+def test_pro_pools_storage_and_requests_over_its_paid_seats(pro_on: None) -> None:
+    """Ten paid seats earn ten times the storage and requests, and an unknown count earns one seat's."""
+    ten = Workspace(name="Acme", slug="acme", plan="pro", billed_seats=10)
+    unknown = Workspace(name="Acme", slug="acme", plan="pro")
+
+    assert storage_limit_of(ten) == 250 * 1024**3
+    assert monthly_requests_of(ten) == 1_000_000
+    assert storage_limit_of(unknown) == 25 * 1024**3
+    assert monthly_requests_of(unknown) == 100_000
+    assert issue_limit_of(ten) is None
+
+
+@pytest.mark.parametrize("plan", ["standard", "business"])
+def test_an_older_paid_plan_keeps_every_limit_while_pro_is_on_sale(plan: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Paid or comped, Standard and Business read the same numbers with the switch off and on."""
+    paid = Workspace(name="Acme", slug="acme", plan=plan, billed_seats=40)
+    comped = Workspace(name="Acme", slug="acme", comp_plan=plan)
+    for enabled in (False, True):
+        monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+        monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", enabled)
+        for workspace in (paid, comped):
+            for resource in LimitedResource:
+                assert limit_for(workspace, resource) == PLAN_LIMITS[plan][resource]
+            assert storage_limit_of(workspace) == PLAN_STORAGE_BYTES[plan]
+            assert issue_limit_of(workspace) is None
+            assert monthly_requests_of(workspace) is None
+
+
+def test_a_business_comp_outranks_a_pro_subscription() -> None:
+    """Buying Pro never lowers a workspace that is comped to Business."""
+    workspace = Workspace(name="Acme", slug="acme", plan="pro", comp_plan="business")
+    assert workspace.effective_plan() == "business"
+
+
+def test_small_limits_read_naturally_in_a_refusal(pro_on: None) -> None:
+    """A limit of one is singular, and storage below a GiB is not reported as zero."""
+    with pytest.raises(HTTPException) as teams:
+        check_limit("free", LimitedResource.TEAMS, 2)
+    with pytest.raises(HTTPException) as storage:
+        check_storage("free", storage_limit_of("free"), 1)
+
+    assert "limit of 1 team." in cast(dict[str, Any], teams.value.detail)["message"]
+    assert "limit of 500 MiB of storage" in cast(dict[str, Any], storage.value.detail)["message"]

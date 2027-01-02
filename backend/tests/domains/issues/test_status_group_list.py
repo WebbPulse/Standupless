@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.common.db.dynamo.team_config import Status, default_triage_settings
+from app.common.db.dynamo.team_config import Status, default_triage_settings, workspace_status_key
 from app.common.issue_status_groups import status_group_ranks
 from tests.domains.helpers import MEMBER, OWNER, sign_in
 from tests.domains.issues.conftest import OTHER_TEAM, TEAM, create_issue
@@ -128,6 +128,34 @@ def test_a_list_with_no_single_person_reads_plainly(client: TestClient, reposito
 
     assert response.status_code == 200, response.text
     assert len(response.json()["issues"]) == 11
+
+
+def test_shared_workspace_statuses_are_drawn_in_their_own_place(
+    client: TestClient, repositories: Any, workspace: str
+) -> None:
+    """Statuses two teams share from the workspace group between the teams' own, by position rather than name."""
+    shared = {"Verifying": 50, "Approving": 51}
+    for name, position in shared.items():
+        repositories.team_config.create_status(
+            _status("", name, "started", position).model_copy(
+                update={"workspace_id": workspace, "config_key": workspace_status_key(f"-{name}")}
+            )
+        )
+    sign_in(client, OWNER)
+    for team in (TEAM, OTHER_TEAM):
+        own = _statuses(repositories, workspace, team)
+        for title, status_id in (
+            ("cancelled", own["cancelled"]),
+            ("Approving", "-Approving"),
+            ("Verifying", "-Verifying"),
+            ("backlog", own["backlog"]),
+        ):
+            create_issue(client, workspace, team_id=team, title=title, status_id=status_id, assignee_id=OWNER)
+
+    pages = _pages(client, workspace, assignee_id="me")
+
+    titles = [row["title"] for page in pages for row in page["issues"]]
+    assert titles == [title for title in ("backlog", "Verifying", "Approving", "cancelled") for _ in range(2)]
 
 
 def _status(team: str, name: str, category: str, position: int) -> Status:

@@ -5,6 +5,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 import {
+  knownUnreadInGroup,
+  knownUnreadInListGroup,
   reservedRowsStyle,
   unreadInGroup,
   unreadInListGroup,
@@ -43,6 +45,32 @@ describe('unreadInGroup', () => {
     expect(unreadInGroup(paging({ total: null }))).toBe(0);
     expect(unreadInGroup(paging({ hasMore: false }))).toBe(0);
     expect(unreadInGroup(paging({ loadedCount: 120 }))).toBe(0);
+  });
+});
+
+describe('knownUnreadInGroup', () => {
+  it('tells an ended group from one whose total is not known', () => {
+    expect(knownUnreadInGroup(paging({ hasMore: false }))).toBe(0);
+    expect(knownUnreadInGroup(paging({ total: null }))).toBeNull();
+    expect(knownUnreadInGroup(paging({ totalIsLowerBound: true }))).toBeNull();
+  });
+});
+
+describe('knownUnreadInListGroup', () => {
+  const list = { layout: 'list' as const, groupBy: 'status' as const };
+
+  it('tells an ended list from a grouping page one did not count', () => {
+    expect(
+      knownUnreadInListGroup(
+        paging({ hasMore: false }),
+        list,
+        'unstarted:todo',
+        STATUSES
+      )
+    ).toBe(0);
+    expect(
+      knownUnreadInListGroup(paging({}), list, 'unstarted:todo', STATUSES)
+    ).toBeNull();
   });
 });
 

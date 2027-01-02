@@ -690,6 +690,43 @@ export const clearQueryPersistence = async (
 };
 
 /**
+ * Deletes every saved read but the signed in person's own copies of the
+ * workspaces they still have, so neither a lost workspace nor an earlier
+ * person's copy stays on the device. When the workspace this tab is showing is
+ * one of them, persisting stops before its copy is deleted and the copies in
+ * memory go too, so nothing is written back. Never rejects.
+ *
+ * @param userId - The signed in person.
+ * @param workspaceIds - The workspaces they still have, from a read that succeeded.
+ * @param store - The store to use instead of the browser's.
+ */
+export const discardLostNamespaces = async (
+  userId: string,
+  workspaceIds: readonly string[],
+  store?: QueryCacheStore
+): Promise<void> => {
+  if (userId === '') return;
+  const kept = new Set(
+    workspaceIds.map((workspaceId) => persistedNamespace(userId, workspaceId))
+  );
+  const isLost = (namespace: string): boolean =>
+    namespace.startsWith(NAMESPACE_PREFIX) && !kept.has(namespace);
+  const open = running?.namespace;
+  if (open !== undefined && isLost(open)) {
+    running = null;
+    opened = null;
+    await clearPersistedPolledQueries(open, store);
+    clearPolledQueryCache();
+  }
+  const held = await listPersistedNamespaces(store);
+  await Promise.all(
+    held
+      .filter(isLost)
+      .map((namespace) => clearPersistedPolledQueries(namespace, store))
+  );
+};
+
+/**
  * Keeps the persister on the signed in person and the open workspace. Until
  * the workspace list has been read, the slug's last known id stands in, so a
  * reload paints from the device copy instead of waiting on that read.

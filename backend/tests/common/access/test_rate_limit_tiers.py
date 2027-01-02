@@ -151,7 +151,7 @@ def test_every_plan_has_the_same_per_person_and_per_credential_allowance(monkeyp
 
     monkeypatch.setattr(settings, "BILLING_ENABLED", True)
     limits = rate_limit_tiers.plan_limits()
-    assert set(limits) == {Plan.FREE, Plan.STANDARD, Plan.BUSINESS}
+    assert set(limits) == {Plan.FREE, Plan.STANDARD, Plan.PRO, Plan.BUSINESS}
     assert {plan.user for plan in limits.values()} == {rate_limit_tiers.USER_LIMITS}
     assert {plan.token for plan in limits.values()} == {rate_limit_tiers.TOKEN_LIMITS}
     aggregates = [_aggregate(limits[plan]) for plan in (Plan.FREE, Plan.STANDARD, Plan.BUSINESS)]

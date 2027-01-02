@@ -175,6 +175,20 @@ const drawn = (): string[] =>
     (card) => card.dataset['rowId'] ?? ''
   );
 
+/**
+ * The position and set size a drawn card announces.
+ *
+ * @param id - The card's issue id.
+ * @returns Both, as the attributes hold them.
+ */
+const placeOf = (id: string): (string | null | undefined)[] => {
+  const card = document.querySelector(`[data-row-id="${id}"]`);
+  return [
+    card?.getAttribute('aria-posinset'),
+    card?.getAttribute('aria-setsize'),
+  ];
+};
+
 /** How many cards the Todo column's spacers stand for. */
 const held = (): number =>
   [...column('Todo').querySelectorAll<HTMLElement>('[data-window-gap]')].reduce(
@@ -239,6 +253,41 @@ describe('BoardLayout windowing', () => {
     expect(drawn()).not.toContain('iss-1');
     expect(drawn().length).toBeLessThan(40);
     expect(drawn().length + held()).toBe(COUNT);
+  });
+
+  it('announces real positions and the full size of a partly drawn column', async () => {
+    renderBoard();
+    await nextFrame();
+
+    await scrollTo(-6000);
+
+    const ids = drawn();
+    expect(ids).not.toContain('iss-1');
+    expect(ids.map(placeOf)).toEqual(
+      ids.map((id) => [id.replace('iss-', ''), String(COUNT)])
+    );
+  });
+
+  it('counts the cards still on the server, and says when it cannot', async () => {
+    const board = renderBoard({ groupLoad: () => paging });
+    await nextFrame();
+    expect(placeOf('iss-2')).toEqual(['2', String(COUNT + 50)]);
+    board.unmount();
+
+    renderBoard({ groupLoad: () => ({ ...paging, totalIsLowerBound: true }) });
+    await nextFrame();
+
+    expect(placeOf('iss-2')).toEqual(['2', '-1']);
+  });
+
+  it('leaves the size of a swimlane cell unknown while its column has more', async () => {
+    renderBoard({
+      state: { ...env.state, subGroupBy: 'priority' },
+      groupLoad: () => paging,
+    });
+    await nextFrame();
+
+    expect(placeOf('iss-2')).toEqual(['2', '-1']);
   });
 
   it('draws the focused card and scrolls to it', async () => {
