@@ -93,6 +93,9 @@ def test_any_member_reads_the_plan(client: TestClient, workspace: str) -> None:
     assert body["seats_in_use"] == 3
     assert body["billing_enabled"] is False
     assert body["business_available"] is False
+    assert body["pro_available"] is False
+    assert body["issue_limit"] is None
+    assert body["monthly_requests"] is None
     assert body["has_billing_account"] is False
     assert "stripe_customer_id" not in body
     assert body["features"] == []
@@ -162,6 +165,42 @@ def test_business_sells_once_flagged(
     sign_in(client, OWNER)
     response = client.post(f"/api/workspaces/{workspace}/billing/checkout-session", json={"plan": "business"})
     assert response.status_code == 201, response.text
+
+
+def test_pro_is_not_on_sale_behind_its_flag(client: TestClient, workspace: str, stripe_on: None) -> None:
+    """Pro is refused until its switch is on, even with billing on."""
+    sign_in(client, OWNER)
+    response = client.post(f"/api/workspaces/{workspace}/billing/checkout-session", json={"plan": "pro"})
+    assert response.status_code == 409
+    assert response.json()["error_code"] == "PLAN_UNAVAILABLE"
+
+
+def test_once_pro_is_on_sale_checkout_sells_nothing_else(
+    client: TestClient, workspace: str, stripe_on: None, gateway: FakeStripeGateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Standard and Business are refused, a request naming no plan included, and Pro bills every seat."""
+    monkeypatch.setattr(settings, "BILLING_BUSINESS_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    sign_in(client, OWNER)
+    url = f"/api/workspaces/{workspace}/billing/checkout-session"
+
+    for refused in ({}, {"plan": "standard"}, {"plan": "business"}):
+        response = client.post(url, json=refused)
+        assert response.status_code == 409
+        assert response.json()["error_code"] == "PLAN_UNAVAILABLE"
+    assert gateway.checkout_sessions == []
+
+    gateway.prices["pro_annual"] = "price_pro_annual"
+    response = client.post(url, json={"plan": "pro", "interval": "year"})
+    assert response.status_code == 201, response.text
+    assert gateway.checkout_sessions[0]["price"] == "price_pro_annual"
+    assert gateway.checkout_sessions[0]["quantity"] == 3
+
+    body = client.get(f"/api/workspaces/{workspace}/billing").json()
+    assert body["pro_available"] is True
+    assert body["business_available"] is False
+    assert body["issue_limit"] == 500
+    assert body["monthly_requests"] == 50_000
 
 
 def test_a_paid_workspace_cannot_check_out_again(

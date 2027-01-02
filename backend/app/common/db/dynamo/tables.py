@@ -228,6 +228,11 @@ ISSUES = TableSpec(
             range_key=KeyAttribute("project_id"),
         ),
         IndexSpec(
+            name="project_id-workspace_id-index",
+            hash_key=KeyAttribute("project_id"),
+            range_key=KeyAttribute("workspace_id"),
+        ),
+        IndexSpec(
             name="ws_parent-created_at-index",
             hash_key=KeyAttribute("ws_parent"),
             range_key=KeyAttribute("created_at"),
@@ -289,6 +294,15 @@ issue list's default order, so a page of the list reads about one page per team
 rather than walking every team. It keys on two attributes every row already
 carries, so it fills from existing rows with no stamping; the list waits for the
 `team_updated_index` marker only so it never queries the index while it builds.
+
+`project_id-workspace_id-index` holds every issue of one project whatever its team,
+so a project's issues are one query rather than one for each team in the workspace.
+It is keyed on two attributes a row in a project already carries, so it fills from
+existing rows with no backfill, and the workspace as the range key keeps the read to
+one tenant. Unlike the indexes keyed on `ws_team`, it also holds deleted issues and
+issues of every team, so a reader drops the deleted rows and the teams the caller
+may not list. It projects every attribute because the list filters, sorts and answers
+from the row.
 
 `created-by-me` is keyed on two attributes every row already carries, so the index
 fills from existing rows with no backfill, and the workspace as the range key keeps

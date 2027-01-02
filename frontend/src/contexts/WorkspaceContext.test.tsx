@@ -35,8 +35,19 @@ vi.mock('@webbpulse/api-client/react', async (importOriginal) => ({
     data: workspaces,
     error: null,
     isLoading: false,
+    lastUpdatedAt: 5,
     refetch: () => Promise.resolve(),
   }),
+}));
+
+vi.mock('../hooks/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'u-1' } }),
+}));
+
+const cleanup = vi.hoisted(() => vi.fn());
+
+vi.mock('../hooks/useLostWorkspaceCleanup', () => ({
+  useLostWorkspaceCleanup: cleanup,
 }));
 
 vi.mock('../hooks/useWorkspaceAccent', () => ({
@@ -85,5 +96,10 @@ describe('WorkspaceProvider', () => {
   it('reads a slug no workspace held as not found', () => {
     renderAt('/w/nobody');
     expect(screen.getByText('/w/nobody|not-found')).toBeInTheDocument();
+  });
+
+  it('hands the workspace list to the saved data cleanup', () => {
+    renderAt('/w/acme-labs');
+    expect(cleanup).toHaveBeenCalledWith('u-1', workspaces, 5);
   });
 });

@@ -169,6 +169,36 @@ def test_the_job_adds_the_issue_labels_creating_missing_ones_with_their_color(
     assert stored.applied_labels == ["Bug"]
 
 
+def test_a_label_added_before_the_answer_was_lost_is_still_removed_later(
+    repositories: Any,
+    installed: str,
+    issue: Any,
+    labels_github: FakeLabels,
+    github_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A retry still counts the label as the App's, so it goes when the issue loses it."""
+    set_labels(repositories, issue, [make_label(repositories, "L1", "Bug")])
+    link_id = put_link(repositories, issue.issue_id)
+
+    def add_and_lose(token: str, repository_id: str, number: int, names: list[str]) -> None:
+        """Add the labels, then fail to answer."""
+        labels_github.add_labels(token, repository_id, number, names)
+        raise pr_labels.github_issues.GitHubUnavailable("no answer")
+
+    monkeypatch.setattr(pr_labels.github_issues, "add_labels", add_and_lose)
+    with pytest.raises(pr_labels.github_issues.GitHubUnavailable):
+        run_job(repositories)
+    monkeypatch.setattr(pr_labels.github_issues, "add_labels", labels_github.add_labels)
+    run_job(repositories)
+    assert repositories.github.get_link(WORKSPACE, link_id).applied_labels == ["Bug"]
+
+    set_labels(repositories, issue, [])
+    run_job(repositories)
+
+    assert labels_github.on_pr == ["needs review"]
+
+
 def test_the_job_unions_labels_across_linked_issues(
     repositories: Any, installed: str, issue: Any, labels_github: FakeLabels, github_env: None
 ) -> None:

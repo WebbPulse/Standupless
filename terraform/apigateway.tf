@@ -44,6 +44,7 @@ locals {
       "/api/workspaces/{workspace_id}/comments",
       "/api/workspaces/{workspace_id}/agent-sessions",
       "/api/workspaces/{workspace_id}/reactions",
+      "/api/workspaces/{workspace_id}/reports",
       "/api/workspaces/{workspace_id}/attachments",
       "/api/workspaces/{workspace_id}/documents/{document_id}/comments",
       "/api/workspaces/{workspace_id}/documents/{document_id}/subscribers",
@@ -303,7 +304,7 @@ locals {
 
   backend_integration_names = local.backend_enabled ? ["backend"] : []
 
-  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views"] : []
+  backend_routed_domains = local.backend_enabled ? ["planning", "admin", "discussion", "views", "teams", "issues", "workspaces"] : []
 
   api_route_keys = {
     for key, route in local.lambda_domain_route_keys : key => merge(route, {

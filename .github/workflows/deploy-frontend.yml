@@ -18,7 +18,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  turn:
+    name: Wait for this deploy's turn on staging
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/staging-turn.yml@v3
+
   resolve-env:
+    needs: turn
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}

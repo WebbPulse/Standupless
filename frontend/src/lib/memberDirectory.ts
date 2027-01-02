@@ -75,8 +75,10 @@ export const statusLabel = (status: MemberStatus): string =>
 export const memberStatus = (member: MemberRead): MemberStatus =>
   member.status ?? 'active';
 
-/** The name a row shows and sorts by. */
-export const memberName = (member: MemberRead): string =>
+/** The name a workspace or team member's row shows and sorts by. */
+export const memberName = (
+  member: Pick<MemberRead, 'full_name' | 'display_name' | 'email'>
+): string =>
   member.full_name !== undefined && member.full_name !== ''
     ? member.full_name
     : (member.display_name ?? member.email);

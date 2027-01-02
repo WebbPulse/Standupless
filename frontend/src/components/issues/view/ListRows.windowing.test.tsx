@@ -262,11 +262,8 @@ afterEach(() => {
 });
 
 describe('ListRows windowing', () => {
-  it('draws the rows near the viewport and holds the rest open', async () => {
+  it('draws only the rows near the viewport from its first render', () => {
     const view = render(tree(todo(issues(60)), null));
-    expect(windowOf(view.container).ids).toHaveLength(60);
-
-    await nextFrame();
 
     const { ids, gaps } = windowOf(view.container);
     expect(ids).toHaveLength(40);
@@ -328,6 +325,53 @@ describe('ListRows windowing', () => {
     const { ids, gaps } = windowOf(view.container);
     expect(ids).toHaveLength(40);
     expect(gaps).toBe(20);
+  });
+});
+
+describe('ListRows places', () => {
+  /** The position and set size a drawn row announces. */
+  const placeOf = (id: string): (string | null | undefined)[] => {
+    const row = document.querySelector(`[data-row-id="${id}"]`);
+    return [
+      row?.getAttribute('aria-posinset'),
+      row?.getAttribute('aria-setsize'),
+    ];
+  };
+
+  it('announces real positions and the full size of a partly drawn group', async () => {
+    const view = render(tree(todo(issues(60)), null));
+    await nextFrame();
+    expect(placeOf('iss-1')).toEqual(['1', '60']);
+
+    listTop = -ROW * 30;
+    window.dispatchEvent(new Event('scroll'));
+    await nextFrame();
+
+    expect(windowOf(view.container).ids[0]).toBe('iss-11');
+    expect(placeOf('iss-11')).toEqual(['11', '60']);
+    expect(placeOf('iss-60')).toEqual(['60', '60']);
+  });
+
+  it('counts the rows still on the server, and says when it cannot', () => {
+    const load: StatusGroupLoad = {
+      requested: true,
+      total: 300,
+      totalIsLowerBound: false,
+      loadedCount: 60,
+      hasMore: true,
+      isFetching: false,
+      error: null,
+      fetchNext: vi.fn(),
+    };
+    const groups = [todo(issues(60))];
+    const view = render(treeOf(groups, null, () => load));
+    expect(placeOf('iss-2')).toEqual(['2', '300']);
+
+    view.rerender(
+      treeOf(groups, null, () => ({ ...load, totalIsLowerBound: true }))
+    );
+
+    expect(placeOf('iss-2')).toEqual(['2', '-1']);
   });
 });
 

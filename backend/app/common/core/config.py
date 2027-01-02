@@ -183,6 +183,11 @@ class Settings(BaseServiceSettings):
         return f"https://api.{PRODUCTION_HOST}"
 
     @property
+    def support_email(self) -> str:
+        """The support address of this environment: `support@` on the SPA's hostname."""
+        return f"support@{urlparse(self.frontend_base_url).hostname or 'localhost'}"
+
+    @property
     def webauthn_rp_id(self) -> str:
         """The WebAuthn relying party id: the SPA's hostname."""
         hostname = urlparse(self.frontend_base_url).hostname
@@ -502,6 +507,15 @@ class Settings(BaseServiceSettings):
         ),
     )
 
+    BILLING_PRO_ENABLED: bool = Field(
+        default=False,
+        description=(
+            "Whether Pro is the plan on sale. Needs BILLING_ENABLED too. On, Checkout sells "
+            "only Pro, Free drops to its Pro-era limits, and Standard gains every Pro "
+            "feature; off, every plan behaves as it did before Pro."
+        ),
+    )
+
     PLAN_LIMIT_E2E_EXEMPTION: bool = Field(
         default=False,
         description=(
@@ -540,6 +554,11 @@ class Settings(BaseServiceSettings):
             environment=self.APP_ENVIRONMENT,
             e2e_user_ids=[cleaned for entry in self.IDENTITY_E2E_USER_IDS if (cleaned := entry.strip())],
         )
+
+    @property
+    def pro_on_sale(self) -> bool:
+        """Whether Pro is the one plan on sale: billing is on and so is the Pro switch."""
+        return self.BILLING_ENABLED and self.BILLING_PRO_ENABLED
 
     @property
     def plan_limit_e2e_exemption_active(self) -> bool:

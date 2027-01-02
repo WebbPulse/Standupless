@@ -7,6 +7,7 @@ from typing import Any, cast
 import pytest
 from fastapi import HTTPException
 
+from app.common.core.config import settings
 from app.common.db.dynamo.workspaces import Plan, Workspace
 from app.common.plan_features import (
     BUSINESS_FEATURES,
@@ -86,3 +87,24 @@ def test_enforce_feature_reads_the_stored_plan(repositories: Any) -> None:
     repositories.workspaces.set_billing(WORKSPACE, plan="standard")
 
     enforce_feature(repositories, WORKSPACE, Feature.GUESTS)
+
+
+def test_pro_includes_every_business_feature() -> None:
+    """Nothing a Business workspace can do is missing from Pro."""
+    assert features_of("pro") == BUSINESS_FEATURES
+
+
+def test_while_pro_is_on_sale_standard_gains_its_features_and_refusals_name_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Standard is never worse off than Pro, and no prompt names a plan nobody can buy."""
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+
+    assert features_of("standard") == features_of("business") == BUSINESS_FEATURES
+    assert features_of("free") == PLAN_FEATURES[Plan.FREE]
+    with pytest.raises(HTTPException) as caught:
+        require_feature("free", Feature.TRIAGE)
+    detail = cast(dict[str, Any], caught.value.detail)
+    assert detail["details"]["required_plan"] == "pro"
+    assert "Upgrade the workspace to the Pro plan" in detail["message"]

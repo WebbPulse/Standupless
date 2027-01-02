@@ -8,6 +8,7 @@ call is patched at `github_issues`.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -301,6 +302,32 @@ def test_the_opener_quotes_the_root_and_replies_post_with_attribution(
     assert "ABC-1" in opener
     assert "> Should we cache the board query?" in opener
     assert github.comments[1] == (PR_NUMBER, "**Mel Member** commented in Standupless:\n\nYes, behind a flag")
+
+
+def test_a_reply_whose_answer_was_lost_is_adopted(
+    client: TestClient,
+    repositories: Any,
+    linked: Issue,
+    github: FakeGithub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A retry waits out the failed attempt's claim, then pairs the reply already on GitHub."""
+    root = new_root(repositories, linked)
+    sync(client, linked, root)
+    push(repositories, repositories.comments.get(WORKSPACE, linked.issue_id, root.comment_id))
+    reply = new_reply(repositories, linked, root)
+    github.lose_answer.add("create_comment")
+    with pytest.raises(issue_sync.github_issues.GitHubUnavailable):
+        push(repositories, reply)
+    with pytest.raises(issue_sync.ClaimHeld):
+        push(repositories, reply)
+
+    monkeypatch.setattr(thread_sync, "PENDING_STALE", timedelta(minutes=-1))
+    push(repositories, reply)
+
+    assert len(github.comments) == 2
+    row = repositories.github.get_thread_comment(WORKSPACE, linked.issue_id, reply.comment_id)
+    assert (row.state, row.github_comment_id) == ("linked", "4243")
 
 
 def test_an_anchored_root_quotes_its_passage_in_the_opener(

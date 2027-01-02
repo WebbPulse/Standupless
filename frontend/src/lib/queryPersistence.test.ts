@@ -30,6 +30,7 @@ import {
   PERSISTED_COLLECTION_LIMIT,
   PERSISTED_ISSUE_LIMIT,
   clearQueryPersistence,
+  discardLostNamespaces,
   isHollowRequiredConfig,
   persistedCacheVersion,
   persistedNamespace,
@@ -520,6 +521,50 @@ describe('queryPersistence', () => {
       await store.save(namespace, [record(opsList)]);
       await reopenWith([web]);
       expect(await keysIn(store, namespace)).toEqual([teamList]);
+    });
+  });
+
+  describe('when a workspace is no longer listed', () => {
+    const lost = persistedNamespace('u-1', 'ws-1');
+    const kept = persistedNamespace('u-1', 'ws-2');
+    const other = persistedNamespace('u-2', 'ws-1');
+
+    it('deletes it and an earlier person’s copies, and keeps the rest', async () => {
+      for (const namespace of [lost, kept, other]) {
+        await store.save(namespace, [record(issue('A-1'))]);
+      }
+      await discardLostNamespaces('u-1', ['ws-2'], store);
+      expect(await keysIn(store, lost)).toEqual([]);
+      expect(await keysIn(store, kept)).toHaveLength(1);
+      expect(await keysIn(store, other)).toEqual([]);
+    });
+
+    it('stops persisting the open one and drops it from memory', async () => {
+      await store.save(lost, [record(issue('A-1'))]);
+      const persistence = startQueryPersistence('u-1', 'ws-1', store);
+      await persistence?.ready;
+      expect(getPolledQueryData(issueKey('ws-1', 'A-1'))).toBeDefined();
+
+      await discardLostNamespaces('u-1', [], store);
+      setPolledQueryData(issueKey('ws-1', 'A-1'), { late: true });
+      await persistence?.flush();
+      expect(await keysIn(store, lost)).toEqual([]);
+      expect(persistence?.active).toBe(false);
+    });
+
+    it('persists again when the workspace comes back', async () => {
+      startQueryPersistence('u-1', 'ws-1', store);
+      await discardLostNamespaces('u-1', [], store);
+      expect(startQueryPersistence('u-1', 'ws-1', store)?.active).toBe(true);
+    });
+
+    it('keeps the open workspace running while it is listed', async () => {
+      await store.save(lost, [record(issue('A-1'))]);
+      const persistence = startQueryPersistence('u-1', 'ws-1', store);
+      await persistence?.ready;
+      await discardLostNamespaces('u-1', ['ws-1'], store);
+      expect(persistence?.active).toBe(true);
+      expect(await keysIn(store, lost)).toHaveLength(1);
     });
   });
 });

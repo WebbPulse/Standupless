@@ -110,6 +110,12 @@ import {
 } from './reservedRows';
 import { placeListFeet } from './listFeet';
 import {
+  rowPlaces,
+  unreadInPart,
+  unreadToShow,
+  type SetPlace,
+} from './setPlaces';
+import {
   usePinnedFocus,
   useRevealPinned,
   useRowWindow,
@@ -684,6 +690,8 @@ export interface IssueListRowProps {
   rowRef?: ((node: HTMLLIElement | null) => void) | undefined;
   /** The row's part in a drag, where the list drags. */
   drag?: RowDrag | undefined;
+  /** Where the row stands in its group, for a list that draws part of it. */
+  place?: SetPlace | undefined;
 }
 
 /**
@@ -708,6 +716,7 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
   tree,
   rowRef,
   drag,
+  place,
 }) => {
   const env = useIssueViewEnv();
   const selectable = env.selectable !== false;
@@ -775,6 +784,8 @@ export const IssueListRow: React.FC<IssueListRowProps> = ({
       ref={setRow}
       data-row-id={issue.id}
       aria-selected={isSelected}
+      aria-posinset={place?.position}
+      aria-setsize={place?.size}
       {...(tree === undefined ? {} : { 'aria-level': tree.depth + 1 })}
       {...swipe.handlers}
       {...(drag === undefined
@@ -994,6 +1005,8 @@ const sameRowProps = (
 ): boolean =>
   prev.issue === next.issue &&
   prev.rowRef === next.rowRef &&
+  prev.place?.position === next.place?.position &&
+  prev.place?.size === next.place?.size &&
   sameTree(prev.tree, next.tree) &&
   sameDrag(prev.drag, next.drag);
 
@@ -1115,6 +1128,8 @@ const Rows: React.FC<{
   windowed: boolean;
   label: string;
   nest: boolean;
+  /** How many of the list's rows are not read yet, or null when not known. */
+  unread: number | null;
   collapsed: ReadonlySet<string>;
   onToggle: (key: string) => void;
   /** The index the drop line sits before, or null for none. */
@@ -1128,6 +1143,7 @@ const Rows: React.FC<{
   windowed,
   label,
   nest,
+  unread,
   collapsed,
   onToggle,
   line,
@@ -1136,6 +1152,7 @@ const Rows: React.FC<{
   onDrop,
 }) => {
   const guides = nest ? treeGuides(rows) : [];
+  const places = rowPlaces(rows, nest, unread);
   const drawn = rows.slice(0, limit);
   const view = useRowWindow(drawn.length, windowed);
   const ids = drawn.map((row) => row.issue.id);
@@ -1166,6 +1183,7 @@ const Rows: React.FC<{
                     <MemoIssueListRow
                       issue={row.issue}
                       drag={rowDrag?.(row.issue, index)}
+                      place={places[index]}
                       tree={
                         nest
                           ? {
@@ -1616,6 +1634,12 @@ export const ListRows: React.FC<ListRowsProps> = ({
         const { load, listLoad, whole, unloaded } = footOf({ group, subs });
         const subKeys =
           subs === null ? [] : subs.map((sub) => `${group.key}/${sub.key}`);
+        const unread = unreadToShow(group, {
+          load,
+          listLoad: env.listLoad,
+          state: env.state,
+          statuses: env.context.statuses,
+        });
         const cell = { lane: ONE_LANE, column: group.key };
         const drops = drags ? cellDrops(cell) : undefined;
         return (
@@ -1655,6 +1679,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
                   windowed={drag === null}
                   label={group.label}
                   nest={nest}
+                  unread={unread}
                   collapsed={collapsed}
                   onToggle={toggle}
                   line={lineIn(cell)}
@@ -1696,6 +1721,7 @@ export const ListRows: React.FC<ListRowsProps> = ({
                           windowed={drag === null}
                           label={`${group.label}, ${sub.label}`}
                           nest={nest}
+                          unread={unreadInPart(unread)}
                           collapsed={collapsed}
                           onToggle={toggle}
                           line={lineIn(subCell)}

@@ -27,6 +27,8 @@ holding a decision on it while it is open, which is what the Reviews list reads.
 from __future__ import annotations
 
 import logging
+import random
+import time
 from datetime import datetime
 from typing import Any, Callable, Iterable, Mapping
 
@@ -64,7 +66,14 @@ stack together after GitHub retargets the next pull request when one merges."""
 MAX_TRACKED_COMMITS = 3
 """How many head commits keep their checks, enough for a push racing its own checks."""
 
-SAVE_ATTEMPTS = 5
+SAVE_ATTEMPTS = 10
+"""How many times a racing write is tried before the delivery fails back to its queue."""
+
+SAVE_BASE_DELAY = 0.05
+"""The ceiling of the first wait between tries, in seconds. Each later ceiling doubles it."""
+
+SAVE_MAX_DELAY = 0.4
+"""The most one wait may take, which keeps every try of one write inside three seconds."""
 
 LIVE_PR_STATES = frozenset({"open", "draft"})
 """Pull request states that still want reviewing, the only ones that keep pointers."""
@@ -339,10 +348,15 @@ def update_state(
 
     `create` says whether a missing row may be started, which only a delivery that
     linked an issue or involves a member as a reviewer does. Answers the saved row,
-    or `None` when there was nothing to change. Once the row is saved its review
+    or `None` when there was nothing to change. A change that moves one check of a
+    commit the row already tracks writes that check alone, so a burst of checks
+    does not race itself; any other change replaces the row, waiting a random
+    moment after each lost race. Once the row is saved its review
     pointers follow it: new accounts gain one and accounts that left lose theirs.
     """
-    for _attempt in range(SAVE_ATTEMPTS):
+    for attempt in range(SAVE_ATTEMPTS):
+        if attempt:
+            _wait_after_race(attempt)
         stored = repositories.github.get_pr_state(workspace_id, repository_id, number)
         if stored is None and not create:
             return None
@@ -361,15 +375,47 @@ def update_state(
         _point_head_sha(repositories, state)
         if stored is not None and state.model_dump() == stored.model_dump():
             return stored
+        check = _only_changed_check(stored, state) if stored is not None else None
+        if check is not None:
+            merged = repositories.github.merge_pr_check(state, *check)
+            if merged is not None:
+                return merged
+            continue
         expected = stored.version if stored is not None else 0
         if repositories.github.save_pr_state(state, expected_version=expected):
             _sync_pointers(repositories, state, stored.reviewer_ids if stored is not None else [])
             return state.model_copy(update={"version": expected + 1})
+    raise _contended()
+
+
+def _contended() -> RuntimeError:
+    """Log that every try of one write lost its race, answering the error that sends the delivery back."""
     _log.warning(
         "Gave up writing a pull request's state after repeated races.",
         extra={"event": "integrations.pr_state_contended"},
     )
-    raise RuntimeError("pull request state write kept losing its race")
+    return RuntimeError("pull request state write kept losing its race")
+
+
+def _wait_after_race(attempt: int) -> None:
+    """Pause a random moment before try `attempt`, so the writers that collided spread out."""
+    ceiling = min(SAVE_MAX_DELAY, SAVE_BASE_DELAY * 2 ** (attempt - 1))
+    time.sleep(random.uniform(0, ceiling))  # nosec B311
+
+
+def _only_changed_check(stored: PullRequestState, state: PullRequestState) -> tuple[str, str, CheckEntry] | None:
+    """The commit, name and run of the one check that differs, or `None` when anything else does too."""
+    if state.checks.keys() != stored.checks.keys():
+        return None
+    if state.model_dump(exclude={"checks"}) != stored.model_dump(exclude={"checks"}):
+        return None
+    changed = [
+        (sha, name, entry)
+        for sha, commit in state.checks.items()
+        for name, entry in commit.items()
+        if stored.checks[sha].get(name) != entry
+    ]
+    return changed[0] if len(changed) == 1 else None
 
 
 def _point_head_sha(repositories: Repositories, state: PullRequestState) -> None:
@@ -391,17 +437,37 @@ def _sync_pointers(repositories: Repositories, state: PullRequestState, before: 
 
 
 def propagate(repositories: Repositories, workspace_id: str, state: PullRequestState) -> int:
-    """Copy one state row's summary onto every link of its pull request, answering how many moved."""
+    """Copy one state row's summary onto every link of its pull request, answering how many writes it took.
+
+    A newer delivery may save the row and copy its own summary between this one's
+    save and copy, so after writing any link the row is read again and a newer
+    version is copied over whatever this call wrote.
+    """
     if not state.node_id:
         return 0
-    wanted = summary(state)
     moved = 0
+    for _attempt in range(SAVE_ATTEMPTS):
+        written = _copy_summary(repositories, workspace_id, state)
+        moved += written
+        if not written:
+            return moved
+        latest = repositories.github.get_pr_state(workspace_id, state.repository_id, state.pr_number)
+        if latest is None or latest.version <= state.version:
+            return moved
+        state = latest
+    raise _contended()
+
+
+def _copy_summary(repositories: Repositories, workspace_id: str, state: PullRequestState) -> int:
+    """Write one row's summary onto the links that differ from it, answering how many did."""
+    wanted = summary(state)
+    written = 0
     for link in repositories.github.list_links_for_pr(workspace_id, state.node_id):
         if all(getattr(link, name) == wanted[name] for name in SUMMARY_FIELDS):
             continue
         repositories.github.update_link(workspace_id, link.link_id, **wanted)
-        moved += 1
-    return moved
+        written += 1
+    return written
 
 
 def handle_review(repositories: Repositories, workspace_id: str, body: Mapping[str, Any]) -> None:

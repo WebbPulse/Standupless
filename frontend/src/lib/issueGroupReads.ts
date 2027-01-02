@@ -34,6 +34,12 @@ export interface GroupCursor {
    * counted no groups.
    */
   unread?: Readonly<Record<string, number>> | null;
+  /**
+   * Page one's counts as the server gave them, kept for a list counted by
+   * Focus section: the rows held do not carry their section, so only equal
+   * counts tell that nothing in the list moved.
+   */
+  counted?: Readonly<Record<string, number>>;
 }
 
 /** Every requested group's paging, by status id. */
@@ -86,6 +92,8 @@ export interface PageRun {
   paging: GroupCursor;
   /** The delta cursor page one answered, or null when the run began later. */
   syncedAt: string | null;
+  /** The Focus section of each issue read, for a list counted by Focus. */
+  focusSections?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -190,7 +198,9 @@ export const readPageRun = async (
   let total = from?.total ?? null;
   let totalIsLowerBound = from?.totalIsLowerBound ?? false;
   let unread = from?.unread ?? null;
+  let counted = from?.counted;
   let syncedAt: string | null = null;
+  let focusSections: Readonly<Record<string, string>> | undefined;
   const run = (): PageRun => ({
     issues: [...issues],
     paging: {
@@ -199,8 +209,10 @@ export const readPageRun = async (
       total,
       totalIsLowerBound,
       ...(unread === null ? {} : { unread }),
+      ...(counted === undefined ? {} : { counted }),
     },
     syncedAt,
+    ...(focusSections === undefined ? {} : { focusSections }),
   });
   // eslint-disable-next-line webbpulse-perf/no-full-drain -- bounded: reads one page when paging on, and on a resync only as many pages as the list already showed, so the rows scrolled to stay (STUP-1143, STUP-1134)
   for (let count = 0; count < pages; count += 1) {
@@ -217,6 +229,8 @@ export const readPageRun = async (
       signal
     );
     issues.push(...page.issues);
+    if (page.focus_sections != null)
+      focusSections = { ...focusSections, ...page.focus_sections };
     cursor = page.next_cursor;
     read += 1;
     if (first) {
@@ -224,6 +238,8 @@ export const readPageRun = async (
       totalIsLowerBound = page.total_is_lower_bound === true;
       syncedAt = page.synced_at ?? null;
       unread = pageGroupTotals(page, query);
+      counted =
+        query.totals_by === 'focus' && unread !== null ? unread : undefined;
     }
     if (unread !== null) unread = readOff(unread, page, query, heldIds);
   }
@@ -279,6 +295,43 @@ export const withMoreRows = (
   const fresh = new Map(more.map((issue) => [issue.id, issue]));
   const kept = held.filter((issue) => !fresh.has(issue.id));
   return [...kept, ...fresh.values()];
+};
+
+/**
+ * Lays a later page of a list read as one query over the rows held when it
+ * lands. A poll can count the list again while the page is on its way, so the
+ * page's rows are taken off the counts held now, not the ones it set out with.
+ *
+ * @param held - The rows and paging held now.
+ * @param run - The page just read.
+ * @param query - The list's filters, naming the grouping counted.
+ * @returns The combined rows, and the paging with the page's cursor.
+ */
+export const withListPage = (
+  held: { issues: readonly OrderedIssueRead[]; more: GroupCursor },
+  run: PageRun,
+  query: IssueListFilters
+): { issues: OrderedIssueRead[]; more: GroupCursor } => {
+  const { cursor, pages } = run.paging;
+  const unread = held.more.unread ?? null;
+  return {
+    issues: withMoreRows(held.issues, run.issues),
+    more: {
+      ...held.more,
+      cursor,
+      pages,
+      ...(unread === null
+        ? {}
+        : {
+            unread: readOff(
+              unread,
+              { issues: run.issues, focus_sections: run.focusSections ?? null },
+              query,
+              new Set(held.issues.map((issue) => issue.id))
+            ),
+          }),
+    },
+  };
 };
 
 /**
@@ -413,32 +466,90 @@ const shiftTotal = <T extends GroupTotal>(group: T, by: number): T =>
     : { ...group, total: Math.max(0, group.total + by) };
 
 /**
- * Whether a delta over a list read with one query could leave its per-group
- * counts wrong: pages are still unread, their issues are counted by group, and
- * the delta names an issue not held. That issue may be new or may be one of
- * those already counted, in a group that cannot be told.
+ * What a delta asks of a list read with one query whose issues not read yet
+ * are counted by group: `fold` when every count still holds, `recount` when
+ * only the counts may be wrong, and `reread` when the rows may be too.
+ */
+export type DeltaEffect = 'fold' | 'recount' | 'reread';
+
+/**
+ * Works out what a delta does to a list whose pages are not all read and
+ * whose unread issues are counted by group. A changed issue not held may now
+ * sort among the rows held, so the list is read again. An id that left and is
+ * not held may have been counted, or may never have matched the list, so the
+ * rows stand and only the counts are read again.
  *
  * @param held - The rows held and the list's paging.
  * @param changed - The changed rows the delta answered.
  * @param removedIds - The ids that left the list.
- * @returns True when the list must be read and counted again.
+ * @returns What the list has to read beyond the delta.
  */
-export const deltaUnsettlesCounts = (
+export const deltaEffect = (
   held: {
     issues: readonly OrderedIssueRead[];
     more: GroupCursor | null;
   },
   changed: readonly OrderedIssueRead[],
   removedIds: readonly string[]
-): boolean => {
+): DeltaEffect => {
   const more = held.more;
   if (more === null || more.cursor === null || (more.unread ?? null) === null)
-    return false;
+    return 'fold';
   const ids = new Set(held.issues.map((issue) => issue.id));
-  return (
-    changed.some((issue) => !ids.has(issue.id)) ||
-    removedIds.some((id) => !ids.has(id))
+  if (changed.some((issue) => !ids.has(issue.id))) return 'reread';
+  return removedIds.some((id) => !ids.has(id)) ? 'recount' : 'fold';
+};
+
+/**
+ * Whether two sets of counts agree, a group missing from one holding none.
+ *
+ * @param a - One set of counts, by key.
+ * @param b - The other.
+ * @returns True when every group holds as many in both.
+ */
+const sameCounts = (
+  a: Readonly<Record<string, number>>,
+  b: Readonly<Record<string, number>>
+): boolean =>
+  [...Object.keys(a), ...Object.keys(b)].every(
+    (key) => (a[key] ?? 0) === (b[key] ?? 0)
   );
+
+/**
+ * Counts a part-read list again in one request of a single row, however many
+ * pages are held, and takes the rows held off the new counts. The rows held
+ * do not carry their Focus section, so a list counted by Focus keeps its
+ * paging when the counts are the same as before and is read again otherwise.
+ *
+ * @param workspaceId - The workspace the issues belong to.
+ * @param query - The list's filters and sort.
+ * @param issues - The rows held, with the delta folded in.
+ * @param more - The list's paging.
+ * @param signal - Aborts the read.
+ * @returns The paging with its counts replaced, or null when the list must be
+ *   read again: its Focus counts moved, or the server no longer counts it by
+ *   group.
+ */
+export const recountUnread = async (
+  workspaceId: string,
+  query: IssueListFilters,
+  issues: readonly OrderedIssueRead[],
+  more: GroupCursor,
+  signal: AbortSignal
+): Promise<GroupCursor | null> => {
+  const page = await listIssues(workspaceId, { ...query, limit: 1 }, signal);
+  const totals = pageGroupTotals(page, query);
+  if (totals === null) return null;
+  if (query.totals_by === 'focus')
+    return more.counted !== undefined && sameCounts(more.counted, totals)
+      ? more
+      : null;
+  return {
+    ...more,
+    total: page.total ?? null,
+    totalIsLowerBound: page.total_is_lower_bound === true,
+    unread: readOff(totals, { issues: [...issues] }, query, new Set()),
+  };
 };
 
 /**
