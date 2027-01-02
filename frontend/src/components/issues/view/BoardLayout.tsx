@@ -83,7 +83,7 @@ import {
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
 import { BoardColumnCell } from './BoardColumnCell';
 import { placeListFeet } from './listFeet';
-import { unreadInGroup, unreadInListGroup } from './reservedRows';
+import { knownUnread, setSize, unreadInPart, type SetPlace } from './setPlaces';
 import { CardHeights, type CardFocusHandlers } from './windowCards';
 
 /** Where a dragged card would land. */
@@ -132,6 +132,8 @@ interface BoardCardProps {
   onDragEnd: () => void;
   onDragOver: (event: React.DragEvent) => void;
   focusHandlers: CardFocusHandlers;
+  /** Where the card stands in its column or swimlane cell. */
+  place: SetPlace;
 }
 
 /** One compact card. */
@@ -143,6 +145,7 @@ const BoardCard: React.FC<BoardCardProps> = ({
   onDragEnd,
   onDragOver,
   focusHandlers,
+  place,
 }) => {
   const env = useIssueViewEnv();
   const shows = (property: (typeof env.state.visible)[number]): boolean =>
@@ -156,6 +159,8 @@ const BoardCard: React.FC<BoardCardProps> = ({
     <li
       data-row-id={issue.id}
       aria-selected={isSelected}
+      aria-posinset={place.position}
+      aria-setsize={place.size}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -359,14 +364,15 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
   ).cards;
 
   const { listLoad } = env;
-  const unreadIn = (column: IssueGroup): number => {
-    if (laneField !== 'none') return 0;
-    const load = groupLoad?.(column.key);
-    if (load !== undefined) return unreadInGroup(load);
-    return listLoad === undefined
-      ? 0
-      : unreadInListGroup(listLoad, state, column.key, context.statuses);
-  };
+  const knownUnreadIn = (column: IssueGroup): number | null =>
+    knownUnread(column, {
+      load: groupLoad?.(column.key),
+      listLoad,
+      state,
+      statuses: context.statuses,
+    });
+  const unreadIn = (column: IssueGroup): number =>
+    laneField === 'none' ? (knownUnreadIn(column) ?? 0) : 0;
   const feet =
     listLoad === undefined || !columns.some((column) => unreadIn(column) > 0)
       ? null
@@ -504,6 +510,11 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     const paging =
       load ?? (feet?.keys.has(column.key) === true ? listLoad : undefined);
     const unread = unreadIn(column);
+    const known = knownUnreadIn(column);
+    const size = setSize(
+      cell.issues.length,
+      laneField === 'none' ? known : unreadInPart(known)
+    );
     return (
       <BoardColumnCell
         key={column.key}
@@ -573,6 +584,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
             onDragEnd={endDrag}
             onDragOver={overCard(lane.key, column.key, index)}
             focusHandlers={focusHandlers}
+            place={{ position: index + 1, size }}
           />
         )}
         renderFoot={(heightFor) => (

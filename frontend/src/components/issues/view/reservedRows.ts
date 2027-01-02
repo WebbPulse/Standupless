@@ -14,21 +14,57 @@ import type { IssueContext, ViewState } from '../../../lib/issueView';
 import type { StatusGroupLoad } from '../../../lib/statusGroupLoading';
 
 /**
- * How many rows a status group read one page at a time still has to read,
- * when its total is exact.
+ * How many rows a status group read one page at a time, or a whole list read
+ * as one query, still has to read.
+ *
+ * @param load - The group's or the list's paging.
+ * @returns The rows left, zero once it has ended, or null when its total is a
+ *   floor or unknown.
+ */
+export const knownUnreadInGroup = (load: StatusGroupLoad): number | null => {
+  if (!load.hasMore) return 0;
+  return load.total === null || load.totalIsLowerBound
+    ? null
+    : Math.max(0, load.total - load.loadedCount);
+};
+
+/**
+ * How many rows a status group read one page at a time holds space for.
  *
  * @param load - The group's paging.
  * @returns The rows to hold space for, zero when the total is a floor or
  *   unknown, or the group has ended.
  */
 export const unreadInGroup = (load: StatusGroupLoad): number =>
-  load.hasMore && load.total !== null && !load.totalIsLowerBound
-    ? Math.max(0, load.total - load.loadedCount)
-    : 0;
+  knownUnreadInGroup(load) ?? 0;
 
 /**
  * How many rows one group of a list read as one query still has to read,
  * from page one's per-group counts.
+ *
+ * @param load - The list's paging.
+ * @param state - The view's layout and grouping.
+ * @param groupKey - The group's key.
+ * @param statuses - Every status the view knows.
+ * @returns The rows left, zero once the list has ended, or null when page one
+ *   did not count the grouping.
+ */
+export const knownUnreadInListGroup = (
+  load: StatusGroupLoad,
+  state: Pick<ViewState, 'layout' | 'groupBy'>,
+  groupKey: string,
+  statuses: IssueContext['statuses']
+): number | null => {
+  if (!load.hasMore) return 0;
+  const unread = load.unread ?? null;
+  if (unread === null) return null;
+  const keys = countedKeysOf(topGroupField(state), groupKey, statuses);
+  if (keys === null) return null;
+  return keys.reduce((sum, key) => sum + (unread[key] ?? 0), 0);
+};
+
+/**
+ * How many rows one group of a list read as one query holds space for.
  *
  * @param load - The list's paging.
  * @param state - The view's layout and grouping.
@@ -42,13 +78,7 @@ export const unreadInListGroup = (
   state: Pick<ViewState, 'layout' | 'groupBy'>,
   groupKey: string,
   statuses: IssueContext['statuses']
-): number => {
-  const unread = load.unread ?? null;
-  if (!load.hasMore || unread === null) return 0;
-  const keys = countedKeysOf(topGroupField(state), groupKey, statuses);
-  if (keys === null) return 0;
-  return keys.reduce((sum, key) => sum + (unread[key] ?? 0), 0);
-};
+): number => knownUnreadInListGroup(load, state, groupKey, statuses) ?? 0;
 
 /**
  * The style of a block holding space for rows not drawn yet: as tall as that
