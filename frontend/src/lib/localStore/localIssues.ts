@@ -3,8 +3,9 @@
  * regroups and resorts without the network. Only a query the client can
  * decide exactly is answered: one scoped to named teams the store holds, with
  * filters on the fields every stored row carries. Anything else, such as a
- * text search, a relative cycle, a customer filter or `any` matching, answers
- * null and the list reads from the server as before.
+ * text search, a relative cycle, a customer filter or ordering, archived work,
+ * which the store never holds, or `any` matching, answers null and the list
+ * reads from the server as before.
  *
  * A team's closed work is stored only once a view asks for it, so the answer
  * names the closed statuses still unread. A list must not present those as
@@ -21,7 +22,10 @@ import type { SyncIssue } from './types';
 
 /** A query's rows as the store holds them. */
 export interface LocalIssueRead {
-  /** The rows the query matches, in no particular order. */
+  /**
+   * The rows the query matches, by id in the direction the query's sort breaks
+   * its ties, so a stable sort of them lists ties as the server does.
+   */
   issues: OrderedIssueRead[];
   /** The teams whose closed work the query can match but the store has not read. */
   closedPendingTeams: readonly string[];
@@ -56,8 +60,6 @@ const DECIDED_KEYS: ReadonlySet<string> = new Set([
   'parent_id_not',
   'cycle_id',
   'cycle_id_not',
-  'include_archived',
-  'archived_only',
   'include_triage',
   'match',
   'sort',
@@ -66,6 +68,24 @@ const DECIDED_KEYS: ReadonlySet<string> = new Set([
   'cursor',
   'limit',
   'updated_since',
+  'totals_by',
+]);
+
+/** The sorts that read customer requests, which no stored row carries. */
+const SERVER_SORTS: ReadonlySet<string> = new Set([
+  'customer_requests_desc',
+  'customer_important_desc',
+  'customer_revenue_desc',
+]);
+
+/** The sorts the server reads lowest first, breaking ties by the lower id. */
+const CLIMBING_SORTS: ReadonlySet<string> = new Set([
+  'key_asc',
+  'due_asc',
+  'sla_asc',
+  'manual',
+  'status_asc',
+  'start_asc',
 ]);
 
 /** Values the server resolves against the caller or a schedule, which the store cannot. */
@@ -80,6 +100,9 @@ const SERVER_RESOLVED: ReadonlySet<string> = new Set([
 
 /** The value a filter's `none` matches. */
 const NONE = 'none';
+
+/** What a status filter compares an issue waiting in triage as. */
+const TRIAGE = 'triage';
 
 /** The status categories whose issues are closed work. */
 const CLOSED_CATEGORIES: ReadonlySet<string> = new Set([
@@ -150,8 +173,54 @@ const decidable = (query: IssueListFilters): boolean => {
       if (values.some((item) => SERVER_RESOLVED.has(item))) return false;
     }
   }
-  return query.match !== 'any';
+  return (
+    query.match !== 'any' &&
+    (query.sort === undefined || !SERVER_SORTS.has(query.sort))
+  );
 };
+
+/**
+ * Orders rows by id the way the server breaks a sort's ties: the lower id
+ * first in a climbing sort, the higher first in any other, and the other way
+ * round when the sort is reversed.
+ *
+ * @param rows - The rows, ordered in place.
+ * @param query - The list's query.
+ * @returns The same rows.
+ */
+const inTieOrder = (
+  rows: OrderedIssueRead[],
+  query: IssueListFilters
+): OrderedIssueRead[] => {
+  const climbs =
+    CLIMBING_SORTS.has(query.sort ?? '') !== (query.reverse === true);
+  const before = climbs ? -1 : 1;
+  return rows.sort((left, right) =>
+    left.id === right.id ? 0 : left.id < right.id ? before : -before
+  );
+};
+
+/**
+ * An estimate as the server compares it, so `m` finds a t-shirt `M` and a
+ * blank one counts as unset.
+ *
+ * @param value - The row's estimate or a filter's value.
+ * @returns The value to compare, or null when unset.
+ */
+const estimateValue = (value: string | null): string | null => {
+  const text = value?.trim() ?? '';
+  if (text === '') return null;
+  return text === NONE ? NONE : text.toUpperCase();
+};
+
+/**
+ * An estimate filter's values, each as {@link estimateValue} reads a row's.
+ *
+ * @param value - The filter's value.
+ * @returns The values, or null when the filter is not set.
+ */
+const estimatesOf = (value: FilterValues | undefined): string[] | null =>
+  valuesOf(value)?.map((item) => estimateValue(item) ?? NONE) ?? null;
 
 /**
  * The teams a query is scoped to.
@@ -194,8 +263,8 @@ const rowTest = (
   const projectsNot = valuesOf(query.project_id_not);
   const milestones = valuesOf(query.project_milestone_id);
   const milestonesNot = valuesOf(query.project_milestone_id_not);
-  const estimates = valuesOf(query.estimate);
-  const estimatesNot = valuesOf(query.estimate_not);
+  const estimates = estimatesOf(query.estimate);
+  const estimatesNot = estimatesOf(query.estimate_not);
   const parents = valuesOf(query.parent_id);
   const parentsNot = valuesOf(query.parent_id_not);
   const cycles = valuesOf(query.cycle_id);
@@ -203,14 +272,10 @@ const rowTest = (
 
   return (issue) => {
     if (issue.deleted_at !== null) return false;
-    const archived = issue.archived_at !== null;
-    if (query.archived_only === true) {
-      if (!archived) return false;
-    } else if (query.include_archived !== true && archived) {
-      return false;
-    }
+    if (issue.archived_at !== null) return false;
     if (query.include_triage !== true && issue.in_triage) return false;
-    if (!passes(issue.status_id, statusIds, statusIdsNot)) {
+    const shownStatus = issue.in_triage ? TRIAGE : issue.status_id;
+    if (!passes(shownStatus, statusIds, statusIdsNot)) {
       return false;
     }
     const category = categoryOf(issue.status_id) ?? null;
@@ -224,7 +289,9 @@ const rowTest = (
     if (!passes(issue.project_milestone_id, milestones, milestonesNot)) {
       return false;
     }
-    if (!passes(issue.estimate, estimates, estimatesNot)) return false;
+    if (!passes(estimateValue(issue.estimate), estimates, estimatesNot)) {
+      return false;
+    }
     if (!passes(issue.parent_id, parents, parentsNot)) return false;
     if (!passes(issue.cycle_id, cycles, cyclesNot)) return false;
     const carried = issue.label_ids;
@@ -236,7 +303,11 @@ const rowTest = (
     ) {
       return false;
     }
-    if (labelsNot?.some((label) => carried.includes(label)) === true) {
+    if (
+      labelsNot?.some((label) =>
+        label === NONE ? carried.length === 0 : carried.includes(label)
+      ) === true
+    ) {
       return false;
     }
     if (labelsAll?.some((label) => !carried.includes(label)) === true) {
@@ -246,16 +317,25 @@ const rowTest = (
   };
 };
 
+/** The list row made from each stored row, which is replaced and never changed in place. */
+const listRows = new WeakMap<SyncIssue, OrderedIssueRead>();
+
 /**
  * A stored row as the list route answers it, with no description: a list
- * never shows one, and the store keeps descriptions apart.
+ * never shows one, and the store keeps descriptions apart. The same stored row
+ * answers with the same list row, so a list that regroups or sorts again does
+ * not compare every issue field by field to find that none changed.
  *
  * @param issue - The stored row.
  * @returns The list row.
  */
 const listRow = (issue: SyncIssue): OrderedIssueRead => {
+  const made = listRows.get(issue);
+  if (made !== undefined) return made;
   const { revision: _revision, ...row } = issue;
-  return { ...row, body: null };
+  const next = { ...row, body: null };
+  listRows.set(issue, next);
+  return next;
 };
 
 /**
@@ -311,5 +391,9 @@ export const readLocalIssues = (
   const issues = teams.flatMap((teamId) =>
     mirror.visibleIssuesOfTeam(teamId).filter(test).map(listRow)
   );
-  return { issues, closedPendingTeams, closedPendingStatuses };
+  return {
+    issues: inTieOrder(issues, query),
+    closedPendingTeams,
+    closedPendingStatuses,
+  };
 };

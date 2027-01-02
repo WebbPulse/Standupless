@@ -252,6 +252,7 @@ export class LocalStore {
   private readonly localHolds = new Map<number, Holds>();
   private readonly remoteHolds = new Map<string, Holds>();
   private readonly closedLoads = new Map<string, Promise<void>>();
+  private readonly closedWanted = new Set<string>();
   private puller: ChangePuller | null = null;
   private pulling: Promise<void> = Promise.resolve();
   private readonly writer: IssueWriter | null;
@@ -412,13 +413,16 @@ export class LocalStore {
 
   /**
    * Asks for a team's closed issues, which a bootstrap leaves out. The leader
-   * reads them; any other tab asks the leader.
+   * reads them; any other tab asks the leader, and remembers the team in case
+   * no tab leads yet: it reads the team itself if it leads next, or asks the
+   * tab that does.
    *
    * @param teamId - The team a view needs closed work for.
    * @returns Resolves once the leader has them, or at once in another tab.
    */
   requestClosed(teamId: string): Promise<void> {
     if (!this.leading) {
+      this.closedWanted.add(teamId);
       this.changes?.post({ type: 'request-closed', team_id: teamId });
       return Promise.resolve();
     }
@@ -519,7 +523,8 @@ export class LocalStore {
   /**
    * Runs while this tab leads: reloads the mirror from the database, deletes
    * stored descriptions that do not parse, asks for persistent storage once,
-   * bootstraps what is missing and fits the budget.
+   * bootstraps what is missing, fits the budget, and reads the closed work this
+   * tab asked for before it led.
    *
    * @param signal - Aborted when this tab stops leading.
    * @returns Resolves when the work settles; a failure is left for the next leader or reload.
@@ -541,6 +546,9 @@ export class LocalStore {
       void 0;
     }
     this.startPulling(signal);
+    await Promise.all(
+      this.unmetClosedTeams().map((teamId) => this.loadClosed(teamId))
+    );
   }
 
   /**
@@ -847,6 +855,24 @@ export class LocalStore {
   }
 
   /**
+   * The teams this tab asked another to read closed work for and that still
+   * lack it. Teams read since are forgotten, so a later leader is not asked.
+   *
+   * @returns The ids of the teams held with only their open work.
+   */
+  private unmetClosedTeams(): string[] {
+    const { teams } = this.mirror;
+    for (const teamId of this.closedWanted) {
+      if (teams.get(teamId)?.completeness === 'full') {
+        this.closedWanted.delete(teamId);
+      }
+    }
+    return [...this.closedWanted].filter(
+      (teamId) => teams.get(teamId)?.cursor != null
+    );
+  }
+
+  /**
    * Reads a team's closed work, once, as leader.
    *
    * @param teamId - The team.
@@ -1067,6 +1093,9 @@ export class LocalStore {
         return;
       case 'leader':
         this.announceHolds();
+        for (const teamId of this.unmetClosedTeams()) {
+          this.changes?.post({ type: 'request-closed', team_id: teamId });
+        }
         return;
       case 'written':
         if (this.leading) void this.pull();
