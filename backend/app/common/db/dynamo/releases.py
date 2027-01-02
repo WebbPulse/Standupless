@@ -605,10 +605,23 @@ class ReleaseRepository:
         item = self._get(workspace_id, head_key(team_id, repository_id, stage_id), consistent=True)
         return str(item["ref"]) if item and item.get("ref") else None
 
+    def get_head_deployment_id(self, workspace_id: str, team_id: str, repository_id: str, stage_id: str) -> int | None:
+        """The GitHub deployment that last moved one repository's stage head, or `None` for a head without one."""
+        item = self._get(workspace_id, head_key(team_id, repository_id, stage_id), consistent=True)
+        return int(item["deployment_id"]) if item and item.get("deployment_id") else None
+
     def set_head(
-        self, workspace_id: str, team_id: str, repository_id: str, stage_id: str, sha: str, *, ref: str | None = None
+        self,
+        workspace_id: str,
+        team_id: str,
+        repository_id: str,
+        stage_id: str,
+        sha: str,
+        *,
+        ref: str | None = None,
+        deployment_id: int | None = None,
     ) -> None:
-        """Record the commit one repository just reached one stage at, and the ref it deployed from when known."""
+        """Record the commit one repository just reached one stage at, with its ref and GitHub deployment when known."""
         item: dict[str, Any] = {
             "workspace_id": workspace_id,
             "planning_key": head_key(team_id, repository_id, stage_id),
@@ -619,6 +632,8 @@ class ReleaseRepository:
         }
         if ref:
             item["ref"] = ref
+        if deployment_id:
+            item["deployment_id"] = deployment_id
         self._repository.put(item)
 
     def link_issues(self, release: Release, issue_ids: Sequence[str]) -> None:
