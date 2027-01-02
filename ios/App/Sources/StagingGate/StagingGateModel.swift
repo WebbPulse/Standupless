@@ -23,7 +23,7 @@ struct StagingGateModel {
                 server: server,
                 send: gate.sending(through: SessionAPI(server: server).send)
             ),
-            vault: KeychainSessionVault(environment: environment),
+            vault: InstallBoundVault(KeychainSessionVault(environment: environment)),
             transport: gate.sending(through: Client.networkTransport(server: server))
         )
     }
