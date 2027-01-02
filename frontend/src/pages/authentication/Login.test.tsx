@@ -85,6 +85,21 @@ const renderLogin = (path: string) => {
   );
 };
 
+/**
+ * A refusal as the identity service answers one.
+ *
+ * @param code - The identity error code it carries.
+ * @returns The error.
+ */
+const refusal = (code: string): ApiError =>
+  new ApiError({
+    status: 401,
+    statusText: 'Unauthorized',
+    body: { success: false, message: 'refused', error_code: code },
+    url: '/api/auth/login',
+    method: 'POST',
+  });
+
 /** Fills and submits the password form. */
 const signIn = () => {
   fireEvent.change(screen.getByTestId('login-email'), {
@@ -216,7 +231,7 @@ describe('Login second leg', () => {
   });
 
   it('asks for another code when the code is refused', async () => {
-    completeTotp.mockRejectedValue(new Error('refused'));
+    completeTotp.mockRejectedValue(refusal('INVALID_MFA_CODE'));
     challenge(['totp']);
 
     fireEvent.change(await screen.findByTestId('login-code'), {
@@ -231,7 +246,7 @@ describe('Login second leg', () => {
   });
 
   it('says the password did not match when the server refuses it', async () => {
-    login.mockRejectedValue(new Error('refused'));
+    login.mockRejectedValue(refusal('INVALID_CREDENTIALS'));
     renderLogin('/login');
     signIn();
 

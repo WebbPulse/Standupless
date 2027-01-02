@@ -16,6 +16,7 @@ import {
 import {
   jsonResponse,
   mockFetch,
+  stubAccessToken,
   stubAuthClient,
   tokenResponse,
 } from '@webbpulse/auth/testing';
@@ -205,7 +206,7 @@ describe('loadBootSession', () => {
  */
 const embeddedTokenResponse = (boot?: unknown): Response =>
   jsonResponse({
-    access_token: 'stub-access-token',
+    access_token: stubAccessToken(USER.id),
     token_type: 'Bearer',
     expires_in: 900,
     user: USER,

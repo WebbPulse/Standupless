@@ -3,7 +3,7 @@
  * ends the others too.
  */
 
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import {
   DEVICE_SESSION_STORAGE_KEY,
   SESSION_OVER_EVENT,
@@ -23,17 +23,18 @@ import { stopQueryPersistence } from '../lib/queryPersistence';
  * account and never the old account's records. A hidden tab hears of it at once, and a
  * frozen one checks when it is shown again. It joins in a layout effect, so
  * nothing below it reads or saves first. It listens while signed out too, for
- * a tab that finds another session before its own is known.
+ * a tab that finds another session before its own is known. It reloads at most
+ * once, also when the account is dropped while the tab is leaving.
  *
  * @param userId - The signed in account, or undefined while signed out.
  */
 export const useDeviceSession = (userId: string | undefined): void => {
+  const leaving = useRef(false);
   useLayoutEffect(() => {
     if (userId !== undefined) joinDeviceSession(userId);
-    let leaving = false;
     const leave = (): void => {
-      if (leaving) return;
-      leaving = true;
+      if (leaving.current) return;
+      leaving.current = true;
       stopQueryPersistence();
       dropInviteTokens();
       reloadPage();

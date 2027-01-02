@@ -38,6 +38,7 @@ import { authorizeReturn, loginReturnFor } from '../../lib/authorizeReturn';
 import { errorMessage } from '../../lib/errors';
 import {
   describeSignInFailure,
+  SESSION_NOT_RESTORED,
   type SignInAttempt,
 } from '../../lib/passkeyMfa';
 import {
@@ -81,6 +82,7 @@ const Login: React.FC = () => {
   );
   const returnTo = safeReturnPath(searchParams.get('returnTo'), '/workspaces');
   const { login: seedUser, checkAuthStatus } = useAuth();
+  const { error: sessionError } = userAuth.useAuth();
 
   /**
    * Finishes a sign in that already succeeded on the server, fetching the user
@@ -120,7 +122,8 @@ const Login: React.FC = () => {
       error: flow.error,
       message: flow.message,
       canUseCode: offersCode,
-    });
+    }) ??
+    (sessionError === null || isSubmitting ? null : SESSION_NOT_RESTORED);
 
   /**
    * Moves to the second leg of a challenge issued outside the form. `null`

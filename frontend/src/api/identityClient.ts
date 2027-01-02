@@ -5,10 +5,11 @@
  * `src` imports.
  */
 
-import type { AuthClient } from '@webbpulse/auth';
+import type { AuthClient, AuthSessionEndedError } from '@webbpulse/auth';
 import { createIdentityClientSingleton } from '@webbpulse/auth/browser';
 import { appConfig, desktopHandoffSchemes } from '../config/app';
 import { bootRefreshFetch } from '../lib/bootRefresh';
+import { declareSessionOver } from '../lib/deviceSession';
 import { withDeviceSession } from '../lib/sessionFetch';
 import type { UserRead } from '../types/Api';
 import {
@@ -38,6 +39,18 @@ export {
 /** The identity client as the pages take it, with the user type applied. */
 export type IdentityClient = AuthClient<UserRead>;
 
+/**
+ * Drops what the session seeded, however it ended. When the browser's session
+ * now belongs to another account, this tab is over too: it saves nothing more
+ * and reloads once, without signing the other account out.
+ *
+ * @param ended - Why the session ended.
+ */
+const handleSessionEnded = (ended: AuthSessionEndedError): void => {
+  clearSessionBoot();
+  if (ended.reason === 'account-changed') declareSessionOver();
+};
+
 const identity = createIdentityClientSingleton<UserRead>({
   apiBaseUrl: () => appConfig.apiBaseUrl,
   currentUserPath: CURRENT_USER_PATH,
@@ -47,7 +60,7 @@ const identity = createIdentityClientSingleton<UserRead>({
     clientOptions: { fetch: withDeviceSession(bootRefreshFetch) },
     desktopHandoffSchemes,
     bootData: sessionBootReceiver(),
-    onSessionEnded: clearSessionBoot,
+    onSessionEnded: handleSessionEnded,
   },
 });
 
