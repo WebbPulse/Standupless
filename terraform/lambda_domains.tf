@@ -187,6 +187,7 @@ locals {
       "${stage}-purge-consumer" => merge(local.lambda_domains_declared[stage], {
         secrets     = false
         ses         = false
+        tables      = [for table in local.lambda_domains_declared[stage].tables : table if !(stage == "issues" && table == "inbox")]
         read_tables = [for table in local.lambda_domains_declared[stage].read_tables : table if table != "api-keys"]
       })
     },
