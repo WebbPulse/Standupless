@@ -1066,7 +1066,11 @@ def _templates_step(
             raise
         _log.warning(
             "Linear rejected the templates query, so the import goes on without them.",
-            extra={"event": "issue.import.linear_templates_skipped", "import_id": job.import_id, "code": exc.code},
+            extra={
+                "event": "issue.import.linear_templates_skipped",
+                "import_id": job.import_id,
+                "error_code": exc.code,
+            },
         )
         team = mapping.linear_key or mapping.name or mapping.linear_team_id
         result.warn("templates", f"Linear would not list the templates of {team} ({exc.code}), left out")
@@ -1562,7 +1566,7 @@ def _project_relations_step(repositories: Any, job: Any, client: LinearClient) -
             extra={
                 "event": "issue.import.linear_project_relations_skipped",
                 "import_id": job.import_id,
-                "code": exc.code,
+                "error_code": exc.code,
             },
         )
         result.warn("project_relations", f"Linear would not list project dependencies ({exc.code}), left out")
@@ -1677,7 +1681,11 @@ def _customers_step(repositories: Any, job: Any, client: LinearClient) -> StepRe
             raise
         _log.warning(
             "Linear rejected the customers query, so the import goes on without them.",
-            extra={"event": "issue.import.linear_customers_skipped", "import_id": job.import_id, "code": exc.code},
+            extra={
+                "event": "issue.import.linear_customers_skipped",
+                "import_id": job.import_id,
+                "error_code": exc.code,
+            },
         )
         result.warn("customers", f"Linear would not list customers ({exc.code}), left out")
         return result

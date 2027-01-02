@@ -171,9 +171,10 @@ def handle_mail(repositories: Repositories, raw: bytes, *, s3: Any = None) -> Op
 
 
 def _allowed(token: str) -> bool:
-    """Whether one address is still under its hourly ceiling."""
+    """Whether one address is still under its hourly ceiling. A limiter failure allows, so no mail is lost to one."""
     identity = message_key(token)
-    return RateLimiter(namespace=INTAKE_SCOPE).check(identity, limit=HOURLY_CEILING, window_seconds=3600).allowed
+    limiter = RateLimiter(namespace=INTAKE_SCOPE, on_error="open")
+    return limiter.check(identity, limit=HOURLY_CEILING, window_seconds=3600).allowed
 
 
 def _file(repositories: Repositories, intake: EmailIntake, mail: IntakeMail, *, s3: Any = None) -> Optional[Issue]:

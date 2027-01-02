@@ -209,7 +209,11 @@ def send(repositories: Repositories, digest: ChatDigest) -> bool:
             raise
         _log.warning(
             "Slack refused a direct message.",
-            extra={"event": "integrations.slack.dm_refused", "workspace_id": digest.workspace_id, "code": error.code},
+            extra={
+                "event": "integrations.slack.dm_refused",
+                "workspace_id": digest.workspace_id,
+                "error_code": error.code,
+            },
         )
         return False
     return True

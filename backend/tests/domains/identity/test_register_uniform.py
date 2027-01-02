@@ -28,7 +28,7 @@ REQUEST_ID = "sec-53-register"
 
 
 @pytest.fixture
-def identity_tables(dynamo_tables: None) -> Iterator[None]:
+def identity_tables(dynamo_tables: None, rate_limits_table: None) -> Iterator[None]:
     """The identity package's own tables, beside the product tables the domain carries."""
     from webbpulse.identity.api_keys import API_KEYS_TABLE
     from webbpulse.identity.oauth import OAUTH_LINKS_TABLE
