@@ -105,7 +105,10 @@ public final class AppModel {
         self.init(
             host: environment.host,
             api: SessionAPI(server: environment.apiServer),
-            vault: KeychainSessionVault(environment: environment),
+            vault: InstallBoundVault(
+                KeychainSessionVault(environment: environment),
+                api: SessionAPI(server: environment.apiServer)
+            ),
             clearWebData: clearWebData
         )
     }
