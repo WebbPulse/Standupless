@@ -81,6 +81,15 @@ jobs:
             echo "ipad=${ipad%% *}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Start the simulators
+        env:
+          IPHONE: ${{ steps.devices.outputs.iphone }}
+          IPAD: ${{ steps.devices.outputs.ipad }}
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$IPHONE"
+          xcrun simctl boot "$IPAD"
+
       - name: Build
         run: |
           xcodebuild build-for-testing \

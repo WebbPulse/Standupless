@@ -51,6 +51,11 @@ final class ScreenshotTests: XCTestCase {
         }
         showSidebar()
         capture("\(suffix)-sidebar", showing: row("Operations"))
+        if !isPad {
+            app.swipeUp()
+            capture("\(suffix)-sidebar-end", showing: row("Settings"))
+            app.swipeDown()
+        }
         app.buttons["Workspaces and account"].firstMatch.tap()
         capture("\(suffix)-workspaces", showing: app.buttons["Sign out"])
 
@@ -97,7 +102,7 @@ final class ScreenshotTests: XCTestCase {
         row(title).tap()
     }
 
-    /// Brings the sidebar on screen, which an upright iPad hides at first.
+    /// Brings the sidebar on screen where the app has hidden it.
     private func showSidebar() {
         let first = row("My issues")
         if !first.waitForExistence(timeout: 10) || !first.isHittable {
@@ -124,10 +129,26 @@ final class ScreenshotTests: XCTestCase {
         let settled = expectation(description: "Animations have ended")
         settled.isInverted = true
         wait(for: [settled], timeout: 1)
-        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let picture = XCTAttachment(image: uprightScreen(), quality: .original)
         picture.name = "\(isPad ? "ipad" : "iphone")-\(name)"
         picture.lifetime = .keepAlways
         add(picture)
         XCTAssertTrue(isShown, "\(name) did not appear:\n\(app.debugDescription)")
+    }
+
+    /// Takes a picture of the screen with its pixels the right way up.
+    ///
+    /// A screenshot of a turned iPad is stored sideways with a note to turn it, which some viewers
+    /// ignore.
+    ///
+    /// - Returns: The picture, which needs no turning.
+    private func uprightScreen() -> UIImage {
+        let screen = XCUIScreen.main.screenshot().image
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = screen.scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: screen.size, format: format).image { _ in
+            screen.draw(at: .zero)
+        }
     }
 }
