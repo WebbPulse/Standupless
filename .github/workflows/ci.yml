@@ -641,6 +641,7 @@ jobs:
           "KEYCLOAK_URL": "http://localhost:8080"
         }
       backend-start-command: >-
+        GITHUB_PRIVATE_KEY="$(cat "$RUNNER_TEMP/local-github-app-key.pem")"
         uv run --no-sync uvicorn app.common.composition.app:app --host localhost --port 8000
       api-base-url: http://localhost:8000
       health-path: /health
@@ -653,7 +654,7 @@ jobs:
         quay.io/keycloak/keycloak:26.0.7@sha256:4388e2379b7e870a447adbe7b80bd61f5fbf04e925832b19669fda4957f05a81 start-dev &&
         uv run --no-sync python scripts/create_local_tables.py &&
         uv run --no-sync python scripts/create_local_e2e_user.py &&
-        uv run --no-sync python scripts/write_local_github_key.py &&
+        uv run --no-sync python scripts/write_local_github_key.py --output "$RUNNER_TEMP/local-github-app-key.pem" &&
         uv run --no-sync python scripts/create_local_aws_resources.py &&
         timeout 240 bash -c 'until curl -sf http://localhost:8080/realms/master > /dev/null; do sleep 3; done'
       dynamodb-port: 8001
