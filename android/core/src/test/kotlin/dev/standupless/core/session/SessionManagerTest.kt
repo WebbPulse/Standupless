@@ -200,6 +200,46 @@ class SessionManagerTest {
         }
     }
 
+    /** A new session that cannot be saved is over on the server before the error arrives. */
+    @Test
+    fun signsOutASessionThatWasNotSaved() {
+        keys.creationFailure = KeyStoreException()
+        val server = FakeServer()
+        val manager = manager(server)
+        assertFails<SessionStorageException> {
+            manager.signIn("access-first", refreshToken("first"))
+        }
+        assertEquals(listOf("wp_refresh=first"), server.signedOut)
+        assertNull(manager.current.value)
+        assertFalse(file.exists())
+    }
+
+    /** A stored session that was never restored is signed out when somebody signs in. */
+    @Test
+    fun signsOutAStoredSessionThatWasNeverRestored() = runBlocking {
+        signIn(FakeServer())
+        val server = FakeServer()
+        manager(server).signIn("access-second", refreshToken("second"))
+        assertEquals(listOf("wp_refresh=first"), server.signedOut)
+        assertEquals("wp_refresh=second", storedCookie())
+    }
+
+    /** A stored session that cannot be read does not stand in the way of a sign-in. */
+    @Test
+    fun signsInOverASessionThatCannotBeRead() = runBlocking {
+        signIn(FakeServer())
+        val server = FakeServer()
+        val manager = manager(server)
+        keys.failure = KeyStoreException()
+        assertFails<SessionStorageException> { manager.restore() }
+        val session = manager.signIn("access-second", refreshToken("second"))
+        assertSame(session, manager.current.value)
+        assertEquals(emptyList<String>(), server.signedOut)
+
+        keys.failure = null
+        assertEquals("wp_refresh=second", storedCookie())
+    }
+
     /** When the server ends the session, the app forgets it. */
     @Test
     fun forgetsASessionThatTheServerEnded() = runBlocking {
