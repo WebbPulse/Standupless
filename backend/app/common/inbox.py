@@ -42,6 +42,7 @@ INBOX_KINDS: tuple[str, ...] = (
     "export_failed",
     "import_ready",
     "import_failed",
+    "issue_limit_reached",
     "app_approval_requested",
     "app_approval_decided",
 )

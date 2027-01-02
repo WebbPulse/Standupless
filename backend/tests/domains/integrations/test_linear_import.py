@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -30,6 +30,7 @@ from app.domains.integrations.consumers import import_jobs
 from app.domains.integrations.mcp.transport import INSUFFICIENT_SCOPE
 from tests.domains.helpers import ADMIN, MEMBER, OWNER, sign_in
 from tests.domains.integrations.conftest import TEAM, WORKSPACE, sqs_record
+from tests.domains.integrations.issue_cap_helpers import assert_import_stopped, assert_room_refused
 from tests.domains.integrations.linear_fake import FAKE_KEY, FakeLinear, ref, sample
 from tests.domains.integrations.test_mcp import tool
 from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
@@ -1284,3 +1285,34 @@ def test_the_mcp_tool_passes_the_optional_phases(
 
     assert started["status"] == "completed", started
     assert (started["counts"]["statuses"], started["counts"]["templates"]) == (3, 2)
+
+
+def test_an_import_stops_at_the_issue_limit_and_keeps_what_it_wrote(
+    client: TestClient, repositories: Any, bucket: str, linear: FakeLinear, issue_cap: Callable[[int], None]
+) -> None:
+    """Two slots take two issues, and running the import again once there is room brings in the rest."""
+    issue_cap(2)
+
+    job = start(client).json()
+
+    assert_import_stopped(repositories, job, 2, kept=2)
+    assert not key_stored(WORKSPACE, job["import_id"])
+    first = {row.issue_id for row in team_issues(repositories)}
+
+    issue_cap(50)
+    again = start(client).json()
+
+    assert again["status"] == "completed"
+    assert first < {row.issue_id for row in team_issues(repositories)}
+
+
+def test_an_import_into_a_full_workspace_is_refused_before_it_starts(
+    client: TestClient, repositories: Any, bucket: str, linear: FakeLinear, issue_cap: Callable[[int], None]
+) -> None:
+    """With no slot left nothing is written, no job is made and the plan's refusal answers."""
+    issue_cap(0)
+
+    assert_room_refused(start(client), 0)
+
+    assert team_issues(repositories) == []
+    assert issue_import.list_jobs(WORKSPACE) == []

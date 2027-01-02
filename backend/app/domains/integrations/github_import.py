@@ -46,7 +46,15 @@ from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
 from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
-from app.common.linear_import import StepResult, TeamContext, _cap, _ensure_label, _team_context, linear_row_id
+from app.common.linear_import import (
+    StepResult,
+    TeamContext,
+    _cap,
+    _ensure_label,
+    _team_context,
+    linear_row_id,
+    stops_at_limit,
+)
 from app.domains.integrations import github_issues
 from app.domains.integrations.issue_sync import BACKLINK_MARKER, github_author
 
@@ -119,6 +127,7 @@ def start_github_import(repositories: Any, context: AuthzContext, team_id: str, 
     now = utc_now()
     if any(job.is_active(now) for job in issue_import.list_jobs(context.workspace_id, limit=3)):
         raise issue_import.ImportInProgress("An import into this workspace is already running")
+    issue_import.require_import_room(repositories, context.workspace_id, KIND)
     job = issue_import.save_job(
         issue_import.ImportJob(
             import_id=new_ulid(),
@@ -391,16 +400,19 @@ def run_step(repositories: Any, job: Any) -> StepResult:
     result = StepResult()
     with http_factory() as client:
         entries = read_page(token, repository.repository_id, page, client)
-        for node in entries:
-            if node.get("pull_request") is not None:
-                result.add("pull_requests_skipped")
-                continue
-            issue_id = _write_issue(repositories, job, repository, context, node, linked, result)
-            if issue_id is None or not int(node.get("comments") or 0):
-                continue
-            comments = github_issues.list_comments(token, repository.repository_id, int(node["number"]), client=client)
-            for comment in sorted(comments, key=lambda item: str(item.get("created_at") or "")):
-                _write_comment(repositories, job, context, issue_id, comment, linked, result)
+        with stops_at_limit(result):
+            for node in entries:
+                if node.get("pull_request") is not None:
+                    result.add("pull_requests_skipped")
+                    continue
+                issue_id = _write_issue(repositories, job, repository, context, node, linked, result)
+                if issue_id is None or not int(node.get("comments") or 0):
+                    continue
+                comments = github_issues.list_comments(
+                    token, repository.repository_id, int(node["number"]), client=client
+                )
+                for comment in sorted(comments, key=lambda item: str(item.get("created_at") or "")):
+                    _write_comment(repositories, job, context, issue_id, comment, linked, result)
     result.next_after = str(page + 1) if len(entries) >= PAGE_SIZE else None
     return result
 
@@ -423,6 +435,8 @@ def run_github_page(repositories: Any, job: Any) -> Any:
     current = issue_import.load_job(job.workspace_id, job.import_id)
     if current is not None and current.status not in ("queued", "running"):
         return current
+    if result.limit_message is not None:
+        return issue_import.stop_at_limit(repositories, job, result)
     counts = dict(job.counts)
     for name, amount in result.counts.items():
         counts[name] = counts.get(name, 0) + amount

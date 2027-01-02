@@ -71,7 +71,8 @@ from app.common.csv_import import (
 )
 from app.common.db.dynamo.base import utc_now
 from app.common.import_dates import SourceDates, stamp_new_issue
-from app.common.linear_import import LinearTeamMapping
+from app.common.linear_import import LinearTeamMapping, StepResult, stops_at_limit
+from app.common.plan_limits import PLAN_LIMIT_REACHED, is_plan_limit
 from app.common.trello_import import prepare_source
 
 _log = logging.getLogger(__name__)
@@ -617,9 +618,10 @@ def start_import(
 
     The file is read and mapped up front, so a file that cannot be imported is
     refused with `CsvRejected` before any job exists. Refuses with
-    `ImportInProgress` while another import into the workspace is active, and with
+    `ImportInProgress` while another import into the workspace is active, with
     `ImportUnavailable` when the bucket is unset or a deployed environment has no
-    queue.
+    queue, and with the plan's 403 when the file's rows do not fit under the
+    workspace's issue cap.
     """
     from app.common.issue_rules import require_team_member
 
@@ -634,6 +636,9 @@ def start_import(
     now = utc_now()
     if any(job.is_active(now) for job in list_jobs(context.workspace_id, limit=3)):
         raise ImportInProgress("An import into this workspace is already running")
+    issue_usage.require_room(
+        repositories, context.workspace_id, max(1, sum(raw.importable for raw in read_rows(parsed, mapping)))
+    )
     import_id = new_ulid()
     _save_source(context.workspace_id, import_id, text)
     job = save_job(
@@ -655,6 +660,24 @@ def start_import(
         enqueue_page(job.workspace_id, job.import_id, 0)
         return job
     return run_inline(repositories, job.workspace_id, job.import_id) or job
+
+
+def require_import_room(repositories: Any, workspace_id: str, kind: str) -> None:
+    """Refuse a tool import into a workspace with no room for even one more issue.
+
+    How many issues the tool holds is not known before its pages are read, so an
+    import that starts can still stop at the cap. An earlier import of the same
+    kind lets a full workspace start one, because running it again updates the
+    issues it already wrote.
+    """
+    from fastapi import HTTPException
+
+    try:
+        issue_usage.require_room(repositories, workspace_id)
+    except HTTPException as exc:
+        if is_plan_limit(exc) and any(job.kind == kind and job.created_count for job in list_jobs(workspace_id)):
+            return
+        raise
 
 
 def enqueue_page(workspace_id: str, import_id: str, cursor: int) -> None:
@@ -718,6 +741,52 @@ def fail(repositories: Any, job: ImportJob, exc: BaseException) -> ImportJob:
     )
     notify(repositories, failed)
     return failed
+
+
+def stop_at_limit(repositories: Any, job: ImportJob, result: StepResult) -> ImportJob:
+    """End a tool import whose step reached the workspace's issue cap, keeping and counting what it wrote."""
+    counts = dict(job.counts)
+    for name, amount in result.counts.items():
+        counts[name] = counts.get(name, 0) + amount
+    return _stop(
+        repositories,
+        job.model_copy(
+            update={
+                "counts": counts,
+                "created_count": counts.get("issues_created", 0),
+                "updated_count": counts.get("issues_updated", 0),
+                "skipped_count": counts.get("already_synced", job.skipped_count),
+                "labels_created": counts.get("labels", 0),
+                "linked_count": counts.get("sub_issues", 0),
+            }
+        ),
+        RowProblem(
+            row=0, field="limit", message=f"{result.limit_message} Then run the import again to bring in the rest."
+        ),
+        result.problems,
+    )
+
+
+def _stop(repositories: Any, job: ImportJob, limit: RowProblem, found: list[RowProblem]) -> ImportJob:
+    """Save a job as failed at the issue cap, the reason first among its problems, and tell the requester once."""
+    if job.kind in SEALED_KEY_KINDS:
+        from app.common.linear_import import delete_key
+
+        delete_key(job.workspace_id, job.import_id)
+    problems = [limit, *job.problems, *found]
+    stopped = save_job(
+        job.model_copy(
+            update={
+                "status": "failed",
+                "finished_at": utc_now(),
+                "error": PLAN_LIMIT_REACHED,
+                "problems": problems[:MAX_PROBLEMS],
+                "problems_truncated": job.problems_truncated or len(problems) > MAX_PROBLEMS,
+            }
+        )
+    )
+    notify(repositories, stopped)
+    return stopped
 
 
 def row_issue_id(import_id: str, line: int) -> str:
@@ -963,6 +1032,7 @@ def start_linear_import(
     now = utc_now()
     if any(job.is_active(now) for job in list_jobs(context.workspace_id, limit=3)):
         raise ImportInProgress("An import into this workspace is already running")
+    require_import_room(repositories, context.workspace_id, "linear")
     import_id = new_ulid()
     seal_key(context.workspace_id, import_id, api_key)
     job = save_job(
@@ -993,7 +1063,8 @@ def run_page(repositories: Any, workspace_id: str, import_id: str, cursor: int) 
     A finished job, or a cursor that is not the job's current one, writes
     nothing, so a duplicate message is harmless. A cursor past the last row is a
     page of the link pass. The last page marks the job completed and tells the
-    requester.
+    requester. A page that reaches the workspace's issue cap ends the job there,
+    keeping the issues it wrote.
     """
     job = load_job(workspace_id, import_id)
     if job is None or job.status not in ("queued", "running") or job.cursor != cursor:
@@ -1026,17 +1097,34 @@ def run_page(repositories: Any, workspace_id: str, import_id: str, cursor: int) 
     ]
     labels_made = _ensure_labels(repositories, job, lookup, rows)
     created = skipped = 0
-    for row in rows:
-        if not row.importable:
-            skipped += 1
-            continue
-        _write_issue(repositories, job, lookup, row)
-        created += 1
+    line = 0
+    result = StepResult()
+    with stops_at_limit(result):
+        for row in rows:
+            if not row.importable:
+                skipped += 1
+                continue
+            line = row.line
+            _write_issue(repositories, job, lookup, row)
+            created += 1
     problems = [*job.problems, *(problem for row in rows for problem in row.problems)]
     done = stop >= job.final_cursor(len(parsed.rows))
     cancelled = _cancelled(job)
     if cancelled is not None:
         return cancelled
+    if result.limit_message is not None:
+        reached = job.model_copy(
+            update={
+                "created_count": job.created_count + created,
+                "skipped_count": job.skipped_count + skipped,
+                "labels_created": job.labels_created + labels_made,
+            }
+        )
+        message = f"{result.limit_message} This row and the ones after it were not imported."
+        limit = RowProblem(row=line, field="limit", message=message)
+        return _stop(
+            repositories, reached, limit, [problem for row in rows if row.line < line for problem in row.problems]
+        )
     updated = save_job(
         job.model_copy(
             update={
@@ -1072,6 +1160,8 @@ def notify(repositories: Any, job: ImportJob) -> bool:
         title = f"Imported {job.created_count} {plural} from {origin}"
         if not completed:
             title = f"The import from {origin} failed"
+    if job.error == PLAN_LIMIT_REACHED:
+        title = f"Import stopped at the workspace's issue limit after {job.created_count} {plural}"
     notification = Notification(
         ws_user=inbox_partition(job.workspace_id, job.requested_by),
         notification_id=new_ulid(),

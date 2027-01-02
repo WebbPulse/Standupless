@@ -164,6 +164,7 @@ import {
   reviewsPath,
   teamSettingsPath,
   teamStandupPath,
+  workspacePath,
 } from '../../lib/paths';
 import { inboxCountsKey, inboxKey, subscribersKey } from '../../lib/queryKeys';
 import type { InboxBucket, InboxKind, NotificationRead } from '../../types/Api';
@@ -288,9 +289,19 @@ const isImportRow = (row: NotificationRead): boolean =>
 const isAppApprovalRow = (row: NotificationRead): boolean =>
   row.kind === 'app_approval_requested' || row.kind === 'app_approval_decided';
 
-/** Whether a row is a workspace notice with its own settings page: an export, an import or an app approval. */
+/**
+ * Whether a row says an issue from GitHub, email or a schedule did not fit under
+ * the workspace's issue limit. Its `issue_title` carries the whole sentence.
+ */
+const isIssueLimitRow = (row: NotificationRead): boolean =>
+  row.kind === 'issue_limit_reached';
+
+/** Whether a row is a workspace notice with a page of its own to open: an export, an import, an app approval or the issue limit. */
 const isJobRow = (row: NotificationRead): boolean =>
-  isExportRow(row) || isImportRow(row) || isAppApprovalRow(row);
+  isExportRow(row) ||
+  isImportRow(row) ||
+  isAppApprovalRow(row) ||
+  isIssueLimitRow(row);
 
 /**
  * Whether a row is a team's scheduled standup digest. Its `issue_key` carries
@@ -404,13 +415,15 @@ const rowPath = (slug: string, row: NotificationRead): string =>
                       ? importSettingsPath(slug)
                       : isAppApprovalRow(row)
                         ? connectedAppsPath(slug)
-                        : isStandupRow(row)
-                          ? `${teamStandupPath(slug, row.issue_key)}${
-                              row.standup_date
-                                ? `?date=${encodeURIComponent(row.standup_date)}`
-                                : ''
-                            }`
-                          : issuePath(slug, row.issue_key);
+                        : isIssueLimitRow(row)
+                          ? workspacePath(slug)
+                          : isStandupRow(row)
+                            ? `${teamStandupPath(slug, row.issue_key)}${
+                                row.standup_date
+                                  ? `?date=${encodeURIComponent(row.standup_date)}`
+                                  : ''
+                              }`
+                            : issuePath(slug, row.issue_key);
 
 /** Props for ReminderPane: the selected row and how to leave it. */
 interface ReminderPaneProps {
@@ -696,6 +709,11 @@ const JOB_NOTICE_COPY: Partial<Record<InboxKind, JobNoticeCopy>> = {
     label: 'Import notice',
     hint: 'Issues written before the failure stay. Running the same file again creates them a second time.',
     action: 'Open imports',
+  },
+  issue_limit_reached: {
+    label: 'Issue limit notice',
+    hint: 'Issues already in the workspace are not affected.',
+    action: 'Open workspace',
   },
   app_approval_requested: {
     label: 'App approval notice',
@@ -1180,6 +1198,11 @@ const InboxRow: React.FC<InboxRowProps> = ({
               />
             ) : isImportRow(row) ? (
               <LuUpload
+                aria-hidden="true"
+                className="h-3 w-3 shrink-0 text-text-faint"
+              />
+            ) : isIssueLimitRow(row) ? (
+              <LuTriangleAlert
                 aria-hidden="true"
                 className="h-3 w-3 shrink-0 text-text-faint"
               />

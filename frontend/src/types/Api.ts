@@ -2483,8 +2483,9 @@ export type TeamNotificationSubscriptionUpdate = Partial<
  * Every kind an inbox row can carry: the ones a member can tune, the notice a
  * team admin gets when a Slack or Discord channel was turned off, and the
  * notices an admin gets when a workspace export or an issue import finishes or
- * fails, and the notices a third-party app approval sends to admins and to the
- * member who asked.
+ * fails, the notice that an issue nobody was waiting for did not fit under the
+ * workspace's issue limit, and the notices a third-party app approval sends to
+ * admins and to the member who asked.
  */
 export type InboxKind =
   | NotificationKind
@@ -2493,6 +2494,7 @@ export type InboxKind =
   | 'export_failed'
   | 'import_ready'
   | 'import_failed'
+  | 'issue_limit_reached'
   | 'app_approval_requested'
   | 'app_approval_decided';
 

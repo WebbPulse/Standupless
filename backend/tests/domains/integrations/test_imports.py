@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,6 +32,7 @@ from app.domains.integrations.consumers import import_jobs
 from app.domains.integrations.mcp.transport import INSUFFICIENT_SCOPE
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, sign_in
 from tests.domains.integrations.conftest import TEAM, WORKSPACE, sqs_record
+from tests.domains.integrations.issue_cap_helpers import assert_import_stopped, assert_room_refused
 from tests.domains.integrations.test_mcp import tool
 from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
 
@@ -773,3 +774,48 @@ def test_a_member_key_cannot_import_a_file_over_mcp(
 
     assert refused.json()["error"]["code"] == INSUFFICIENT_SCOPE
     assert issue_import.list_jobs(WORKSPACE) == []
+
+
+def test_a_file_that_does_not_fit_under_the_issue_limit_is_refused_up_front(
+    client: TestClient, repositories: Any, bucket: str, issue_cap: Callable[[int], None]
+) -> None:
+    """The file's rows are known before anything is written, so three rows never start against two slots."""
+    issue_cap(2)
+    sign_in(client, ADMIN)
+
+    assert_room_refused(client.post(f"/api/workspaces/{WORKSPACE}/imports", json=body()), 2)
+
+    assert team_issues(repositories) == []
+    assert issue_import.list_jobs(WORKSPACE) == []
+
+
+def test_a_file_that_exactly_fits_under_the_issue_limit_imports(
+    client: TestClient, repositories: Any, bucket: str, issue_cap: Callable[[int], None]
+) -> None:
+    """Three rows take the last three slots of a workspace nothing had counted before."""
+    issue_cap(3)
+    sign_in(client, ADMIN)
+
+    job = client.post(f"/api/workspaces/{WORKSPACE}/imports", json=body()).json()
+
+    assert (job["status"], job["created_count"]) == ("completed", 3)
+    assert repositories.counters.plan_usage(WORKSPACE, "issues").used == 3
+
+
+def test_a_file_import_that_loses_its_room_stops_at_the_limit(
+    client: TestClient, repositories: Any, queued: list[tuple[str, Any]], issue_cap: Callable[[int], None]
+) -> None:
+    """A slot taken after the import started stops it at the row that no longer fits, keeping the rest."""
+    issue_cap(3)
+    sign_in(client, ADMIN)
+    started = client.post(f"/api/workspaces/{WORKSPACE}/imports", json=body()).json()
+    issue_cap(2)
+
+    issue_import.run_page(repositories, WORKSPACE, started["import_id"], 0)
+
+    job = client.get(f"/api/workspaces/{WORKSPACE}/imports/{started['import_id']}").json()
+    assert_import_stopped(repositories, job, 2, kept=2)
+    assert job["problems"][0]["row"] == 5
+    assert imported(repositories, started["import_id"], 5) is None
+    issue_import.run_page(repositories, WORKSPACE, started["import_id"], 0)
+    assert_import_stopped(repositories, job, 2, kept=2)

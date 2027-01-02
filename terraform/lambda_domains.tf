@@ -25,7 +25,7 @@ locals {
       secrets     = false
       ses         = false
       memory      = 512
-      tables      = ["issues", "relations", "activity", "counters", "subscriptions", "planning", "team_config", "comments", "attachments", "idempotency", "rate-limits"]
+      tables      = ["issues", "relations", "activity", "counters", "subscriptions", "planning", "team_config", "comments", "attachments", "idempotency", "inbox", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "api-keys"]
     }
     views = {

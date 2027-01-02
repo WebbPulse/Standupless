@@ -20,6 +20,7 @@ from typing import Any, Optional
 from fastapi import HTTPException
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common import issue_limit_notice
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.api.schemas.issues import IssueCreate
@@ -34,6 +35,8 @@ from app.common.issue_keys import display_key
 from app.common.issue_rules import not_found, require_team_member, require_team_reader, unprocessable
 from app.common.issue_templates import conflict, find_template, team_templates
 from app.common.issue_writes import create_issue
+from app.common.plan_limits import is_plan_limit, refusal_text
+from app.common.plan_usage import is_busy
 from app.common.recurrence import RecurrenceError, Rule, next_run, resolve_zone, upcoming_runs
 from app.common.team_time import timezone_of
 
@@ -296,6 +299,10 @@ def run_due(repositories: Any, row: RecurringIssue, now: datetime) -> tuple[str,
     the claim, or `paused`, and the issue created. The next run is the first
     after `now`, so a schedule that missed several runs while the sweep was down
     creates one issue and carries on.
+
+    A workspace at its issue cap skips this run and keeps the schedule going, telling
+    the schedule's creator. A run that lost to other changes is put back, so the next
+    sweep tries it again.
     """
     context = creator_context(repositories, row.workspace_id, row.created_by)
     if context is None:
@@ -322,6 +329,18 @@ def run_due(repositories: Any, row: RecurringIssue, now: datetime) -> tuple[str,
             required=False,
         )
     except HTTPException as exc:
+        if is_busy(exc):
+            repositories.team_config.claim_recurring_run(claimed, row)
+            return "skipped", None
+        if is_plan_limit(exc):
+            issue_limit_notice.tell(
+                repositories,
+                row.workspace_id,
+                row.created_by,
+                f'The recurring issue "{title}" was not created. {refusal_text(exc, "")}',
+                once_a_day=f"recurring#{row.recurring_id}",
+            )
+            return "skipped", None
         reason = CREATOR_GONE if exc.status_code in (403, 404) else CREATE_FAILED
         _pause(repositories, claimed, reason)
         return "paused", None

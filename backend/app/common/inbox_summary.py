@@ -25,6 +25,7 @@ _FIXED: dict[str, str] = {
     "export_failed": "Export failed",
     "import_ready": "Import finished",
     "import_failed": "Import failed",
+    "issue_limit_reached": "Issue limit reached",
 }
 
 _ACTED: dict[str, tuple[str, str]] = {

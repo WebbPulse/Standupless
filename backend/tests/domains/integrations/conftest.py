@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -543,3 +543,18 @@ def foreign(repositories: Any, workspace: str) -> dict[str, str]:
     for seed in AREA_SEEDS:
         rows.update(seed(repositories, OTHER_WORKSPACE, FOREIGN_TEAM))
     return {"team_id": FOREIGN_TEAM, "issue_id": FOREIGN_ISSUE, **rows}
+
+
+@pytest.fixture
+def issue_cap(monkeypatch: pytest.MonkeyPatch, workspace: str) -> Callable[[int], None]:
+    """Put Pro on sale with a free workspace holding as many unarchived issues as the test says."""
+    from app.common import plan_limits
+    from app.common.core.config import settings
+
+    def cap(limit: int) -> None:
+        """Turn the cap on at `limit`."""
+        monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+        monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+        monkeypatch.setattr(plan_limits, "PRO_ERA_FREE_ISSUES", limit)
+
+    return cap

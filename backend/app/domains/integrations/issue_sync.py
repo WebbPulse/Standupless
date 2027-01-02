@@ -39,9 +39,10 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import quote
 
+from fastapi import HTTPException
 from webbpulse.dynamodb import ConditionFailed
 
-from app.common import issue_usage
+from app.common import issue_limit_notice, issue_usage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.change_source import GITHUB
 from app.common.comment_anchors import quoted_passage
@@ -64,6 +65,7 @@ from app.common.db.dynamo.memberships import is_read_only_role
 from app.common.db.dynamo.team_config import Label
 from app.common.issue_keys import current
 from app.common.labels import github_label_names, one_per_group
+from app.common.plan_limits import is_plan_limit, refusal_text
 from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
 from app.common.triage_wake import wake_on_activity
@@ -302,6 +304,29 @@ def _record(repositories: Repositories, issue: Issue, field: str, before: Any, a
     )
 
 
+def _forget_unwritten(repositories: Repositories, sync: IssueSync) -> None:
+    """Drop the claim on a GitHub issue whose mirror was never written, keeping one whose issue is in the trash."""
+    if repositories.issues.get(sync.workspace_id, sync.issue_id, include_deleted=True) is None:
+        repositories.github.delete_issue_sync(sync.workspace_id, sync.issue_id)
+
+
+def _left_on_github(repositories: Repositories, config: TeamSync, refusal: HTTPException) -> None:
+    """Tell whoever linked the repository, once a day, that its new issues no longer fit in the workspace.
+
+    The delivery is not retried. Nothing is lost, since the issue is still on
+    GitHub and an import of the repository brings it in once there is room.
+    """
+    _log.info("Left a GitHub issue out at the issue limit.", extra={"event": "integrations.sync.issue_limit"})
+    issue_limit_notice.tell(
+        repositories,
+        config.workspace_id,
+        config.created_by,
+        f"New GitHub issues in {config.full_name} are not being added. {refusal_text(refusal, '')} "
+        "They are still on GitHub, and importing the repository adds them once there is room.",
+        once_a_day=f"github#{config.repository_id}",
+    )
+
+
 def import_issue(
     repositories: Repositories,
     workspace_id: str,
@@ -314,6 +339,9 @@ def import_issue(
     the stream record the create raises already finds the issue synced and writes
     nothing back, and a redelivery finds the pointer and stops. A redelivery after
     a crash between the claim and the create finishes the create under the same id.
+
+    A workspace at its issue cap takes nothing and keeps no claim, so a later import
+    of the repository starts clean.
     """
     number = int(github_issue.get("number") or 0)
     if not number:
@@ -337,6 +365,16 @@ def import_issue(
     snapshot = github_snapshot(github_issue)
     status = _status_for_new_issue(statuses, snapshot["state"], snapshot["state_reason"])
     if status is None:
+        return None
+
+    try:
+        capped = issue_usage.require_room(repositories, workspace_id)
+    except HTTPException as exc:
+        if not is_plan_limit(exc):
+            raise
+        if existing is not None:
+            _forget_unwritten(repositories, existing)
+        _left_on_github(repositories, config, exc)
         return None
 
     sync = existing
@@ -379,7 +417,14 @@ def import_issue(
         created_by=created_by,
     )
     apply_sla(repositories, None, issue)
-    issue_usage.create(repositories, issue)
+    try:
+        issue_usage.create(repositories, issue, capped=capped)
+    except HTTPException as exc:
+        if not is_plan_limit(exc):
+            raise
+        _forget_unwritten(repositories, sync)
+        _left_on_github(repositories, config, exc)
+        return None
     repositories.activity.record(
         build_activity(workspace_id, config.team_id, issue.issue_id, created_by, "created", actor_kind="github")
     )
