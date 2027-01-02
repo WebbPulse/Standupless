@@ -8,6 +8,7 @@ counted while the switch is off or the plan has no cap.
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from typing import Any, Iterator
 
@@ -20,6 +21,7 @@ from app.common import issue_usage, plan_limits, plan_usage
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from app.common.core.config import settings
+from app.common.db.dynamo import counters
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.counters import CounterRepository, PlanUsage
 from app.common.db.dynamo.issues import Issue, IssueRepository, new_issue_id
@@ -94,6 +96,19 @@ def used(repositories: Any, workspace: str) -> int:
     return current.used
 
 
+def old_row(
+    repositories: Any,
+    workspace: str,
+    monkeypatch: pytest.MonkeyPatch,
+    count: int,
+    age: int = 2 * plan_usage.RECOUNT_SECONDS,
+) -> None:
+    """Leave a count behind from `age` seconds ago, two days unless told, as an earlier capped spell would."""
+    with monkeypatch.context() as patched:
+        patched.setattr(counters.time, "time", lambda: time.time_ns() / 1e9 - age)
+        assert repositories.counters.seed_plan_usage(workspace, IssueResource.ISSUES.value, count, 0)
+
+
 def post(client: TestClient, workspace: str, path: str = "", **payload: Any) -> Any:
     """Post to the workspace's issues, or to one issue's action."""
     body = payload if path else {"team_id": TEAM, "title": "One more", **payload}
@@ -147,10 +162,10 @@ def test_an_empty_workspace_creates_its_first_issue(signed_in: TestClient, repos
 
 
 def test_a_count_that_drifted_high_heals_instead_of_refusing(
-    signed_in: TestClient, repositories: Any, capped: str
+    signed_in: TestClient, repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The recount before a refusal finds the room a wrong row hid."""
-    repositories.counters.seed_plan_usage(capped, IssueResource.ISSUES.value, LIMIT + 5, 0)
+    old_row(repositories, capped, monkeypatch, LIMIT + 5, age=60)
 
     create_issue(signed_in, capped)
 
@@ -162,10 +177,62 @@ def test_a_count_left_idle_is_recounted_before_it_lets_one_in(
 ) -> None:
     """A low row from an earlier capped spell cannot let the workspace past its limit."""
     fill(repositories, capped, LIMIT)
-    repositories.counters.seed_plan_usage(capped, IssueResource.ISSUES.value, 0, 0)
-    monkeypatch.setattr(plan_usage, "IDLE_SECONDS", -1)
+    old_row(repositories, capped, monkeypatch, 0)
 
     assert_refused(post(signed_in, capped))
+
+
+@pytest.mark.parametrize("give_up", ["archive", "delete"])
+def test_giving_up_an_issue_does_not_make_an_old_low_count_look_fresh(
+    signed_in: TestClient, repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch, give_up: str
+) -> None:
+    """Freeing a slot moves an old row without recounting it, so the next create still recounts first."""
+    issues = fill(repositories, capped, LIMIT + 2)
+    old_row(repositories, capped, monkeypatch, 1)
+
+    if give_up == "archive":
+        assert post(signed_in, capped, f"/{issues[0].issue_id}/archive").status_code == 200
+    else:
+        issue_usage.soft_delete(repositories, issues[0], OWNER, utc_now())
+    moved = row(repositories, capped)
+    assert moved is not None and moved.used == 0
+
+    assert_refused(post(signed_in, capped))
+    assert used(repositories, capped) == LIMIT + 1
+
+
+def test_refusals_in_a_row_count_the_issues_once(
+    signed_in: TestClient, repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full workspace that keeps being asked reads its issues once, not once per refusal."""
+    fill(repositories, capped, LIMIT)
+    counted: list[str] = []
+    original = IssueRepository.count_live
+
+    def counting(self: IssueRepository, workspace_id: str) -> int:
+        """Count as before, noting each time."""
+        counted.append(workspace_id)
+        return original(self, workspace_id)
+
+    monkeypatch.setattr(IssueRepository, "count_live", counting)
+    for _ in range(3):
+        assert_refused(post(signed_in, capped))
+
+    assert counted == [capped]
+
+
+def test_a_recount_overtaken_every_time_lets_nothing_in(
+    repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old row that other writes keep moving answers a retryable conflict, never a create on its word."""
+    fill(repositories, capped, LIMIT)
+    old_row(repositories, capped, monkeypatch, 0)
+    monkeypatch.setattr(CounterRepository, "reconcile_plan_usage", lambda *args, **kwargs: False)
+
+    with pytest.raises(HTTPException) as caught:
+        issue_usage.require_room(repositories, capped)
+
+    assert plan_usage.is_busy(caught.value)
 
 
 def test_two_creates_racing_for_the_last_slot_land_exactly_one(
@@ -270,7 +337,7 @@ def test_removing_a_row_for_good_frees_its_slot_once(repositories: Any, capped: 
 def test_a_contended_count_never_blocks_an_archive(
     repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When the count cannot be moved the issue is still archived, and the count heals at the next refusal."""
+    """When the count cannot be moved the issue is still archived, and the next create counts again."""
     issue = fill(repositories, capped, LIMIT)[0]
     plan_usage.usage(repositories, capped, IssueResource.ISSUES)
 
@@ -282,7 +349,7 @@ def test_a_contended_count_never_blocks_an_archive(
         patched.setattr(issue_usage, "commit", always_busy)
         archived = issue_usage.archive(repositories, issue, utc_now(), actor_id=OWNER)
     assert archived is not None and archived.archived_at is not None
-    assert used(repositories, capped) == LIMIT
+    assert row(repositories, capped) is None
 
     issue_usage.create(repositories, issue.model_copy(update={"issue_id": new_issue_id(), "key": "ABC-77"}))
     assert used(repositories, capped) == LIMIT
@@ -406,6 +473,45 @@ def test_moving_to_an_uncapped_plan_forgets_the_count(signed_in: TestClient, rep
 def test_a_change_that_leaves_the_cap_in_place_keeps_the_count(repositories: Any, capped: str) -> None:
     """A billing event on a workspace still on the free plan does not throw its count away."""
     plan_usage.usage(repositories, capped, IssueResource.ISSUES)
-    issue_usage.clear_when_uncapped(repositories, repositories.workspaces.get(capped))
-    issue_usage.clear_when_uncapped(repositories, None)
+    workspace = repositories.workspaces.get(capped)
+    issue_usage.clear_on_plan_change(repositories, workspace, workspace)
+    issue_usage.clear_on_plan_change(repositories, workspace, None)
     assert used(repositories, capped) == 0
+
+
+def test_coming_back_to_the_cap_forgets_a_count_that_outlived_the_first_clear(
+    signed_in: TestClient, repositories: Any, capped: str
+) -> None:
+    """A row a create under way wrote just after the upgrade is dropped on the way back down."""
+    grant_comp_plan.grant(repositories, "acme", plan="business", reason="Design partner", dry_run=False)
+    repositories.counters.seed_plan_usage(capped, IssueResource.ISSUES.value, 0, 0)
+    fill(repositories, capped, LIMIT)
+
+    grant_comp_plan.revoke(repositories, "acme", dry_run=False)
+
+    assert row(repositories, capped) is None
+    assert_refused(post(signed_in, capped))
+
+
+def test_a_comp_granted_where_the_switch_is_off_still_forgets_the_count(
+    signed_in: TestClient, repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The comp script may run without the switch the app has, and must not leave a low count behind."""
+    create_issue(signed_in, capped)
+    with monkeypatch.context() as patched:
+        patched.setattr(settings, "BILLING_PRO_ENABLED", False)
+        grant_comp_plan.grant(repositories, "acme", plan="business", reason="Design partner", dry_run=False)
+    assert row(repositories, capped) is None
+
+
+def test_a_count_from_before_a_comp_ran_out_is_recounted(
+    signed_in: TestClient, repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A grant that ends by its date writes nothing, so a count taken during it is not trusted after it."""
+    fill(repositories, capped, LIMIT)
+    old_row(repositories, capped, monkeypatch, 0, age=3600)
+    repositories.workspaces.set_comp_grant(
+        capped, plan="business", reason="Trial", expires_at=utc_now() - timedelta(minutes=5)
+    )
+
+    assert_refused(post(signed_in, capped))

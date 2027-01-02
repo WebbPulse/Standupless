@@ -30,6 +30,7 @@ from __future__ import annotations
 import random
 import time
 from dataclasses import dataclass
+from datetime import timezone
 from typing import Any, Mapping, Sequence
 
 from fastapi import HTTPException, status
@@ -62,12 +63,17 @@ ATTEMPTS = 4
 SETTLE_SECONDS = 5
 """How long a usage row counted from an index must sit unchanged before a recount may replace it."""
 
-IDLE_SECONDS = 24 * 60 * 60
-"""How long an issue count may sit unchanged before the next issue added recounts it first.
+RECOUNT_SECONDS = 24 * 60 * 60
+"""How long an issue count may go without a recount before the next issue added recounts it first.
 
 Issues are not counted while nothing caps them, so a row left from an earlier
-capped spell can read low, which no refusal would ever correct.
+capped spell can read low, which no refusal would ever correct. The age is that of
+the last recount, not of the last change, so an archive cannot make such a row look
+fresh.
 """
+
+RECOUNT_PAUSE_SECONDS = 10
+"""How long a refusal trusts an issue count just taken, so refusals in a row do not each read every issue."""
 
 INDEX_COUNTED: frozenset[CountedResource] = frozenset({LimitedResource.API_KEYS})
 """Resources whose recount reads a global secondary index, which can lag a write just made."""
@@ -148,8 +154,9 @@ def reconcile(
     used, guests = count(repositories, workspace_id, resource)
     counters = repositories.counters
     if counters.reconcile_plan_usage(workspace_id, resource.value, seen, used, guests):
+        now = int(time.time())
         return PlanUsage(
-            used=max(0, used), guests=max(0, guests), version=seen.version + 1, changed_at=int(time.time())
+            used=max(0, used), guests=max(0, guests), version=seen.version + 1, changed_at=now, counted_at=now
         )
     return counters.plan_usage(workspace_id, resource.value)
 
@@ -159,14 +166,44 @@ def _ceiling(workspace: Workspace | None, resource: CountedResource) -> int | No
     return issue_limit_of(workspace) if isinstance(resource, IssueResource) else limit_for(workspace, resource)
 
 
-def _refuse(
-    workspace: Workspace | None, resource: CountedResource, limit: int, used: int, adding: int
-) -> HTTPException:
-    """The plan's 403 for `adding` more of `resource` on top of the `used` it holds."""
-    if isinstance(resource, IssueResource):
-        return issue_limit_reached(workspace, limit, used, adding)
-    check_limit(workspace, resource, limit)
-    return busy()
+def _recount_due(workspace: Workspace | None, current: PlanUsage) -> bool:
+    """Whether an issue count is too old to let another issue in on its word.
+
+    A comp grant that ran out writes nothing when it ends, so a count from before
+    that moment missed whatever was added under the grant.
+    """
+    if time.time() - current.counted_at > RECOUNT_SECONDS:
+        return True
+    expires = workspace.comp_expires_at if workspace is not None else None
+    if workspace is None or expires is None or workspace.comp_active():
+        return False
+    ended = expires if expires.tzinfo is not None else expires.replace(tzinfo=timezone.utc)
+    return current.counted_at < int(ended.timestamp())
+
+
+def _issue_room(
+    repositories: Repositories,
+    workspace: Workspace | None,
+    workspace_id: str,
+    resource: IssueResource,
+    current: PlanUsage,
+    adding: int,
+    limit: int,
+) -> PlanUsage:
+    """The issue count once `adding` more is known to fit, recounting an overdue one and before most refusals.
+
+    A refusal stands without a recount when one landed moments ago. Answers a 409
+    when other writes overtake every recount of an overdue count.
+    """
+    for _ in range(ATTEMPTS):
+        due = _recount_due(workspace, current)
+        if not due and current.used + adding <= limit:
+            return current
+        if not due and time.time() - current.counted_at < RECOUNT_PAUSE_SECONDS:
+            raise issue_limit_reached(workspace, limit, current.used, adding)
+        fresh = reconcile(repositories, workspace_id, resource, current)
+        current = fresh if fresh is not None else usage(repositories, workspace_id, resource)
+    raise busy()
 
 
 def _room(
@@ -181,13 +218,15 @@ def _room(
     limit = _ceiling(workspace, resource)
     if limit is None:
         return current
-    idle = isinstance(resource, IssueResource) and time.time() - current.changed_at > IDLE_SECONDS
-    if not idle and current.used + adding <= limit:
+    if isinstance(resource, IssueResource):
+        return _issue_room(repositories, workspace, workspace_id, resource, current, adding, limit)
+    if current.used + adding <= limit:
         return current
     fresh = reconcile(repositories, workspace_id, resource, current)
     if fresh is not None and fresh.used + adding <= limit:
         return fresh
-    raise _refuse(workspace, resource, limit, (fresh or current).used, adding)
+    check_limit(workspace, resource, limit)
+    raise busy()
 
 
 def ensure_room(repositories: Repositories, workspace_id: str, resource: CountedResource, adding: int = 1) -> None:

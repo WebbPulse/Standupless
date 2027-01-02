@@ -10,7 +10,7 @@ The count row needs no backfill. A workspace that has none gets it from a strong
 consistent count of its own issues the first time it adds one, so the cap starts
 from what the workspace really holds. Giving room back never depends on the count:
 with no row there is nothing to move, and when the row stays contended the issue is
-still archived or deleted and the next refusal recounts.
+still archived or deleted and the row is dropped, so the next create counts again.
 
 `tests/common/test_issue_usage_guard.py` holds that nothing else calls these
 repository writes directly.
@@ -62,14 +62,20 @@ def require_room(repositories: Repositories, workspace_id: str, adding: int = 1)
     return True
 
 
-def clear_when_uncapped(repositories: Repositories, workspace: Workspace | None) -> None:
-    """Forget the count of a workspace whose plan no longer caps its issues, so a later cap starts from a fresh one.
+def clear_on_plan_change(repositories: Repositories, before: Workspace, after: Workspace | None) -> None:
+    """Forget the issue count when a plan change lifts the cap or brings it back, so a cap starts from a fresh one.
 
     Nothing is counted on an uncapped plan, so a kept row would read low by the time
-    the workspace came back to a capped one.
+    the workspace came back to a capped one. Clearing on the way back as well covers a
+    row that a create already under way wrote after the first clear. The switch is not
+    asked, since a script may run without it while the app has it on; with it off
+    nothing is capped, so any row is dropped.
     """
-    if settings.pro_on_sale and workspace is not None and issue_limit_of(workspace) is None:
-        repositories.counters.clear_plan_usage(workspace.id, IssueResource.ISSUES.value)
+    if after is None:
+        return
+    limit = issue_limit_of(after)
+    if limit is None or issue_limit_of(before) != limit:
+        repositories.counters.clear_plan_usage(after.id, IssueResource.ISSUES.value)
 
 
 def create(repositories: Repositories, issue: Issue, *, capped: bool | None = None) -> Issue:
@@ -205,7 +211,9 @@ def _free(
     except HTTPException as exc:
         if exc.status_code != status.HTTP_409_CONFLICT:
             raise
-        return plain()
+        freed = plain()
+        repositories.counters.clear_plan_usage(issue.workspace_id, IssueResource.ISSUES.value)
+        return freed
     return _stored(repositories, issue)
 
 

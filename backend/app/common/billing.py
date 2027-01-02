@@ -282,7 +282,9 @@ def _sync_subscription(
     customer_id = _object_id(subscription.get("customer"))
     if customer_id and customer_id != workspace.stripe_customer_id:
         changes["stripe_customer_id"] = customer_id
-    issue_usage.clear_when_uncapped(repositories, repositories.workspaces.set_billing(workspace.id, **changes))
+    updated = repositories.workspaces.set_billing(workspace.id, **changes)
+    if settings.pro_on_sale:
+        issue_usage.clear_on_plan_change(repositories, workspace, updated)
     if changes["plan"] != workspace.plan:
         from app.common import audit
 
