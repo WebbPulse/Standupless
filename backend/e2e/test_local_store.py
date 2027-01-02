@@ -4,12 +4,14 @@ The `local_store` flag is off by default, so every page here turns it on before 
 the app's own code runs. The store itself is unit tested; these cases prove the parts
 that need a browser, IndexedDB and the deployed API together:
 
+- a change made in another session reaches IndexedDB within two seconds while the
+  realtime socket is up (STUP-1151);
 - losing access to a private team purges its rows on the next pull (STUP-1151);
 - a status changed in a list shows while its PATCH is still unanswered (STUP-1152).
 
-The access case runs only on the local stack, because private teams need the Business plan
-and only there does the comp grant script reach the stage's table. How fast another
-session's change reaches the store is not covered here yet (STUP-1151).
+The realtime case skips on a stage without a WebSocket API, such as the local stack. The
+access case runs only on the local stack, because private teams need the Business plan and
+only there does the comp grant script reach the stage's table.
 
 Each case creates its own workspace through the product's routes and schedules it for
 deletion afterwards. In the access case an agent takes over the private team, because a
@@ -24,10 +26,12 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
@@ -53,8 +57,32 @@ STARTED_CATEGORY: Final = "started"
 POLL_INTERVAL_MS: Final = 100
 """How often the page re-reads IndexedDB while waiting for the store."""
 
-SETUP_SCRIPT: Final = "localStorage.setItem('standupless.flags.local_store', 'on');"
-"""Turns the local store on before the app loads."""
+REALTIME_BUDGET_SECONDS: Final = 2.0
+"""How long another session's change may take, by the median rename, to reach the store."""
+
+TIMED_RENAMES: Final = 5
+"""How many renames are timed, an odd number so one slow start does not decide the median."""
+
+SETUP_SCRIPT: Final = """
+(() => {
+  localStorage.setItem('standupless.flags.local_store', 'on');
+  const NativeWebSocket = globalThis.WebSocket;
+  globalThis.__openSockets = 0;
+  globalThis.WebSocket = class extends NativeWebSocket {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('open', () => {
+        globalThis.__openSockets += 1;
+        this.addEventListener('close', () => { globalThis.__openSockets -= 1; });
+      });
+    }
+  };
+})();
+"""
+"""Turns the local store on and counts the page's open sockets, before the app loads."""
+
+SOCKET_OPEN_SCRIPT: Final = "() => globalThis.__openSockets > 0"
+"""True while the page holds an open socket."""
 
 STORE_SNAPSHOT_SCRIPT: Final = """
 async (workspaceId) => {
@@ -454,6 +482,78 @@ def _open_list(page: Page, workspace: SeededWorkspace, team_ids: list[str], issu
     held = {"teamIds": team_ids, "titles": {issue.issue_id: issue.title for issue in issues}}
     _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, held)
     _row(page, workspace.issue).get_by_text(workspace.issue.title, exact=True).wait_for(state="visible")
+
+
+def _rename(api: Any, workspace: SeededWorkspace, title: str) -> dict[str, object]:
+    """Rename the seeded issue from the API session, which is not the page's.
+
+    Args:
+        api: The signed-in API client.
+        workspace: The seeded workspace.
+        title: The new title.
+
+    Returns:
+        The argument of the store check that holds once the new title is stored.
+    """
+    path = f"{workspace.base}/issues/{workspace.issue.issue_id}"
+    _json_object(api.patch(path, json={"title": title}), "renaming the issue")
+    return {"teamIds": [workspace.team_id], "titles": {workspace.issue.issue_id: title}}
+
+
+def _wait_for_rename(
+    page: Page, workspace: SeededWorkspace, renamed: dict[str, object], label: str, samples: list[float]
+) -> None:
+    """Wait until a rename is stored, or fail saying which one was lost and what came before it.
+
+    Args:
+        page: The page whose origin holds the store.
+        workspace: The seeded workspace.
+        renamed: The store check's argument, from `_rename`.
+        label: What to call the rename in the failure.
+        samples: The seconds each earlier timed rename took.
+    """
+    try:
+        _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, renamed)
+    except PlaywrightTimeoutError:
+        socket = "open" if page.evaluate(SOCKET_OPEN_SCRIPT) else "closed"
+        pytest.fail(f"{label} never reached the store; the realtime socket is {socket}; earlier seconds: {samples}")
+
+
+def test_another_sessions_change_reaches_the_store_within_two_seconds(
+    api: Any,
+    e2e_env: Any,
+    store_page: Page,
+    workspace: SeededWorkspace,
+) -> None:
+    """Renames made in another session reach IndexedDB within two seconds by the median.
+
+    A first rename only warms the path, because the store also pulls when the socket
+    connects. The timed renames are the proof: each is timed from its answered PATCH until
+    the store holds the new title.
+
+    Args:
+        api: The signed-in API client, a session other than the page's.
+        e2e_env: The run's environment.
+        store_page: The signed-in page.
+        workspace: The seeded workspace.
+    """
+    if not str(e2e_env.api_base_url).startswith("https://api."):
+        pytest.skip("this stage's web build has no WebSocket API to connect to")
+    page = store_page
+    _open_list(page, workspace, [workspace.team_id], [workspace.issue])
+    page.wait_for_function(SOCKET_OPEN_SCRIPT)
+    samples: list[float] = []
+    _wait_for_rename(page, workspace, _rename(api, workspace, "Renamed to warm up"), "the warm-up rename", samples)
+
+    for number in range(1, TIMED_RENAMES + 1):
+        assert page.evaluate(SOCKET_OPEN_SCRIPT), f"the realtime socket closed before rename {number}: {samples}"
+        renamed = _rename(api, workspace, f"Renamed {number}")
+        answered = time.monotonic()
+        _wait_for_rename(page, workspace, renamed, f"rename {number} of {TIMED_RENAMES}", samples)
+        samples.append(round(time.monotonic() - answered, 2))
+
+    _row(page, workspace.issue).get_by_text(f"Renamed {TIMED_RENAMES}", exact=True).wait_for(state="visible")
+    assert median(samples) <= REALTIME_BUDGET_SECONDS, f"seconds from each rename to the store: {samples}"
 
 
 def test_losing_a_private_team_purges_its_rows_on_the_next_pull(
