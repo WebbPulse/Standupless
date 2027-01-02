@@ -6842,6 +6842,44 @@ export interface OncallTimelineRead {
   overrides: OncallTimelineSpan[];
 }
 
+/** Whom an escalation step notifies: an on-call schedule of the team, or a person by user id. */
+export interface EscalationTarget {
+  kind: 'schedule' | 'user';
+  id: string;
+}
+
+/** One step of an escalation policy: whom to notify, and the minutes to wait for an acknowledgement. */
+export interface EscalationStep {
+  targets: EscalationTarget[];
+  delay_minutes: number;
+}
+
+/** One escalation policy; its steps run in order, then `repeat` more times. */
+export interface EscalationPolicyRead {
+  id: string;
+  team_id: string;
+  name: string;
+  description: string;
+  steps: EscalationStep[];
+  repeat: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Every escalation policy of a team, oldest first. */
+export interface EscalationPolicyListRead {
+  escalation_policies: EscalationPolicyRead[];
+}
+
+/** The body an escalation policy create takes, and a patch that replaces every field. */
+export interface EscalationPolicyBody {
+  name: string;
+  description: string;
+  steps: EscalationStep[];
+  repeat: number;
+}
+
 /** How a saved view is displayed. `kind` stays fixed; this may change. */
 export type ViewLayout = 'list' | 'board';
 
