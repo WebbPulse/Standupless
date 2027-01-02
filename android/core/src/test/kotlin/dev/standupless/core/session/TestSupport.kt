@@ -4,6 +4,8 @@ import dev.standupless.api.RefreshAnswer
 import dev.standupless.api.RefreshToken
 import dev.standupless.api.SessionService
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.time.Duration
@@ -57,6 +59,21 @@ internal class FakeKeys : SessionKeys {
         val generator = KeyGenerator.getInstance("AES")
         generator.init(256)
         return generator.generateKey().also { created -> key = created }
+    }
+}
+
+/** Counts the refreshes that keep the app running. */
+internal class FakeGuard : RefreshGuard {
+    private val holds: AtomicInteger = AtomicInteger()
+
+    /** How many refreshes keep the app running now. */
+    val held: Int
+        get() = holds.get()
+
+    override fun hold(): AutoCloseable {
+        holds.incrementAndGet()
+        val isHeld = AtomicBoolean(true)
+        return AutoCloseable { if (isHeld.getAndSet(false)) holds.decrementAndGet() }
     }
 }
 

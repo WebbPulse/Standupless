@@ -259,6 +259,7 @@ class SessionManagerTest {
     private fun manager(server: FakeServer): SessionManager = SessionManager(
         ApiServer.fromOrigin("https://api.example.com"),
         KeystoreSessionVault(file, keys),
+        FakeGuard(),
         server,
     )
 

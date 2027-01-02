@@ -22,11 +22,13 @@ import kotlinx.coroutines.withContext
  *
  * @param server the API that sessions belong to.
  * @param vault where the session is kept between launches.
+ * @param guard keeps the app running while a refresh is under way.
  * @param service refreshes and ends sessions on the server.
  */
 public class SessionManager(
     private val server: ApiServer,
     private val vault: SessionVault,
+    private val guard: RefreshGuard,
     private val service: SessionService = SessionApi(server),
 ) {
     private val changes: Mutex = Mutex()
@@ -80,7 +82,7 @@ public class SessionManager(
      */
     private fun open(session: StoredSession, accessToken: String?): SignedInSession {
         val store =
-            SessionStore(session, accessToken, service, vault) {
+            SessionStore(session, accessToken, service, vault, guard) {
                 active.update { current -> current?.takeUnless { it.id == session.id } }
             }
         val api = StanduplessApi(server, session.id, store)
