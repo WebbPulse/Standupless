@@ -21,6 +21,15 @@ locals {
     ))
   }
 
+  backend_integrations_forbidden_write_tables = ["users", "share-tokens", "memberships", "invites", "workspaces"]
+
+  backend_role_forbidden_writes = {
+    for role, names in local.backend_role_integrations_functions : role => length(names) == 0 ? [] : sort(setintersection(
+      concat(local.backend_role_write_tables[role], local.backend_identity_write_tables[role]),
+      local.backend_integrations_forbidden_write_tables,
+    ))
+  }
+
   backend_role_read_tables = {
     for role, names in local.backend_role_functions : role => sort(setsubtract(
       flatten([for name in names : local.lambda_domain_catalog[name].read_tables]),
@@ -351,8 +360,8 @@ resource "aws_iam_policy" "backend_runtime" {
 
   lifecycle {
     precondition {
-      condition     = length(local.backend_role_integrations_functions[each.key]) == 0 || !contains(local.backend_role_write_tables[each.key], "users")
-      error_message = "The ${each.key} role of the lambda-api backend runs integrations code (${join(", ", local.backend_role_integrations_functions[each.key])}) and would be granted write on the users table. Integrations code reads users only; route a users write through a dedicated function such as workspaces-agents-consumer instead (STUP-993)."
+      condition     = length(local.backend_role_forbidden_writes[each.key]) == 0
+      error_message = "The ${each.key} role of the lambda-api backend runs integrations code (${join(", ", local.backend_role_integrations_functions[each.key])}) and would be granted write on ${join(", ", local.backend_role_forbidden_writes[each.key])}. Code that talks to outside services must not write accounts, membership or share links; route the write through a function whose role runs no integrations code instead (STUP-993, STUP-1208)."
     }
   }
 }
