@@ -2417,14 +2417,15 @@ class PlanningRepository:
         return as_initiative(item)
 
     def list_initiatives(
-        self, workspace_id: str, *, max_items: int = 1000, consistent: bool = False
+        self, workspace_id: str, *, max_items: int | None = 1000, consistent: bool = False
     ) -> list[Initiative]:
         """Every initiative of the workspace, by target date ascending, undated last.
 
         A bounded set a workspace plans by hand, read whole as projects are. The
         list route pages `workspace_id-initiative_order-index` through
         `page_initiatives` instead once the initiative order backfill has run.
-        `consistent` reads strongly consistently.
+        `consistent` reads strongly consistently. Ids sort oldest first, so reading at
+        most `max_items` drops the newest past it; `None` reads every one.
         """
         if not workspace_id:
             return []

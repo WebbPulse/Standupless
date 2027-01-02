@@ -33,7 +33,7 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from webbpulse.dynamodb import ConditionFailed, Repository
@@ -138,8 +138,6 @@ STOPWORDS = frozenset(
 """Common English words at or above `MIN_TERM_LENGTH` that would post against most issues, never posted whole."""
 
 _SPLIT = re.compile(r"[^a-z0-9]+")
-
-Row = TypeVar("Row")
 
 PostingMatch = Callable[[list[list[str]]], Iterator[str]]
 """Posting ids matching every clause in one slot, newest first, read lazily."""
@@ -497,40 +495,6 @@ def split_document_doc(doc: str) -> tuple[str, str, str] | None:
     if len(parts) != 3 or not all(parts):
         return None
     return parts[0], parts[1], parts[2]
-
-
-def take_posted(
-    matches: Iterator[str],
-    limit: int,
-    fetch: Callable[[list[str]], dict[str, Row]],
-    keep: Callable[[Row], bool],
-    skip: frozenset[str] = frozenset(),
-) -> list[tuple[str, Row]]:
-    """Fetch matched rows until `limit` are kept, never more than the shortfall at once.
-
-    A posting whose row is gone, one in `skip`, or one `keep` turns away is passed
-    over and the next match is fetched in its place, so reads follow the hits
-    rather than the slot's size.
-
-    Args:
-        matches: Posting ids, newest first.
-        limit: The most rows to answer.
-        fetch: Reads a batch of posting ids, answering the rows found by posting id.
-        keep: Whether one fetched row belongs among the hits.
-        skip: Posting ids already answered elsewhere, never fetched again.
-
-    Returns:
-        Each kept posting id with its row, in posting order.
-    """
-    wanted = (doc for doc in matches if doc not in skip)
-    hits: list[tuple[str, Row]] = []
-    while len(hits) < limit:
-        batch = [doc for _, doc in zip(range(limit - len(hits)), wanted)]
-        if not batch:
-            break
-        found = fetch(batch)
-        hits.extend((doc, found[doc]) for doc in batch if doc in found and keep(found[doc]))
-    return hits
 
 
 def legacy_terms(image: Mapping[str, Any]) -> set[str]:

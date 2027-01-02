@@ -13,7 +13,10 @@ so the key an issue had in the tool it came from still finds it.
 
 Search is not paged. It caps at `limit`, which a kind tab grows as its list end
 nears view; a cursor over an intersection of posting lists is a post-MVP decision
-alongside the OpenSearch one.
+alongside the OpenSearch one. Asking again with a larger `limit` answers the same
+order further down, every hit once, because ties on edit time are settled by id. A
+row edited in between moves to the top of its group, as the new answer replaces the
+old one.
 
 A query matches its last word as a prefix and every other word whole, as
 `SearchQuery` reads it: the prefix is answered by the word posted whole or by
@@ -31,9 +34,12 @@ Comments are posted in the same partitions under `c:` prefixed terms, so a
 comment search is the same merge join over the same teams, and a hit is shown
 only when its issue still exists in a team the caller sees. Comments on documents
 sit in the workspace's `DOCUMENT_COMMENTS` slot and are answered alongside
-document hits, each checked against the parents the caller reads. Projects and
-initiatives are few per workspace, so they are matched in memory against one
-read of each, the same read the documents search already makes, with the
+document hits, each checked against the parents the caller reads.
+
+Projects, initiatives and documents are ranked by last edit, which postings do not
+hold, so `ids_to_rank` decides per kind: up to `RANKED_MATCHES_MAX` matches are all
+fetched and ranked, and beyond that, or while the planning postings are not whole,
+they are matched in memory against one shared read of every row. Both apply the
 visibility the project and initiative reads apply: a project is visible through
 any one of its teams and initiatives are hidden from guests.
 
@@ -60,10 +66,10 @@ from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.planning import Initiative, Project
 from app.common.db.dynamo.search_index import (
     DOCUMENT_COMMENTS,
-    INITIATIVE_NAME,
+    DOCUMENT_OWN,
+    DOCUMENT_PARENT,
     INITIATIVE_TEXT,
     PLANNING,
-    PROJECT_NAME,
     PROJECT_TEXT,
     RECENT_ROWS_MAX,
     RECENT_WINDOW,
@@ -71,10 +77,8 @@ from app.common.db.dynamo.search_index import (
     SearchQuery,
     comment_term,
     parse_query,
-    planning_clauses,
     ref_term,
     split_comment_doc,
-    take_posted,
     truncate_body,
 )
 from app.common.db.dynamo.team_config import Status
@@ -92,6 +96,7 @@ from app.common.issue_move import find_issue_by_number
 from app.common.issue_privacy import can_see_issue
 from app.common.issue_rules import TRIAGE_STATUS_CATEGORY, TRIAGE_STATUS_ID, TRIAGE_STATUS_NAME
 from app.common.planning_rules import can_see_initiative, visible_project_teams
+from app.common.search_ranking import ids_to_rank
 from app.common.similar_issues import DEFAULT_LIMIT as SIMILAR_DEFAULT_LIMIT
 from app.common.similar_issues import MAX_LIMIT as SIMILAR_MAX_LIMIT
 from app.common.similar_issues import SimilarIssue, find_similar
@@ -132,28 +137,7 @@ class _Updated(Protocol):
         ...
 
 
-class _Named(Protocol):
-    """A planning row search matches on its name and description."""
-
-    @property
-    def planning_key(self) -> str:
-        """The row's sort key, which tells it from every other row."""
-        ...
-
-    @property
-    def name(self) -> str:
-        """The row's name."""
-        ...
-
-    @property
-    def description(self) -> str | None:
-        """The row's description, when it has one."""
-        ...
-
-
 Read = TypeVar("Read", bound=_Updated)
-
-Named = TypeVar("Named", bound=_Named)
 
 KEY_PATTERN = re.compile(rf"^([A-Za-z][A-Za-z0-9]{{1,5}})-({KEY_NUMBER})$")
 """What counts as an issue key typed into the search box.
@@ -424,14 +408,15 @@ def _document_hits(
 
     A search narrowed to one team skips them, since a document belongs to a
     project or an initiative rather than a team, and a key without the projects
-    scope never sees them. With `posted`, they come from their postings, each
-    checked against the parents read for the hits.
+    scope never sees them. With `posted` and few enough matches to rank, they come
+    from their postings, each checked against the parents read for the hits.
     """
     if team_id or not _reads_projects(context):
         return []
-    if posted is not None:
-        match, parents = posted
-        return search_posted_documents(repositories, context, query, limit, match, parents)
+    match, parents = posted if posted is not None else (None, None)
+    docs = ids_to_rank("documents", match, query, DOCUMENT_OWN, DOCUMENT_PARENT)
+    if docs is not None and parents is not None:
+        return search_posted_documents(repositories, context, query, limit, docs, parents)
     return search_documents(repositories, context, query, limit, rows)
 
 
@@ -472,51 +457,14 @@ def _initiative_read(initiative: Initiative) -> SearchInitiativeRead:
     )
 
 
-def _name_ranked(hits: list[tuple[Read, bool]], limit: int) -> list[Read]:
-    """Hits with name matches first, then the most recently updated, at most `limit`."""
-    hits.sort(key=lambda hit: (not hit[1], -hit[0].updated_at.timestamp()))
-    return [read for read, _ in hits[:limit]]
+def _name_ranked(hits: list[tuple[Read, bool, str]], limit: int) -> list[Read]:
+    """Hits with name matches first, then the most recently updated, then the newest id, at most `limit`.
 
-
-def _named_posted(
-    match: PostingMatch,
-    query: SearchQuery,
-    limit: int,
-    namespaces: tuple[str, str],
-    fetch: Callable[[list[str]], dict[str, Named]],
-    keep: Callable[[Named], bool],
-    recent: list[Named],
-) -> list[Named]:
-    """Rows matching the query from their postings: name matches walked first, the description to fill the page.
-
-    Each fetched row is checked against its current text as well as `keep`, so a
-    stale posting never answers, and reads grow with the hits rather than the
-    workspace's rows. `recent` holds the rows created too lately to count on the
-    search consumer having posted them, and those that match are added, so a row
-    is found from the moment it is created.
+    The id settles equal edit times, so the order and what makes the limit are the
+    same on every request and whichever way the hits were read.
     """
-    name_namespace, text_namespace = namespaces
-    named = take_posted(
-        match(planning_clauses(query, name_namespace)),
-        limit,
-        fetch,
-        lambda row: query.matches_text(row.name) and keep(row),
-    )
-    described = take_posted(
-        match(planning_clauses(query, text_namespace)),
-        limit - len(named),
-        fetch,
-        lambda row: query.matches_text(row.name, row.description) and keep(row),
-        frozenset(doc for doc, _ in named),
-    )
-    found = [row for _, row in (*named, *described)]
-    seen = {row.planning_key for row in found}
-    fresh = [
-        row
-        for row in recent
-        if row.planning_key not in seen and query.matches_text(row.name, row.description) and keep(row)
-    ]
-    return [*found, *fresh]
+    hits.sort(key=lambda hit: (hit[1], hit[0].updated_at.timestamp(), hit[2]), reverse=True)
+    return [read for read, _, _ in hits[:limit]]
 
 
 def _project_hits(
@@ -530,37 +478,26 @@ def _project_hits(
 ) -> list[SearchProjectRead]:
     """Projects on a team the caller sees whose name or description matches the query, name matches first.
 
-    With `match`, the projects come from their postings and only the hits are
-    read; without it, from one read of every project.
+    With `match` and few enough matches to rank, only the matches are read, along
+    with the projects created too lately to count on the search consumer having
+    posted them. Otherwise they come from one read of every project.
     """
     if not _reads_projects(context):
         return []
     visible = set(teams)
-    if match is not None:
-
-        def fetch(ids: list[str]) -> dict[str, Project]:
-            """The current projects among some ids, by id."""
-            return {row.project_id: row for row in repositories.planning.get_projects(context.workspace_id, ids)}
-
-        found = _named_posted(
-            match,
-            query,
-            limit,
-            (PROJECT_NAME, PROJECT_TEXT),
-            fetch,
-            lambda row: bool(visible_project_teams(row, visible)),
-            repositories.planning.recent_projects(
-                context.workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX
-            ),
-        )
-        candidates = found
+    ids = ids_to_rank("projects", match, query, PROJECT_TEXT)
+    if ids is None:
+        source = rows.projects()
     else:
-        candidates = [project for project in rows.projects() if query.matches_text(project.name, project.description)]
-    hits: list[tuple[SearchProjectRead, bool]] = []
-    for project in candidates:
+        planning = repositories.planning
+        recent = planning.recent_projects(context.workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX)
+        posted = planning.get_projects(context.workspace_id, ids)
+        source = list({project.project_id: project for project in (*recent, *posted)}.values())
+    hits: list[tuple[SearchProjectRead, bool, str]] = []
+    for project in source:
         shown = visible_project_teams(project, visible)
-        if shown:
-            hits.append((_project_read(project, shown), _name_first(project.name, query)))
+        if shown and query.matches_text(project.name, project.description):
+            hits.append((_project_read(project, shown), _name_first(project.name, query), project.project_id))
     return _name_ranked(hits, limit)
 
 
@@ -577,35 +514,24 @@ def _initiative_hits(
 
     An initiative spans teams even when it has a lead team, so a search narrowed
     to one skips them, as it does projects and documents. One led by a private
-    team the caller is outside never matches. With `match`, the initiatives come
-    from their postings; without it, from one read of every initiative.
+    team the caller is outside never matches. The
+    initiatives are read as `_project_hits` reads projects.
     """
     if team_id or context.is_guest or not _reads_projects(context):
         return []
-    if match is not None:
-
-        def fetch(ids: list[str]) -> dict[str, Initiative]:
-            """The initiatives among some ids, by id."""
-            return {row.initiative_id: row for row in repositories.planning.get_initiatives(context.workspace_id, ids)}
-
-        candidates = _named_posted(
-            match,
-            query,
-            limit,
-            (INITIATIVE_NAME, INITIATIVE_TEXT),
-            fetch,
-            lambda row: can_see_initiative(context, row),
-            repositories.planning.recent_initiatives(
-                context.workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX
-            ),
-        )
+    ids = ids_to_rank("initiatives", match, query, INITIATIVE_TEXT)
+    if ids is None:
+        source = rows.initiatives()
     else:
-        candidates = [
-            initiative
-            for initiative in rows.initiatives()
-            if can_see_initiative(context, initiative) and query.matches_text(initiative.name, initiative.description)
-        ]
-    hits = [(_initiative_read(initiative), _name_first(initiative.name, query)) for initiative in candidates]
+        planning = repositories.planning
+        recent = planning.recent_initiatives(context.workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX)
+        posted = planning.get_initiatives(context.workspace_id, ids)
+        source = list({initiative.initiative_id: initiative for initiative in (*recent, *posted)}.values())
+    hits = [
+        (_initiative_read(initiative), _name_first(initiative.name, query), initiative.initiative_id)
+        for initiative in source
+        if can_see_initiative(context, initiative) and query.matches_text(initiative.name, initiative.description)
+    ]
     return _name_ranked(hits, limit)
 
 

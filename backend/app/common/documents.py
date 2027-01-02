@@ -58,17 +58,11 @@ from app.common.db.dynamo.documents import (
 )
 from app.common.db.dynamo.planning import Initiative, Project
 from app.common.db.dynamo.search_index import (
-    DOCUMENT_OWN,
-    DOCUMENT_PARENT,
     RECENT_ROWS_MAX,
     RECENT_WINDOW,
-    PostingMatch,
     SearchQuery,
-    document_doc,
-    planning_clauses,
     ranked_terms,
     split_document_doc,
-    take_posted,
 )
 from app.common.db.dynamo.teams import Team
 from app.common.initiative_writes import load_initiative
@@ -217,7 +211,7 @@ class WorkspaceRows:
         """
         listed = self._initiatives
         if listed is None:
-            listed = self.repositories.planning.list_initiatives(self.workspace_id)
+            listed = self.repositories.planning.list_initiatives(self.workspace_id, max_items=None)
             self._initiatives = listed
         return listed
 
@@ -325,6 +319,46 @@ class PageParents:
         """
         return self.parent(document.parent_kind, document.parent_id) is not None
 
+    def load(self, documents: Iterable[Document]) -> None:
+        """Read the parents some documents name in batches, so checking each document reads nothing more.
+
+        Args:
+            documents: The documents whose parents are about to be asked for.
+        """
+        wanted = {(document.parent_kind, document.parent_id) for document in documents} - self.resolved.keys()
+        project_ids = {parent_id for kind, parent_id in wanted if kind == "project"}
+        initiative_ids = {parent_id for kind, parent_id in wanted if kind == "initiative"}
+        planning = self.repositories.planning
+        workspace_id = self.context.workspace_id
+        if project_ids:
+            projects = {row.project_id: row for row in planning.get_projects(workspace_id, project_ids)}
+            for parent_id in project_ids:
+                self.resolved[("project", parent_id)] = self._project_parent(projects.get(parent_id))
+        if initiative_ids and not self.context.is_guest:
+            initiatives = {row.initiative_id: row for row in planning.get_initiatives(workspace_id, initiative_ids)}
+            for parent_id in initiative_ids:
+                self.resolved[("initiative", parent_id)] = self._initiative_parent(initiatives.get(parent_id))
+
+    def _project_parent(self, project: Project | None) -> Parent | None:
+        """A project as a parent, or `None` when it is gone or on no team the caller sees."""
+        if project is None:
+            return None
+        project_teams = visible_project_teams(project, set(self.teams()))
+        if not project_teams:
+            return None
+        return Parent(kind="project", parent_id=project.project_id, name=project.name, teams=project_teams)
+
+    def _initiative_parent(self, initiative: Initiative | None) -> Parent | None:
+        """An initiative as a parent, or `None` when it is gone or hidden from the caller."""
+        if self.context.is_guest or initiative is None or not can_see_initiative(self.context, initiative):
+            return None
+        return Parent(
+            kind="initiative",
+            parent_id=initiative.initiative_id,
+            name=initiative.name,
+            owners=(initiative.created_by, initiative.owner_id),
+        )
+
     def _read(self, parent_kind: str, parent_id: str) -> Parent | None:
         """Read one parent and decide whether the caller may read it, as `readable_parents` does.
 
@@ -337,25 +371,11 @@ class PageParents:
         """
         workspace_id = self.context.workspace_id
         if parent_kind == "project":
-            project = self.repositories.planning.get_project(workspace_id, parent_id)
-            if project is None:
-                return None
-            project_teams = visible_project_teams(project, set(self.teams()))
-            if not project_teams:
-                return None
-            return Parent(kind="project", parent_id=project.project_id, name=project.name, teams=project_teams)
+            return self._project_parent(self.repositories.planning.get_project(workspace_id, parent_id))
         if parent_kind == "initiative":
             if self.context.is_guest:
                 return None
-            initiative = self.repositories.planning.get_initiative(workspace_id, parent_id)
-            if initiative is None or not can_see_initiative(self.context, initiative):
-                return None
-            return Parent(
-                kind="initiative",
-                parent_id=initiative.initiative_id,
-                name=initiative.name,
-                owners=(initiative.created_by, initiative.owner_id),
-            )
+            return self._initiative_parent(self.repositories.planning.get_initiative(workspace_id, parent_id))
         if parent_kind == "team":
             name = self.teams().get(parent_id)
             if name is None:
@@ -547,6 +567,11 @@ def document_terms(title: str, body: str) -> list[str]:
     return sorted(ranked_terms(title, body, cap=TERMS_MAX))
 
 
+def _latest_first(rows: Iterable[Document]) -> list[Document]:
+    """Documents most recently edited first, the newest id first among equal edit times."""
+    return sorted(rows, key=lambda row: (row.updated_at, row.document_id), reverse=True)
+
+
 def search_documents(
     repositories: Repositories,
     context: AuthzContext,
@@ -557,8 +582,8 @@ def search_documents(
     """Readable documents whose own terms, or those terms with their parent's name, match the query.
 
     Documents matching on their own terms come first, then those that need the
-    parent's name, each group most recently edited first. Parent names are
-    tokenized at query time, so a renamed parent matches straight away.
+    parent's name, each group most recently edited first and the newest id first
+    among equal edit times. Parent names are tokenized at query time, so a renamed parent matches straight away.
 
     Args:
         repositories: The repositories to read from.
@@ -577,7 +602,7 @@ def search_documents(
     parent_terms: dict[tuple[str, str], set[str]] = {}
     own: list[Document] = []
     through_parent: list[Document] = []
-    for row in repositories.documents.list_for_workspace(context.workspace_id):
+    for row in repositories.documents.list_for_workspace(context.workspace_id, max_items=None):
         key = (row.parent_kind, row.parent_id)
         parent = parents.get(key)
         if parent is None:
@@ -589,9 +614,7 @@ def search_documents(
             parent_terms[key] = ranked_terms(parent.name)
         if query.matches([*row.terms, *parent_terms[key]]):
             through_parent.append(row)
-    own.sort(key=lambda row: row.updated_at, reverse=True)
-    through_parent.sort(key=lambda row: row.updated_at, reverse=True)
-    hits = [*own, *through_parent]
+    hits = [*_latest_first(own), *_latest_first(through_parent)]
     return [_summary(rights, parents[(row.parent_kind, row.parent_id)], row) for row in hits[:limit]]
 
 
@@ -600,27 +623,28 @@ def search_posted_documents(
     context: AuthzContext,
     query: SearchQuery,
     limit: int,
-    match: PostingMatch,
+    docs: list[str],
     parents: PageParents,
 ) -> list[DocumentSummaryRead]:
     """Readable documents matching the query, answered from their postings rather than a read of every document.
 
-    Ranked as `search_documents` ranks: documents matching on their own terms
-    first, then those that need their parent's name, each group most recently
-    edited first. Each hit is checked against the current row and its parent's
-    current name, so a stale posting never answers. Documents edited in the last
+    Every match is fetched and ranked as `search_documents` ranks: documents
+    matching on their own terms first, then those that need their parent's name,
+    each group most recently edited first and the newest id first among equal edit
+    times. Each hit is checked against the current row and its parent's current
+    name, so a stale posting never answers. Documents edited in the last
     `RECENT_WINDOW` are matched from their rows as well, so one is found before the
     search consumer has posted it. Such a row must hold one of the query's words
     itself, so its parent is read only when it could be a hit; a document matching
-    through its parent's name alone waits for its posting. Reads grow with the hits
-    and the parents they name, never with the workspace's documents.
+    through its parent's name alone waits for its posting. Reads grow with the
+    matches and the parents they name, never with the workspace's documents.
 
     Args:
         repositories: The repositories to read from.
         context: The caller and their workspace.
         query: The parsed search.
         limit: The most documents to answer.
-        match: The posting ids in the planning slot that match some clauses.
+        docs: The posting ids of every match.
         parents: The parents read so far in this request, deciding visibility per hit.
 
     Returns:
@@ -629,55 +653,29 @@ def search_posted_documents(
     if not query:
         return []
     workspace_id = context.workspace_id
-
-    def fetch(docs: list[str]) -> dict[str, Document]:
-        """The summaries some posting ids name, by posting id."""
-        keys: list[str] = []
-        for doc in docs:
-            parts = split_document_doc(doc)
-            if parts is not None:
-                keys.append(document_key(parts[1], parts[2], parts[0]))
-        rows = repositories.documents.get_summaries(workspace_id, keys)
-        return {document_doc(row.document_id, row.parent_kind, row.parent_id): row for row in rows}
-
-    def own(row: Document) -> bool:
-        """Whether a readable document matches on its own terms."""
-        return query.matches(row.terms) and parents.readable(row)
-
-    def through_parent(row: Document) -> bool:
-        """Whether a readable document matches only once its parent's name is added."""
-        if query.matches(row.terms):
-            return False
-        parent = parents.parent(row.parent_kind, row.parent_id)
-        return parent is not None and query.matches([*row.terms, *ranked_terms(parent.name)])
-
-    owned = take_posted(match(planning_clauses(query, DOCUMENT_OWN)), limit, fetch, own)
-    lent = take_posted(
-        match(planning_clauses(query, DOCUMENT_OWN, DOCUMENT_PARENT)),
-        limit - len(owned),
-        fetch,
-        through_parent,
-        frozenset(doc for doc, _ in owned),
-    )
-    seen = {doc for doc, _ in (*owned, *lent)}
+    named = [parts for parts in map(split_document_doc, docs) if parts is not None]
+    keys = [document_key(parent_kind, parent_id, document_id) for document_id, parent_kind, parent_id in named]
     recent = repositories.documents.edited_since(workspace_id, utc_now() - RECENT_WINDOW, limit=RECENT_ROWS_MAX)
-    for row in recent:
-        doc = document_doc(row.document_id, row.parent_kind, row.parent_id)
-        if doc in seen or not query.matches_some(row.terms):
+    found = {row.document_id: row for row in recent if query.matches_some(row.terms)}
+    found.update((row.document_id, row) for row in repositories.documents.get_summaries(workspace_id, keys))
+    parents.load(found.values())
+    own: list[Document] = []
+    through_parent: list[Document] = []
+    for row in found.values():
+        parent = parents.parent(row.parent_kind, row.parent_id)
+        if parent is None:
             continue
-        if own(row):
-            owned.append((doc, row))
-        elif through_parent(row):
-            lent.append((doc, row))
+        if query.matches(row.terms):
+            own.append(row)
+        elif query.matches([*row.terms, *ranked_terms(parent.name)]):
+            through_parent.append(row)
     rights = Rights(repositories, context)
     hits: list[DocumentSummaryRead] = []
-    for group in (owned, lent):
-        rows = sorted((row for _, row in group), key=lambda row: row.updated_at, reverse=True)
-        for row in rows:
-            parent = parents.parent(row.parent_kind, row.parent_id)
-            if parent is not None:
-                hits.append(_summary(rights, parent, row))
-    return hits[:limit]
+    for row in [*_latest_first(own), *_latest_first(through_parent)][:limit]:
+        parent = parents.parent(row.parent_kind, row.parent_id)
+        if parent is not None:
+            hits.append(_summary(rights, parent, row))
+    return hits
 
 
 def _load(repositories: Repositories, context: AuthzContext, document_id: str) -> tuple[Parent, Document, DocumentBody]:
