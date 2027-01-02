@@ -1,0 +1,5 @@
+policy_exceptions:
+  - rule: state-secrets
+    resource: random_password.origin_verify
+    ticket: STUP-1122
+    reason: CloudFront has no write-only form for an origin custom header, so the value sits in state through the distribution even with an ephemeral password. It only lets a caller state its own client address and grants no access to data.
