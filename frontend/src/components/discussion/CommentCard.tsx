@@ -65,6 +65,7 @@ import {
   LuCopy,
   LuEllipsis,
   LuExternalLink,
+  LuFlag,
   LuGithub,
   LuListTree,
   LuMessageSquare,
@@ -133,6 +134,7 @@ import Menu, { MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 import RelativeTime from '../ui/relative-time';
 import ViaSource from '../ui/via-source';
 import MemberLink from '../members/MemberLink';
+import ReportContentDialog from './ReportContentDialog';
 import AttachmentList from './AttachmentChips';
 import CommentComposer from './CommentComposer';
 import ReactionBar from './ReactionBar';
@@ -282,6 +284,7 @@ const CommentItem: React.FC<CommentItemProps> = ({
   onQuote,
 }) => {
   const [editing, setEditing] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [draft, setDraft] = useState(comment.body);
   const editor = useRef<RichMarkdownHandle>(null);
   const queryKey = commentsKey(issueId);
@@ -606,6 +609,19 @@ const CommentItem: React.FC<CommentItemProps> = ({
                 ))}
               </>
             )}
+            {!isAuthor && (
+              <>
+                <MenuSeparator />
+                <MenuItem
+                  onSelect={() => {
+                    setReporting(true);
+                  }}
+                >
+                  <LuFlag aria-hidden="true" className="h-3.5 w-3.5" />
+                  Report…
+                </MenuItem>
+              </>
+            )}
             {canDelete && (
               <>
                 <MenuSeparator />
@@ -634,6 +650,21 @@ const CommentItem: React.FC<CommentItemProps> = ({
           </Menu>
         </div>
       </header>
+      {reporting && (
+        <ReportContentDialog
+          workspaceId={workspaceId}
+          target={{
+            target_id: comment.comment_id,
+            target_kind: 'comment',
+            ...(documentId === undefined
+              ? { issue_id: issueId }
+              : { document_id: documentId }),
+          }}
+          onClose={() => {
+            setReporting(false);
+          }}
+        />
+      )}
 
       <div className="mt-1.5 pl-7">
         {editing ? (

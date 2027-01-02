@@ -400,6 +400,28 @@ class UserRepository:
         """
         return self._repository.put_action(_as_item(user), condition=Attr("id").not_exists())
 
+    def claimed_free_workspace(self, user_id: str) -> str | None:
+        """The workspace id this person's Free workspace claim names, read strongly consistently, or `None`."""
+        item = self._repository.get({"id": user_id}, consistent=True)
+        claimed = item.get(FREE_WORKSPACE_CLAIM) if item is not None else None
+        return str(claimed) if claimed else None
+
+    def claim_free_workspace_action(self, user_id: str, workspace_id: str, *, current: str | None) -> dict[str, Any]:
+        """A transaction Update naming this person's Free workspace, only while the claim is still `current`.
+
+        Pinned to the claim that was read, so two workspaces created at once for one
+        person cannot both land. The user row must exist.
+        """
+        claim = Attr(FREE_WORKSPACE_CLAIM)
+        unchanged = claim.eq(current) if current else claim.not_exists()
+        return self._repository.update_action(
+            {"id": user_id},
+            update_expression="SET #claim = :workspace",
+            expression_names={"#claim": FREE_WORKSPACE_CLAIM},
+            expression_values={":workspace": workspace_id},
+            condition=Attr("id").exists() & unchanged,
+        )
+
     def update(self, user_id: str, **attributes: Any) -> User:
         """Apply `attributes` to one user row and return the stored result.
 
@@ -562,6 +584,12 @@ class UserRepository:
         self._repository.delete({"id": user_id})
         return True
 
+
+FREE_WORKSPACE_CLAIM = "free_workspace_id"
+"""The user row attribute naming the last workspace created under the one Free workspace limit.
+
+Kept off the `User` model because only workspace creation reads it.
+"""
 
 _LIFECYCLE_FIELDS = ("deletion_scheduled_at", "purge_after", "purging_at", "purge_workspace_ids")
 

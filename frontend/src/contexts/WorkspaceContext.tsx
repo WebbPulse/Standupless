@@ -21,6 +21,8 @@ import { Navigate, Outlet, useLocation, useParams } from 'react-router-dom';
 import { listWorkspaces } from '../api/workspaces';
 import AuthPolicyGate from '../components/workspace/AuthPolicyGate';
 import { useSharedValue } from '../hooks/useSharedValue';
+import { useAuth } from '../hooks/useAuth';
+import { useLostWorkspaceCleanup } from '../hooks/useLostWorkspaceCleanup';
 import { useWorkspaceAccent } from '../hooks/useWorkspaceAccent';
 import { WORKSPACES_KEY } from '../lib/queryKeys';
 import { pathWithSlug, workspaceRetiring } from '../lib/workspaceSlug';
@@ -41,11 +43,13 @@ export const WorkspaceProvider: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const location = useLocation();
   const auth = useQueryAuth();
+  const { user } = useAuth();
 
   const {
     data: read,
     error,
     isLoading,
+    lastUpdatedAt,
     refetch,
   } = usePolledQuery(({ signal }) => listWorkspaces(signal), {
     parse: WorkspaceReadArraySchema,
@@ -55,6 +59,7 @@ export const WorkspaceProvider: React.FC = () => {
   });
 
   const data = useSharedValue(read);
+  useLostWorkspaceCleanup(user?.id, data, lastUpdatedAt);
 
   const refresh = useCallback(async () => {
     await refetch();

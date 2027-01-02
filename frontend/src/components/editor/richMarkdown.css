@@ -1,7 +1,7 @@
 @reference '../../index.css';
 
 .rich-markdown {
-  @apply text-sm leading-6 break-words whitespace-pre-wrap text-text outline-none;
+  @apply text-sm leading-6 break-words whitespace-break-spaces text-text outline-none;
 }
 
 @media (pointer: coarse) {

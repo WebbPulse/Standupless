@@ -346,6 +346,109 @@ describe('useIssueCollection first page', () => {
     expect(hook.result.current.issues).toHaveLength(100);
   });
 
+  it('counts again in one small read when an issue outside the list changes', async () => {
+    const hook = await mountCounted();
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(100, 10), next_cursor: 'c2' })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 10 });
+    });
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        removed_ids: ['elsewhere'],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 1),
+        next_cursor: 'c9',
+        total: 119,
+        status_totals: { 'st-todo': 119 },
+      })
+    );
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 9 });
+    });
+    expect(listIssues).toHaveBeenCalledTimes(3);
+    expect(listIssues.mock.calls[2]?.[1]).toEqual({ ...query, limit: 1 });
+    expect(hook.result.current.issues).toHaveLength(110);
+    listIssues.mockResolvedValueOnce(page({ issues: rowsFrom(110, 9) }));
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(119);
+    });
+    expect(listIssues.mock.calls[3]?.[1]).toMatchObject({ cursor: 'c2' });
+  });
+
+  it('takes a page that lands after a recount off the new counts', async () => {
+    const hook = await mountCounted();
+    let land: (answer: IssueListRead) => void = () => undefined;
+    listIssues.mockReturnValueOnce(
+      new Promise((resolve) => {
+        land = resolve;
+      })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        removed_ids: ['elsewhere'],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 1),
+        next_cursor: 'c9',
+        total: 119,
+        status_totals: { 'st-todo': 119 },
+      })
+    );
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 19 });
+    });
+
+    act(() => {
+      land(page({ issues: rowsFrom(100, 10), next_cursor: 'c2' }));
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(110);
+    });
+    expect(hook.result.current.more).toMatchObject({
+      total: 119,
+      unread: { 'st-todo': 9 },
+    });
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(110, 9), next_cursor: null })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(119);
+    });
+    expect(listIssues.mock.lastCall?.[1]).toMatchObject({ cursor: 'c2' });
+  });
+
   it('folds in a change to a row it holds without counting again', async () => {
     const hook = await mountCounted();
     listIssueDelta.mockResolvedValueOnce({

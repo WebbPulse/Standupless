@@ -57,14 +57,15 @@ import { IssueReadSchema } from '../api/schemas.generated';
 import { errorMessage } from '../lib/errors';
 import { mergeIssueDelta } from '../lib/issueDelta';
 import {
-  deltaUnsettlesCounts,
+  deltaEffect,
   foldGroupDelta,
   readClosedTotals,
   readGroupRun,
   readGroups,
   readPageRun,
+  recountUnread,
+  withListPage,
   withGroupRun,
-  withMoreRows,
   type ClosedTotals,
   type GroupCursor,
   type GroupCursors,
@@ -134,6 +135,7 @@ const GroupCursorShape = z.object({
   total: z.number().nullable(),
   totalIsLowerBound: z.boolean(),
   unread: z.record(z.string(), z.number()).nullable().optional(),
+  counted: z.record(z.string(), z.number()).optional(),
 });
 
 /** The shape of a {@link CollectionRead} as the polled cache hands it back. */
@@ -263,8 +265,10 @@ const readAll = async (
 
 /**
  * Folds what changed since `held` into it, or answers null when the server
- * asks for a full read or the change would leave the group counts wrong. An unchanged answer, a 304 included, hands back `held`
- * itself, so a quiet poll renders nothing.
+ * asks for a full read or the change may belong among the rows held. A change
+ * that can only leave the group counts wrong reads the counts alone again. An
+ * unchanged answer, a 304 included, hands back `held` itself, so a quiet poll
+ * renders nothing.
  */
 const readDelta = async (
   workspaceId: string,
@@ -288,24 +292,30 @@ const readDelta = async (
       ? held
       : { ...held, syncedAt, etag };
   }
-  if (deltaUnsettlesCounts(held, page.issues, removedIds)) return null;
-  return {
-    ...held,
-    syncedAt,
-    etag,
-    issues: mergeIssueDelta(
-      held.issues,
-      { issues: page.issues, removedIds },
-      query.sort ?? 'updated_desc',
-      held.more !== null && held.more.cursor !== null
-        ? held.issues.length
-        : undefined,
-      {
-        reverse: query.reverse === true,
-        completedByRecency: query.completed_by_recency === true,
-      }
-    ),
-  };
+  const effect = deltaEffect(held, page.issues, removedIds);
+  if (effect === 'reread') return null;
+  const issues = mergeIssueDelta(
+    held.issues,
+    { issues: page.issues, removedIds },
+    query.sort ?? 'updated_desc',
+    held.more !== null && held.more.cursor !== null
+      ? held.issues.length
+      : undefined,
+    {
+      reverse: query.reverse === true,
+      completedByRecency: query.completed_by_recency === true,
+    }
+  );
+  if (effect === 'fold' || held.more === null)
+    return { ...held, syncedAt, etag, issues };
+  const more = await recountUnread(
+    workspaceId,
+    query,
+    issues,
+    held.more,
+    signal
+  );
+  return more === null ? null : { ...held, syncedAt, etag, issues, more };
 };
 
 /**
@@ -971,9 +981,10 @@ export const useIssueCollection = (
     if (fetchingRef.current.has(WHOLE_LIST)) return;
     markActivity(WHOLE_LIST, true, null);
     try {
+      const query = JSON.parse(queryJson) as IssueListFilters;
       const run = await readPageRun(
         workspaceId,
-        JSON.parse(queryJson) as IssueListFilters,
+        query,
         from,
         1,
         PAGE_SIZE,
@@ -991,8 +1002,11 @@ export const useIssueCollection = (
       }
       const next: CollectionRead = {
         ...current,
-        issues: withMoreRows(current.issues, run.issues),
-        more: run.paging,
+        ...withListPage(
+          { issues: current.issues, more: current.more },
+          run,
+          query
+        ),
       };
       heldRef.current = { key, read: next };
       setPolledQueryData(queryKey, next);

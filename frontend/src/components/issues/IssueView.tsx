@@ -61,6 +61,7 @@ import {
   LuCornerUpLeft,
   LuEllipsis,
   LuFileText,
+  LuFlag,
   LuGitBranch,
   LuHexagon,
   LuHistory,
@@ -177,6 +178,7 @@ import type {
 } from '../../types/Api';
 import ShareButton from '../access/ShareButton';
 import ReactionBar from '../discussion/ReactionBar';
+import ReportContentDialog from '../discussion/ReportContentDialog';
 import IssueMediaProvider from '../media/IssueMediaProvider';
 import { ErrorAlert } from '../ui/alert';
 import { Button, IconButton } from '../ui/button';
@@ -436,6 +438,7 @@ export const IssueView: React.FC<IssueViewProps> = ({
   const [duplicating, setDuplicating] = useState(false);
   const [composingFor, setComposingFor] = useState<string | null>(null);
   const [reminding, setReminding] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [history, setHistory] = useState(false);
   const [coding, setCoding] = useState(false);
 
@@ -946,6 +949,15 @@ export const IssueView: React.FC<IssueViewProps> = ({
             <LuTerminal aria-hidden="true" className="h-3.5 w-3.5" />
             {`${OPEN_IN_CODING_TOOL_LABEL}…`}
             <MenuShortcut keys={OPEN_IN_CODING_TOOL_KEYS} />
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            onSelect={() => {
+              setReporting(true);
+            }}
+          >
+            <LuFlag aria-hidden="true" className="h-3.5 w-3.5" />
+            Report…
           </MenuItem>
           {canAct && (
             <>
@@ -1460,6 +1472,15 @@ export const IssueView: React.FC<IssueViewProps> = ({
                 setReminding(false);
               }}
             />
+            {reporting && (
+              <ReportContentDialog
+                workspaceId={workspaceId}
+                target={{ target_id: issue.id, target_kind: 'issue' }}
+                onClose={() => {
+                  setReporting(false);
+                }}
+              />
+            )}
             {history && (
               <DescriptionHistoryDialog
                 workspaceId={workspaceId}

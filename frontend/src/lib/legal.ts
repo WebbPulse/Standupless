@@ -12,7 +12,7 @@ export const LEGAL_OPERATOR = 'WebbPulse';
 export const LEGAL_CONTACT_EMAIL = 'support@standupless.dev';
 
 /** The day the current privacy policy, terms and refund policy took effect. */
-export const LEGAL_EFFECTIVE_DATE = 'December 28, 2026';
+export const LEGAL_EFFECTIVE_DATE = 'January 2, 2027';
 
 /** The state whose law governs the terms. */
 export const LEGAL_GOVERNING_STATE = 'California';
