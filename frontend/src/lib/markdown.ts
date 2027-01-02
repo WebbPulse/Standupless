@@ -16,7 +16,7 @@
 
 import { calloutFromQuote, type CalloutKind } from './callouts';
 import { isChipDate } from './dateChips';
-import { INLINE_MATH_SOURCE, MATH_FENCE, MATH_ONE_LINE } from './math';
+import { INLINE_MATH_SOURCE, MATH_FENCE, oneLineMath } from './math';
 import { isContentPath, isEmbeddableSrc, isVideoSrc } from './media';
 import { videoEmbedOfLine, type VideoEmbed } from './videoEmbeds';
 
@@ -84,9 +84,13 @@ export const isLinkTarget = (href: string): boolean =>
  * strikethrough, emphasis, emphasis with underscores, a mention, an issue
  * key such as `ENG-12`, a backslash escape, which the rich editor writes when literal text would
  * otherwise read as formatting, and a date chip such as `<2026-10-01>`.
+ *
+ * A code span opens only at the start of a run of backticks. A link's text, its
+ * target and underscore emphasis have a longest length, so that many openers
+ * with no closer do not each read to the end of the text.
  */
 const INLINE_BASE =
-  /!\[([^\]]*)\]\(([^)\s]+)\)|(`+)([^`]|[^`][\s\S]*?[^`])\3(?!`)|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<]*[^\s<.,:;"')\]!?])|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*(\S[\s\S]*?)\*|(?<![\w])_(\S[\s\S]*?)_(?![\w])|(?<![\w@/])@([A-Za-z0-9][A-Za-z0-9_-]{0,38})(?![\w-])|(?<![\w/-])([A-Z][A-Z0-9]{1,5}-\d{1,9})(?![\w-])|\\([!-/:-@[-`{-~])|<(\d{4}-\d{2}-\d{2})>/;
+  /!\[([^\]]{0,1000})\]\(([^)\s]{1,4000})\)|(?<!`)(`+)(?!`)([^`]|[^`][\s\S]*?[^`])\3(?!`)|\[([^\]]{1,1000})\]\(([^)\s]{1,4000})\)|(https?:\/\/[^\s<]*[^\s<.,:;"')\]!?])|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*(\S[\s\S]*?)\*|(?<![\w])_(\S[\s\S]{0,2000}?)_(?![\w])|(?<![\w@/])@([A-Za-z0-9][A-Za-z0-9_-]{0,38})(?![\w-])|(?<![\w/-])([A-Z][A-Z0-9]{1,5}-\d{1,9})(?![\w-])|\\([!-/:-@[-`{-~])|<(\d{4}-\d{2}-\d{2})>/;
 
 /** The inline grammar with the inline equation placed after the code span. */
 const INLINE = new RegExp(
@@ -201,18 +205,29 @@ export const parseInline = (source: string): InlineNode[] => {
   return out;
 };
 
-const FENCE = /^\s{0,3}(```|~~~)\s*([\w+-]*)\s*$/;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const FENCE = /^\s{0,3}(```|~~~)\s*(?:([\w+-]+)\s*)?$/;
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*)$/s;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
-const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
-const ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
+const BULLET = /^\s{0,3}[-*+]\s+(.*)$/s;
+const ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/s;
 const LIST_MARKER = /^(\s{0,3})([-*+]|\d{1,9}[.)])(\s+)(.*)$/s;
 const TABLE_RULE = /^\s{0,3}\|?\s*:?-+:?(?:\s*\|\s*:?-+:?)*(?:\s*\|)?\s*$/;
-const TASK = /^\[([ xX])\]\s+(.*)$/;
-const DETAILS_OPEN = /^\s{0,3}<details(?:\s[^>]*)?>\s*(.*)$/i;
+const TASK = /^\[([ xX])\]\s+(.*)$/s;
+const DETAILS_OPEN = /^\s{0,3}<details(?:\s[^>]*)?>\s*(.*)$/is;
 const DETAILS_CLOSE = /^\s{0,3}<\/details>\s*$/i;
 const SUMMARY = /^\s*<summary(?:\s[^>]*)?>(.*?)<\/summary>\s*$/i;
+
+/** How deep quotes, lists and sections may nest before the rest reads as text. */
+const MAX_NESTING = 100;
+
+/** A heading's text without the run of `#` that may close it. */
+const headingText = (content: string): string => {
+  const text = content.trimEnd();
+  let end = text.length;
+  while (text[end - 1] === '#') end -= 1;
+  return text.slice(0, end).trimEnd();
+};
 
 /**
  * Whether a line is blank. A line of only `&nbsp;` counts, since older
@@ -239,14 +254,17 @@ const SUMMARY_ENTITY = /&(amp|lt|gt|quot|#39|#x27|nbsp);/gi;
  * A summary as the text it reads as: tags such as GitHub's `<b>` dropped and
  * the entities the writer uses decoded.
  */
-export const readSummary = (raw: string): string =>
-  raw
-    .replace(/<[^>]*>/g, '')
+export const readSummary = (raw: string): string => {
+  const tagsEnd = raw.lastIndexOf('>') + 1;
+  const text =
+    raw.slice(0, tagsEnd).replace(/<[^>]*>/g, '') + raw.slice(tagsEnd);
+  return text
     .replace(
       SUMMARY_ENTITY,
       (whole, name: string) => SUMMARY_ENTITIES[name.toLowerCase()] ?? whole
     )
     .trim();
+};
 
 /**
  * A summary's text as it is written between `<summary>` tags, with only what
@@ -271,7 +289,8 @@ export interface CollapsibleMatch {
  * The `<details>` section that starts at a line, or null. The summary sits on
  * the opening line or the first line after it, nested sections and fenced
  * code are skipped while looking for the matching `</details>`, and a section
- * that never closes is not one, so its tags stay text.
+ * that never closes, or holds sections nested past `MAX_NESTING`, is not one,
+ * so its tags stay text.
  */
 export const collapsibleAt = (
   lines: string[],
@@ -305,8 +324,10 @@ export const collapsibleAt = (
     } else {
       const opened = FENCE.exec(line);
       if (opened !== null) fence = opened[1] ?? '```';
-      else if (DETAILS_OPEN.test(line)) depth += 1;
-      else if (DETAILS_CLOSE.test(line)) {
+      else if (DETAILS_OPEN.test(line)) {
+        depth += 1;
+        if (depth > MAX_NESTING) return null;
+      } else if (DETAILS_CLOSE.test(line)) {
         depth -= 1;
         if (depth === 0) {
           return {
@@ -342,7 +363,8 @@ const mathBlockAt = (
         latex: lines
           .slice(start + 1, index)
           .join('\n')
-          .replace(/^\n+|\s+$/g, ''),
+          .replace(/^\n+/, '')
+          .trimEnd(),
         end: index + 1,
       };
     }
@@ -354,7 +376,7 @@ const mathBlockAt = (
 const startsBlock = (line: string): boolean =>
   FENCE.test(line) ||
   MATH_FENCE.test(line) ||
-  MATH_ONE_LINE.test(line) ||
+  oneLineMath(line) !== null ||
   DETAILS_OPEN.test(line) ||
   HEADING.test(line) ||
   RULE.test(line) ||
@@ -426,7 +448,11 @@ interface FillAllowance {
  * Builds one list item from its lines, reading a leading `[ ]` or `[x]` as a
  * task and everything after its first paragraph as blocks.
  */
-const listItem = (lines: string[], allowance: FillAllowance): ListItem => {
+const listItem = (
+  lines: string[],
+  allowance: FillAllowance,
+  depth: number
+): ListItem => {
   const first = lines[0] ?? '';
   const task = TASK.exec(first);
   let end = 1;
@@ -441,7 +467,7 @@ const listItem = (lines: string[], allowance: FillAllowance): ListItem => {
     task === null ? first : (task[2] ?? ''),
     ...lines.slice(1, end).map((line) => line.trim()),
   ].join('\n');
-  const blocks = parseBlocks(lines.slice(end).join('\n'), allowance);
+  const blocks = parseBlocks(lines.slice(end).join('\n'), allowance, depth + 1);
   return {
     children: parseInline(opening),
     checked: task === null ? null : (task[1] ?? ' ') !== ' ',
@@ -458,7 +484,8 @@ const listItem = (lines: string[], allowance: FillAllowance): ListItem => {
 const listAt = (
   lines: string[],
   start: number,
-  allowance: FillAllowance
+  allowance: FillAllowance,
+  depth: number
 ): { block: BlockNode; end: number } | null => {
   const opening = listMarkerAt(expandIndent(lines[start] ?? ''));
   if (opening === null) return null;
@@ -499,7 +526,7 @@ const listAt = (
       type: 'list',
       ordered: opening.number !== null,
       start: opening.number ?? 1,
-      items: items.map((item) => listItem(item, allowance)),
+      items: items.map((item) => listItem(item, allowance, depth)),
     },
     end: index,
   };
@@ -575,8 +602,18 @@ const tableAt = (
   };
 };
 
-/** Parses blocks that share one allowance of filled table cells. */
-const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
+/**
+ * Parses the blocks nested at a depth, which share one allowance of filled
+ * table cells. Past `MAX_NESTING` the source reads as one paragraph.
+ */
+const parseBlocks = (
+  source: string,
+  allowance: FillAllowance,
+  depth: number
+): BlockNode[] => {
+  if (depth > MAX_NESTING && !isBlank(source)) {
+    return [{ type: 'paragraph', children: parseInline(source) }];
+  }
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: BlockNode[] = [];
   let index = 0;
@@ -610,9 +647,9 @@ const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
       continue;
     }
 
-    const oneLine = MATH_ONE_LINE.exec(line);
+    const oneLine = oneLineMath(line);
     if (oneLine !== null) {
-      blocks.push({ type: 'math', latex: (oneLine[1] ?? '').trim() });
+      blocks.push({ type: 'math', latex: oneLine });
       index += 1;
       continue;
     }
@@ -629,7 +666,7 @@ const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
       blocks.push({
         type: 'details',
         summary: section.summary,
-        children: parseBlocks(section.body, allowance),
+        children: parseBlocks(section.body, allowance, depth + 1),
       });
       index = section.end;
       continue;
@@ -640,7 +677,7 @@ const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
       blocks.push({
         type: 'heading',
         level: (heading[1] ?? '#').length,
-        children: parseInline(heading[2] ?? ''),
+        children: parseInline(headingText(heading[2] ?? '')),
       });
       index += 1;
       continue;
@@ -663,17 +700,20 @@ const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
       const callout = calloutFromQuote(body);
       blocks.push(
         callout === null
-          ? { type: 'quote', children: parseBlocks(body.join('\n'), allowance) }
+          ? {
+              type: 'quote',
+              children: parseBlocks(body.join('\n'), allowance, depth + 1),
+            }
           : {
               type: 'callout',
               kind: callout.kind,
-              children: parseBlocks(callout.body, allowance),
+              children: parseBlocks(callout.body, allowance, depth + 1),
             }
       );
       continue;
     }
 
-    const list = listAt(lines, index, allowance);
+    const list = listAt(lines, index, allowance, depth);
     if (list !== null) {
       blocks.push(list.block);
       index = list.end;
@@ -716,4 +756,4 @@ const parseBlocks = (source: string, allowance: FillAllowance): BlockNode[] => {
 
 /** Parses a whole Markdown document into blocks. */
 export const parseMarkdown = (source: string): BlockNode[] =>
-  parseBlocks(source, { cells: MAX_FILLED_CELLS });
+  parseBlocks(source, { cells: MAX_FILLED_CELLS }, 0);
