@@ -184,6 +184,8 @@ const PHASE_LABELS: Record<string, string> = {
   templates: 'Reading issue templates',
   initiatives: 'Reading initiatives',
   project_relations: 'Linking project dependencies',
+  customers: 'Reading customers',
+  customer_requests: 'Reading customer requests',
 };
 
 /** How many steps every Linear team takes before the optional ones, matching the server's phase list. */
@@ -213,6 +215,24 @@ const LINEAR_TALLIES: {
   { name: 'initiatives', noun: 'initiative' },
   { name: 'project_relations', noun: 'project dependency link' },
   { name: 'templates', noun: 'issue template' },
+  { name: 'customers', noun: 'customer' },
+  { name: 'customer_requests', noun: 'customer request' },
+  {
+    name: 'customer_requests_on_projects',
+    noun: 'customer request on a project left out',
+    plural: 'customer requests on projects left out',
+  },
+  {
+    name: 'customer_requests_without_issue',
+    noun: 'customer request left out because its issue was not imported',
+    plural: 'customer requests left out because their issues were not imported',
+  },
+  {
+    name: 'customer_requests_without_customer',
+    noun: 'customer request left out because its customer was not imported',
+    plural:
+      'customer requests left out because their customers were not imported',
+  },
 ];
 
 /** How each step of a Shortcut import reads while it runs. */
