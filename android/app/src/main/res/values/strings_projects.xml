@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="no_projects">There are no projects yet.</string>
+    <string name="project_backlog">Backlog</string>
+    <string name="project_planned">Planned</string>
+    <string name="project_in_progress">In progress</string>
+    <string name="project_paused">Paused</string>
+    <string name="project_completed">Completed</string>
+    <string name="project_canceled">Canceled</string>
+</resources>

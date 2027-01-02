@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="back">Back</string>
+    <string name="loading">Loading</string>
+    <string name="failure_offline">Standupless could not be reached. Check your connection and try again.</string>
+    <string name="failure_server">Something went wrong on our side. Try again.</string>
+    <string name="open_in_browser">Open in the browser</string>
+    <string name="no_browser">Opening this page needs a web browser.</string>
+    <string name="workspace_menu">Workspace menu, %1$s</string>
+    <string name="not_ready">This screen is not in the app yet.</string>
+</resources>

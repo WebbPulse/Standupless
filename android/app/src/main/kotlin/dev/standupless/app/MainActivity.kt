@@ -3,11 +3,13 @@ package dev.standupless.app
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import dev.standupless.app.navigation.webPageIntent
 import dev.standupless.core.signin.SignIn
 
 /** The name under which a sign-in is kept in the activity's saved state. */
@@ -38,10 +40,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             RootScreen(
                 environment = buildEnvironment,
-                sessions = app.sessions.current,
-                signIn = signIn.state,
-                onSignIn = ::openSignInPage,
-                onTryAgain = signIn::restore,
+                app = app,
+                actions = RootActions(::openSignInPage, ::openWebPage),
             )
         }
     }
@@ -74,6 +74,19 @@ class MainActivity : ComponentActivity() {
             browser.launch(signInPageIntent(signIn.start(), buildEnvironment.urlScheme))
         } catch (_: ActivityNotFoundException) {
             signIn.reportNoBrowser()
+        }
+    }
+
+    /**
+     * Opens a page of the web app over this one.
+     *
+     * @param address the page's address.
+     */
+    private fun openWebPage(address: String) {
+        try {
+            startActivity(webPageIntent(address))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.no_browser, Toast.LENGTH_LONG).show()
         }
     }
 

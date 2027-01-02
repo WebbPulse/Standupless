@@ -32,6 +32,7 @@ import dev.standupless.core.signin.SignInState
  * @param state whether the app is working, and what went wrong.
  * @param onSignIn opens the sign-in page.
  * @param onTryAgain reads the stored session again.
+ * @param onSignOut tries again to remove the last session from the device.
  * @param modifier the modifier for the screen.
  */
 @Composable
@@ -39,6 +40,7 @@ internal fun SignInScreen(
     state: SignInState,
     onSignIn: () -> Unit,
     onTryAgain: () -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -59,20 +61,32 @@ internal fun SignInScreen(
         if (state.isBusy) {
             CircularProgressIndicator()
         } else {
-            state.problem?.let { problem ->
-                Text(
-                    text = stringResource(messageFor(problem)),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                )
+            if (state.isSignOutUnfinished) {
+                ProblemText(R.string.problem_sign_out)
+                OutlinedButton(onClick = onSignOut) { Text(stringResource(R.string.try_again)) }
             }
+            state.problem?.let { problem -> ProblemText(messageFor(problem)) }
             if (state.problem == SignInProblem.NOT_READ) {
                 OutlinedButton(onClick = onTryAgain) { Text(stringResource(R.string.try_again)) }
             }
             Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in)) }
         }
     }
+}
+
+/**
+ * Says what went wrong, also to somebody who cannot see it.
+ *
+ * @param text the text's resource.
+ */
+@Composable
+private fun ProblemText(@StringRes text: Int) {
+    Text(
+        text = stringResource(text),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.error,
+        textAlign = TextAlign.Center,
+    )
 }
 
 /**

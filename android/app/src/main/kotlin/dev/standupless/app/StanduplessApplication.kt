@@ -5,6 +5,8 @@ import android.os.SystemClock
 import dev.standupless.api.ApiServer
 import dev.standupless.api.SessionApi
 import dev.standupless.api.SessionService
+import dev.standupless.app.navigation.DeviceLastWorkspaces
+import dev.standupless.core.navigation.Accounts
 import dev.standupless.core.session.KeystoreSessionVault
 import dev.standupless.core.session.ServiceRefreshGuard
 import dev.standupless.core.session.SessionManager
@@ -20,6 +22,10 @@ internal open class StanduplessApplication : Application() {
     lateinit var signIn: SignIn
         private set
 
+    /** Holds the signed-in account and its workspaces. */
+    lateinit var accounts: Accounts
+        private set
+
     /** Opens the session from the last launch. */
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +34,7 @@ internal open class StanduplessApplication : Application() {
         val guard = ServiceRefreshGuard(this)
         sessions = SessionManager(server, KeystoreSessionVault(this), guard, service)
         signIn = SignIn(buildEnvironment, sessions, service, SystemClock::elapsedRealtime)
+        accounts = Accounts(sessions.current, DeviceLastWorkspaces(this))
         signIn.restore()
     }
 

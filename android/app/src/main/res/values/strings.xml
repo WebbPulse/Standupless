@@ -8,4 +8,5 @@
     <string name="problem_server">Standupless could not sign you in. Try again in a few minutes.</string>
     <string name="problem_expired">That sign-in expired or was already used. Sign in again.</string>
     <string name="problem_not_saved">This device could not save your sign-in, so you were signed out. Sign in again.</string>
+    <string name="problem_sign_out">Sign-out did not finish. Your last session may still be saved on this device.</string>
 </resources>

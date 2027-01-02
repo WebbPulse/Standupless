@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="no_teams">There are no teams that you can open.</string>
+    <string name="team_menu">More of this team</string>
+    <string name="cycles">Cycles</string>
+    <string name="documents">Documents</string>
+</resources>
