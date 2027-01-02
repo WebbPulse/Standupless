@@ -1,7 +1,8 @@
 import Foundation
 import OpenAPIRuntime
 import StanduplessAPI
-import os
+
+import struct os.OSAllocatedUnfairLock
 
 /// Gets the staging app's API calls through the gate in front of staging.
 ///
