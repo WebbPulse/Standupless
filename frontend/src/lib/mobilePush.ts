@@ -12,6 +12,9 @@ import { canUseMobilePush } from './mobile';
 /** Where the registered token is kept, for the request sign-out makes. */
 const DEVICE_KEY = 'standupless.push-device';
 
+/** Where the account this phone's delivered notifications belong to is kept. */
+const ACCOUNT_KEY = 'standupless.push-account';
+
 /** How long sign-out waits for the server to let go of this phone. */
 export const STOP_WAIT_MS = 1500;
 
@@ -54,6 +57,63 @@ const forgetDevice = (): void => {
   }
 };
 
+/** The account on record for this phone, or null when none can be read. */
+const storedAccount = (): string | null => {
+  try {
+    return localStorage.getItem(ACCOUNT_KEY);
+  } catch {
+    return null;
+  }
+};
+
+/** Records whose notifications this phone shows, ignoring a storage that refuses. */
+const storeAccount = (userId: string): void => {
+  try {
+    localStorage.setItem(ACCOUNT_KEY, userId);
+  } catch {
+    void 0;
+  }
+};
+
+/** Forgets the account on record, ignoring a storage that refuses. */
+const forgetAccount = (): void => {
+  try {
+    localStorage.removeItem(ACCOUNT_KEY);
+  } catch {
+    void 0;
+  }
+};
+
+/** Takes every delivered notification off this phone's screen. */
+const clearDelivered = async (): Promise<void> => {
+  const { PushNotifications } = await import('@capacitor/push-notifications');
+  await PushNotifications.removeAllDeliveredNotifications();
+};
+
+/**
+ * Clears what an earlier account left on this phone's screen, asking nothing of
+ * the server. The same account coming back keeps its own notifications. A record
+ * that is missing or unreadable counts as another account, and the account is
+ * recorded only once the clearing worked, so a failed one is tried again at the
+ * next start. Never rejects.
+ *
+ * @param userId - The signed in account, or null once nobody is signed in.
+ */
+export const settlePhoneAccount = async (
+  userId: string | null
+): Promise<void> => {
+  if (!canUseMobilePush()) return;
+  if (userId !== null && storedAccount() === userId) return;
+  if (userId === null) forgetDevice();
+  forgetAccount();
+  try {
+    await clearDelivered();
+  } catch {
+    return;
+  }
+  if (userId !== null) storeAccount(userId);
+};
+
 /**
  * Asks for permission if it was never asked, then registers this phone for one
  * workspace. Answers with what stops listening for the token, and does nothing
@@ -94,13 +154,7 @@ export const startMobilePush = async (
 export const stopMobilePush = async (): Promise<void> => {
   const device = storedDevice();
   forgetDevice();
-  if (canUseMobilePush()) {
-    void import('@capacitor/push-notifications')
-      .then(({ PushNotifications }) =>
-        PushNotifications.removeAllDeliveredNotifications()
-      )
-      .catch(() => undefined);
-  }
+  void settlePhoneAccount(null);
   if (device === null) return;
   await Promise.race([
     unregisterPushDevice(device.workspaceId, device.token).catch(

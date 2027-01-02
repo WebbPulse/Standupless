@@ -6,7 +6,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerPushDevice, unregisterPushDevice } from '../api/views';
 import { canUseMobilePush } from './mobile';
-import { STOP_WAIT_MS, startMobilePush, stopMobilePush } from './mobilePush';
+import {
+  STOP_WAIT_MS,
+  settlePhoneAccount,
+  startMobilePush,
+  stopMobilePush,
+} from './mobilePush';
 
 const plugin = vi.hoisted(() => ({
   checkPermissions: vi.fn(),
@@ -50,6 +55,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -114,5 +120,85 @@ describe('stopMobilePush', () => {
     const stopped = stopMobilePush();
     await vi.advanceTimersByTimeAsync(STOP_WAIT_MS);
     await expect(stopped).resolves.toBeUndefined();
+  });
+});
+
+describe('settlePhoneAccount', () => {
+  const clear = plugin.removeAllDeliveredNotifications;
+
+  it('clears when nobody is signed in, asking nothing of the server', async () => {
+    await settlePhoneAccount(null);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(unregisterPushDevice).not.toHaveBeenCalled();
+  });
+
+  it('keeps the notifications of the account on record', async () => {
+    await settlePhoneAccount('ana');
+    clear.mockClear();
+    await settlePhoneAccount('ana');
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it('clears for another account, and again for the first one coming back', async () => {
+    await settlePhoneAccount('ana');
+    await settlePhoneAccount('ben');
+    await settlePhoneAccount('ana');
+    expect(clear).toHaveBeenCalledTimes(3);
+  });
+
+  it('clears once for a phone registered before accounts were recorded', async () => {
+    await startMobilePush('ws');
+    deliverToken();
+    await vi.waitFor(() => {
+      expect(localStorage.length).toBe(1);
+    });
+    await settlePhoneAccount('ana');
+    await settlePhoneAccount('ana');
+    expect(clear).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the registration made for the account now signed in', async () => {
+    await startMobilePush('ws');
+    deliverToken();
+    await vi.waitFor(() => {
+      expect(localStorage.length).toBe(1);
+    });
+    await settlePhoneAccount('ana');
+    await stopMobilePush();
+    expect(unregisterPushDevice).toHaveBeenCalledWith('ws', TOKEN);
+  });
+
+  it('tries again at the next start when the clearing failed', async () => {
+    clear.mockRejectedValueOnce(new Error('not now'));
+    await expect(settlePhoneAccount('ana')).resolves.toBeUndefined();
+    await settlePhoneAccount('ana');
+    expect(clear).toHaveBeenCalledTimes(2);
+    await settlePhoneAccount('ana');
+    expect(clear).toHaveBeenCalledTimes(2);
+  });
+
+  it('still clears where storage refuses', async () => {
+    const refuse = (): never => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse);
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(refuse);
+    await expect(settlePhoneAccount('ana')).resolves.toBeUndefined();
+    expect(clear).toHaveBeenCalledOnce();
+  });
+
+  it('does nothing where push is unavailable', async () => {
+    vi.mocked(canUseMobilePush).mockReturnValue(false);
+    await settlePhoneAccount(null);
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it('can follow a sign-out without harm', async () => {
+    await settlePhoneAccount('ana');
+    await stopMobilePush();
+    await expect(settlePhoneAccount(null)).resolves.toBeUndefined();
+    await settlePhoneAccount('ben');
+    expect(localStorage.length).toBe(1);
   });
 });
