@@ -5,23 +5,27 @@ import { markdownExtensions } from './markdownExtensions';
 import { escapeCodePipes } from './plainTable';
 
 /**
- * How long opening and saving a table of any size may take. Alone each takes well under a
- * second; the rest is room for a busy machine.
+ * How long reading and writing the Markdown of a table of any size may take. Alone each
+ * takes well under a second; the rest is room for a busy machine.
  */
 const PROMPT_MS = 4_000;
 
-/** Opens and saves a text, with the block types it opened as. */
+/**
+ * Opens and saves a text, with the block types it opened as and the time its Markdown took
+ * to read and write. Building the page is left out, as it is far slower here than in a
+ * browser.
+ */
 const openAndSave = (
   content: string
 ): { kinds: string[]; saved: string; took: number } => {
-  const before = performance.now();
-  const editor = new Editor({
-    extensions: markdownExtensions(),
-    content,
-    contentType: 'markdown',
-  });
+  const editor = new Editor({ extensions: markdownExtensions() });
+  const opening = performance.now();
+  const parsed = editor.markdown?.parse(content) ?? {};
+  const read = performance.now() - opening;
+  editor.commands.setContent(parsed);
+  const saving = performance.now();
   const saved = readMarkdown(editor);
-  const took = performance.now() - before;
+  const took = read + performance.now() - saving;
   const kinds: string[] = [];
   editor.state.doc.forEach((node) => kinds.push(node.type.name));
   editor.destroy();
