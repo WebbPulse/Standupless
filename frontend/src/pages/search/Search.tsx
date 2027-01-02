@@ -59,6 +59,7 @@ import { SelectField } from '../../components/ui/select';
 import Spinner from '../../components/ui/spinner';
 import { StatusIcon } from '../../components/ui/StatusIcon';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
+import { useAuth } from '../../hooks/useAuth';
 import { useHeldSearchParams } from '../../hooks/useHeldSearchParams';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import { useShortcut } from '../../hooks/useShortcuts';
@@ -250,15 +251,24 @@ export const Search: React.FC = () => {
     StatusCategory | '';
 
   const workspaceId = workspace?.id ?? '';
+  const viewerId = useAuth().user?.id ?? '';
   const slug = workspace?.slug ?? '';
 
   const recentListId = useId();
   const [recentState, setRecentState] = useState(() => ({
     workspaceId,
-    rows: readRecentSearches(workspaceId),
+    viewerId,
+    rows: readRecentSearches(workspaceId, viewerId),
   }));
-  if (recentState.workspaceId !== workspaceId) {
-    setRecentState({ workspaceId, rows: readRecentSearches(workspaceId) });
+  if (
+    recentState.workspaceId !== workspaceId ||
+    recentState.viewerId !== viewerId
+  ) {
+    setRecentState({
+      workspaceId,
+      viewerId,
+      rows: readRecentSearches(workspaceId, viewerId),
+    });
   }
   const recent = recentState.rows;
   const [termFocused, setTermFocused] = useState(false);
@@ -269,9 +279,9 @@ export const Search: React.FC = () => {
   /** Replaces the list on screen with the one storage now holds. */
   const showRecent = useCallback(
     (rows: RecentSearch[]) => {
-      setRecentState({ workspaceId, rows });
+      setRecentState({ workspaceId, viewerId, rows });
     },
-    [workspaceId]
+    [workspaceId, viewerId]
   );
 
   /** Remembers the search on screen, when its term is one the index can run. */
@@ -286,14 +296,14 @@ export const Search: React.FC = () => {
       return;
     }
     showRecent(
-      recordRecentSearch(workspaceId, {
+      recordRecentSearch(workspaceId, viewerId, {
         q: trimmed,
         team: teamId,
         type: tab,
         status: statusCategory,
       })
     );
-  }, [term, workspaceId, teamId, tab, statusCategory, showRecent]);
+  }, [term, workspaceId, viewerId, teamId, tab, statusCategory, showRecent]);
 
   /** Runs a recent search again, putting its term and filters in the address. */
   const rerunSearch = useCallback(
@@ -305,9 +315,9 @@ export const Search: React.FC = () => {
       if (entry.status !== '') next.set('status', entry.status);
       setParams(next, { replace: false });
       setHighlight(-1);
-      showRecent(recordRecentSearch(workspaceId, entry));
+      showRecent(recordRecentSearch(workspaceId, viewerId, entry));
     },
-    [setParams, showRecent, workspaceId]
+    [setParams, showRecent, workspaceId, viewerId]
   );
 
   const setParam = useCallback(
@@ -759,7 +769,7 @@ export const Search: React.FC = () => {
                       event.preventDefault();
                     }}
                     onClick={() => {
-                      clearRecentSearches(workspaceId);
+                      clearRecentSearches(workspaceId, viewerId);
                       showRecent([]);
                       setHighlight(-1);
                     }}
@@ -817,7 +827,9 @@ export const Search: React.FC = () => {
                           }}
                           onClick={(event) => {
                             event.stopPropagation();
-                            showRecent(forgetRecentSearch(workspaceId, entry));
+                            showRecent(
+                              forgetRecentSearch(workspaceId, viewerId, entry)
+                            );
                             setHighlight(-1);
                           }}
                           className="shrink-0 rounded-xs p-0.5 text-text-faint hover:text-text focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none"

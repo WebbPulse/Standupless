@@ -52,7 +52,7 @@ const listMembers = vi.fn<() => Promise<MemberRead[]>>();
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({
     isAuthenticated: true,
-    user: null,
+    user: { id: 'u-1', display_name: 'Me', email: 'me@example.com' },
     isLoading: false,
     isBusy: false,
     login: vi.fn(),
@@ -535,7 +535,9 @@ describe('search page', () => {
     await user.keyboard('{Enter}');
 
     expect(await screen.findByText('Issue page')).toBeInTheDocument();
-    expect(readRecentSearches('ws-1').map((row) => row.q)).toEqual(['cache']);
+    expect(readRecentSearches('ws-1', 'u-1').map((row) => row.q)).toEqual([
+      'cache',
+    ]);
   });
 
   it('starts the highlight over when the term changes', async () => {
@@ -820,7 +822,7 @@ describe('typing while the address lags', () => {
 
 describe('recent searches', () => {
   const stored = () =>
-    readRecentSearches('ws-1').map((row) => [
+    readRecentSearches('ws-1', 'u-1').map((row) => [
       row.q,
       row.team,
       row.type,
@@ -870,8 +872,13 @@ describe('recent searches', () => {
   });
 
   it('lists recent searches on an empty focused term, newest first', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
-    recordRecentSearch('ws-1', {
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
+    recordRecentSearch('ws-1', 'u-1', {
       q: 'token',
       team: 'proj-1',
       type: 'issues',
@@ -896,7 +903,12 @@ describe('recent searches', () => {
   });
 
   it('hides the list once a term is typed', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);
@@ -910,8 +922,13 @@ describe('recent searches', () => {
   });
 
   it('reruns a recent search on arrow and Enter, restoring its filters', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
-    recordRecentSearch('ws-1', {
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
+    recordRecentSearch('ws-1', 'u-1', {
       q: 'token',
       team: 'proj-1',
       type: 'issues',
@@ -951,7 +968,12 @@ describe('recent searches', () => {
   });
 
   it('reruns a recent search when its row is clicked', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);
@@ -963,8 +985,18 @@ describe('recent searches', () => {
   });
 
   it('removes one recent search and keeps focus in the term', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
-    recordRecentSearch('ws-1', { q: 'token', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'token',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);
@@ -985,7 +1017,12 @@ describe('recent searches', () => {
   });
 
   it('clears every recent search', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);

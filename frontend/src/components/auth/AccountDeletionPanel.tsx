@@ -13,6 +13,7 @@ import { useQueryAuth } from '@webbpulse/auth/react';
 import { usePolledQuery } from '@webbpulse/api-client/react';
 import { deleteAccount, getAccountDeletionPlan } from '../../api/account';
 import { useAuth } from '../../hooks/useAuth';
+import { deleteDraftsOf } from '../../lib/deviceSession';
 import { errorMessage } from '../../lib/errors';
 import { ACCOUNT_DELETED_PATH } from '../../lib/paths';
 import { ACCOUNT_DELETION_PLAN_KEY } from '../../lib/queryKeys';
@@ -117,6 +118,7 @@ export const AccountDeletionPanel: React.FC = () => {
           failureMessage="Could not delete the account."
           onConfirm={async (typed) => {
             await deleteAccount({ confirm_email: typed });
+            deleteDraftsOf(user?.id ?? '');
             await logout(ACCOUNT_DELETED_PATH);
           }}
         >
