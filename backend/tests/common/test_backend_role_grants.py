@@ -170,6 +170,7 @@ def test_every_function_that_ends_sessions_may_remove_their_phones_and_nothing_e
 
     assert 'Action   = ["dynamodb:DeleteItem", "dynamodb:Query"]' in statement
     assert f'"dynamodb:LeadingKeys" = ["{device_partition("*")}"]' in statement
+    assert re.search(r'Null\s+= \{ "dynamodb:LeadingKeys" = "false" \}', statement)
 
 
 def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() -> None:

@@ -769,6 +769,7 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Resource = [module.dynamodb.table_arns["inbox"]]
           Condition = {
             "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["pushdevice#*"] }
+            Null                      = { "dynamodb:LeadingKeys" = "false" }
           }
         },
       ] : [],
