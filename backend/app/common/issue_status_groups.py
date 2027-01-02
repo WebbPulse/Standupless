@@ -106,7 +106,7 @@ def status_group_page(
     held = read_person_rows(repositories, context, query, TeamCategories(repositories, workspace_id))
     teams = listed_teams(repositories, context, None)
     spanned = list(dict.fromkeys([*teams, *(issue.team_id for issue in held.rows)]))
-    workflows = repositories.team_config.list_workflows(workspace_id, spanned)
+    workflows = repositories.team_config.list_workspace_workflows(workspace_id, spanned).teams
     ranks = status_group_ranks({team_id: workflow.statuses for team_id, workflow in workflows.items()})
 
     def rank_of(issue: Issue) -> GroupRank:
