@@ -35,12 +35,12 @@ from typing import TYPE_CHECKING, Any, Tuple
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from webbpulse.http import client_ip
-from webbpulse.ratelimit import LimitClass, default_renderer, principal_identity, rate_limit_headers
+from webbpulse.ratelimit import LimitClass, principal_identity, rate_limit_headers
 
 from app.common.core.config import settings
 
 if TYPE_CHECKING:  # pragma: no cover
-    from webbpulse.ratelimit import RateLimitDecision
+    from webbpulse.ratelimit import RateLimitDecision, RateLimitSubject
 
 MONTHLY_REQUEST_LIMIT_REACHED = "MONTHLY_REQUEST_LIMIT_REACHED"
 """The `error_code` of a 429 for a workspace that has spent its month of API requests."""
@@ -180,33 +180,40 @@ def is_event_source_batch(request: Request) -> bool:
     return not arrived_through_api_gateway(request)
 
 
-def render_refusal(decision: RateLimitDecision) -> Response:
-    """The 429 for one refused request, with its own error code when the month is spent.
+def render_spent_month(decision: RateLimitDecision, subject: RateLimitSubject) -> Response:
+    """The 429 for a spent monthly quota, in the product's flat error envelope.
 
     Args:
-        decision: The refusal, whose `window` names the quota that was spent.
+        decision: The refusal, whose `window` is the month.
+        subject: Who the request counted against, which names the plan.
 
     Returns:
-        The package's own answer for a burst. For a spent month, the product's error
-        envelope, flat as every route answers it, with the limit and the moment the count starts again in `details`.
+        The refusal, with the plan, the limit and the moment the count starts again in `details`.
     """
-    if decision.window != "month":
-        return default_renderer(decision)
+    from app.common.api.middleware.rate_limit_tiers import spent_plan
+
+    plan, essential = spent_plan(subject)
     resets_at = _month_start_near(datetime.now(UTC) + timedelta(seconds=decision.reset_after))
+    restart = f"The count starts again on {resets_at.day} {resets_at:%B} at 00:00 UTC."
+    message = (
+        f"The {decision.limit:,} requests set aside this month for billing, exports and deletion are used up. "
+        f"{restart} Each owner and admin has their own when signed in, and everyone else shares one, "
+        "API keys included."
+        if essential
+        else f"This workspace has used its {decision.limit:,} API requests for this month. {restart} "
+        "Upgrading or adding seats in billing raises the limit, and workspace exports still work."
+    )
     return JSONResponse(
         status_code=429,
         content={
             "success": False,
             "status": 429,
             "error_code": MONTHLY_REQUEST_LIMIT_REACHED,
-            "message": (
-                f"This workspace has used its {decision.limit:,} API requests for this month. "
-                f"The count starts again on {resets_at.day} {resets_at:%B} at 00:00 UTC. "
-                "Upgrading or adding seats in billing raises the limit, and workspace exports still work."
-            ),
+            "message": message,
             "details": {
-                "resource": "requests",
+                "resource": "essential_requests" if essential else "requests",
                 "limit": decision.limit,
+                "plan": plan,
                 "resets_at": resets_at.isoformat().replace("+00:00", "Z"),
             },
         },
@@ -230,7 +237,6 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     from app.common.api.middleware.rate_limit_tiers import build_tiers
 
     kwargs.setdefault("tiers", build_tiers())
-    kwargs.setdefault("renderer", render_refusal)
     limited = shared_middleware(
         limit_classes(),
         identity_fn=rate_limit_identity,
@@ -244,10 +250,15 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     )
 
     async def middleware(request: Request, call_next: Any) -> Response:
-        """Pass an event source batch straight through and count everything else."""
+        """Pass an event source batch straight through, count everything else and explain a spent month."""
         if is_event_source_batch(request):
             return await call_next(request)
-        return await limited(request, call_next)
+        response = await limited(request, call_next)
+        decision: RateLimitDecision | None = getattr(request.state, "rate_limit_decision", None)
+        subject: RateLimitSubject | None = getattr(request.state, "rate_limit_subject", None)
+        if decision is None or subject is None or decision.allowed or decision.window != "month":
+            return response
+        return render_spent_month(decision, subject)
 
     return middleware
 

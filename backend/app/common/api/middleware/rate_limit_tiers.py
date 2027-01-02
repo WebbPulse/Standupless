@@ -22,8 +22,10 @@ for a minute, so a busy caller costs the counter writes and almost nothing else.
 
 While Pro is on sale, a workspace also has a monthly request quota: one number on Free,
 and one per paid seat, pooled, on Pro. Once it is spent, the routes in
-`ESSENTIAL_ROUTES` still answer, on a small quota of their own, so an admin can read
-the workspace, upgrade it, export it or delete it.
+`ESSENTIAL_ROUTES` still answer, on a small quota of their own, so an admin can upgrade
+the workspace, export it or delete it. Each owner and admin signed in has their own essential
+quota. Everyone else shares one, API keys and MCP grants included whoever made them, so
+nobody can spend an owner's and making more keys adds nothing.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Callable, Generic, Optional, TypeVar
+from typing import Any, Callable, Generic, Literal, Optional, TypeVar
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -51,14 +53,17 @@ MCP_PATH = "/api/mcp"
 
 WORKSPACE_PATH = re.compile(r"^/api/workspaces/([^/]+)")
 
-ESSENTIAL_ROUTES = re.compile(r"^/api/workspaces/[^/]+(?:/(?:billing|exports|deletion)(?:/.*)?|/attachments/usage)?/?$")
-"""What an admin needs to get out of a spent month: the workspace, billing, exports and deletion."""
+ESSENTIAL_ROUTES = re.compile(r"^/api/workspaces/[^/]+/(?:(?:billing|exports|deletion)(?:/.*)?|attachments/usage)/?$")
+"""What an admin needs to get out of a spent month: billing with its storage reading, exports and deletion."""
 
-ESSENTIAL_LIMITS = "essential"
-"""The limits `ESSENTIAL_ROUTES` count on, apart from the workspace's own month."""
+ESSENTIAL_LIMITS: dict[str, str] = {Plan.FREE: "free-essential", Plan.PRO: "pro-essential"}
+"""The limits `ESSENTIAL_ROUTES` count on for each plan with a month, apart from that month."""
+
+ESSENTIAL_SHARED = "shared"
+"""The essential quota of everyone who is not an owner or admin signed in."""
 
 ESSENTIAL_MONTHLY_REQUESTS = 10_000
-"""How many `ESSENTIAL_ROUTES` requests a workspace may make in a month, so they are not free of any cap."""
+"""How many `ESSENTIAL_ROUTES` requests one essential quota allows in a month, so they are not free of any cap."""
 
 UNCAPPED_FREE_LIMITS = "free-uncapped"
 """The free plan's limits without a month, for the e2e workspaces that plan limits exempt."""
@@ -105,6 +110,12 @@ class WorkspaceAllowance:
     capped: bool = False
 
 
+Standing = Literal["admin", "member", "none"]
+"""How a person stands in a workspace: an active owner or admin, anyone else who belongs, or a stranger."""
+
+ADMIN_ROLES: frozenset[str] = frozenset({"owner", "admin"})
+"""The workspace roles that have an essential quota of their own."""
+
 K = TypeVar("K")
 V = TypeVar("V")
 
@@ -149,7 +160,7 @@ class _TtlCache(Generic[K, V]):
 
 
 _plans: _TtlCache[str, WorkspaceAllowance] = _TtlCache()
-_members: _TtlCache[tuple[str, str], bool] = _TtlCache()
+_members: _TtlCache[tuple[str, str], Standing] = _TtlCache()
 _keys: _TtlCache[str, Optional[tuple[str, str]]] = _TtlCache()
 
 
@@ -164,7 +175,7 @@ def plan_limits() -> dict[str, PlanLimits]:
     """Every plan's limits as they apply right now, the preview aggregate included.
 
     Returns:
-        The limits by plan, plus `UNCAPPED_FREE_LIMITS` and `ESSENTIAL_LIMITS`. Free and Pro
+        The limits by plan, plus `UNCAPPED_FREE_LIMITS` and each of `ESSENTIAL_LIMITS`. Free and Pro
         carry a monthly quota only while Pro is on sale.
     """
     from app.common.plan_limits import PRO_ERA_FREE_MONTHLY_REQUESTS, PRO_MONTHLY_REQUESTS_PER_SEAT
@@ -181,7 +192,8 @@ def plan_limits() -> dict[str, PlanLimits]:
         for plan, per_minute in TENANT_PER_MINUTE.items()
     }
     limits[UNCAPPED_FREE_LIMITS] = _workspace_limits(free_per_minute)
-    limits[ESSENTIAL_LIMITS] = _workspace_limits(free_per_minute, per_month=ESSENTIAL_MONTHLY_REQUESTS)
+    for essential in ESSENTIAL_LIMITS.values():
+        limits[essential] = _workspace_limits(free_per_minute, per_month=ESSENTIAL_MONTHLY_REQUESTS)
     return limits
 
 
@@ -283,8 +295,11 @@ def _session_subject(repositories: Any, user_id: str, path: str) -> RateLimitSub
 
     workspace_id = path_workspace_id(path)
     try:
-        if workspace_id and _is_member(repositories, workspace_id, user_id):
-            return _workspace_subject(_allowance(repositories, workspace_id), workspace_id, path, user=user_id)
+        standing = _standing(repositories, workspace_id, user_id) if workspace_id else "none"
+        if standing != "none":
+            return _workspace_subject(
+                _allowance(repositories, workspace_id), workspace_id, path, user=user_id, admin=standing == "admin"
+            )
     except RepositoryNotInBundle:
         pass
     return RateLimitSubject(plan=DEFAULT_PLAN, user=user_id)
@@ -307,6 +322,7 @@ def _workspace_subject(
     *,
     user: str | None = None,
     token: str | None = None,
+    admin: bool = False,
 ) -> RateLimitSubject:
     """Count a request against the workspace's own month, or the essential one for `ESSENTIAL_ROUTES`.
 
@@ -316,17 +332,37 @@ def _workspace_subject(
         path: The request's path.
         user: The signed-in person, when there is one.
         token: The credential, when there is one.
+        admin: Whether `user` is an owner or admin here, who has an essential quota of their own.
 
     Returns:
         The subject the limiter counts.
     """
     if allowance.capped and ESSENTIAL_ROUTES.match(path):
+        holder = f"admin:{user}" if admin and user else ESSENTIAL_SHARED
         return RateLimitSubject(
-            plan=ESSENTIAL_LIMITS, tenant=f"{workspace_id}:{ESSENTIAL_LIMITS}", user=user, token=token
+            plan=ESSENTIAL_LIMITS[allowance.limits],
+            tenant=f"{workspace_id}:essential:{holder}",
+            user=user,
+            token=token,
         )
     return RateLimitSubject(
         plan=allowance.limits, tenant=workspace_id, user=user, token=token, multiplier=allowance.seats
     )
+
+
+def spent_plan(subject: RateLimitSubject) -> tuple[str, bool]:
+    """The billing plan behind a subject's limits, and whether those are the essential ones.
+
+    Args:
+        subject: The subject a request was counted against.
+
+    Returns:
+        The plan, and true when the request counted on `ESSENTIAL_LIMITS`.
+    """
+    for plan, essential in ESSENTIAL_LIMITS.items():
+        if subject.plan == essential:
+            return str(plan), True
+    return str(subject.plan), False
 
 
 def allowance_of(workspace: Workspace | None) -> WorkspaceAllowance:
@@ -351,17 +387,23 @@ def _allowance(repositories: Any, workspace_id: str) -> WorkspaceAllowance:
     return allowance
 
 
-def _is_member(repositories: Any, workspace_id: str, user_id: str) -> bool:
-    """Whether the person holds any workspace role here, guests included, cached."""
+def _standing(repositories: Any, workspace_id: str, user_id: str) -> Standing:
+    """How the person stands here, guests counting as members, cached.
+
+    A suspended owner or admin counts as a member, so suspending people never adds an
+    essential quota.
+    """
     from app.common.db.dynamo.memberships import WORKSPACE_ROLES
 
     hit, cached = _members.get((workspace_id, user_id))
     if hit and cached is not None:
         return cached
     membership = repositories.memberships.get(workspace_id, user_id)
-    member = membership is not None and membership.role in WORKSPACE_ROLES
-    _members.put((workspace_id, user_id), member)
-    return member
+    standing: Standing = "none"
+    if membership is not None and membership.role in WORKSPACE_ROLES:
+        standing = "admin" if membership.role in ADMIN_ROLES and not membership.is_suspended else "member"
+    _members.put((workspace_id, user_id), standing)
+    return standing
 
 
 def _verified_key(repositories: Any, request: Request) -> tuple[str, str] | None:
@@ -407,4 +449,5 @@ __all__: list[str] = [
     "plan_limits",
     "reset_caches",
     "resolve_subject",
+    "spent_plan",
 ]
