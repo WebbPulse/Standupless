@@ -45,6 +45,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 DOCUMENT_SCAN_MAX = 1_000_000
 """The most documents one workspace's run reads, far past any workspace so none is cut short."""
 
+INITIATIVE_SCAN_MAX = 1_000_000
+"""The most initiatives one workspace's run reads, far past any workspace so none loses its postings."""
+
 TEAM_SCAN_MAX = 10_000
 """The most teams one workspace's run reads for the names its team documents post."""
 
@@ -138,7 +141,7 @@ def read_terms(repositories: Any, workspace_id: str) -> WorkspaceTerms:
         names[("project", project.project_id)] = project.name
         found.add(project.project_id, project_terms(project.name, project.description))
         found.tally.projects += 1
-    for initiative in repositories.planning.list_initiatives(workspace_id):
+    for initiative in repositories.planning.list_initiatives(workspace_id, max_items=INITIATIVE_SCAN_MAX):
         names[("initiative", initiative.initiative_id)] = initiative.name
         found.add(initiative.initiative_id, initiative_terms(initiative.name, initiative.description))
         found.tally.initiatives += 1

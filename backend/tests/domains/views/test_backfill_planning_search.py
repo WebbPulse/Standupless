@@ -190,6 +190,29 @@ def test_a_run_removes_the_stale_postings_an_earlier_one_left(dynamo_tables: Non
     assert _posted(repositories, PROJECT_NAME, "zephyr") == [PROJECT]
 
 
+def test_initiatives_past_the_default_read_limit_keep_their_postings(dynamo_tables: None, repositories: Any) -> None:
+    """A workspace with more initiatives than one default read returns has every one of them posted."""
+    ids = [f"01JB0000000000000000{number:06d}" for number in range(1001)]
+    for initiative_id in ids:
+        row = Initiative(
+            workspace_id=WORKSPACE,
+            planning_key=initiative_key(initiative_id),
+            initiative_id=initiative_id,
+            name="Grow",
+            created_by=OWNER,
+        )
+        repositories.planning._repository.put(row.model_dump(mode="json", exclude_none=True))
+    repositories.search_index.add(WORKSPACE, PLANNING, planning_term(INITIATIVE_NAME, "grow"), ids[-1])
+    assert len(repositories.planning.list_initiatives(WORKSPACE)) < len(ids)
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, mark_ready=True)
+
+    stored = {doc for _, doc in repositories.search_index.iter_team(WORKSPACE, PLANNING)}
+    assert (tally.initiatives, tally.stale) == (len(ids), 0)
+    assert stored == set(ids)
+    assert repositories.search_index.planning_ready()
+
+
 def test_clearing_the_marker_deletes_it_alone_and_can_be_repeated(
     dynamo_tables: None, repositories: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
