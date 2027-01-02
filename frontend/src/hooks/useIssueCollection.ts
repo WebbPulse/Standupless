@@ -57,6 +57,7 @@ import { IssueReadSchema } from '../api/schemas.generated';
 import { errorMessage } from '../lib/errors';
 import { mergeIssueDelta } from '../lib/issueDelta';
 import {
+  deltaUnsettlesCounts,
   foldGroupDelta,
   readClosedTotals,
   readGroupRun,
@@ -262,7 +263,7 @@ const readAll = async (
 
 /**
  * Folds what changed since `held` into it, or answers null when the server
- * asks for a full read. An unchanged answer, a 304 included, hands back `held`
+ * asks for a full read or the change would leave the group counts wrong. An unchanged answer, a 304 included, hands back `held`
  * itself, so a quiet poll renders nothing.
  */
 const readDelta = async (
@@ -287,6 +288,7 @@ const readDelta = async (
       ? held
       : { ...held, syncedAt, etag };
   }
+  if (deltaUnsettlesCounts(held, page.issues, removedIds)) return null;
   return {
     ...held,
     syncedAt,
@@ -975,7 +977,9 @@ export const useIssueCollection = (
         from,
         1,
         PAGE_SIZE,
-        new AbortController().signal
+        new AbortController().signal,
+        undefined,
+        new Set(held?.issues.map((issue) => issue.id))
       );
       const current =
         heldRef.current?.key === key
