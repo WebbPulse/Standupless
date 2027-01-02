@@ -16,7 +16,7 @@ from webbpulse.events import EventEnvelope
 from webbpulse.identity.api_keys import mint
 from webbpulse.identity.share_tokens import mint_share_token
 
-from app.common import team_purge
+from app.common import plan_usage, team_purge, team_writes
 from app.common.alert_integrations import integration_subject
 from app.common.api.dependencies.authz import ALERT_INTEGRATION_KEY_KIND
 from app.common.composition.domains import DOMAINS
@@ -32,6 +32,7 @@ from app.common.db.dynamo.reactions import build_reaction
 from app.common.db.dynamo.share_links import ShareLinkView, share_capability
 from app.common.db.dynamo.team_alert_integrations import AlertIntegration, integration_key
 from app.common.db.dynamo.views import SavedView, team_view_key
+from app.common.plan_limits import LimitedResource
 from app.domains.discussion.consumers import purge as discussion_purge
 from app.domains.integrations.consumers import purge as integrations_purge
 from app.domains.issues.consumers import purge as issues_purge
@@ -436,7 +437,7 @@ def test_a_replayed_chain_after_the_purge_is_a_no_op(repositories: Any, sent: li
 def test_a_purged_team_loses_its_alert_integration_keys(
     repositories: Any, sent: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    """The teams stage revokes each integration's key, which its role must be allowed to do."""
+    """Deleting a team revokes its integrations' keys and frees their plan slots."""
     make_workspace(repositories, WORKSPACE, "acme", OWNER)
     make_team(repositories, WORKSPACE, TEAM, "ABC")
     minted = mint(
@@ -459,11 +460,11 @@ def test_a_purged_team_loses_its_alert_integration_keys(
         created_by=OWNER,
     )
     repositories.counters.transact_write([repositories.team_config.create_alert_integration_action(integration)])
-    repositories.teams.mark_deleting(WORKSPACE, TEAM)
 
-    team_purge.start(WORKSPACE, TEAM)
+    assert team_writes.delete_team(repositories, WORKSPACE, TEAM)
     drain(repositories, sent)
 
     revoked = repositories.api_keys.get_by_id(WORKSPACE, minted.record.key_id)
     assert revoked is None or revoked.is_revoked
+    assert plan_usage.count(repositories, WORKSPACE, LimitedResource.API_KEYS) == (0, 0)
     assert repositories.team_config.list_alert_integrations(WORKSPACE, TEAM) == []

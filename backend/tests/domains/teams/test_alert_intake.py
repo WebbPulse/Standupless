@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from webbpulse.identity.api_keys import mint
 
+from app.common import team_purge, team_writes
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
 from tests.domains.helpers import GUEST, OWNER, add_member, add_team_member, make_team, make_workspace, sign_in
@@ -297,6 +298,23 @@ def test_the_intake_refuses_an_oversized_or_malformed_event(
     assert _post(sender, secret, _event("trigger", custom_details=huge)).status_code == 422
     assert _post(sender, secret, _event("escalate")).status_code == 422
     assert _post(sender, secret, _event("trigger", dedup_key="d" * 256)).status_code == 422
+
+
+def test_a_deleted_teams_key_is_refused_before_the_purge_revokes_it(
+    teams: TestClient, sender: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The key stops working with the delete itself, while the integration row still waits for the purge."""
+    sign_in(teams, ALICE)
+    created = _integration(teams, _policy(teams, ALICE))
+    started: list[tuple[str, str]] = []
+    monkeypatch.setattr(team_purge, "start", lambda workspace_id, team_id: started.append((workspace_id, team_id)))
+
+    assert team_writes.delete_team(repositories, WORKSPACE, TEAM)
+
+    assert started == [(WORKSPACE, TEAM)]
+    assert repositories.team_config.get_alert_integration(WORKSPACE, TEAM, created["integration_id"]) is not None
+    refused = _post(sender, created["secret"], _event("trigger"))
+    assert (refused.status_code, refused.json()) == (403, {"error": "key_revoked"})
 
 
 def test_a_missing_or_bad_key_is_refused_before_the_body_is_validated(
