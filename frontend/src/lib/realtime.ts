@@ -19,6 +19,12 @@
  * so the counts every page polls are read once per burst rather than once per
  * window, though never later than a cap after the burst began.
  *
+ * A hidden page holds what its notices marked and reads it once, the moment it
+ * is shown, so a window left open behind others costs nothing while a busy
+ * workspace changes. The inbox count alone keeps being read where it drives
+ * something outside the page: the desktop app's badge and notifications, or a
+ * browser's desktop notifications.
+ *
  * Most notices name exact keys. Where a notice cannot, because a comment names
  * no issue, a project names no team or a list key carries filters, it names a
  * prefix instead, which is matched against the keys the open page has
@@ -46,6 +52,8 @@ import {
 } from '@webbpulse/api-client/react';
 import { getIdentityClient } from '../api/identityClient';
 import { realtimeUrl } from '../config/app';
+import { isDesktopShell } from './desktop';
+import { desktopNotificationsActive } from './desktopNotifications';
 import { issueRefs } from './issueRefs';
 import {
   attachPresenceTransport,
@@ -371,7 +379,17 @@ export interface RealtimeOptions {
   heartbeatMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
+  /** Whether a hidden page still reads the inbox count; defaults to {@link inboxCountWatched}. */
+  watchesInbox?: () => boolean;
 }
+
+/** Whether the inbox count drives a badge or notifications outside the page. */
+export const inboxCountWatched = (): boolean =>
+  isDesktopShell() || desktopNotificationsActive();
+
+/** Whether the page is hidden: another tab in front, or the window covered or minimized. */
+const pageHidden = (): boolean =>
+  typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 /** How long notices gather before one flush. */
 export const NOTICE_FLUSH_MS = 500;
@@ -453,6 +471,20 @@ export class RealtimeConnection {
     this.attempts = 0;
     void this.connect();
   };
+  private readonly onVisibility = (): void => {
+    if (pageHidden()) return;
+    if (this.flushTimer !== null) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    if (this.delayedTimer === null) {
+      for (const [text, key] of this.delayed) this.pending.set(text, key);
+      for (const [text, key] of this.delayedPrefixes) {
+        this.pendingPrefixes.set(text, key);
+      }
+      this.delayed.clear();
+      this.delayedPrefixes.clear();
+    }
+    this.flush(this.pending, this.pendingPrefixes);
+  };
 
   constructor(options: RealtimeOptions) {
     this.options = {
@@ -468,6 +500,7 @@ export class RealtimeConnection {
       heartbeatMs: HEARTBEAT_MS,
       baseBackoffMs: BASE_BACKOFF_MS,
       maxBackoffMs: MAX_BACKOFF_MS,
+      watchesInbox: inboxCountWatched,
       ...options,
     };
   }
@@ -479,6 +512,9 @@ export class RealtimeConnection {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onOnline);
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibility, true);
+    }
     void this.connect();
   }
 
@@ -487,6 +523,9 @@ export class RealtimeConnection {
     this.stopped = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility, true);
     }
     this.clearReconnect();
     this.stopHeartbeat();
@@ -708,11 +747,20 @@ export class RealtimeConnection {
     );
   }
 
-  /** Invalidates the gathered keys and the live keys under the gathered prefixes. */
+  /**
+   * Invalidates the gathered keys and the live keys under the gathered
+   * prefixes. A hidden page keeps them gathered until it is shown, apart from
+   * a watched inbox count.
+   */
   private flush(
     keys: Map<string, QueryKey>,
     prefixes: Map<string, QueryKey>
   ): void {
+    if (keys.size === 0 && prefixes.size === 0) return;
+    if (pageHidden()) {
+      this.flushWatchedInbox(keys);
+      return;
+    }
     const out = new Map(keys);
     for (const prefix of prefixes.values()) {
       for (const key of liveKeysUnder(prefix)) {
@@ -722,6 +770,15 @@ export class RealtimeConnection {
     keys.clear();
     prefixes.clear();
     this.options.invalidate([...out.values()]);
+  }
+
+  /** Invalidates only the inbox count, when it was gathered and something outside the page shows it. */
+  private flushWatchedInbox(keys: Map<string, QueryKey>): void {
+    const key = inboxCountsKey(this.options.workspaceId);
+    if (!this.options.watchesInbox() || !keys.delete(serializeQueryKey(key))) {
+      return;
+    }
+    this.options.invalidate([key]);
   }
 
   /** Re-reads everything the page holds, after a gap in which notices were lost. */
