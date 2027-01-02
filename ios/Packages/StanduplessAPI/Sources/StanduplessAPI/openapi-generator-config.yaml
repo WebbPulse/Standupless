@@ -1,0 +1,36 @@
+generate:
+  - types
+  - client
+accessModifier: public
+namingStrategy: idiomatic
+filter:
+  operations:
+    - read_current_user_api_users_me_get
+    - list_workspaces_api_workspaces_get
+    - read_workspace_api_workspaces__workspace_id__get
+    - list_members_api_workspaces__workspace_id__members_get
+    - list_teams_api_workspaces__workspace_id__teams_get
+    - list_team_config_api_workspaces__workspace_id__teams_config_get
+    - list_views_api_workspaces__workspace_id__views_get
+    - read_view_api_workspaces__workspace_id__views__view_id__get
+    - list_projects_api_workspaces__workspace_id__projects_get
+    - read_project_api_workspaces__workspace_id__projects__project_id__get
+    - list_issues_api_workspaces__workspace_id__issues_get
+    - create_issue_api_workspaces__workspace_id__issues_post
+    - read_issue_api_workspaces__workspace_id__issues__issue_id__get
+    - read_issue_by_key_api_workspaces__workspace_id__issues_by_key__key__get
+    - update_issue_api_workspaces__workspace_id__issues__issue_id__patch
+    - list_children_api_workspaces__workspace_id__issues__issue_id__children_get
+    - list_comments_api_workspaces__workspace_id__issues__issue_id__comments_get
+    - create_comment_api_workspaces__workspace_id__issues__issue_id__comments_post
+    - list_reactions_api_workspaces__workspace_id__reactions_get
+    - add_reaction_api_workspaces__workspace_id__reactions_put
+    - remove_reaction_api_workspaces__workspace_id__reactions_delete
+    - list_inbox_api_workspaces__workspace_id__inbox_get
+    - unread_count_api_workspaces__workspace_id__inbox_count_get
+    - mark_read_api_workspaces__workspace_id__inbox_read_post
+    - mark_unread_api_workspaces__workspace_id__inbox_unread_post
+    - snooze_api_workspaces__workspace_id__inbox_snooze_post
+    - clear_inbox_api_workspaces__workspace_id__inbox_clear_post
+    - register_push_device_api_workspaces__workspace_id__inbox_devices_post
+    - unregister_push_device_api_workspaces__workspace_id__inbox_devices_unregister_post
