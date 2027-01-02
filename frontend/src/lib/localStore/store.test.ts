@@ -523,6 +523,36 @@ describe('LocalStore lost access', () => {
     expect(store.mirror.issues.has('x1')).toBe(false);
   });
 
+  it('keeps them on a pull that says the team can be read, until it loads again', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    first.close();
+    await leaveCutOffLoad();
+    const store = await openTab();
+    await store.whenIdle();
+    source.teams['lost'] = { active: [syncIssue('x1', 'lost')], closed: [] };
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'c2' },
+          { team_id: 'ops', cursor: 'c2' },
+        ],
+        teams_added: ['lost'],
+      })
+    );
+    const seen: boolean[] = [];
+    const stop = store.mirror.subscribe(() => {
+      seen.push(store.mirror.issues.has('x1'));
+    });
+
+    await store.pull();
+    stop();
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain(false);
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1', 'x1']);
+  });
+
   it('closes and empties the store of a lost workspace, and no other', async () => {
     const lost = await openTab();
     const kept = await openTab({ workspaceId: 'ws-2' });
