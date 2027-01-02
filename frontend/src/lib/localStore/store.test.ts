@@ -460,6 +460,40 @@ describe('LocalStore lost access', () => {
       localStoreName(USER, 'ws-2'),
     ]);
   });
+
+  it('keeps every row of the teams still readable when a pull drops another team', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    first.close();
+    const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+    await db.write({ putIssues: [syncIssue('w1', 'web')] });
+    db.close();
+    const store = await openTab();
+    await store.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c-2' }],
+        teams_removed: ['ops'],
+        teams_added: ['web'],
+      })
+    );
+    vi.spyOn(source, 'issuePage').mockReturnValue(
+      new Promise<never>(() => undefined)
+    );
+
+    void store.pull();
+
+    await vi.waitFor(() => {
+      expect(store.mirror.issues.has('o1')).toBe(false);
+    });
+    expect([...store.mirror.issues.keys()].sort()).toEqual([
+      'e1',
+      'e2',
+      'e3',
+      'w1',
+    ]);
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'w1']);
+  });
 });
 
 describe('LocalStore eviction', () => {
