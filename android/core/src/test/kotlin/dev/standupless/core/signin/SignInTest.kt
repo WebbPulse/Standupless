@@ -10,6 +10,8 @@ import dev.standupless.core.session.FakeKeys
 import dev.standupless.core.session.FakeServer
 import dev.standupless.core.session.KeystoreSessionVault
 import dev.standupless.core.session.SessionManager
+import dev.standupless.core.session.SessionStorageException
+import dev.standupless.core.session.SessionVault
 import dev.standupless.core.session.refreshToken
 import java.io.File
 import java.security.KeyStoreException
@@ -41,6 +43,9 @@ class SignInTest {
     private val keys: FakeKeys = FakeKeys()
     private val server: FakeServer = FakeServer()
     private var now: Long = 5_000
+
+    @Volatile
+    private var isRemovalBroken: Boolean = false
     private lateinit var sessions: SessionManager
     private lateinit var signIn: SignIn
 
@@ -230,6 +235,50 @@ class SignInTest {
         assertEquals(listOf("wp_refresh=first"), server.signedOut)
     }
 
+    /** Signing out ends the session on the device and on the server. */
+    @Test
+    fun signsOut() {
+        signInFully()
+        signIn.signOut()
+        assertEquals(SignInState(), settle())
+        assertNull(sessions.current.value)
+        assertEquals(listOf("wp_refresh=first"), server.signedOut)
+        assertNull(runBlocking { newSessions().restore() })
+    }
+
+    /** A session that stays on the device is never hidden, and can be removed later. */
+    @Test
+    fun saysThatASessionIsStillStored() {
+        signInFully()
+        isRemovalBroken = true
+        signIn.signOut()
+        assertTrue(settle().isSignOutUnfinished)
+        assertNull(sessions.current.value)
+        signIn.start()
+        signIn.reportNoBrowser()
+        assertTrue(signIn.state.value.isSignOutUnfinished)
+
+        signIn.signOut()
+        assertTrue(settle().isSignOutUnfinished)
+        isRemovalBroken = false
+        signIn.signOut()
+        assertEquals(SignInState(), settle())
+        assertNull(runBlocking { newSessions().restore() })
+        assertEquals(listOf("wp_refresh=first"), server.signedOut)
+    }
+
+    /** A new sign-in takes the place of a session that could not be removed. */
+    @Test
+    fun replacesALeftoverSession() {
+        signInFully()
+        isRemovalBroken = true
+        signIn.signOut()
+        assertTrue(settle().isSignOutUnfinished)
+        signInFully()
+        assertEquals(SignInState(), signIn.state.value)
+        assertNotNull(sessions.current.value)
+    }
+
     /** A stored session that cannot be read now can be opened later. */
     @Test
     fun triesToOpenTheStoredSessionAgain() {
@@ -257,6 +306,13 @@ class SignInTest {
         withTimeout(5.seconds) { signIn.state.first { state -> !state.isBusy } }
     }
 
+    /** Signs in, and waits until it is done. */
+    private fun signInFully() {
+        signIn.start()
+        signIn.finish(RETURN)
+        assertNull(settle().problem)
+    }
+
     /**
      * Opens the test's storage as a fresh start of the app does.
      *
@@ -264,7 +320,7 @@ class SignInTest {
      */
     private fun newSessions(): SessionManager = SessionManager(
         ApiServer.fromOrigin("https://api.standupless.dev"),
-        KeystoreSessionVault(File(folder.root, "session"), keys),
+        StuckVault(KeystoreSessionVault(File(folder.root, "session"), keys)),
         FakeGuard(),
         server,
     )
@@ -283,5 +339,17 @@ class SignInTest {
                 apiBaseUrl = "https://api.standupless.dev",
             )
         return SignIn(environment, sessions, server) { now }
+    }
+
+    /**
+     * A vault that a test can keep from removing sessions.
+     *
+     * @param vault does all else.
+     */
+    private inner class StuckVault(private val vault: SessionVault) : SessionVault by vault {
+        override fun remove(id: String) {
+            if (isRemovalBroken) throw SessionStorageException("remove", "Stuck")
+            vault.remove(id)
+        }
     }
 }

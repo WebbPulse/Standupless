@@ -5,8 +5,14 @@ package dev.standupless.core.signin
  *
  * @property isBusy whether the app is opening the stored session or finishing a sign-in.
  * @property problem why the last try did not work. Closing the browser is not a problem.
+ * @property isSignOutUnfinished whether the last session may still be stored on the device. It then
+ * comes back at the next launch, unless signing out again or signing in works.
  */
-public data class SignInState(val isBusy: Boolean = false, val problem: SignInProblem? = null)
+public data class SignInState(
+    val isBusy: Boolean = false,
+    val problem: SignInProblem? = null,
+    val isSignOutUnfinished: Boolean = false,
+)
 
 /** Why somebody is still on the sign-in screen after trying. */
 public enum class SignInProblem {

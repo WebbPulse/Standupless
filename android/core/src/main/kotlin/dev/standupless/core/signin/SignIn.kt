@@ -6,6 +6,7 @@ import dev.standupless.api.SessionService
 import dev.standupless.core.environment.AppEnvironment
 import dev.standupless.core.session.SessionManager
 import dev.standupless.core.session.SessionStorageException
+import dev.standupless.core.session.SignedInSession
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.minutes
@@ -46,6 +47,9 @@ public class SignIn(
     private val pending: AtomicReference<PendingSignIn?> = AtomicReference()
     private val progress: MutableStateFlow<SignInState> = MutableStateFlow(SignInState(true))
     private var unfinished: Int = 0
+
+    @Volatile
+    private var leftover: SignedInSession? = null
 
     /** What the sign-in screen shows. It is busy until [restore] is done. */
     public val state: StateFlow<SignInState> = progress.asStateFlow()
@@ -107,6 +111,25 @@ public class SignIn(
     }
 
     /**
+     * Signs out. The app shows nobody signed in at once, and is busy until the session is removed.
+     *
+     * When it may still be stored, [state] says so, and calling this again tries to remove it again.
+     */
+    public fun signOut() {
+        val shown = sessions.current.value
+        enqueue {
+            val leaving = shown ?: leftover
+            try {
+                leaving?.signOut()
+                leftover = null
+            } catch (_: SessionStorageException) {
+                leftover = leaving
+            }
+            null
+        }
+    }
+
+    /**
      * Writes down the sign-in that is under way.
      *
      * @return text for [resume], or `null` when there is none. It holds a secret, so keep it in
@@ -131,7 +154,7 @@ public class SignIn(
     private fun enqueue(step: suspend () -> SignInProblem?) {
         synchronized(steps) {
             unfinished++
-            progress.value = SignInState(isBusy = true)
+            progress.update { current -> current.copy(isBusy = true, problem = null) }
         }
         steps.trySend(step)
     }
@@ -144,7 +167,10 @@ public class SignIn(
     private fun leave(problem: SignInProblem?) {
         synchronized(steps) {
             unfinished--
-            if (unfinished == 0) progress.value = SignInState(problem = problem)
+            if (unfinished == 0) {
+                progress.value =
+                    SignInState(problem = problem, isSignOutUnfinished = leftover != null)
+            }
         }
     }
 
@@ -161,6 +187,7 @@ public class SignIn(
             val handoff = Handoff(code, started.verifier, environment.urlScheme)
             val tokens = service.redeem(handoff)
             sessions.signIn(tokens.accessToken, tokens.refreshToken)
+            leftover = null
             null
         } catch (_: HandoffException.CodeRefused) {
             SignInProblem.EXPIRED
