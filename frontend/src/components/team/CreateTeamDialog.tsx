@@ -425,7 +425,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({
           />
           <p id="create-team-private-help" className="text-xs text-text-faint">
             Only members can see a private team and its issues, and people join
-            by invite. Needs a paid plan.
+            by invite. Needs a plan with private teams.
           </p>
         </div>
 

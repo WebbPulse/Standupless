@@ -72,7 +72,7 @@ export const TeamPrivacySection: React.FC<TeamPrivacySectionProps> = ({
           <p className="text-sm text-text-muted">
             {isPrivate
               ? 'Open the team to everyone in the workspace.'
-              : 'Make the team private. Needs a paid plan.'}
+              : 'Make the team private. Needs a plan with private teams.'}
           </p>
           <Button
             type="button"
