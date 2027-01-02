@@ -67,6 +67,7 @@ from app.common.sla import apply_sla
 from app.common.team_retirement import is_retired
 from app.common.triage_wake import wake_on_activity
 from app.domains.integrations import github_issues
+from app.domains.integrations.claims import PENDING_STALE, ClaimHeld
 
 _log = logging.getLogger(__name__)
 
@@ -78,20 +79,8 @@ GITHUB_AUTHOR_PREFIX = "github:"
 
 CONFLICT_FIELD = "github_sync_conflict"
 
-PENDING_STALE = timedelta(minutes=2)
-"""How old a `pending` claim must be before another job may take it over."""
-
 CLOCK_SKEW = timedelta(minutes=1)
 """How far GitHub's clock may trail ours when looking for what an earlier attempt created."""
-
-
-class ClaimHeld(RuntimeError):
-    """Another attempt holds the claim on a GitHub write, so this job must run again later.
-
-    The holder may be running, or may have failed after it claimed. Raising keeps
-    the job on its queue until the claim is released by success or goes stale,
-    where returning would drop the write with the failed attempt.
-    """
 
 
 ISSUE_SYNC_JOB = "github.issue_sync"

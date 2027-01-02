@@ -278,6 +278,14 @@ locals {
         ] : item if length(local.backend_send_queue_arns[role]) > 0],
         [for item in [
           {
+            Sid      = "ReceiveFromTheConsumedQueues"
+            Effect   = "Allow"
+            Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+            Resource = local.backend_queue_source_arns
+          },
+        ] : item if role == "worker" && length(local.backend_queue_source_arns) > 0],
+        [for item in [
+          {
             Sid      = "HoldBackRateLimitedGitHubEvents"
             Effect   = "Allow"
             Action   = ["sqs:ChangeMessageVisibility"]
