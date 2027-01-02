@@ -4365,6 +4365,58 @@
         "title": "ConnectedAppWorkspaceRead",
         "type": "object"
       },
+      "ContentReportCreate": {
+        "description": "The body a content report takes.\n\nNames its target the way a reaction does: a `comment` carries the `issue_id` or\nthe `document_id` it belongs to, and an `issue` needs neither.",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Reason",
+            "type": "string"
+          },
+          "target_id": {
+            "minLength": 1,
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_kind": {
+            "enum": [
+              "issue",
+              "comment"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "target_kind"
+        ],
+        "title": "ContentReportCreate",
+        "type": "object"
+      },
       "ConversionRequest": {
         "description": "The `code` and `state` GitHub sent the browser back with.",
         "properties": {
@@ -64896,6 +64948,58 @@
           }
         ],
         "summary": "Add Reaction",
+        "tags": [
+          "discussion"
+        ]
+      }
+    },
+    "/api/workspaces/{workspace_id}/reports": {
+      "post": {
+        "description": "Send a report of one issue or comment to support.\n\nOpen to every signed-in member who can see the content, viewers and guests\nincluded, because it changes nothing in the workspace. Support receives a copy\nof the reported text as it is stored now, and who reported it. A 204 means the mail\nprovider took the report; anything else means support did not get it.",
+        "operationId": "report_content_api_workspaces__workspace_id__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentReportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Report Content",
         "tags": [
           "discussion"
         ]
