@@ -36,14 +36,14 @@ import html
 import json
 import re
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from seeded_workspace import WORKSPACE_SLUG
+from seeded_workspace import WORKSPACE_SLUG, find_seeded_workspace
 from test_triage import _grant_standard
 from webbpulse.e2e import E2EEnvironment
 from webbpulse.e2e.client import E2EClient
@@ -1114,6 +1114,50 @@ class TestMcpDeleteTeam:
         )
         again = _rpc(api, token, "tools/call", 4, {"name": "get_team", "arguments": {"team_id": created["team_id"]}})
         assert again["result"]["isError"] is True, "get_team still reads the deleted team."
+
+
+WIDE_SEARCH: Final = "seeded issue 04810"
+"""Text the walk meets once, in its first stretch, so the page is never empty and never full.
+
+An unfilled page keeps the search reading until it has covered 10,000 issues or run out of time.
+"""
+
+WIDE_SEARCH_RUNS: Final = 5
+"""How many times the wide search runs, so the service's `mcp_tool_timed` lines give a median."""
+
+
+class TestMcpWorkspaceSearch:
+    """A search naming no team, over the seeded power-user workspace, which is only read."""
+
+    @WRITES
+    def test_a_search_naming_no_team_finds_the_same_issue_every_time(
+        self,
+        anon: Any,
+        e2e_env: E2EEnvironment,
+        mcp_resource: str,
+        record_property: Callable[[str, object], None],
+    ) -> None:
+        """The wide search finds the issue that holds its text, however far each run gets.
+
+        No time is asserted: the service logs each run's duration and processor time, and
+        those lines are what a change to the search is compared on. A run that stops on time
+        ends at an earlier cursor, so each run's cursor is recorded as a digest, and only runs
+        with the same digest covered the same issues. The one write is the token's own sign-in.
+        """
+        if e2e_env.is_local or not e2e_env.user_password:
+            pytest.skip("the seeded workspace belongs to the deployed staging durable e2e user")
+        owner = login(anon, e2e_env.user_email, e2e_env.user_password).client
+        token = _mint_token(anon, owner, mcp_resource, find_seeded_workspace(owner).workspace_id)
+        pages = [
+            _tool(owner, token, run, "search_issues", {"query": WIDE_SEARCH, "fields": ["key", "title"]})
+            for run in range(1, WIDE_SEARCH_RUNS + 1)
+        ]
+        for run, page in enumerate(pages, start=1):
+            reached = hashlib.sha256(str(page["next_cursor"]).encode()).hexdigest()[:12]
+            record_property(f"wide_search_reached_{run}", reached)
+        for page in pages:
+            assert [WIDE_SEARCH in row["title"].lower() for row in page["issues"]] == [True], page["issues"]
+        assert len({page["issues"][0]["key"] for page in pages}) == 1, "the same search found different issues."
 
 
 def _upload_image(api: Any, workspace_id: str, issue_id: str, filename: str, data: bytes) -> str:
