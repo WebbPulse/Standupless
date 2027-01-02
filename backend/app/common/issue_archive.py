@@ -9,6 +9,7 @@ tool call never writes a second history row.
 
 from __future__ import annotations
 
+from app.common import issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.activity import build_activity
@@ -27,7 +28,7 @@ def archive_issue(repositories: Repositories, context: AuthzContext, issue: Issu
     require_team_member(repositories, context, issue.team_id)
     if issue.archived_at is not None:
         return issue
-    stored = repositories.issues.archive(issue, utc_now(), actor_id=context.user_id, source=context.source)
+    stored = issue_usage.archive(repositories, issue, utc_now(), actor_id=context.user_id, source=context.source)
     if stored is None:
         return _reread(repositories, issue)
     repositories.activity.record(
@@ -52,7 +53,7 @@ def unarchive_issue(repositories: Repositories, context: AuthzContext, issue: Is
     require_team_member(repositories, context, issue.team_id)
     if issue.archived_at is None:
         return issue
-    stored = repositories.issues.unarchive(issue, context.user_id, utc_now(), source=context.source)
+    stored = issue_usage.unarchive(repositories, issue, context.user_id, utc_now(), source=context.source)
     if stored is None:
         return _reread(repositories, issue)
     repositories.activity.record(

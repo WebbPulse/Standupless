@@ -11,6 +11,7 @@
 
 import type { Editor, JSONContent } from '@tiptap/core';
 import { parseVideoEmbed } from '../../lib/videoEmbeds';
+import { soleSource } from './markdownSource';
 
 /**
  * Fenced code, inline code and block equations, which the output clean up
@@ -66,9 +67,11 @@ const tidyOutput = (markdown: string): string =>
 /**
  * The editor's document as the Markdown stored for it. Tiptap pads the end of
  * block output with blank lines and opens a leading table with one, which the
- * stored form never carries, so both are trimmed.
+ * stored form never carries, so both are trimmed. A text shown as its source
+ * comes back exactly as it was read.
  */
 export const readMarkdown = (editor: Editor): string =>
+  soleSource(editor.state.doc) ??
   tidyOutput(editor.getMarkdown()).replace(/^\n+/, '').replace(/\s+$/, '');
 
 /**

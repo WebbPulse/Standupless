@@ -713,6 +713,10 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
     else bodyEditor.current.focus(at);
   };
 
+  const forgetBodyFocus = (): void => {
+    setFocusBodyOnLoad(false);
+  };
+
   const focusTitleEnd = (): void => {
     const input = titleInput.current;
     if (input === null) return;
@@ -1422,6 +1426,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
         aria-label="New issue"
         className="-mt-8 space-y-3 pointer-coarse:-mt-12"
         onKeyDown={onKeyDown}
+        onFocus={forgetBodyFocus}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -1524,6 +1529,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
             onChange={(event) => {
               setTitle(event.target.value);
               setConfirming(false);
+              forgetBodyFocus();
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;

@@ -5,6 +5,8 @@ ready pull request it would leave the required check green with no test run, so
 the only value allowed is the draft expression, and `all-checks-passed` must
 fail on a draft before it reads any other job.
 
+It also holds the rule for the browsers the local end-to-end suite must have.
+
 The `frontend-paths` job runs this file too. It does not read `run-tests`, so
 switching the backend tests off cannot switch this guard off with them.
 """
@@ -82,3 +84,10 @@ def test_the_guard_runs_outside_the_suites_it_guards(jobs: dict[str, dict[str, A
     assert any(f"tests/common/{Path(__file__).name}" in command for command in commands)
     assert guard["if"] == "needs.changes.outputs.frontend_paths == 'true'"
     assert GUARD_JOB in jobs["all-checks-passed"]["needs"]
+
+
+def test_the_local_suite_requires_webkit(jobs: dict[str, dict[str, Any]]) -> None:
+    """The shared workflow installs WebKit and fails without it, so the WebKit tests cannot skip unnoticed."""
+    options = jobs["e2e-local"]["with"]
+    assert options["extra-browsers"] == "webkit"
+    assert "playwright install" not in options["install-command"]

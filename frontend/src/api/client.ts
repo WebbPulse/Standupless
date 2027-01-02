@@ -21,6 +21,7 @@ import {
 import { appConfig, dataApiBaseUrl } from '../config/app';
 import { getIdentityClient } from './identityClient';
 import { withEmailNotVerifiedSignal } from '../lib/emailNotVerified';
+import { dropWritesWithSession, withDeviceSession } from '../lib/sessionFetch';
 
 const identityAuth = getIdentityClient();
 
@@ -42,8 +43,8 @@ const sendFetch: typeof globalThis.fetch = (input, init) =>
  * @param baseUrl - The base the client's paths are joined to.
  * @returns The client.
  */
-const buildClient = (baseUrl: string): ApiClient =>
-  createApiClient({
+const buildClient = (baseUrl: string): ApiClient => {
+  const client = createApiClient({
     baseUrl,
     credentials: 'include',
     timeoutMs: 30000,
@@ -55,9 +56,11 @@ const buildClient = (baseUrl: string): ApiClient =>
       replayUnsafe: true,
     },
     treatGatewayDenialAsUnauthorized: true,
-    fetch: withEmailNotVerifiedSignal(sendFetch),
+    fetch: withEmailNotVerifiedSignal(withDeviceSession(sendFetch)),
     ...(identityAuth !== null ? { auth: identityAuth } : {}),
   });
+  return dropWritesWithSession(client);
+};
 
 /** The client ordinary API calls go through, on the data API base. */
 export const apiClient: ApiClient = buildClient(dataApiBaseUrl);

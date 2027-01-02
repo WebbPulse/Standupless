@@ -19,7 +19,7 @@ from datetime import date, datetime
 from functools import partial
 from typing import Any, Callable, Iterable, Literal, Mapping, TypeVar
 
-from boto3.dynamodb.conditions import Attr, Key
+from boto3.dynamodb.conditions import Attr, ConditionBase, Key
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from webbpulse.dynamodb import ConditionFailed, Page, Repository, TransactionCanceled, gather_reads, new_ulid
 
@@ -324,6 +324,21 @@ def cycle_key(team_id: str, cycle_id: str) -> str:
 def project_key(project_id: str) -> str:
     """The sort key of one project, filed under the workspace rather than a team."""
     return f"{PROJECT_KEY_PREFIX}{project_id}"
+
+
+def still_reads(item: Mapping[str, Any], attribute: str) -> ConditionBase:
+    """The write condition that one attribute still holds what a row was read with.
+
+    Args:
+        item: The stored row, as it was read.
+        attribute: The attribute that must not have changed since.
+
+    Returns:
+        Equality with the value read, or its absence when the row carried none.
+    """
+    if item.get(attribute) is None:
+        return Attr(attribute).not_exists()
+    return Attr(attribute).eq(item[attribute])
 
 
 def project_order(project: Project) -> str:
@@ -2097,9 +2112,61 @@ class PlanningRepository:
         """Remove one dependency and its blocked-by row."""
         self._repository.delete_many(self._relation_keys(relation))
 
-    def put_blocked_by(self, relation: ProjectRelation) -> None:
-        """Write one dependency's blocked-by row, for the backfill; rewriting it is harmless."""
-        self._repository.put(as_blocked_by_item(relation))
+    def put_blocked_by(self, relation: ProjectRelation) -> bool:
+        """Write one dependency's blocked-by row while that dependency still stands, for the backfill.
+
+        Args:
+            relation: The dependency, as a scan read it.
+
+        Returns:
+            Whether the row was written, false when the dependency was removed or
+            replaced since it was read.
+        """
+        return self._write_while(
+            relation,
+            Attr("relation_id").eq(relation.relation_id),
+            self._repository.put_action(as_blocked_by_item(relation)),
+        )
+
+    def remove_orphaned_blocked_by(self, relation: ProjectRelation) -> bool:
+        """Remove one blocked-by row while its dependency is still missing, for the backfill.
+
+        Args:
+            relation: The dependency the blocked-by row files, as a scan read it.
+
+        Returns:
+            Whether the row was removed, false when the dependency was added since it was read.
+        """
+        return self._write_while(
+            relation,
+            Attr("planning_key").not_exists(),
+            self._repository.delete_action(
+                {
+                    "workspace_id": relation.workspace_id,
+                    "planning_key": blocked_by_key(relation.project_id, relation.target_project_id),
+                }
+            ),
+        )
+
+    def _write_while(self, relation: ProjectRelation, condition: ConditionBase, action: Mapping[str, Any]) -> bool:
+        """Apply one write in a transaction that also checks the dependency's own row.
+
+        Args:
+            relation: The dependency whose own row is checked.
+            condition: What its own row must meet.
+            action: The write to apply with the check.
+
+        Returns:
+            Whether the write was applied, false when the check refused it.
+        """
+        key = {"workspace_id": relation.workspace_id, "planning_key": relation.planning_key}
+        try:
+            self._repository.transact_write([self._repository.condition_check(key, condition=condition), action])
+        except TransactionCanceled as exc:
+            if exc.conditional_check_failed:
+                return False
+            raise
+        return True
 
     def blocked_by_ready(self) -> bool:
         """Whether every dependency has its blocked-by row, so per-project dependency reads are whole.
@@ -3478,36 +3545,51 @@ class PlanningRepository:
         """
         self._repository.put({"workspace_id": MIGRATION_PARTITION, "planning_key": marker, "kind": "migration"})
 
-    def stamp_project_order(self, item: Mapping[str, Any]) -> bool:
+    def stamp_project_order(self, item: Mapping[str, Any]) -> bool | None:
         """Write `project_order` onto one stored current project row, for the backfill.
 
         Args:
             item: The stored row, as a scan read it.
 
         Returns:
-            Whether the row was written, false when it is not a current project, already
-            carries the right value, or was deleted since it was read.
+            True when written, False when the row is not a current project or already
+            carries the right value, and `None` when it changed or went since it was
+            read and has to be read again.
         """
         if not is_current_project(item):
             return False
         return self._stamp_order(item, PROJECT_ORDER_ATTRIBUTE, project_order(as_project(item)), PROJECT)
 
-    def stamp_initiative_order(self, item: Mapping[str, Any]) -> bool:
+    def stamp_initiative_order(self, item: Mapping[str, Any]) -> bool | None:
         """Write `initiative_order` onto one stored initiative row, for the backfill.
 
         Args:
             item: The stored row, as a scan read it.
 
         Returns:
-            Whether the row was written, false when it is not an initiative, already
-            carries the right value, or was deleted since it was read.
+            True when written, False when the row is not an initiative or already
+            carries the right value, and `None` when it changed or went since it was
+            read and has to be read again.
         """
         if not is_initiative(item):
             return False
         return self._stamp_order(item, INITIATIVE_ORDER_ATTRIBUTE, initiative_order(as_initiative(item)), INITIATIVE)
 
-    def _stamp_order(self, item: Mapping[str, Any], attribute: str, wanted: str, kind: str) -> bool:
+    def reread(self, item: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """One stored row as it stands now, read consistently, or `None` once it is gone.
+
+        Args:
+            item: The row as it was read before.
+        """
+        return self._repository.get(
+            {"workspace_id": item["workspace_id"], "planning_key": item["planning_key"]}, consistent=True
+        )
+
+    def _stamp_order(self, item: Mapping[str, Any], attribute: str, wanted: str, kind: str) -> bool | None:
         """Set one index range attribute on a stored row unless it already holds `wanted`.
+
+        Every save writes the attribute, so the write goes through only while it
+        still holds what `item` was read with, and never undoes a newer edit.
 
         Args:
             item: The stored row, as a scan read it.
@@ -3516,7 +3598,8 @@ class PlanningRepository:
             kind: The row's kind, which it must still have when written.
 
         Returns:
-            Whether the row was written, false when it already held the value or is gone.
+            True when written, False when it already held the value, and `None` when
+            the row changed or went since it was read.
         """
         if item.get(attribute) == wanted:
             return False
@@ -3526,10 +3609,10 @@ class PlanningRepository:
                 update_expression="SET #order = :order",
                 expression_names={"#order": attribute},
                 expression_values={":order": wanted},
-                condition=Attr("planning_key").exists() & Attr("kind").eq(kind),
+                condition=Attr("kind").eq(kind) & still_reads(item, attribute),
             )
         except ConditionFailed:
-            return False
+            return None
         return True
 
     def delete_cycles_page(self, workspace_id: str, team_id: str, *, limit: int = 100) -> int:

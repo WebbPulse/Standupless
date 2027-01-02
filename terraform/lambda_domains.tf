@@ -705,12 +705,13 @@ module "lambda_domain" {
   dynamodb_stream_event_sources = {
     for key, source in local.lambda_domain_stream_sources[each.key] : key => merge(source, {
       on_failure_destination_arn = aws_sqs_queue.stream_failures[each.key].arn
+      function_name              = lookup(local.backend_event_source_targets, each.key, null)
     })
   }
 
   sqs_event_sources = {
     for key, source in local.lambda_domain_sqs_sources[each.key] : key => merge(source, {
-      function_name = lookup(local.backend_queue_targets, each.key, null)
+      function_name = lookup(local.backend_event_source_targets, each.key, null)
     })
   }
 
@@ -755,6 +756,26 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Effect   = "Allow"
           Action   = local.dynamodb_domain_read_actions
           Resource = local.lambda_domain_read_arns[each.key]
+        },
+      ] : [],
+      contains(local.identity_session_reader_domains, each.key) ? [
+        {
+          Sid      = "ReadSessionsBeforeAPush"
+          Effect   = "Allow"
+          Action   = local.identity_session_read_actions
+          Resource = local.identity_session_read_arns
+        },
+      ] : [],
+      contains(local.identity_session_ender_domains, each.key) ? [
+        {
+          Sid      = "RemovePhonesOfEndedSessions"
+          Effect   = "Allow"
+          Action   = ["dynamodb:DeleteItem", "dynamodb:Query"]
+          Resource = [module.dynamodb.table_arns["inbox"]]
+          Condition = {
+            "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["pushdevice#*"] }
+            Null                      = { "dynamodb:LeadingKeys" = "false" }
+          }
         },
       ] : [],
       each.key == "admin" ? [

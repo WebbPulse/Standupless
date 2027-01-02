@@ -21,6 +21,7 @@ import {
   listNewIssueDrafts,
   saveNewIssueDraft,
 } from '../api/newIssueDrafts';
+import { mayStoreFor } from './deviceSession';
 import { hasPending, stripPending } from './draftUploads';
 import { CONFLICT, hasStatus } from './errors';
 import type {
@@ -367,7 +368,7 @@ export const stashIssueDraft = (
   draft: IssueDraft
 ): boolean => {
   const storageKey = issueDraftOutboxKey(workspaceId, viewerId);
-  if (storageKey === null) return false;
+  if (storageKey === null || !mayStoreFor(viewerId ?? '')) return false;
   const kept = keptDraft(draft);
   const typed = issueDraftHasContent(kept);
   const outbox = readOutbox(storageKey);
@@ -402,6 +403,7 @@ export const uploadIssueDraft = (
   const send = async (): Promise<IssueDraftUpload> => {
     const entry = readOutbox(storageKey)[draftId];
     if (entry === undefined) return 'saved';
+    if (!mayStoreFor(viewerId ?? '')) return 'failed';
     const listed = serverDrafts.get(storageKey) ?? [];
     try {
       if (entry.draft === null) {
@@ -459,7 +461,7 @@ export const discardIssueDraft = (
   draftId: string
 ): void => {
   const storageKey = issueDraftOutboxKey(workspaceId, viewerId);
-  if (storageKey === null) return;
+  if (storageKey === null || !mayStoreFor(viewerId ?? '')) return;
   const outbox = readOutbox(storageKey);
   const listed = serverDrafts.get(storageKey) ?? [];
   const onServer = listed.some((row) => row.id === draftId);

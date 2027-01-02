@@ -1,6 +1,7 @@
 /**
  * The pull request transition rules of one team: which status an issue moves
- * to when a linked pull request opens, is marked ready, merges or closes.
+ * to when a linked pull request opens, is marked ready, merges or closes, and
+ * when a release leaves it held open by `Refs`.
  *
  * A team that has set no rule for a trigger inherits the product default,
  * which the API returns marked `is_default`. Those rows are shown as inherited
@@ -64,6 +65,7 @@ const TRIGGER_LABELS: Record<TransitionTrigger, string> = {
   pr_ready_for_review: 'A pull request is marked ready for review',
   pr_merged: 'A pull request merges',
   pr_closed: 'A pull request closes without merging',
+  release_held: 'A release leaves the issue open',
 };
 
 /** How each trigger reads beside a branch pattern. */
@@ -72,7 +74,16 @@ const TRIGGER_SHORT: Record<TransitionTrigger, string> = {
   pr_ready_for_review: 'Marked ready',
   pr_merged: 'Merges',
   pr_closed: 'Closes unmerged',
+  release_held: 'Released, held open',
 };
+
+/**
+ * Whether a rule for `trigger` may land on `status`. An issue a release leaves
+ * open can't go to a completed or cancelled status, which the API refuses.
+ */
+const mayLandOn = (trigger: string, status: StatusRead): boolean =>
+  trigger !== 'release_held' ||
+  (status.category !== 'completed' && status.category !== 'cancelled');
 
 /** The status named `name`, ignoring case. */
 const named = (statuses: StatusRead[], name: string): StatusRead | undefined =>
@@ -204,14 +215,16 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
     void replace(preset).then(done, done);
   };
 
-  const statusOptions = (
+  const statusOptions = (trigger: string): React.ReactElement => (
     <>
       <option value="">Do not move the issue</option>
-      {(statuses ?? []).map((status) => (
-        <option key={status.id} value={status.id}>
-          {status.name}
-        </option>
-      ))}
+      {(statuses ?? [])
+        .filter((status) => mayLandOn(trigger, status))
+        .map((status) => (
+          <option key={status.id} value={status.id}>
+            {status.name}
+          </option>
+        ))}
     </>
   );
 
@@ -241,8 +254,10 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
           title or after a word such as Fixes, Closes, Resolves, Refs, Part of
           or Updates moves that issue, and only a closing word closes it on
           merge. A key after Relates to or Related to links the pull request
-          without moving the issue. An issue somebody moved by hand after the
-          pull request event is left alone.
+          without moving the issue. When a release ships the last linked pull
+          request and only Refs keeps the issue open, the issue stays where it
+          is unless you choose a status for it below. An issue somebody moved by
+          hand after the pull request event is left alone.
         </p>
       </div>
 
@@ -297,7 +312,11 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                     {TRIGGER_LABELS[trigger]}
                   </p>
                   <p className="text-xs text-text-muted">
-                    {inherited ? 'Inherited default' : 'Set for this team'}
+                    {!inherited
+                      ? 'Set for this team'
+                      : trigger === 'release_held'
+                        ? 'Off unless you choose a status'
+                        : 'Inherited default'}
                   </p>
                 </div>
                 <LuArrowRight
@@ -315,7 +334,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                       onPick(trigger, event.target.value);
                     }}
                   >
-                    {statusOptions}
+                    {statusOptions(trigger)}
                   </Select>
                   {canEdit && rule !== undefined && !rule.is_default && (
                     <Button
@@ -403,7 +422,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                           }).then(done, done);
                         }}
                       >
-                        {statusOptions}
+                        {statusOptions(rule.trigger)}
                       </Select>
                       {canEdit && (
                         <Button
@@ -436,7 +455,14 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                 className="w-40"
                 value={newTrigger}
                 onChange={(event) => {
-                  setNewTrigger(event.target.value as TransitionTrigger);
+                  const trigger = event.target.value as TransitionTrigger;
+                  setNewTrigger(trigger);
+                  const chosen = statuses?.find(
+                    (status) => status.id === newStatus
+                  );
+                  if (chosen !== undefined && !mayLandOn(trigger, chosen)) {
+                    setNewStatus('');
+                  }
                 }}
               >
                 {TRANSITION_TRIGGERS.map((trigger) => (
@@ -463,7 +489,7 @@ export const TransitionsSection: React.FC<TransitionsSectionProps> = ({
                   setNewStatus(event.target.value);
                 }}
               >
-                {statusOptions}
+                {statusOptions(newTrigger)}
               </Select>
               <Button
                 type="submit"

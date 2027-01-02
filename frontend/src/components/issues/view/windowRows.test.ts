@@ -3,8 +3,8 @@
  * in gaps, covering every row exactly once.
  */
 
-import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   rowWindow,
   useRowWindow,
@@ -118,38 +118,147 @@ describe('windowPiecesWith', () => {
 });
 
 describe('useRowWindow', () => {
+  /** Runs the work the hook left for an idle moment. */
+  let idle: (() => void)[] = [];
+
+  /** Runs the frames the hook asked for. */
+  let frames: (() => void)[] = [];
+
+  /** Where the list's top edge sits against the viewport. */
+  let top = 0;
+
+  beforeEach(() => {
+    idle = [];
+    frames = [];
+    top = 0;
+    vi.stubGlobal('innerHeight', 720);
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) =>
+      frames.push(run)
+    );
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => {
+      frames[handle - 1] = () => undefined;
+    });
+    vi.stubGlobal('requestIdleCallback', (run: () => void) => idle.push(run));
+    vi.stubGlobal('cancelIdleCallback', (handle: number) => {
+      idle[handle - 1] = () => undefined;
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  /** Lets the next frame run. */
+  const frame = (): void => {
+    act(() => {
+      frames.splice(0).forEach((run) => {
+        run();
+      });
+    });
+  };
+
+  /** Lets the page paint and then go idle. */
+  const settle = (): void => {
+    frame();
+    act(() => {
+      idle.splice(0).forEach((run) => {
+        run();
+      });
+    });
+  };
+
   /**
-   * Mounts the window of a 3,000 row list of the given height.
+   * Mounts the window of a long list of the given height.
    *
    * @param height - The list's height, zero where the page has no layout.
-   * @returns Every window it asked to draw, in order.
+   * @returns Every window it asked to draw, in order, and ways to change it.
    */
-  const windowsOf = (height: number): (RowRange | null)[] => {
+  const mounted = (height: number) => {
     const list = document.createElement('ul');
-    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(
-      new DOMRect(0, 0, 800, height)
+    vi.spyOn(list, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(0, top, 800, height)
     );
     const asked: (RowRange | null)[] = [];
-    const hook = renderHook(() => {
-      const view = useRowWindow(3000, true);
-      asked.push(view.range);
-      return view;
-    });
+    const hook = renderHook(
+      ({ count, enabled }: { count: number; enabled: boolean }) => {
+        const view = useRowWindow(count, enabled);
+        asked.push(view.range);
+        return view;
+      },
+      { initialProps: { count: 3000, enabled: true } }
+    );
     act(() => {
       hook.result.current.ref(list);
     });
-    return asked;
+    return { asked, hook };
   };
 
-  it('never draws every row of a long list before measuring it', () => {
-    const asked = windowsOf(3000 * 36);
+  it('draws little more than the screen until the first paint', () => {
+    const { asked } = mounted(3000 * 36);
 
-    expect(asked[0]).toEqual({ start: 0, end: 20 });
+    expect(asked[0]).toEqual({ start: 0, end: 4 });
     expect(asked).not.toContain(null);
-    expect(asked.at(-1)?.end).toBeLessThan(100);
+    expect(asked.at(-1)).toEqual({ start: 0, end: 24 });
+
+    frame();
+    expect(asked.at(-1)).toEqual({ start: 0, end: 24 });
+  });
+
+  it('fills in the rows past the screen after the paint, with no scroll', () => {
+    const { asked } = mounted(3000 * 36);
+
+    settle();
+
+    expect(asked.at(-1)).toEqual({ start: 0, end: 40 });
+  });
+
+  it('widens at once when the reader scrolls before the page is idle', () => {
+    const { asked } = mounted(3000 * 36);
+
+    top = -36 * 100;
+    window.dispatchEvent(new Event('scroll'));
+    frame();
+
+    expect(asked.at(-1)).toEqual({ start: 80, end: 140 });
+  });
+
+  it('covers a tall screen from its first paint', () => {
+    vi.stubGlobal('innerHeight', 2880);
+
+    expect(mounted(3000 * 36).asked.at(-1)).toEqual({ start: 0, end: 84 });
+  });
+
+  it('covers the screen when the list opens already scrolled', () => {
+    top = -36 * 100;
+
+    expect(mounted(3000 * 36).asked.at(-1)).toEqual({ start: 96, end: 124 });
+  });
+
+  it('stays wide when the count grows and after a drag', () => {
+    const { asked, hook } = mounted(3000 * 36);
+    settle();
+    asked.length = 0;
+
+    hook.rerender({ count: 3050, enabled: true });
+    hook.rerender({ count: 3050, enabled: false });
+    hook.rerender({ count: 3050, enabled: true });
+
+    expect(asked.filter((range) => range !== null)).not.toHaveLength(0);
+    for (const range of asked.filter((held) => held !== null))
+      expect(range).toEqual({ start: 0, end: 40 });
+  });
+
+  it('still widens when the count changes before the page is idle', () => {
+    const { asked, hook } = mounted(3000 * 36);
+    hook.rerender({ count: 3050, enabled: true });
+
+    settle();
+
+    expect(asked.at(-1)).toEqual({ start: 0, end: 40 });
   });
 
   it('draws every row where the page has no layout', () => {
-    expect(windowsOf(0).at(-1)).toBeNull();
+    expect(mounted(0).asked.at(-1)).toBeNull();
   });
 });

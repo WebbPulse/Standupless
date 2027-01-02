@@ -36815,7 +36815,7 @@
     },
     "/api/github/webhooks": {
       "post": {
-        "description": "Claim and enqueue one signed GitHub delivery, then answer at once.\n\n`GitHubSignatureMiddleware` has already refused an oversized body with 413, an\nunconfigured secret with 503 and a bad signature with 401, so the body read here\nis one GitHub signed and `json.loads` never sees a forged delivery. The\ndelivery id and the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions.\nThose claims last only as long as GitHub's redelivery window, so a delivery\nwhose signed event time is older than that window is refused as stale. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose verified body the gate replays.\n    repositories: The repositories, for the delivery claims.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    200 for a delivery acknowledged but not queued, a stale one included, or\n    202 once it is queued.",
+        "description": "Claim and enqueue one signed GitHub delivery, then answer at once.\n\n`GitHubSignatureMiddleware` has already refused an oversized body with 413, an\nunconfigured secret with 503 and a bad signature with 401, so the body read here\nis one GitHub signed and `json.loads` never sees a forged delivery. A delivery\nthat can change nothing is answered first, before any write. The delivery id\nand the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions.\nThose claims last only as long as GitHub's redelivery window, so a delivery\nwhose signed event time is older than that window is refused as stale. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose verified body the gate replays.\n    repositories: The repositories, for the delivery claims.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    200 for a delivery acknowledged but not queued, a stale one included, or\n    202 once it is queued.",
         "operationId": "receive_webhook_api_github_webhooks_post",
         "parameters": [
           {
@@ -51497,7 +51497,7 @@
     },
     "/api/workspaces/{workspace_id}/inbox/devices": {
       "post": {
-        "description": "Register the caller's phone for push, and set its badge.\n\nThe app calls this each time it opens a workspace, which keeps the device from\naging out and adds the workspace to what its badge counts. A device belongs to a\nperson, so a key acting for no one is refused.",
+        "description": "Register the caller's phone for push, and set its badge.\n\nThe app calls this each time it opens a workspace, which keeps the device from\naging out and adds the workspace to what its badge counts. A device belongs to a\nperson's sign-in and stops hearing when that ends, so a credential that is not a\nsign-in is refused, and so is an access token outliving a session already ended.",
         "operationId": "register_push_device_api_workspaces__workspace_id__inbox_devices_post",
         "parameters": [
           {
@@ -67309,6 +67309,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67347,6 +67357,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67394,6 +67414,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67455,6 +67485,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67500,6 +67540,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67571,6 +67621,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67619,6 +67679,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67676,6 +67746,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67747,6 +67827,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67794,6 +67884,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -67867,6 +67967,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67916,6 +68026,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67961,6 +68081,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68022,6 +68152,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68067,6 +68207,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68128,6 +68278,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68173,6 +68333,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68295,6 +68465,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68340,6 +68520,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68845,6 +69035,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68890,6 +69090,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68961,6 +69171,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -69009,6 +69229,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -69066,6 +69296,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -69135,6 +69375,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -69737,6 +69987,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -69782,6 +70042,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -69843,6 +70113,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -69902,6 +70182,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -69949,6 +70239,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -70008,6 +70308,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70079,6 +70389,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70127,6 +70447,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70198,6 +70528,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -70267,6 +70607,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70322,6 +70672,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70383,6 +70743,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70423,6 +70793,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70484,6 +70864,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70532,6 +70922,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70593,6 +70993,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70638,6 +71048,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70709,6 +71129,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70757,6 +71187,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70814,6 +71254,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70883,6 +71333,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -70961,6 +71421,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71016,6 +71486,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71097,6 +71577,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71147,6 +71637,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -71232,6 +71732,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71277,6 +71787,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71338,6 +71858,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71383,6 +71913,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71454,6 +71994,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71502,6 +72052,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71559,6 +72119,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71620,6 +72190,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -71679,6 +72259,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71724,6 +72314,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71783,6 +72383,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -71870,6 +72480,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -71950,6 +72570,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71999,6 +72629,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72057,6 +72697,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72127,6 +72777,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72210,6 +72870,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -72268,6 +72938,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72329,6 +73009,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -72378,6 +73068,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -72423,6 +73123,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72918,6 +73628,16 @@
             }
           },
           {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          {
             "description": "Also answer the inherited statuses the team hid.",
             "in": "query",
             "name": "include_hidden",
@@ -72973,6 +73693,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73046,6 +73776,16 @@
             }
           },
           {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "replacement_status_id",
             "required": false,
@@ -73109,6 +73849,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73180,6 +73930,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73235,6 +73995,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73296,6 +74066,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73341,6 +74121,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73400,6 +74190,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -73464,6 +74264,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73535,6 +74345,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73583,6 +74403,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73644,6 +74474,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73689,6 +74529,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73750,6 +74600,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73795,6 +74655,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -73855,6 +74716,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74689,6 +75551,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74747,6 +75610,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74824,6 +75688,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74895,6 +75760,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74971,6 +75837,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -75038,6 +75905,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }

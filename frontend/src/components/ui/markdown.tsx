@@ -32,6 +32,7 @@ import { isMermaidLanguage } from '../../lib/mermaid';
 import {
   parseMarkdown,
   type BlockNode,
+  type ColumnAlignment,
   type InlineNode,
 } from '../../lib/markdown';
 import { AttachmentLink, MediaEmbed } from '../media/MediaEmbed';
@@ -53,6 +54,12 @@ import ReferenceChip from './ReferenceChip';
  */
 export type MarkdownDensity = 'comfortable' | 'compact';
 
+/**
+ * How the rich editor breaks lines once it mounts: every space counts, and
+ * code wraps rather than scrolls.
+ */
+const STAND_IN_CLASS = 'whitespace-break-spaces [&_pre]:whitespace-pre-wrap';
+
 /** The spacing and line height each density sets. */
 const DENSITY_CLASS: Record<MarkdownDensity, string> = {
   comfortable: 'space-y-3 leading-6',
@@ -65,6 +72,8 @@ export interface MarkdownProps {
   className?: string;
   /** How tightly the body sets. Defaults to comfortable. */
   density?: MarkdownDensity;
+  /** Whether this holds the rich editor's place while it loads. */
+  standIn?: boolean;
 }
 
 /** A mention, shown as the handle the person uses today, opening the person's card on hover. */
@@ -181,6 +190,17 @@ const renderInline = (nodes: InlineNode[], prefix: string): React.ReactNode[] =>
     }
   });
 
+/** The inline style a column's alignment sets, as the editor sets it. */
+const alignmentStyle = (
+  alignment: ColumnAlignment | undefined
+): React.CSSProperties | undefined =>
+  alignment === null || alignment === undefined
+    ? undefined
+    : { textAlign: alignment };
+
+/** What every table cell wears, in the header and the body. */
+const CELL_CLASS = 'border border-line px-2 py-1 text-left align-top';
+
 /** Renders one block. */
 const renderBlock = (block: BlockNode, key: string): React.ReactNode => {
   switch (block.type) {
@@ -254,11 +274,59 @@ const renderBlock = (block: BlockNode, key: string): React.ReactNode => {
           </div>
         </details>
       );
+    case 'table':
+      return (
+        <div key={key} className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                {block.header.map((cell, column) => (
+                  <th
+                    key={column}
+                    className={cn(CELL_CLASS, 'bg-surface font-semibold')}
+                    style={alignmentStyle(block.alignments[column])}
+                  >
+                    {renderInline(cell, `${key}-h${String(column)}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, index) => (
+                <tr key={index}>
+                  {row.map((cell, column) => (
+                    <td
+                      key={column}
+                      className={CELL_CLASS}
+                      style={alignmentStyle(block.alignments[column])}
+                    >
+                      {renderInline(
+                        cell,
+                        `${key}-${String(index)}-${String(column)}`
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
     case 'list': {
       const items = block.items.map((item, index) => {
         const itemKey = `${key}-${String(index)}`;
+        const rest = item.blocks?.map((child, position) => (
+          <div key={position} className="mt-1">
+            {renderBlock(child, `${itemKey}-${String(position)}`)}
+          </div>
+        ));
         if (item.checked === null) {
-          return <li key={itemKey}>{renderInline(item.children, itemKey)}</li>;
+          return (
+            <li key={itemKey}>
+              {renderInline(item.children, itemKey)}
+              {rest}
+            </li>
+          );
         }
         return (
           <li key={itemKey} className="flex list-none items-start gap-2">
@@ -270,11 +338,14 @@ const renderBlock = (block: BlockNode, key: string): React.ReactNode => {
               aria-label={item.checked ? 'Done' : 'Not done'}
               className="mt-1.5 h-3.5 w-3.5 shrink-0 accent-[var(--color-accent)]"
             />
-            <span
-              className={item.checked ? 'text-text-muted line-through' : ''}
-            >
-              {renderInline(item.children, itemKey)}
-            </span>
+            <div className="min-w-0 flex-1">
+              <span
+                className={item.checked ? 'text-text-muted line-through' : ''}
+              >
+                {renderInline(item.children, itemKey)}
+              </span>
+              {rest}
+            </div>
           </li>
         );
       });
@@ -307,6 +378,7 @@ export const Markdown: React.FC<MarkdownProps> = ({
   source,
   className = '',
   density = 'comfortable',
+  standIn = false,
 }) => {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
   return (
@@ -314,6 +386,7 @@ export const Markdown: React.FC<MarkdownProps> = ({
       className={cn(
         'text-sm break-words text-text',
         DENSITY_CLASS[density],
+        standIn && STAND_IN_CLASS,
         className
       )}
     >

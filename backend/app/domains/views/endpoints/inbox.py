@@ -46,6 +46,7 @@ from app.common.issue_reminders import (
     set_reminder,
 )
 from app.common.push import drop_push_device, sync_push_badge
+from app.common.sessions import SessionState, session_state
 from app.domains.views.schemas.view import (
     INBOX_DEFAULT_LIMIT,
     INBOX_MAX_LIMIT,
@@ -214,11 +215,15 @@ def register_push_device(
 
     The app calls this each time it opens a workspace, which keeps the device from
     aging out and adds the workspace to what its badge counts. A device belongs to a
-    person, so a key acting for no one is refused.
+    person's sign-in and stops hearing when that ends, so a credential that is not a
+    sign-in is refused, and so is an access token outliving a session already ended.
     """
-    if is_service_subject(context.user_id):
+    session_id = context.session_id
+    if is_service_subject(context.user_id) or not session_id:
         raise forbidden()
-    repositories.inbox.push_devices.register(context.user_id, payload.platform, payload.token, workspace_id)
+    if session_state(context.user_id, session_id) is SessionState.ENDED:
+        raise forbidden()
+    repositories.inbox.push_devices.register(context.user_id, payload.platform, payload.token, workspace_id, session_id)
     sync_push_badge(repositories, context.user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

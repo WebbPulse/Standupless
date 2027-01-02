@@ -370,7 +370,7 @@ def test_an_import_carries_comments_links_and_planning(
     }
     assert (job["created_count"], job["linked_count"], job["labels_created"]) == (4, 1, 3)
     assert job["phase"] is None
-    assert job["phase_index"] == job["phase_count"] == 7
+    assert job["phase_index"] == job["phase_count"] == 8
 
 
 def test_no_account_or_invite_is_made_for_unmatched_people(
@@ -875,7 +875,7 @@ def test_the_queue_runs_a_linear_import_a_step_at_a_time(
     middle = client.get(f"/api/workspaces/{WORKSPACE}/imports/{job['import_id']}").json()
     assert middle["status"] == "running"
     assert middle["phase"] == "projects"
-    assert (middle["phase_index"], middle["phase_count"]) == (1, 7)
+    assert (middle["phase_index"], middle["phase_count"]) == (1, 8)
 
     drain(repositories, queued)
 
@@ -1269,7 +1269,7 @@ def test_the_queue_reports_the_optional_phases(
     middle = client.get(f"/api/workspaces/{WORKSPACE}/imports/{job['import_id']}").json()
 
     assert middle["phase"] == "cycles"
-    assert (middle["phase_index"], middle["phase_count"]) == (1, 9)
+    assert (middle["phase_index"], middle["phase_count"]) == (1, 10)
     assert [team["create_statuses"] for team in middle["linear_teams"]] == [True]
 
 

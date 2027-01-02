@@ -14,9 +14,10 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.common import issue_writes
+from app.common import issue_writes, plan_limits
 from app.common.composition.domains import DOMAINS
 from app.common.composition.wiring import build_domain_app
+from app.common.core.config import settings
 from tests.domains.helpers import OWNER, add_member, add_team_member, make_team, make_workspace, sign_in
 
 WORKSPACE = "01JB00000000000000000000WS"
@@ -205,3 +206,27 @@ def test_a_failed_sub_issue_removes_everything_the_create_wrote(
     assert "Could not create the sub-issue Announce it: No room. Nothing was created." in response.text
     assert len(calls) == 4
     assert repositories.issues.page_for_workspace(WORKSPACE, limit=50) == []
+
+
+@pytest.mark.parametrize(("limit", "status", "stored"), [(3, 403, 0), (4, 201, 4)])
+def test_a_template_with_sub_issues_fits_under_the_issue_limit_whole_or_not_at_all(
+    teams: TestClient,
+    issues: TestClient,
+    workspace: str,
+    repositories: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    status: int,
+    stored: int,
+) -> None:
+    """One parent and three sub-issues need four slots, and with three nothing is written."""
+    template = _release(teams)
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    monkeypatch.setattr(plan_limits, "PRO_ERA_FREE_ISSUES", limit)
+
+    response = _create(issues, template_id=template["id"])
+
+    assert response.status_code == status, response.text
+    assert ("PLAN_LIMIT_REACHED" in response.text) == (status == 403)
+    assert repositories.issues.count_live(WORKSPACE) == stored

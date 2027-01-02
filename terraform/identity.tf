@@ -31,6 +31,17 @@ locals {
 
   identity_share_token_writer_domains = concat(["views"], local.team_purge_enabled ? ["views-purge-consumer"] : [])
 
+  identity_session_ender_domains = ["identity", "workspaces"]
+
+  identity_session_reader_domains = ["views", "views-notify-consumer", "integrations-events-consumer"]
+
+  identity_session_read_actions = ["dynamodb:GetItem", "dynamodb:Query"]
+
+  identity_session_read_arns = [
+    module.identity.table_arns["refresh-tokens"],
+    "${module.identity.table_arns["refresh-tokens"]}/index/family_id-generation-index",
+  ]
+
   identity_additional_table_grants = local.image_functions_enabled ? merge(
     {
       for name in local.identity_api_key_writer_domains :

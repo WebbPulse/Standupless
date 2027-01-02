@@ -679,3 +679,99 @@ def test_an_action_that_keeps_an_old_time_is_left_to_the_claims(
 
     assert response.status_code == 202
     assert len(enqueued) == 1
+
+
+@pytest.fixture
+def claims(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The delivery id of every claim the receiver takes, each of which costs database writes."""
+    import app.domains.integrations.endpoints.github as github_endpoint
+
+    taken: list[str] = []
+    claim = github_endpoint.claim_delivery
+
+    def record(repositories: Any, **kwargs: Any) -> bool:
+        """Note the delivery id, then claim it for real."""
+        taken.append(kwargs["delivery"])
+        return claim(repositories, **kwargs)
+
+    monkeypatch.setattr(github_endpoint, "claim_delivery", record)
+    return taken
+
+
+@pytest.mark.parametrize(
+    ("event", "payload"),
+    [
+        ("ping", {"zen": "Keep it logically awesome."}),
+        ("check_run", check_run_payload(pull_requests=[], status="in_progress")),
+        ("check_run", check_run_payload(pull_requests=[{"number": 7}], app=APP_SLUG)),
+        ("check_run", {**check_run_payload(pull_requests=[{"number": 7}]), "action": "rerequested"}),
+        ("check_run", {**check_run_payload(pull_requests=[{"number": 7}]), "action": "requested_action"}),
+        ("deployment_status", {"action": "created", "deployment_status": {"state": "in_progress"}}),
+        ("create", {"ref": "feature", "ref_type": "branch"}),
+        ("release", {"action": "edited"}),
+        ("label", {"action": "created"}),
+        ("issues", {"action": "edited", "issue": {"updated_at": "2020-01-01T00:00:00Z"}}),
+    ],
+)
+def test_a_delivery_that_can_change_nothing_writes_nothing(
+    client: TestClient,
+    enqueued: list[tuple[str, Any]],
+    claims: list[str],
+    event: str,
+    payload: dict[str, Any],
+) -> None:
+    """An idle delivery is answered before any claim is written or message queued."""
+    response = _post_signed(client, event, payload, "delivery-idle")
+
+    assert response.status_code == 200
+    assert response.json()["accepted"] is False
+    assert claims == []
+    assert enqueued == []
+
+
+@pytest.mark.parametrize(
+    ("event", "payload"),
+    [
+        ("check_run", check_run_payload(pull_requests=[{"number": 7}], status="in_progress")),
+        ("deployment_status", {"action": "created", "deployment_status": {"state": "success"}}),
+        ("label", {"action": "edited"}),
+        ("pull_request_review", {"action": "dismissed"}),
+    ],
+)
+def test_a_delivery_that_may_change_something_is_claimed_and_queued(
+    client: TestClient,
+    enqueued: list[tuple[str, Any]],
+    claims: list[str],
+    event: str,
+    payload: dict[str, Any],
+) -> None:
+    """A check starting on a pull request, a finished deploy, a label edit and a dismissed review all go through."""
+    response = _post_signed(client, event, payload, "delivery-live")
+
+    assert response.status_code == 202
+    assert claims == ["delivery-live"]
+    assert len(enqueued) == 1
+
+
+def test_every_delivery_is_logged_by_event_action_and_outcome(
+    client: TestClient, enqueued: list[tuple[str, Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Queued, ignored and replayed deliveries are each countable, and the log carries nothing else from the body."""
+    caplog.set_level("INFO", logger="app.domains.integrations.endpoints.github")
+    queued = check_run_payload(pull_requests=[{"number": 7}])
+
+    _post_signed(client, "check_run", queued, "delivery-a")
+    _post_signed(client, "check_run", queued, "delivery-a")
+    _post_signed(client, "workflow_job", {"action": "queued"}, "delivery-b")
+
+    counted = [
+        (vars(row)["github_event"], vars(row)["github_action"], vars(row)["outcome"])
+        for row in caplog.records
+        if vars(row).get("event") == "integrations.delivery_answered"
+    ]
+    assert counted == [
+        ("check_run", "completed", "queued"),
+        ("check_run", "completed", "duplicate"),
+        ("workflow_job", "queued", "ignored"),
+    ]
+    assert REPOSITORY_FULL_NAME not in caplog.text

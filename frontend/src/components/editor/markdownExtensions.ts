@@ -38,7 +38,7 @@ import Link from '@tiptap/extension-link';
 import Paragraph from '@tiptap/extension-paragraph';
 import { TaskItem } from '@tiptap/extension-list';
 import { TableKit } from '@tiptap/extension-table';
-import { Placeholder } from '@tiptap/extensions';
+import { Placeholder, TrailingNode } from '@tiptap/extensions';
 import { Markdown, type MarkdownManager } from '@tiptap/markdown';
 import {
   Plugin,
@@ -69,6 +69,7 @@ import { DocumentLinkSuggestion } from './DocumentLinkSuggestion';
 import { EmojiSuggestion } from './EmojiSuggestion';
 import { EmoticonConversion } from './emoticons';
 import { BlockMath, InlineMath, inlineMathTokenizer } from './mathNodes';
+import { MarkdownSource, sourceDocument } from './markdownSource';
 import { MediaImage, MediaUpload } from './mediaNodes';
 import { SpreadsheetPaste } from './tablePaste';
 import { TableShortcut } from './tableShortcut';
@@ -192,9 +193,20 @@ const preferVerbatimText = (
 /** The Markdown extension with the Standupless dialect applied. */
 const StanduplessMarkdown = Markdown.extend({
   onBeforeCreate(event) {
+    const { options } = this.editor;
+    const opened =
+      options.contentType === 'markdown' && typeof options.content === 'string'
+        ? sourceDocument(options.content)
+        : null;
+    if (opened !== null) {
+      options.content = opened;
+      options.contentType = 'json';
+    }
     this.parent?.(event);
     const manager = this.editor.markdown;
     if (manager !== undefined) {
+      const parse = manager.parse.bind(manager);
+      manager.parse = (markdown) => sourceDocument(markdown) ?? parse(markdown);
       preferVerbatimText(manager, manager.instance as unknown as Marked);
     }
   },
@@ -634,6 +646,27 @@ const BoundedLink = Link.extend({
   inclusive: () => false,
 });
 
+/**
+ * The empty paragraph that gives the caret somewhere to go below a closing
+ * list, table or code block. It waits for the editor to be focused, so a body
+ * that is only being read does not grow a line as the editor loads.
+ */
+const FocusedTrailingNode = TrailingNode.extend({
+  addProseMirrorPlugins() {
+    const { editor } = this;
+    return (this.parent?.() ?? []).map((plugin: Plugin) => {
+      const append = plugin.spec.appendTransaction;
+      return new Plugin({
+        ...plugin.spec,
+        appendTransaction: (transactions, previous, state) =>
+          editor.isFocused
+            ? append?.call(plugin, transactions, previous, state)
+            : null,
+      });
+    });
+  },
+});
+
 /** The extensions a rich Markdown surface is built from. */
 export const markdownExtensions = (
   options: MarkdownExtensionOptions = {}
@@ -646,13 +679,16 @@ export const markdownExtensions = (
       paragraph: false,
       codeBlock: false,
       orderedList: false,
+      trailingNode: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       dropcursor: { color: false, width: 2, class: 'rich-drop-cursor' },
     }),
     CollapsingParagraph,
     NewlineBreak,
     HighlightedCodeBlock,
+    MarkdownSource,
     LinearOrderedList,
+    FocusedTrailingNode,
     BoundedLink.configure({
       openOnClick: false,
       autolink: true,

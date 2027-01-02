@@ -43,10 +43,11 @@ from typing import Any, Callable, Optional
 from fastapi import HTTPException
 from webbpulse.dynamodb import ConditionFailed, new_ulid
 
-from app.common import issue_import
+from app.common import issue_import, issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
+from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
 from app.common.issue_import import SourceTeamMapping
 from app.common.linear_import import (
     KeyGone,
@@ -567,6 +568,17 @@ def _planning_ref(
     return row_id if found is not None else None
 
 
+def _source_dates(node: dict[str, Any]) -> SourceDates:
+    """When Shortcut says a story was started and completed, a date set by hand before the recorded one.
+
+    An archived story carries a flag and no date, so it is not dated here.
+    """
+    return SourceDates(
+        started_at=_instant(node.get("started_at_override")) or _instant(node.get("started_at")),
+        finished_at=_instant(node.get("completed_at_override")) or _instant(node.get("completed_at")),
+    )
+
+
 def _write_story(
     repositories: Any,
     job: Any,
@@ -582,7 +594,6 @@ def _write_story(
     """Write or update one Shortcut story in the mapped team, answering its id, or `None` when it was left out."""
     from app.common.db.dynamo.activity import build_activity
     from app.common.db.dynamo.issues import Issue, issue_key
-    from app.common.sla import apply_sla
 
     ref = f"sc-{node.get('id')}"
     title = str(node.get("name") or "").strip()[:500]
@@ -616,6 +627,7 @@ def _write_story(
         updated = existing.model_copy(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
+        stamp_reimport(repositories, existing, updated, _source_dates(node))
         repositories.issues.replace(updated, keep_import_batch=True)
         result.add("issues_updated")
         return issue_id
@@ -636,9 +648,9 @@ def _write_story(
         updated_source=job.source,
         **fields,
     )
-    apply_sla(repositories, None, issue)
+    stamp_new_issue(repositories, issue, _source_dates(node))
     try:
-        created = repositories.issues.create(issue)
+        created = issue_usage.create(repositories, issue)
     except ConditionFailed:
         return issue_id
     repositories.activity.record(

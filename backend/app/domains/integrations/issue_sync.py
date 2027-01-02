@@ -40,7 +40,9 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import quote
 
 from webbpulse.dynamodb import ConditionFailed
+from webbpulse.events import RETRY_LATER_MAX_AGE_SECONDS, RetryLater
 
+from app.common import issue_usage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.change_source import GITHUB
 from app.common.comment_anchors import quoted_passage
@@ -378,7 +380,7 @@ def import_issue(
         created_by=created_by,
     )
     apply_sla(repositories, None, issue)
-    repositories.issues.create(issue)
+    issue_usage.create(repositories, issue)
     repositories.activity.record(
         build_activity(workspace_id, config.team_id, issue.issue_id, created_by, "created", actor_kind="github")
     )
@@ -985,7 +987,11 @@ def push_comment(repositories: Repositories, job: Mapping[str, Any]) -> None:
     """Post or update the GitHub copies of one Standupless comment.
 
     One job serves both mirrors: the two way issue sync, and the synced thread the
-    comment opens or belongs to, which `thread_sync` posts.
+    comment opens or belongs to, which `thread_sync` posts. The thread copy is
+    posted even when the mirrored issue's copy has to wait.
+
+    Raises:
+        RetryLater: The GitHub issue this comment goes on is still being opened.
     """
     from app.domains.integrations import thread_sync
 
@@ -994,8 +1000,27 @@ def push_comment(repositories: Repositories, job: Mapping[str, Any]) -> None:
     comment = repositories.comments.get(workspace_id, issue_id, str(job.get("comment_id", "")))
     if comment is None or comment.author_id.startswith(GITHUB_AUTHOR_PREFIX) or comment.source == GITHUB:
         return
-    _push_issue_comment(repositories, comment)
+    opening = _issue_is_opening(repositories, comment)
+    if not opening:
+        _push_issue_comment(repositories, comment)
     thread_sync.push_thread_comment(repositories, comment)
+    if opening:
+        raise RetryLater("the issue is still being opened on GitHub")
+
+
+def _issue_is_opening(repositories: Repositories, comment: Comment) -> bool:
+    """Whether the comment's issue is still waiting to be opened on the GitHub repository it mirrors.
+
+    A claim older than the longest a job is deferred belongs to a create that was
+    given up on, so a comment does not wait for it.
+    """
+    sync = repositories.github.get_issue_sync(comment.workspace_id, comment.issue_id)
+    if sync is None or sync.state != "pending" or sync.origin != "standupless":
+        return False
+    if sync.synced_at < utc_now() - timedelta(seconds=RETRY_LATER_MAX_AGE_SECONDS):
+        return False
+    writable = _writable(repositories, comment.workspace_id, comment.team_id)
+    return writable is not None and writable[0].repository_id == sync.repository_id
 
 
 def _push_issue_comment(repositories: Repositories, comment: Comment) -> None:

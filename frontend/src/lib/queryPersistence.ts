@@ -39,6 +39,7 @@ import {
   type QueryCacheStore,
   type QueryKey,
 } from '@webbpulse/api-client/react';
+import { mayStoreFor } from './deviceSession';
 import {
   WORKSPACES_KEY,
   favoritesKey,
@@ -578,6 +579,32 @@ export const rememberWorkspaceId = (
   });
 };
 
+/**
+ * Drops a save once the browser's session is no longer the person's, so a tab
+ * that slept through a sign out writes nothing back when it wakes.
+ *
+ * @param base - The store to write through to.
+ * @param userId - The signed in person.
+ * @returns The guarded store.
+ */
+const withSessionGuard = (
+  base: QueryCacheStore,
+  userId: string
+): QueryCacheStore => {
+  const listNamespaces = base.listNamespaces?.bind(base);
+  const clearAll = base.clearAll?.bind(base);
+  return {
+    load: (namespace) => base.load(namespace),
+    save: async (namespace, queries) => {
+      if (mayStoreFor(userId)) await base.save(namespace, queries);
+    },
+    remove: (namespace, keys) => base.remove(namespace, keys),
+    clear: (namespace) => base.clear(namespace),
+    ...(listNamespaces === undefined ? {} : { listNamespaces }),
+    ...(clearAll === undefined ? {} : { clearAll }),
+  };
+};
+
 /** The persister this tab is running, with the namespace it writes. */
 let running: PolledQueryPersistence | null = null;
 
@@ -627,7 +654,7 @@ export const startQueryPersistence = (
           withCollectionLimit(
             withRequiredConfigGuard(
               withTeamAccessGuard(
-                base,
+                withSessionGuard(base, userId),
                 namespace,
                 workspaceId,
                 clearPolledQueryCache
@@ -665,6 +692,16 @@ export const recordOpenedIssue = (
   if (workspaceId === '' || issueRef === '') return;
   if (opened === null || opened.workspaceId !== workspaceId) return;
   opened.open(serializeQueryKey(issueKey(workspaceId, issueRef)));
+};
+
+/**
+ * Stops this tab saving, dropping what it had yet to write, and leaves what
+ * the browser holds alone, for a tab whose session ended somewhere else.
+ */
+export const stopQueryPersistence = (): void => {
+  running?.stop();
+  running = null;
+  opened = null;
 };
 
 /**

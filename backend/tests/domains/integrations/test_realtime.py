@@ -381,6 +381,7 @@ def test_an_issue_write_becomes_one_notice_without_content() -> None:
         "action": "updated",
         "workspace_id": WORKSPACE,
         "team_id": TEAM,
+        "triage": False,
     }
     assert "secret" not in json.dumps(notice.message())
 
@@ -390,6 +391,50 @@ def test_a_moved_issue_tells_both_teams() -> None:
     notices = notices_for(record("MODIFY", issue_image(OTHER_TEAM), issue_image(TEAM)))
 
     assert {notice.team_id for notice in notices} == {TEAM, OTHER_TEAM}
+
+
+@pytest.mark.parametrize(
+    ("event", "new", "old"),
+    [
+        ("INSERT", {"in_triage": True}, None),
+        ("MODIFY", {"in_triage": False}, {"in_triage": True}),
+        ("MODIFY", {"in_triage": True}, {"in_triage": False}),
+        ("MODIFY", {"in_triage": True, "title": "Newer"}, {"in_triage": True}),
+        ("REMOVE", None, {"in_triage": True}),
+    ],
+)
+def test_a_change_to_an_issue_in_triage_says_so(
+    event: str, new: dict[str, Any] | None, old: dict[str, Any] | None
+) -> None:
+    """Entering, leaving, changing within or being deleted from triage all mark the notice."""
+    images = [None if fields is None else issue_image(**fields) for fields in (new, old)]
+    [notice] = notices_for(record(event, images[0], images[1]))
+
+    assert notice.message()["triage"] is True
+
+
+def test_a_move_out_of_triage_marks_only_the_team_it_waited_in() -> None:
+    """The team an issue moved to does not hear that it waited in another team's triage."""
+    notices = notices_for(record("MODIFY", issue_image(OTHER_TEAM, in_triage=False), issue_image(TEAM, in_triage=True)))
+
+    assert {notice.team_id: notice.triage for notice in notices} == {TEAM: True, OTHER_TEAM: False}
+
+
+def test_a_batch_keeps_the_triage_mark_of_a_replaced_notice() -> None:
+    """A later write outside triage does not hide that the issue left triage in the same batch."""
+    [notice] = batch_notices(
+        [
+            record("MODIFY", issue_image(in_triage=False), issue_image(in_triage=True), event_id="e1"),
+            record("MODIFY", issue_image(title="Newer"), issue_image(), event_id="e2"),
+        ]
+    )
+
+    assert notice.triage is True
+
+
+def test_only_issue_notices_speak_of_triage() -> None:
+    """Every other kind leaves the field out."""
+    assert "triage" not in Notice("cycle", "c-1", WORKSPACE, TEAM, "updated").message()
 
 
 def test_a_removed_issue_is_announced_from_its_old_image() -> None:

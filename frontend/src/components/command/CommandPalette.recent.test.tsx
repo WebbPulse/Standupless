@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from '../../lib/deviceSession';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { issuePath } from '../../lib/paths';
 import { recordRecentIssue } from '../../lib/recentIssues';
@@ -96,6 +97,8 @@ const renderPalette = (
 beforeEach(() => {
   navigate.mockReset();
   globalThis.localStorage.clear();
+  resetDeviceSession();
+  joinDeviceSession('user-1');
 });
 
 describe('recent issues in the palette', () => {

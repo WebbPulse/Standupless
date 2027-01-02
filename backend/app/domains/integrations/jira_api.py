@@ -80,6 +80,8 @@ ISSUE_FIELDS = (
     "labels",
     "duedate",
     "created",
+    "resolutiondate",
+    "statuscategorychangedate",
     "parent",
 )
 

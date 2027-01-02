@@ -119,7 +119,8 @@ class DigestEntry(BaseModel):
     `unread_when_held` says whether the inbox row was unread when the entry was
     held, so the flush can drop one the person has since read; `None` marks an
     entry with no inbox row to check. `comment_id` is the comment a comment
-    notification is about, which a reply to its email threads under.
+    notification is about, which a reply to its email threads under. `standup_date`
+    is the day of a standup whose own email the provider turned away.
     """
 
     workspace_id: str
@@ -140,6 +141,7 @@ class DigestEntry(BaseModel):
     initiative_id: str = ""
     initiative_name: str = ""
     due_state: str = ""
+    standup_date: str = ""
     report: list[str] = Field(default_factory=list)
     unread_when_held: bool | None = None
     created_at: datetime

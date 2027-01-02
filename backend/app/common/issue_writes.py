@@ -20,6 +20,7 @@ from boto3.dynamodb.conditions import Attr
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import ConditionFailed, encode_start_key
 
+from app.common import issue_usage
 from app.common.agent_session_triggers import on_issue_written
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
@@ -79,6 +80,7 @@ from app.common.issue_templates import apply_template, blueprint_values, chosen_
 from app.common.issue_updated_pages import INDEXED_SORTS, updated_page
 from app.common.labels import replace_group_siblings
 from app.common.mentions import mentioned_user_ids
+from app.common.plan_limits import is_plan_limit
 from app.common.relation_effects import child_activity
 from app.common.required_fields import (
     MissingOnIssue,
@@ -919,9 +921,10 @@ def create_issue_tree(
     private ask, and its sub-issues with it, so nothing under it is readable wider.
     `required` holds the issue to its team's required fields when it lands
     outside triage; a template's sub-issues are generated rows and are not.
+    A workspace without room for the whole tree is refused before any of it is written.
     """
     fresh = fresh or FreshRows()
-    issue, template, filled = _create_one(
+    issue, template, filled, capped = _create_one(
         repositories,
         context,
         payload,
@@ -952,10 +955,20 @@ def create_issue_tree(
                 project=fresh.project, milestones=fresh.milestones, issues={**fresh.issues, issue.issue_id: issue}
             )
             try:
-                created.append(
-                    _create_one(repositories, context, child, known, inherit=False, private=private, required=False)[0]
+                row, *_ = _create_one(
+                    repositories,
+                    context,
+                    child,
+                    known,
+                    inherit=False,
+                    private=private,
+                    required=False,
+                    capped=capped,
                 )
+                created.append(row)
             except HTTPException as exc:
+                if is_plan_limit(exc):
+                    raise
                 raise unprocessable(
                     f"Could not create the sub-issue {item.title}: {_reason(exc)}. Nothing was created."
                 ) from exc
@@ -983,7 +996,7 @@ def _remove_new_issue(repositories: Repositories, context: AuthzContext, issue: 
     workspace_id = context.workspace_id
     repositories.activity.delete_for_issue(workspace_id, issue.issue_id)
     repositories.subscriptions.delete_for_issue(workspace_id, issue.issue_id)
-    repositories.issues.delete(workspace_id, issue.issue_id)
+    issue_usage.delete(repositories, workspace_id, issue.issue_id)
     repositories.activity.record_tombstone(workspace_id, issue.team_id, issue.issue_id, context.user_id)
 
 
@@ -998,8 +1011,9 @@ def _create_one(
     requester: Optional[IssueRequester] = None,
     private: bool = False,
     required: bool = True,
-) -> tuple[Issue, Optional[IssueTemplate], IssueCreate]:
-    """Create one issue, allocating its key from the team's counter, and answer the template and the filled create.
+    capped: Optional[bool] = None,
+) -> tuple[Issue, Optional[IssueTemplate], IssueCreate, bool]:
+    """Create one issue from its team's counter, answering it with its template, filled create and cap state.
 
     A named template fills the fields the payload leaves out before anything is
     validated, so a template's rows are held to the same checks as typed ones.
@@ -1012,7 +1026,9 @@ def _create_one(
     takes the parent's under Linear's rules, unless `inherit` is off, as it is
     for a template's own sub-issues, which carry their parent's plan already.
     With `required` on, an issue landing outside triage must carry every field
-    its team requires, checked before the counter is allocated.
+    its team requires, checked before the counter is allocated. So is room under
+    the workspace's issue cap, for the issue and every sub-issue its template adds;
+    `capped` is that check's answer, handed to the sub-issues so they skip it.
     """
     require_team_member(repositories, context, payload.team_id)
     team = repositories.teams.get(context.workspace_id, payload.team_id)
@@ -1089,6 +1105,9 @@ def _create_one(
                 project_id=project_id,
             ),
         )
+    if capped is None:
+        adding = 1 + len(chosen_sub_issues(template, payload))
+        capped = issue_usage.require_room(repositories, context.workspace_id, adding)
     number = repositories.counters.allocate_issue_number(context.workspace_id, payload.team_id)
     issue = Issue(
         workspace_id=context.workspace_id,
@@ -1120,7 +1139,7 @@ def _create_one(
     )
     apply_sla(repositories, None, issue)
     try:
-        created = repositories.issues.create(issue)
+        created = issue_usage.create(repositories, issue, capped=capped)
     except ConditionFailed as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1167,7 +1186,7 @@ def _create_one(
     record_description_version(repositories, context, None, created)
     record_issue_mentions(repositories, context, created, None, created.body, place="description")
     on_issue_written(repositories, context, None, created)
-    return created, template, payload
+    return created, template, payload, capped
 
 
 def update_issue(repositories: Repositories, context: AuthzContext, issue: Issue, attributes: dict[str, Any]) -> Issue:

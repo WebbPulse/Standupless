@@ -259,7 +259,8 @@ FORWARD_ONLY_TRIGGERS: frozenset[str] = frozenset({"pr_opened", "pr_ready_for_re
 
 A promotion pull request names issues that already shipped to staging, and its
 opening must not drag them back to review. `pr_closed` is left out because a team
-may deliberately send an abandoned pull request's issues back to the queue.
+may deliberately send an abandoned pull request's issues back to the queue, and
+`release_held` because its purpose is to send released but unfinished work back.
 """
 
 

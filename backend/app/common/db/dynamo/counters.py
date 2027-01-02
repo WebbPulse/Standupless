@@ -77,6 +77,8 @@ VERSION_ATTRIBUTE = "version"
 
 CHANGED_AT_ATTRIBUTE = "changed_at"
 
+COUNTED_AT_ATTRIBUTE = "counted_at"
+
 
 ISSUE_COUNT_PREFIX = "count#"
 
@@ -160,13 +162,15 @@ class PlanUsage:
     `guests` is the guest share of `used`: guest members on the members row and
     guest invites on the invites row, zero elsewhere. `version` grows on every
     change, so a write can be pinned to the row it read. `changed_at` is the epoch
-    second of the last change.
+    second of the last change, and `counted_at` of the last time the rows themselves
+    were counted, which a create or a release never moves.
     """
 
     used: int
     guests: int
     version: int
     changed_at: int
+    counted_at: int
 
 
 def _as_usage(item: Mapping[str, Any]) -> PlanUsage:
@@ -176,6 +180,7 @@ def _as_usage(item: Mapping[str, Any]) -> PlanUsage:
         guests=int(item.get(GUESTS_ATTRIBUTE, 0) or 0),
         version=int(item.get(VERSION_ATTRIBUTE, 0) or 0),
         changed_at=int(item.get(CHANGED_AT_ATTRIBUTE, 0) or 0),
+        counted_at=int(item.get(COUNTED_AT_ATTRIBUTE, 0) or 0),
     )
 
 
@@ -305,6 +310,7 @@ class CounterRepository:
         Conditional on no row existing, so the backfill is idempotent and a racing
         seed, or one landing after creates began counting, never overwrites a count.
         """
+        now = int(time.time())
         try:
             self._repository.put(
                 {
@@ -312,7 +318,8 @@ class CounterRepository:
                     USED_ATTRIBUTE: max(0, used),
                     GUESTS_ATTRIBUTE: max(0, guests),
                     VERSION_ATTRIBUTE: 0,
-                    CHANGED_AT_ATTRIBUTE: int(time.time()),
+                    CHANGED_AT_ATTRIBUTE: now,
+                    COUNTED_AT_ATTRIBUTE: now,
                 },
                 condition=Attr("counter_key").not_exists(),
             )
@@ -320,12 +327,17 @@ class CounterRepository:
             return False
         return True
 
+    def clear_plan_usage(self, workspace_id: str, resource: str) -> None:
+        """Forget one resource's usage row, so the next write that needs it seeds it from a fresh count."""
+        self._repository.delete(self._usage_key(workspace_id, resource))
+
     def reconcile_plan_usage(self, workspace_id: str, resource: str, seen: PlanUsage, used: int, guests: int) -> bool:
         """Replace a usage row with a fresh row count, only if nothing changed it since `seen`.
 
         The version pin is what makes the recount safe: a create or a release
         between the read and this write moves the version and the recount is dropped.
         """
+        now = int(time.time())
         try:
             self._repository.put(
                 {
@@ -333,7 +345,8 @@ class CounterRepository:
                     USED_ATTRIBUTE: max(0, used),
                     GUESTS_ATTRIBUTE: max(0, guests),
                     VERSION_ATTRIBUTE: seen.version + 1,
-                    CHANGED_AT_ATTRIBUTE: int(time.time()),
+                    CHANGED_AT_ATTRIBUTE: now,
+                    COUNTED_AT_ATTRIBUTE: now,
                 },
                 condition=Attr(VERSION_ATTRIBUTE).eq(seen.version),
             )

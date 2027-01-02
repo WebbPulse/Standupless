@@ -363,6 +363,40 @@ jobs:
           done < <(printf '%s' "$TARGETS" | jq -r 'to_entries[] | .key as $f | (.value | if type == "string" then [.] else . end)[] | [$f, .] | @tsv')
           exit "$FAILED"
 
+      - name: Warn about backfills this environment still lacks
+        if: matrix.zip == 'api'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          TARGETS: ${{ vars[matrix.targets-variable] }}
+        run: |
+          set -euo pipefail
+          EVENT=$(jq -cn '{
+            version: "2.0", routeKey: "$default", rawPath: "/ready", rawQueryString: "",
+            headers: {accept: "application/json", host: "smoke.invoke.local", "user-agent": "standupless-deploy-smoke"},
+            requestContext: {accountId: "anonymous", apiId: "smoke", domainName: "smoke.invoke.local",
+              http: {method: "GET", path: "/ready", protocol: "HTTP/1.1", sourceIp: "127.0.0.1", userAgent: "standupless-deploy-smoke"},
+              requestId: "smoke", routeKey: "$default", stage: "$default",
+              time: "01/Jan/2026:00:00:00 +0000", timeEpoch: 1767225600000},
+            isBase64Encoded: false}')
+          RESPONSE="$RUNNER_TEMP/ready-response.json"
+          while IFS=$'\t' read -r FUNCTION ALIAS; do
+            rm -f "$RESPONSE"
+            aws lambda invoke --function-name "$FUNCTION" --qualifier "$ALIAS" \
+              --cli-binary-format raw-in-base64-out --cli-read-timeout 120 \
+              --payload "$EVENT" "$RESPONSE" > /dev/null || continue
+            PENDING=$(jq -c '.body | fromjson | .pending_backfills | arrays' "$RESPONSE" 2>/dev/null || true)
+            if [ -z "$PENDING" ]; then
+              continue
+            fi
+            if [ "$PENDING" = "[]" ]; then
+              echo "Every backfill marker is set."
+            fi
+            jq -r '.[] | "::warning title=Backfill not run::\(.marker) is not set here, so its readers stay on the slower path until backend/scripts/\(.script) has run."' <<<"$PENDING"
+            exit 0
+          done < <(printf '%s' "$TARGETS" | jq -r 'to_entries[] | .key as $f | (.value | if type == "string" then [.] else . end)[] | [$f, .] | @tsv')
+          echo "::warning title=Backfill markers unread::No function could read the backfill markers, so a missing backfill would not be reported."
+
   slack-manifest-changed:
     name: Check whether a Slack manifest changed
     needs: deploy

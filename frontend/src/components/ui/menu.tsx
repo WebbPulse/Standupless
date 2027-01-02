@@ -6,8 +6,12 @@
  * links; a link item closes the menu on click too.
  * {@link ContextMenu} is the same list opened at the pointer by a right click.
  *
- * The list is placed with fixed coordinates by the placement hook the popover uses too,
- * so it escapes a clipped sidebar, flips above the trigger near the bottom of
+ * The list is drawn in a portal, so nothing on the page can cover or clip it, and
+ * closing it by Escape, Tab or a choice puts focus back on the trigger. A dialog
+ * an item opens therefore returns focus to the trigger too.
+ *
+ * It is placed with fixed coordinates by the placement hook the popover uses too,
+ * so it flips above the trigger near the bottom of
  * the screen and shifts back inside the viewport near either edge. At phone
  * widths both lists show as bottom sheets over a backdrop that closes them.
  */
@@ -23,6 +27,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { displayKeys } from '../../hooks/useShortcuts';
 import { cn } from '@webbpulse/ui';
@@ -32,6 +37,12 @@ import {
   useAnchoredPlacement,
 } from './anchoredPlacement';
 import { Kbd } from './badge';
+import {
+  FLOATING_OWNER,
+  containsFloating,
+  topmostContainer,
+  useFloatingContainer,
+} from './floating';
 
 interface MenuState {
   open: boolean;
@@ -240,9 +251,18 @@ export const Menu: React.FC<MenuProps> = ({
   const announced = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const close = useCallback(() => setOpen(false), []);
-  useAnchoredPlacement(open, root, list, align);
-  const query = useMenuFilter(list, open);
+  const { container, resolve } = useFloatingContainer(open, root);
+  const shown = open && container !== null;
+  const close = useCallback(() => {
+    setOpen(false);
+    const anchor = root.current;
+    const control =
+      anchor?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ??
+      anchor?.querySelector<HTMLElement>('button');
+    control?.focus({ preventScroll: true });
+  }, []);
+  useAnchoredPlacement(shown, root, list, align);
+  const query = useMenuFilter(list, shown);
 
   useEffect(() => {
     heard.current = onOpenChange;
@@ -262,59 +282,74 @@ export const Menu: React.FC<MenuProps> = ({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     list.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus();
     const onPointer = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      if (root.current === null) return;
+      if (!containsFloating(root.current, event.target)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-        root.current?.querySelector<HTMLElement>('button')?.focus();
-        return;
-      }
       moveFocus(list.current, event);
+    };
+    const onLeave = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') close();
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
     };
     document.addEventListener('mousedown', onPointer);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onLeave, true);
     return () => {
       document.removeEventListener('mousedown', onPointer);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onLeave, true);
     };
-  }, [open]);
+  }, [shown, close]);
 
   return (
-    <div ref={root} className={cn('inline-flex', className)}>
+    <div
+      ref={root}
+      className={cn('inline-flex', className)}
+      {...{ [FLOATING_OWNER]: listId }}
+    >
       {trigger({
-        onClick: () => setOpen((value) => !value),
+        onClick: () => {
+          resolve();
+          setOpen((value) => !value);
+        },
         'aria-haspopup': 'menu',
         'aria-expanded': open,
         'aria-controls': listId,
       })}
-      {open && (
-        <div
-          data-sheet-backdrop=""
-          aria-hidden="true"
-          onClick={() => setOpen(false)}
-        />
-      )}
-      {open && (
-        <div
-          ref={list}
-          id={listId}
-          role="menu"
-          aria-label={label}
-          data-sheet-panel=""
-          style={UNPLACED}
-          className={LIST_CLASS}
-        >
-          <FilterChrome query={query} position="top" />
-          <MenuContext.Provider value={{ open, close, listId }}>
-            {children}
-          </MenuContext.Provider>
-          <FilterChrome query={query} position="bottom" />
-        </div>
-      )}
+      {shown &&
+        createPortal(
+          <>
+            <div
+              data-sheet-backdrop=""
+              aria-hidden="true"
+              onClick={() => setOpen(false)}
+            />
+            <div
+              ref={list}
+              id={listId}
+              role="menu"
+              aria-label={label}
+              data-floating-panel=""
+              data-sheet-panel=""
+              style={UNPLACED}
+              className={LIST_CLASS}
+            >
+              <FilterChrome query={query} position="top" />
+              <MenuContext.Provider value={{ open, close, listId }}>
+                {children}
+              </MenuContext.Provider>
+              <FilterChrome query={query} position="bottom" />
+            </div>
+          </>,
+          container
+        )}
     </div>
   );
 };
@@ -335,8 +370,9 @@ export interface ContextMenuProps {
 
 /**
  * A menu opened at the pointer, for a right click on a row or a card. It
- * shifts back inside the viewport near an edge, and closes on Escape, an
- * outside click, a scroll or a resize.
+ * shifts back inside the viewport near an edge, and closes on Escape, Tab, an
+ * outside click, a scroll or a resize. Escape, Tab and a choice put focus back
+ * where it was before the menu opened.
  */
 export const ContextMenu: React.FC<ContextMenuProps> = ({
   x,
@@ -348,6 +384,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
   const query = useMenuFilter(list, true);
+  const [container] = useState(topmostContainer);
+  const [previous] = useState(() => document.activeElement);
+  const close = useCallback(() => {
+    onClose();
+    if (previous instanceof HTMLElement) {
+      previous.focus({ preventScroll: true });
+    }
+  }, [onClose, previous]);
 
   useLayoutEffect(() => {
     const node = list.current;
@@ -379,7 +423,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        close();
+        return;
+      }
+      if (event.key === 'Tab') {
+        close();
         return;
       }
       moveFocus(list.current, event);
@@ -403,9 +451,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       window.removeEventListener('resize', onViewport);
       window.removeEventListener('scroll', onViewport, true);
     };
-  }, [onClose]);
+  }, [onClose, close]);
 
-  return (
+  return createPortal(
     <>
       <div data-sheet-backdrop="" aria-hidden="true" />
       <div
@@ -421,12 +469,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         }}
       >
         <FilterChrome query={query} position="top" />
-        <MenuContext.Provider value={{ open: true, close: onClose, listId }}>
+        <MenuContext.Provider value={{ open: true, close, listId }}>
           {children}
         </MenuContext.Provider>
         <FilterChrome query={query} position="bottom" />
       </div>
-    </>
+    </>,
+    container
   );
 };
 

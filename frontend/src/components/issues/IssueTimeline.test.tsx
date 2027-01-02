@@ -428,38 +428,15 @@ describe('agent sessions', () => {
     );
   });
 
-  it('raises a comment or session row above later rows while it holds an open menu or dialog', async () => {
-    listIssueAgentSessions.mockResolvedValue([
-      {
-        id: 'ses-1',
-        workspace_id: 'ws-1',
-        issue_id: 'iss-1',
-        agent_id: 'agent-1',
-        creator_id: 'user-2',
-        source_comment_id: null,
-        state: 'complete',
-        plan: [],
-        external_urls: [],
-        created_at: '2026-09-17T02:30:00Z',
-        updated_at: '2026-09-17T02:30:00Z',
-        started_at: null,
-        ended_at: null,
-      },
-    ]);
+  it('draws an open comment menu outside the timeline, so no later row can cover it', async () => {
+    const user = userEvent.setup();
     renderTimeline();
-
-    const session = await screen.findByRole('article', {
-      name: 'Claude session',
-    });
-    const reported = await screen.findByRole('button', {
+    const actions = await screen.findByRole('button', {
       name: 'Comment actions',
     });
-    for (const card of [session, reported]) {
-      expect(card.closest('li.z-10')).toHaveClass(
-        'has-[[role=dialog]]:z-50',
-        'has-[[role=menu]]:z-50'
-      );
-    }
+    await user.click(actions);
+
+    expect(screen.getByRole('menu').closest('li')).toBeNull();
   });
 });
 

@@ -18,8 +18,11 @@ import json
 from dataclasses import dataclass
 from typing import Any, Iterator
 
+import boto3
 import pytest
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
+from webbpulse.events import events_path
 from webbpulse.integrations.github import AppInstallation
 
 from app.common.composition.domains import DOMAINS
@@ -396,6 +399,40 @@ def sqs_record(payload: Any, *, occurred_at: str | None = None) -> dict[str, Any
     if occurred_at is not None:
         envelope["occurred_at"] = occurred_at
     return {"messageId": "m1", "body": json.dumps(envelope)}
+
+
+@dataclass(frozen=True)
+class QueuedJob:
+    """One job received from a moto queue, and what became of it."""
+
+    sqs: Any
+    url: str
+    record: dict[str, Any]
+
+    def consume(self, router: APIRouter) -> list[str]:
+        """Hand the record to a consumer as its event source mapping does, answering the records it failed."""
+        app = FastAPI()
+        app.include_router(router)
+        response = TestClient(app).post(events_path(), json={"Records": [self.record]})
+        return [failure["itemIdentifier"] for failure in response.json()["batchItemFailures"]]
+
+    def sent_back(self) -> int:
+        """How many delayed copies are waiting on the queue."""
+        name = "ApproximateNumberOfMessagesDelayed"
+        answer = self.sqs.get_queue_attributes(QueueUrl=self.url, AttributeNames=[name])
+        return int(answer["Attributes"][name])
+
+
+def queued_job(payload: Any) -> QueuedJob:
+    """Send one job to a moto queue and receive it, as the event source mapping hands it over."""
+    sqs = boto3.client("sqs", region_name="us-west-2")
+    url = sqs.create_queue(QueueName="standupless-test-jobs")["QueueUrl"]
+    arn = sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"]["QueueArn"]
+    record = sqs_record(payload)
+    sqs.send_message(QueueUrl=url, MessageBody=record["body"])
+    [message] = sqs.receive_message(QueueUrl=url)["Messages"]
+    record.update({"messageId": message["MessageId"], "receiptHandle": message["ReceiptHandle"], "eventSourceARN": arn})
+    return QueuedJob(sqs=sqs, url=url, record=record)
 
 
 @dataclass

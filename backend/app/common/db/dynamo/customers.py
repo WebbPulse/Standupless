@@ -160,7 +160,8 @@ class CustomerRequest(BaseModel):
     """One request: a customer asking for an issue or a project, with an optional quote.
 
     The same fields are written twice, once under the customer and once under the
-    target; `kind` and `planning_key` tell the two copies apart.
+    target; `kind` and `planning_key` tell the two copies apart. `import_batch_id`
+    marks a row a bulk import wrote, which sends no webhook, until a person edits it.
     """
 
     workspace_id: str
@@ -177,6 +178,7 @@ class CustomerRequest(BaseModel):
     source: str | None = None
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime | None = None
+    import_batch_id: str | None = None
 
     def model_post_init(self, _context: Any) -> None:
         """Derive the sort key from the kind, customer, target and id when none was given."""
@@ -366,9 +368,23 @@ class CustomerRepository:
             ]
         )
 
-    def replace_request(self, previous: CustomerRequest, edited: CustomerRequest) -> CustomerRequest:
-        """Write an edited request under its customer and target, dropping the old rows a move left behind."""
+    def replace_request(
+        self, previous: CustomerRequest, edited: CustomerRequest, *, keep_import_batch: bool = False
+    ) -> CustomerRequest:
+        """Write an edited request under its customer and target, dropping the old rows a move left behind.
+
+        Args:
+            previous: The request as it is stored.
+            edited: The request to store over it.
+            keep_import_batch: Whether this is the importer's own re-run, which keeps
+                the bulk import marker a person's edit clears.
+
+        Returns:
+            The request as stored under its customer.
+        """
         row = edited.as_customer_row()
+        if not keep_import_batch:
+            row.import_batch_id = None
         self._repository.put(row.model_dump(mode="json"))
         self._repository.put(row.as_target_copy().model_dump(mode="json"))
         stale = []
@@ -507,6 +523,7 @@ class CustomerRepository:
                 update={
                     "customer_id": target_id,
                     "planning_key": customer_request_key(target_id, request.request_id),
+                    "import_batch_id": None,
                 }
             )
             self._repository.put(moved.model_dump(mode="json"))

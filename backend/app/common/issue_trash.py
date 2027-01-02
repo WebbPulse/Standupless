@@ -20,6 +20,7 @@ from typing import Literal
 from fastapi import HTTPException, status
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common import issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.api.dependencies.repositories import Repositories
 from app.common.change_source import source_for
@@ -138,7 +139,7 @@ def delete_issue(repositories: Repositories, context: AuthzContext, issue: Issue
     """
     require_may_trash(repositories, context, issue)
     try:
-        stored = repositories.issues.soft_delete(issue, context.user_id, utc_now(), source=context.source)
+        stored = issue_usage.soft_delete(repositories, issue, context.user_id, utc_now(), source=context.source)
     except ConditionFailed as exc:
         if repositories.issues.get(context.workspace_id, issue.issue_id) is None:
             raise not_found() from exc
@@ -166,7 +167,7 @@ def restore_issue(repositories: Repositories, context: AuthzContext, issue: Issu
     require_may_trash(repositories, context, issue)
     repaired = repair_for_restore(repositories, issue)
     try:
-        stored = repositories.issues.restore(repaired, context.user_id, utc_now(), source=context.source)
+        stored = issue_usage.restore(repositories, repaired, context.user_id, utc_now(), source=context.source)
     except ConditionFailed as exc:
         fresh = repositories.issues.get(context.workspace_id, issue.issue_id, include_deleted=True)
         if fresh is None:
@@ -269,7 +270,7 @@ def purge_issue(
     delete_relations(repositories, workspace_id, issue.issue_id)
     repositories.activity.delete_for_issue(workspace_id, issue.issue_id)
     repositories.subscriptions.delete_for_issue(workspace_id, issue.issue_id)
-    repositories.issues.delete(workspace_id, issue.issue_id)
+    issue_usage.delete(repositories, workspace_id, issue.issue_id)
     repositories.activity.record_tombstone(workspace_id, issue.team_id, issue.issue_id, actor_id)
 
 

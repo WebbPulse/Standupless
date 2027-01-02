@@ -4071,6 +4071,7 @@ export const TRANSITION_TRIGGERS = [
   'pr_ready_for_review',
   'pr_merged',
   'pr_closed',
+  'release_held',
 ] as const;
 
 /** One pull request event a transition rule may fire on. */
@@ -5853,7 +5854,12 @@ export type LinearImportCount =
   | 'relations'
   | 'project_relations'
   | 'statuses'
-  | 'templates';
+  | 'templates'
+  | 'customers'
+  | 'customer_requests'
+  | 'customer_requests_on_projects'
+  | 'customer_requests_without_issue'
+  | 'customer_requests_without_customer';
 
 /** The tallies a GitHub import keeps, by name. */
 export type GitHubImportCount =
