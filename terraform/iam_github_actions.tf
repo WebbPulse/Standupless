@@ -159,6 +159,7 @@ module "github_actions_role" {
     module.api.e2e_reader_policy_statements,
     local.gate_policy_statements,
     local.e2e_signing_policy_statements,
+    local.staging_identity_api_e2e_policy_statements,
     local.e2e_seed_policy_statements,
     local.slack_config_assume_policy_statements,
   )
