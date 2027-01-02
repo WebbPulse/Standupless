@@ -29,7 +29,7 @@ import {
   cachedMath,
   INLINE_MATH,
   MATH_FENCE,
-  MATH_ONE_LINE,
+  oneLineMath,
   renderMath,
   writeBlockMath,
   writeInlineMath,
@@ -341,31 +341,29 @@ const editSelectedMath = new Plugin({
 
 /** The block equation at the start of some Markdown, if one opens there. */
 const blockMathAt = (src: string): MathToken | undefined => {
-  const lines = src.split('\n');
-  const first = lines[0] ?? '';
-  const one = MATH_ONE_LINE.exec(first);
-  const tail = (end: number): string => (end < lines.length ? '\n' : '');
-  if (one !== null) {
-    return {
-      type: BLOCK_MATH_NODE,
-      raw: `${first}${tail(1)}`,
-      latex: (one[1] ?? '').trim(),
-      tokens: [],
-    };
-  }
+  const lineEnd = (start: number): number => {
+    const newline = src.indexOf('\n', start);
+    return newline === -1 ? src.length : newline;
+  };
+  const token = (end: number, latex: string): MathToken => ({
+    type: BLOCK_MATH_NODE,
+    raw: src.slice(0, end + 1),
+    latex,
+    tokens: [],
+  });
+  const firstEnd = lineEnd(0);
+  const first = src.slice(0, firstEnd);
+  const one = oneLineMath(first);
+  if (one !== null) return token(firstEnd, one);
   if (!MATH_FENCE.test(first)) return undefined;
-  for (let index = 1; index < lines.length; index += 1) {
-    if (MATH_FENCE.test(lines[index] ?? '')) {
-      return {
-        type: BLOCK_MATH_NODE,
-        raw: `${lines.slice(0, index + 1).join('\n')}${tail(index + 1)}`,
-        latex: lines
-          .slice(1, index)
-          .join('\n')
-          .replace(/^\n+|\s+$/g, ''),
-        tokens: [],
-      };
+  let start = firstEnd + 1;
+  while (start <= src.length) {
+    const end = lineEnd(start);
+    if (MATH_FENCE.test(src.slice(start, end))) {
+      const inside = src.slice(firstEnd + 1, Math.max(start - 1, firstEnd + 1));
+      return token(end, inside.replace(/^\n+/, '').trimEnd());
     }
+    start = end + 1;
   }
   return undefined;
 };

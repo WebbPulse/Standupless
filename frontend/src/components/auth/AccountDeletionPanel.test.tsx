@@ -7,8 +7,9 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AuthProvider, type AnyAuthClient } from '@webbpulse/auth/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountDeletionPlanRead, UserRead } from '../../types/Api';
+import { isAppShell } from '../../lib/shell';
 import AccountDeletionPanel from './AccountDeletionPanel';
 
 const getAccountDeletionPlan = vi.fn<() => Promise<AccountDeletionPlanRead>>();
@@ -92,6 +93,10 @@ beforeEach(() => {
   deleteAccount.mockReset();
   logout.mockClear();
   stepUpWithPasskey.mockReset();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('AccountDeletionPanel', () => {
@@ -185,5 +190,45 @@ describe('AccountDeletionPanel', () => {
       expect(deleteAccount).toHaveBeenCalledTimes(1);
     });
     expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('deletes inside the iOS app for someone with no second factor', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (iPhone) StanduplessMobile/production'
+    );
+    expect(isAppShell()).toBe(true);
+    getAccountDeletionPlan.mockResolvedValue(clearPlan);
+    stepUpWithPasskey.mockRejectedValue(new Error('no passkey'));
+    deleteAccount.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Delete account' })
+    );
+    const dialog = screen.getByRole('dialog');
+    await user.type(
+      within(dialog).getByLabelText('Type me@example.com to confirm'),
+      'me@example.com'
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Delete account' })
+    );
+    const skip = await screen.findByRole('button', {
+      name: 'I do not use a passkey or an authenticator app',
+    });
+    expect(
+      screen.queryByRole('button', { name: /browser/i })
+    ).not.toBeInTheDocument();
+    await user.click(skip);
+
+    await waitFor(() => {
+      expect(deleteAccount).toHaveBeenCalledWith({
+        confirm_email: 'me@example.com',
+      });
+    });
+    await waitFor(() => {
+      expect(logout).toHaveBeenCalledWith('/account-deleted');
+    });
   });
 });

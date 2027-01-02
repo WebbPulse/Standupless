@@ -42,6 +42,7 @@ from app.common.db.dynamo.team_templates import FormFieldBlueprint, IssueTemplat
 from app.common.issue_forms import SHORT_TEXT_MAX, check_answers
 from app.common.issue_templates import team_templates
 from app.common.issue_writes import create_issue
+from app.common.plan_limits import refusal_text
 from app.domains.integrations.channels.messages import clip, slack_escape
 from app.domains.integrations.chat import issues as chat_issues
 from app.domains.integrations.slack import install, people, threads
@@ -651,7 +652,7 @@ def _create(
     except HTTPException as error:
         if error.status_code == 422:
             return errors_reply({DESCRIPTION_BLOCK: _message(error)})
-        return errors_reply({TITLE_BLOCK: "You cannot file requests in this team."})
+        return errors_reply({TITLE_BLOCK: refusal_text(error, "You cannot file requests in this team.")})
 
 
 def submit_form(repositories: Repositories, installation: SlackInstallation, payload: Mapping[str, Any]) -> dict:

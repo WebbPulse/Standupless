@@ -30,7 +30,7 @@ import Avatar from '../../components/ui/avatar';
 import Badge from '../../components/ui/badge';
 import Button, { IconButton } from '../../components/ui/button';
 import EmptyState from '../../components/ui/empty-state';
-import { Input, Textarea } from '@webbpulse/ui';
+import { DateInput, Textarea } from '@webbpulse/ui';
 import { Select } from '../../components/ui/select';
 import Spinner from '../../components/ui/spinner';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
@@ -476,13 +476,12 @@ export const Standup: React.FC = () => {
           >
             <LuChevronLeft aria-hidden="true" />
           </IconButton>
-          <Input
-            type="date"
+          <DateInput
             aria-label="Digest date"
             className="w-36"
             value={shownDate}
-            onChange={(event) => {
-              update({ date: event.target.value });
+            onValueChange={(day) => {
+              update({ date: day });
             }}
           />
           <IconButton

@@ -1,0 +1,139 @@
+name: Native iOS
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Lint, test and build
+    runs-on: xcode-27
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ios
+    env:
+      SWIFTLINT_VERSION: 0.65.1
+      SWIFTLINT_SHA256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
+      XCODEGEN_VERSION: 2.49.1
+      XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install SwiftLint and XcodeGen
+        id: tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o swiftlint.zip \
+            "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
+          curl -fsSL --retry 3 -o xcodegen.zip \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${SWIFTLINT_SHA256}  swiftlint.zip" | shasum -a 256 -c -
+          echo "${XCODEGEN_SHA256}  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q swiftlint.zip -d swiftlint
+          unzip -q xcodegen.zip
+          echo "${RUNNER_TEMP}/swiftlint" >> "$GITHUB_PATH"
+          echo "${RUNNER_TEMP}/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Check formatting
+        id: format
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: swift format lint --strict --recursive --configuration .swift-format App Packages
+
+      - name: Lint
+        id: lint
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: swiftlint lint --strict
+
+      - name: Restore the Swift package cache
+        id: swiftpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: native-swiftpm-${{ runner.os }}-${{ hashFiles('ios/Packages/*/Package.resolved') }}
+          restore-keys: native-swiftpm-${{ runner.os }}-
+
+      - name: Test the packages
+        id: unit
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          status=0
+          for package in Packages/*/; do
+            if ! swift test --only-use-versions-from-resolved-file --package-path "$package"; then
+              echo "::error::Tests failed in $package"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Generate the Xcode project
+        id: generate
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: xcodegen generate
+
+      - name: Build for the simulator
+        id: build
+        if: ${{ !cancelled() && steps.generate.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          build() {
+            local scheme=$1 configuration=$2 bundle_id=$3 host=$4 url_scheme=$5
+            xcodebuild build \
+              -project Standupless.xcodeproj \
+              -scheme "$scheme" \
+              -configuration "$configuration" \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath build \
+              -onlyUsePackageVersionsFromResolvedFile \
+              -skipPackagePluginValidation \
+              CODE_SIGNING_ALLOWED=NO
+            local plist="build/Build/Products/${configuration}-iphonesimulator/Standupless.app/Info.plist"
+            expect "$plist" CFBundleIdentifier "$bundle_id"
+            expect "$plist" StanduplessAppHost "$host"
+            expect "$plist" StanduplessURLScheme "$url_scheme"
+            expect "$plist" CFBundleURLTypes:0:CFBundleURLSchemes:0 "$url_scheme"
+          }
+          expect() {
+            local actual
+            actual=$(/usr/libexec/PlistBuddy -c "Print :$2" "$1")
+            if [ "$actual" != "$3" ]; then
+              echo "::error::$2 is '$actual', expected '$3'"
+              exit 1
+            fi
+          }
+          build "Standupless" "Production Debug" \
+            dev.standupless.app standupless.dev standupless
+          build "Standupless Staging" "Staging Debug" \
+            dev.standupless.app.staging staging.standupless.dev standupless-staging
+
+      - name: Save the Swift package cache
+        if: github.ref == 'refs/heads/staging' && steps.swiftpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}
+
+      - name: List the failed checks
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        env:
+          OUTCOMES: |
+            ${{ steps.format.outcome }} Check formatting
+            ${{ steps.lint.outcome }} Lint
+            ${{ steps.unit.outcome }} Test the packages
+            ${{ steps.generate.outcome }} Generate the Xcode project
+            ${{ steps.build.outcome }} Build for the simulator
+        run: |
+          set -euo pipefail
+          failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
+          printf '### Failed checks\n%s\n' "${failed:-Setup failed, so no check ran.}" | tee -a "$GITHUB_STEP_SUMMARY"

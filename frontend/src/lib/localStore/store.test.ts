@@ -20,8 +20,13 @@ import {
   syncReference,
   type FakeTeam,
 } from '../../test/localStore';
-import { openLocalDatabase } from './database';
-import { LOCAL_STORE_SCHEMA_VERSION, localStoreName } from './names';
+import { BODIES_STORE, openLocalDatabase } from './database';
+import { estimateBytes } from './eviction';
+import {
+  LOCAL_STORE_SCHEMA_VERSION,
+  changeChannelName,
+  localStoreName,
+} from './names';
 import { PULL_FALLBACK_DOWN_MS } from './puller';
 import type { IssueRead } from '../../types/Api';
 import {
@@ -31,7 +36,12 @@ import {
 } from './store';
 import { StoreMessageSchema, type SyncIssue } from './types';
 import type { IssueFieldPatch } from './writes';
-import { wipeLocalStores } from './wipe';
+import {
+  discardLostWorkspaces,
+  listLocalStores,
+  registerLocalStore,
+  wipeLocalStores,
+} from './wipe';
 
 const USER = 'user-1';
 const WS = 'ws-1';
@@ -87,6 +97,32 @@ const openTab = async (
 };
 
 /**
+ * Opens a database the way a frozen tab holds it: the connection ignores every
+ * request to close.
+ *
+ * @param name - The database name.
+ * @returns The connection, for the test to close when the tab wakes.
+ */
+const holdFrozen = (name: string): Promise<IDBDatabase> =>
+  new Promise((resolve, reject) => {
+    const request = factory.open(name);
+    request.onsuccess = () => {
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error(`Could not open ${name}`));
+    };
+  });
+
+/**
+ * The databases the factory holds.
+ *
+ * @returns Their names.
+ */
+const databaseNames = async (): Promise<(string | undefined)[]> =>
+  (await factory.databases()).map((info) => info.name);
+
+/**
  * Reads what the database holds, through a connection of its own.
  *
  * @returns The ids of the issues stored, sorted.
@@ -108,6 +144,70 @@ const storedBodyKeys = async (): Promise<string[]> => {
   const snapshot = await db.read();
   db.close();
   return snapshot.bodies.map((entry) => entry.key).sort();
+};
+
+/**
+ * Runs one request against the stored descriptions as they are on disk,
+ * without the store's own parsing.
+ *
+ * @param run - Makes the request.
+ * @returns The request's result.
+ */
+const onStoredBodies = <T>(
+  run: (bodies: IDBObjectStore) => IDBRequest<T>
+): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const open = factory.open(localStoreName(USER, WS));
+    open.onerror = () => {
+      reject(open.error ?? new Error('Could not open the store'));
+    };
+    open.onsuccess = () => {
+      const db = open.result;
+      const transaction = db.transaction(BODIES_STORE, 'readwrite');
+      const request = run(transaction.objectStore(BODIES_STORE));
+      transaction.oncomplete = () => {
+        db.close();
+        resolve(request.result);
+      };
+      transaction.onerror = () => {
+        db.close();
+        reject(transaction.error ?? new Error('The request failed'));
+      };
+    };
+  });
+
+/**
+ * Opens a leading tab that caches a description of a closed issue in `ops`
+ * and then evicts the issue's row, keeping the description.
+ *
+ * @returns The store.
+ */
+const openWithEvictedRow = async (): Promise<LocalStore> => {
+  const ops = source.teams['ops'];
+  if (ops === undefined) throw new Error('ops is missing');
+  ops.closed = [
+    syncIssue('o9', 'ops', {
+      cancelled_at: '2026-12-01T00:00:00Z',
+      title: 'x'.repeat(4000),
+    }),
+  ];
+  const first = await openTab();
+  await first.whenIdle();
+  await first.requestClosed('ops');
+  await first.rememberBody('o9', 'v1', 'Ops secret');
+  await first.rememberBody('e1', 'v1', 'Eng note');
+  const held = [
+    ...first.mirror.issues.values(),
+    ...first.mirror.bodies.values(),
+  ].reduce((sum, value) => sum + estimateBytes(value), 0);
+  first.close();
+
+  const store = await openTab({ budgetBytes: held - 1000 });
+  await store.whenIdle();
+  expect(store.mirror.issues.has('o9')).toBe(false);
+  expect(store.readBody('o9', 'v1')).toBe('Ops secret');
+  expect(await storedBodyKeys()).toEqual(['e1:v1', 'o9:v1']);
+  return store;
 };
 
 beforeEach(() => {
@@ -287,9 +387,10 @@ describe('LocalStore schema and wipe', () => {
     const store = await openTab();
     await store.whenIdle();
 
-    const names = (await factory.databases()).map((info) => info.name);
-    expect(names).not.toContain(oldName);
-    expect(names).toContain(localStoreName(USER, WS));
+    await vi.waitFor(async () => {
+      expect(await databaseNames()).not.toContain(oldName);
+    });
+    expect(await databaseNames()).toContain(localStoreName(USER, WS));
     expect(store.mirror.issues.has('stale')).toBe(false);
   });
 
@@ -304,11 +405,63 @@ describe('LocalStore schema and wipe', () => {
     const store = await openTab();
     await store.whenIdle();
 
-    const names = (await factory.databases()).map((info) => info.name);
-    expect(names).not.toContain(otherName);
+    await vi.waitFor(async () => {
+      expect(await databaseNames()).not.toContain(otherName);
+    });
+    const names = await databaseNames();
     expect(names).toContain(elsewhere);
     expect(names).toContain(localStoreName(USER, WS));
     expect(store.mirror.issues.has('theirs')).toBe(false);
+  });
+
+  it.each([
+    ['another person’s database', localStoreName('other-user', WS)],
+    [
+      'an older schema version',
+      localStoreName(USER, WS, LOCAL_STORE_SCHEMA_VERSION - 1),
+    ],
+  ])(
+    'opens and saves while a frozen tab holds %s, which goes once the tab lets go',
+    async (_, heldName) => {
+      const old = await openLocalDatabase(factory, heldName);
+      await old.write({ putIssues: [syncIssue('theirs', 'eng')] });
+      old.close();
+      registerLocalStore(heldName);
+      const frozen = await holdFrozen(heldName);
+
+      const store = await openTab();
+      await store.whenIdle();
+
+      expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1']);
+      expect(store.mirror.issues.has('theirs')).toBe(false);
+      expect(await listLocalStores(factory)).toContain(heldName);
+
+      frozen.close();
+      await vi.waitFor(async () => {
+        expect(await listLocalStores(factory)).toEqual([
+          localStoreName(USER, WS),
+        ]);
+      });
+    }
+  );
+
+  it('keeps its own database listed when a wipe a frozen tab held up finishes as it opens', async () => {
+    const name = localStoreName(USER, WS);
+    (await openLocalDatabase(factory, name)).close();
+    registerLocalStore(name);
+    const frozen = await holdFrozen(name);
+    const wiped = wipeLocalStores({ factory, openChannel: hub.open });
+    await vi.waitFor(async () => {
+      expect(await listLocalStores(factory)).toEqual([name]);
+    });
+
+    const opening = openTab();
+    frozen.close();
+    await wiped;
+    await opening;
+
+    const unlisted = Object.assign(factory, { databases: undefined });
+    expect(await listLocalStores(unlisted)).toEqual([name]);
   });
 
   it('leaves a second tab of the same person open at start-up', async () => {
@@ -334,6 +487,96 @@ describe('LocalStore schema and wipe', () => {
     expect(leader.mirror.issues.size).toBe(0);
     expect(follower.mirror.issues.size).toBe(0);
     expect(leader.leading).toBe(false);
+  });
+});
+
+describe('LocalStore lost access', () => {
+  /** Writes what a first load cut off partway leaves: a page of a team's issues and no record of the team. */
+  const leaveCutOffLoad = async (): Promise<void> => {
+    const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+    await db.write({ putIssues: [syncIssue('x1', 'lost')] });
+    db.close();
+  };
+
+  it('drops the rows of a lost team whose first load was cut off', async () => {
+    await leaveCutOffLoad();
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1']);
+    expect(store.mirror.issues.has('x1')).toBe(false);
+  });
+
+  it('drops them on a pull when the store was already bootstrapped', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    first.close();
+    await leaveCutOffLoad();
+    const store = await openTab();
+    await store.whenIdle();
+    expect(store.mirror.issues.has('x1')).toBe(true);
+
+    await store.pull();
+
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'o1']);
+    expect(store.mirror.issues.has('x1')).toBe(false);
+  });
+
+  it('closes and empties the store of a lost workspace, and no other', async () => {
+    const lost = await openTab();
+    const kept = await openTab({ workspaceId: 'ws-2' });
+    await lost.whenIdle();
+    await kept.whenIdle();
+
+    await discardLostWorkspaces(USER, ['ws-2'], {
+      factory,
+      openChannel: hub.open,
+    });
+
+    await vi.waitFor(() => {
+      expect(lost.mirror.issues.size).toBe(0);
+    });
+    expect(lost.leading).toBe(false);
+    expect(kept.mirror.issues.size).toBe(4);
+    expect(kept.leading).toBe(true);
+    expect((await factory.databases()).map((info) => info.name)).toEqual([
+      localStoreName(USER, 'ws-2'),
+    ]);
+  });
+
+  it('keeps every row of the teams still readable when a pull drops another team', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    first.close();
+    const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+    await db.write({ putIssues: [syncIssue('w1', 'web')] });
+    db.close();
+    const store = await openTab();
+    await store.whenIdle();
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c-2' }],
+        teams_removed: ['ops'],
+        teams_added: ['web'],
+      })
+    );
+    vi.spyOn(source, 'issuePage').mockReturnValue(
+      new Promise<never>(() => undefined)
+    );
+
+    void store.pull();
+
+    await vi.waitFor(() => {
+      expect(store.mirror.issues.has('o1')).toBe(false);
+    });
+    expect([...store.mirror.issues.keys()].sort()).toEqual([
+      'e1',
+      'e2',
+      'e3',
+      'w1',
+    ]);
+    expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3', 'w1']);
   });
 });
 
@@ -395,6 +638,75 @@ describe('LocalStore bodies', () => {
     await vi.waitFor(() => {
       expect(leader.readBody('e1', 'v1')).toBe('From follower');
     });
+  });
+
+  it('stores every description under its issue’s team', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    await store.rememberBody('e1', 'v1', 'Eng note');
+    await store.rememberBody('o1', 'v1', 'Ops note');
+
+    expect(await onStoredBodies((bodies) => bodies.getAll())).toMatchObject([
+      { id: 'e1', team_id: 'eng' },
+      { id: 'o1', team_id: 'ops' },
+    ]);
+  });
+
+  it('stores nothing for an issue it does not hold', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+
+    await store.rememberBody('unknown', 'v1', 'No team');
+
+    expect(store.readBody('unknown', 'v1')).toBeNull();
+    expect(await onStoredBodies((bodies) => bodies.count())).toBe(0);
+  });
+
+  it('leaves out another tab’s description of an issue the leader does not hold', async () => {
+    const leader = await openTab();
+    await leader.whenIdle();
+    const entry = { body_version: 'v1', body: 'Text', last_read_at: 1 };
+
+    hub.open(changeChannelName(USER, WS)).post({
+      type: 'propose-bodies',
+      upsert: [
+        { ...entry, key: 'gone:v1', id: 'gone', team_id: 'ops' },
+        { ...entry, key: 'e1:v1', id: 'e1', team_id: 'ops' },
+      ],
+    });
+
+    await vi.waitFor(() => {
+      expect(leader.mirror.bodies.get('e1:v1')?.team_id).toBe('eng');
+    });
+    expect(leader.mirror.bodies.has('gone:v1')).toBe(false);
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('deletes stored descriptions that name no team, without another bootstrap', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    await first.rememberBody('e1', 'v1', 'Eng note');
+    first.close();
+    await onStoredBodies((bodies) =>
+      bodies.put({
+        key: 'o1:v1',
+        id: 'o1',
+        body_version: 'v1',
+        body: 'Ops secret',
+        last_read_at: 1,
+      })
+    );
+    const pagesBefore = source.pageCalls.length;
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(await onStoredBodies((bodies) => bodies.getAllKeys())).toEqual([
+      'e1:v1',
+    ]);
+    expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(source.pageCalls).toHaveLength(pagesBefore);
   });
 });
 
@@ -545,6 +857,136 @@ describe('LocalStore change pull', () => {
     expect(await storedIssueIds()).toEqual(['e1', 'e2', 'e3']);
     expect(store.readBody('o1', 'v1')).toBeNull();
     expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('purges a removed team’s description whose issue row was already evicted', async () => {
+    const store = await openWithEvictedRow();
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'c2' }],
+        teams_removed: ['ops'],
+      })
+    );
+
+    await store.pull();
+
+    expect(store.readBody('o9', 'v1')).toBeNull();
+    expect(store.readBody('e1', 'v1')).toBe('Eng note');
+    expect(await onStoredBodies((bodies) => bodies.getAllKeys())).toEqual([
+      'e1:v1',
+    ]);
+  });
+
+  it('drops the description of a removed issue whose row was already evicted', async () => {
+    const store = await openWithEvictedRow();
+    source.feed.push(
+      syncChanges({
+        teams: [
+          { team_id: 'eng', cursor: 'c2' },
+          { team_id: 'ops', cursor: 'c2', removed_ids: ['o9'] },
+        ],
+      })
+    );
+
+    await store.pull();
+
+    expect(await storedBodyKeys()).toEqual(['e1:v1']);
+  });
+
+  it('keeps a moved issue’s description under its new team', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.rememberBody('o1', 'v1', 'Moved note');
+    source.feed.push(
+      syncChanges({
+        teams: [
+          {
+            team_id: 'eng',
+            cursor: 'c2',
+            issues: [syncIssue('o1', 'eng', { revision: 2 })],
+          },
+        ],
+        teams_removed: ['ops'],
+      })
+    );
+    await store.pull();
+
+    expect(store.readBody('o1', 'v1')).toBe('Moved note');
+    expect(await onStoredBodies((bodies) => bodies.getAll())).toMatchObject([
+      { id: 'o1', team_id: 'eng' },
+    ]);
+
+    source.feed.push(syncChanges({ teams_removed: ['eng'] }));
+    await store.pull();
+
+    expect(store.readBody('o1', 'v1')).toBeNull();
+    expect(await storedBodyKeys()).toEqual([]);
+  });
+
+  it('drops a description only a follower holds when its team is removed', async () => {
+    const leader = await openTab({ tabId: 'a' });
+    const follower = await openTab({ tabId: 'b' });
+    await leader.whenIdle();
+    follower.mirror.apply({
+      kind: 'bodies',
+      upsert: [
+        {
+          key: 'o1:v1',
+          id: 'o1',
+          team_id: 'ops',
+          body_version: 'v1',
+          body: 'Ops secret',
+          last_read_at: 1,
+        },
+      ],
+      remove: [],
+    });
+    source.feed.push(syncChanges({ teams_removed: ['ops'] }));
+
+    await leader.pull();
+
+    await vi.waitFor(() => {
+      expect(follower.mirror.teams.has('ops')).toBe(false);
+    });
+    expect(follower.readBody('o1', 'v1')).toBeNull();
+  });
+
+  it('drops descriptions of issues a resync no longer reads', async () => {
+    const store = await openTab();
+    await store.whenIdle();
+    await store.rememberBody('e1', 'v1', 'Kept');
+    await store.rememberBody('e2', 'v1', 'Gone');
+    await store.rememberBody('o1', 'v1', 'Ops note');
+    const eng = source.teams['eng'];
+    if (eng === undefined) throw new Error('eng is missing');
+    eng.active = [syncIssue('e1', 'eng')];
+    source.feed.push(
+      syncChanges({
+        teams: [{ team_id: 'eng', cursor: 'stale', resync_required: true }],
+      })
+    );
+
+    await store.pull();
+
+    expect(await storedBodyKeys()).toEqual(['e1:v1', 'o1:v1']);
+  });
+
+  it('drops descriptions of teams a repeated bootstrap no longer lists', async () => {
+    const first = await openTab();
+    await first.whenIdle();
+    await first.rememberBody('o1', 'v1', 'Ops secret');
+    await first.rememberBody('e1', 'v1', 'Eng note');
+    first.close();
+    const db = await openLocalDatabase(factory, localStoreName(USER, WS));
+    await db.write({ deleteTeamIds: ['eng'] });
+    db.close();
+    delete source.teams['ops'];
+
+    const store = await openTab();
+    await store.whenIdle();
+
+    expect(store.readBody('o1', 'v1')).toBeNull();
     expect(await storedBodyKeys()).toEqual(['e1:v1']);
   });
 
@@ -787,6 +1229,31 @@ describe('LocalStore issue edits', () => {
     expect(store.holdsIssue('elsewhere')).toBe(false);
     store.close();
     expect(store.holdsIssue('e1')).toBe(false);
+  });
+
+  it('finishes an edit in flight when its database is discarded', async () => {
+    const server = new FakeIssueServer(twoTeams()['eng']?.active ?? []);
+    const store = await openTab({ writes: transport(server) });
+    await store.whenIdle();
+
+    const edit = store.writeIssue('e1', { priority: 'urgent' });
+    await discardLostWorkspaces(USER, [], { factory, openChannel: hub.open });
+
+    expect(await edit).toMatchObject({ ok: true });
+    expect(await factory.databases()).toEqual([]);
+  });
+
+  it('still says so when an edit in flight fails after its database is discarded', async () => {
+    const notices: string[] = [];
+    const server = new FakeIssueServer([]);
+    const store = await openTab({ writes: transport(server, notices) });
+    await store.whenIdle();
+
+    const edit = store.writeIssue('e1', { priority: 'urgent' });
+    await discardLostWorkspaces(USER, [], { factory, openChannel: hub.open });
+
+    expect(await edit).toEqual({ ok: false, reason: 'rejected' });
+    expect(notices).toHaveLength(1);
   });
 
   it('answers unheld when it takes no edits', async () => {

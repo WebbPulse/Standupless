@@ -8,7 +8,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
   AuditEventRead,
@@ -19,6 +19,11 @@ import type {
   WorkspaceRole,
 } from '../../types/Api';
 import AuditLogSettings from './AuditLogSettings';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const listAuditLog =
   vi.fn<
@@ -156,6 +161,10 @@ beforeEach(() => {
   listAuditLog.mockResolvedValue(page());
 });
 
+afterEach(() => {
+  leaveMobileApp();
+});
+
 describe('the workspace audit log page', () => {
   it('shows who changed what, with the before and after', async () => {
     renderPage();
@@ -266,6 +275,20 @@ describe('the workspace audit log page', () => {
         'audit-log-2026-10-07.csv'
       );
     });
+  });
+
+  it('sells nothing in the mobile app', async () => {
+    enterMobileApp();
+    listAuditLog.mockResolvedValue(page({ events: [], available: false }));
+    const { container } = renderPage();
+    expect(
+      await screen.findByText(
+        "The audit log is not included in this workspace's plan."
+      )
+    ).toBeInTheDocument();
+    expect(
+      sellingContent(container.querySelector('main') ?? container)
+    ).toEqual([]);
   });
 
   it('points a plan without the audit log at the plans', async () => {

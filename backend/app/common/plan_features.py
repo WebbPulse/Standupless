@@ -4,6 +4,9 @@ Numeric ceilings live in `plan_limits`; this module answers yes or no. A feature
 a route gates on is a `Feature` member, so a typo fails loudly at import rather
 than silently denying everyone. The refusal is a 403 carrying
 `PLAN_FEATURE_UNAVAILABLE`, with the feature and the plan in `details`.
+
+Pro includes everything Business does. While Pro is on sale, Standard, which can no
+longer be bought, includes it all too, and every refusal names Pro as the upgrade.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from typing import Mapping
 from fastapi import HTTPException, status
 
 from app.common.api.dependencies.repositories import Repositories
+from app.common.core.config import settings
 from app.common.db.dynamo.workspaces import Plan, Workspace
 from app.common.plan_limits import plan_of
 
@@ -60,14 +64,21 @@ BUSINESS_FEATURES: frozenset[Feature] = STANDARD_FEATURES | {
 PLAN_FEATURES: dict[str, frozenset[Feature]] = {
     Plan.FREE: frozenset(),
     Plan.STANDARD: STANDARD_FEATURES,
+    Plan.PRO: BUSINESS_FEATURES,
     Plan.BUSINESS: BUSINESS_FEATURES,
 }
 """The features each plan includes. Each tier includes everything below it."""
 
+LEGACY_PLANS: tuple[Plan, ...] = (Plan.STANDARD, Plan.BUSINESS)
+"""The paid plans on sale until Pro is, cheapest first."""
+
 
 def features_of(workspace: Workspace | str | None) -> frozenset[Feature]:
     """Every feature this workspace's plan includes."""
-    return PLAN_FEATURES[plan_of(workspace)]
+    plan = plan_of(workspace)
+    if plan == Plan.STANDARD and settings.pro_on_sale:
+        return PLAN_FEATURES[Plan.PRO]
+    return PLAN_FEATURES[plan]
 
 
 def has_feature(workspace: Workspace | str | None, key: Feature | str) -> bool:
@@ -79,9 +90,9 @@ def has_feature(workspace: Workspace | str | None, key: Feature | str) -> bool:
 
 
 def lowest_plan_with(key: Feature | str) -> str | None:
-    """The cheapest plan that includes `key`, for an upgrade prompt."""
+    """The cheapest plan on sale that includes `key`, for an upgrade prompt."""
     feature = Feature(key)
-    for plan in Plan:
+    for plan in (Plan.PRO,) if settings.pro_on_sale else LEGACY_PLANS:
         if feature in PLAN_FEATURES[plan]:
             return plan.value
     return None

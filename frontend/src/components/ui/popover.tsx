@@ -1,8 +1,8 @@
 /**
  * A floating panel anchored to a trigger, with no library behind it. The panel
- * is positioned with fixed coordinates rather than portalled, so it escapes a
- * scrolling rail or a dialog's overflow while staying inside the dialog's DOM,
- * which keeps that dialog's focus trap and backdrop click working. It flips
+ * is drawn in a portal, so nothing on the page can cover or clip it. Inside a
+ * dialog the portal is that dialog's own element, which keeps the dialog's
+ * focus trap and backdrop click working. It flips
  * above the trigger when there is no room below, closes on Escape (even after
  * focus has left the panel), on an outside press, on Tab and when the command
  * palette opens, and hands focus back to the trigger when it closes from the
@@ -12,9 +12,16 @@
 
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { usePaletteControls } from '../../hooks/useCommandPalette';
 import { cn } from '@webbpulse/ui';
 import { UNPLACED, useAnchoredPlacement } from './anchoredPlacement';
+import {
+  FLOATING_OWNER,
+  containsFloating,
+  topmostContainer,
+  useFloatingContainer,
+} from './floating';
 
 /** What a trigger renderer receives to wire itself to the panel. */
 export interface PopoverTriggerProps {
@@ -66,6 +73,8 @@ export const Popover: React.FC<PopoverProps> = ({
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
+  const { container, resolve } = useFloatingContainer(open, root);
+  const shown = open && container !== null;
   const paletteOpen = usePaletteControls()?.open ?? false;
 
   const setOpen = useCallback(
@@ -90,12 +99,19 @@ export const Popover: React.FC<PopoverProps> = ({
     [setOpen]
   );
 
-  useAnchoredPlacement(open, root, panel, align);
+  useAnchoredPlacement(shown, root, panel, align);
 
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: MouseEvent): void => {
-      if (!root.current?.contains(event.target as Node)) close(false);
+      const anchor = root.current;
+      if (anchor === null || containsFloating(anchor, event.target)) return;
+      const modal =
+        event.target instanceof Element
+          ? event.target.closest('[aria-modal="true"]')
+          : null;
+      if (modal !== null && !modal.contains(anchor)) return;
+      close(false);
     };
     document.addEventListener('mousedown', onPointer);
     return () => {
@@ -109,14 +125,13 @@ export const Popover: React.FC<PopoverProps> = ({
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const focused = document.activeElement;
       if (panel.current?.contains(focused) === true) return;
-      const modal = document.querySelector('[aria-modal="true"]');
-      if (modal !== null && !modal.contains(root.current)) return;
+      if (!topmostContainer().contains(root.current)) return;
       event.preventDefault();
       event.stopPropagation();
       close(
         focused === null ||
           focused === document.body ||
-          root.current?.contains(focused) === true
+          (root.current !== null && containsFloating(root.current, focused))
       );
     };
     document.addEventListener('keydown', onKey, true);
@@ -150,6 +165,7 @@ export const Popover: React.FC<PopoverProps> = ({
   const onTriggerKeyDown = (event: React.KeyboardEvent): void => {
     if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
+      resolve();
       setOpen(true);
     }
   };
@@ -158,9 +174,11 @@ export const Popover: React.FC<PopoverProps> = ({
     <div
       ref={root}
       className={cn(block ? 'flex w-full' : 'inline-flex', className)}
+      {...{ [FLOATING_OWNER]: panelId }}
     >
       {trigger({
         onClick: () => {
+          resolve();
           setOpen(!open);
         },
         onKeyDown: onTriggerKeyDown,
@@ -168,36 +186,39 @@ export const Popover: React.FC<PopoverProps> = ({
         'aria-expanded': open,
         'aria-controls': open ? panelId : undefined,
       })}
-      {open && (
-        <div
-          data-sheet-backdrop=""
-          aria-hidden="true"
-          onClick={() => {
-            close(false);
-          }}
-        />
-      )}
-      {open && (
-        <div
-          ref={panel}
-          id={panelId}
-          role="dialog"
-          aria-label={label}
-          data-sheet-panel=""
-          onKeyDown={onPanelKeyDown}
-          style={UNPLACED}
-          className={cn(
-            'fixed z-[60] min-w-56 rounded-md border border-line bg-overlay text-sm shadow-overlay',
-            contentClassName
-          )}
-        >
-          {typeof children === 'function'
-            ? children(() => {
-                close();
-              })
-            : children}
-        </div>
-      )}
+      {shown &&
+        createPortal(
+          <>
+            <div
+              data-sheet-backdrop=""
+              aria-hidden="true"
+              onClick={() => {
+                close(false);
+              }}
+            />
+            <div
+              ref={panel}
+              id={panelId}
+              role="dialog"
+              aria-label={label}
+              data-floating-panel=""
+              data-sheet-panel=""
+              onKeyDown={onPanelKeyDown}
+              style={UNPLACED}
+              className={cn(
+                'fixed z-[60] min-w-56 rounded-md border border-line bg-overlay text-sm shadow-overlay',
+                contentClassName
+              )}
+            >
+              {typeof children === 'function'
+                ? children(() => {
+                    close();
+                  })
+                : children}
+            </div>
+          </>,
+          container
+        )}
     </div>
   );
 };

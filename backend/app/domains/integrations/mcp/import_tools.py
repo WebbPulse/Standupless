@@ -411,9 +411,10 @@ IMPORT_TOOLS: tuple[Tool, ...] = (
         description=(
             "Start an import from Linear: each chosen Linear team's issues with labels, comments, sub-issues and "
             "relations, its cycles, its projects with milestones and updates, and the workspace's initiatives, "
-            "into existing Standupless teams (create_team first for a new one). People are matched by email. "
-            "Running it again updates what an earlier import wrote instead of duplicating it. Runs in the "
-            "background; poll get_workspace_import. Needs workspace owner or admin."
+            "customers and their requests on imported issues, into existing Standupless teams (create_team first "
+            "for a new one). People are matched by email. Running it again updates what an earlier import "
+            "wrote instead of duplicating it. Runs in the background; poll get_workspace_import. "
+            "Needs workspace owner or admin."
         ),
         scopes=("settings:write", "admin"),
         schema=object_schema(

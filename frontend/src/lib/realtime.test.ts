@@ -34,9 +34,11 @@ class FakeSocket implements SocketLike {
     null;
 
   readonly url: string;
+  readonly protocols: string[];
 
-  constructor(url: string) {
+  constructor(url: string, protocols: string[] = []) {
     this.url = url;
+    this.protocols = protocols;
   }
 
   send(data: string): void {
@@ -91,7 +93,17 @@ describe('parseNotice', () => {
       action: 'updated',
       workspaceId: WS,
       teamId: 'team-1',
+      mayMoveTriage: true,
     });
+  });
+
+  it.each([
+    ['says nothing of triage', {}, true],
+    ['touched triage', { triage: true }, true],
+    ['did not touch triage', { triage: false }, false],
+    ['sends a value it cannot read', { triage: null }, true],
+  ])('reads a notice that %s', (_label, fields, expected) => {
+    expect(parseNotice(wire(fields))?.mayMoveTriage).toBe(expected);
   });
 
   it('reads a team config notice', () => {
@@ -144,6 +156,12 @@ describe('noticeTargets', () => {
     );
   });
 
+  it('leaves the triage summary alone when the change did not touch triage', () => {
+    const targets = noticeTargets(parseNotice(wire({ triage: false }))!);
+    expect(targets.delayedKeys).toEqual([['inbox-counts', WS]]);
+    expect(targets.prefixes).toContainEqual(['triage', WS]);
+  });
+
   it('reaches a comment through the comment and activity prefixes', () => {
     const targets = noticeTargets(parseNotice(wire({ kind: 'comment' }))!);
     expect(targets.keys).toEqual([]);
@@ -177,6 +195,17 @@ describe('noticeTargets', () => {
     expect(
       noticeTargets(parseNotice(wire({ kind: 'config', id: 'status#s1' }))!)
     ).toEqual({ keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] });
+  });
+
+  it('marks the triage summary when a team turns triage on or off', () => {
+    expect(
+      noticeTargets(parseNotice(wire({ kind: 'config', id: 'triage#t1' }))!)
+    ).toEqual({
+      keys: [],
+      prefixes: [],
+      delayedKeys: [['triage-summary', WS]],
+      delayedPrefixes: [],
+    });
   });
 });
 
@@ -212,6 +241,19 @@ describe('RealtimeConnection', () => {
   let invalidated: QueryKey[][];
   let tokens: boolean[];
   let connection: RealtimeConnection;
+  let inboxWatched: boolean;
+
+  /** Hides or shows the page, as switching tabs does. */
+  const setVisibility = (state: DocumentVisibilityState): void => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  /** How many flushes named a key. */
+  const readsOf = (key: QueryKey): number =>
+    invalidated.filter((keys) =>
+      serialized(keys).includes(serializeQueryKey(key))
+    ).length;
 
   /** The newest socket the connection opened. */
   const latest = (): FakeSocket => sockets[sockets.length - 1]!;
@@ -221,6 +263,7 @@ describe('RealtimeConnection', () => {
     sockets = [];
     invalidated = [];
     tokens = [];
+    inboxWatched = false;
     connection = new RealtimeConnection({
       url: 'wss://realtime.example/staging',
       workspaceId: WS,
@@ -228,8 +271,8 @@ describe('RealtimeConnection', () => {
         tokens.push(refresh);
         return Promise.resolve('tok');
       },
-      createSocket: (url) => {
-        const socket = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
         sockets.push(socket);
         return socket;
       },
@@ -243,6 +286,7 @@ describe('RealtimeConnection', () => {
       heartbeatMs: 1000,
       baseBackoffMs: 1000,
       maxBackoffMs: 8000,
+      watchesInbox: () => inboxWatched,
     });
   });
 
@@ -250,16 +294,20 @@ describe('RealtimeConnection', () => {
     connection.stop();
     clearLiveKeysForTests();
     clearIssueRefs();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
-  it('connects with the token and workspace in the query string', async () => {
+  it('offers the token as a subprotocol and keeps it out of the URL', async () => {
     connection.start();
     await vi.advanceTimersByTimeAsync(0);
     const url = new URL(latest().url);
     expect(url.origin + url.pathname).toBe('wss://realtime.example/staging');
-    expect(url.searchParams.get('token')).toBe('tok');
-    expect(url.searchParams.get('workspace_id')).toBe(WS);
+    expect([...url.searchParams]).toEqual([['workspace_id', WS]]);
+    expect(latest().protocols).toEqual([
+      'standupless.v1',
+      'standupless.bearer.tok',
+    ]);
   });
 
   it('flushes a burst of notices as one invalidation of distinct keys', async () => {
@@ -307,6 +355,43 @@ describe('RealtimeConnection', () => {
     expect(triageReads).toHaveLength(1);
   });
 
+  it('reads the triage summary for a burst only when one of its notices touched triage', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ id: 'iss-1', triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+    expect(readsOf(['triage-summary', WS])).toBe(0);
+    latest().deliver(wire({ id: 'iss-2', triage: true }));
+    latest().deliver(wire({ id: 'iss-3', triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('reads the triage summary once when a team turns triage on, with no issue change', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ kind: 'config', id: 'triage#t1' }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('reads the triage summary on reconnect, whatever notices were missed', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    latest().deliver(wire({ triage: false }));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(0);
+    latest().drop();
+    await vi.advanceTimersByTimeAsync(60000);
+    latest().open();
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
   it('still reads the counts once the cap passes under an endless burst', async () => {
     connection.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -334,6 +419,73 @@ describe('RealtimeConnection', () => {
         serialized(keys).includes(serializeQueryKey(['inbox-counts', WS]))
       )
     ).toBe(true);
+  });
+
+  it('reads nothing for notices while hidden and everything once when shown', async () => {
+    trackLiveKey(['issue-collection', WS, 'team', '{}']);
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    for (let index = 0; index < 3; index += 1) {
+      latest().deliver(wire());
+      await vi.advanceTimersByTimeAsync(20000);
+    }
+    expect(invalidated).toHaveLength(0);
+    setVisibility('visible');
+    expect(invalidated).toHaveLength(1);
+    expect(readsOf(['issue-collection', WS, 'team', '{}'])).toBe(1);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+    setVisibility('hidden');
+    setVisibility('visible');
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(invalidated).toHaveLength(1);
+  });
+
+  it('keeps reading a watched inbox count while hidden, and only that', async () => {
+    inboxWatched = true;
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    latest().deliver(wire());
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(invalidated).toEqual([[['inbox-counts', WS]]]);
+    setVisibility('visible');
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+    expect(readsOf(['triage-summary', WS])).toBe(1);
+  });
+
+  it('leaves the counts to their own wait when shown just after a notice', async () => {
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    latest().deliver(wire());
+    await vi.advanceTimersByTimeAsync(1000);
+    setVisibility('visible');
+    expect(readsOf(['issue', WS, 'iss-1'])).toBe(1);
+    expect(readsOf(['inbox-counts', WS])).toBe(0);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
+  });
+
+  it('holds the re-read after a reconnect until the page is shown', async () => {
+    trackLiveKey(['comments', 'iss-9']);
+    trackLiveKey(['inbox-counts', WS]);
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    latest().open();
+    setVisibility('hidden');
+    latest().drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    latest().open();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(invalidated).toHaveLength(0);
+    setVisibility('visible');
+    expect(readsOf(['comments', 'iss-9'])).toBe(1);
+    expect(readsOf(['inbox-counts', WS])).toBe(1);
   });
 
   it('reconnects with doubling backoff and refreshes the token after a refused handshake', async () => {
@@ -429,8 +581,8 @@ describe('RealtimeConnection', () => {
       url: 'wss://realtime.example/staging',
       workspaceId: WS,
       getToken: () => Promise.resolve(null),
-      createSocket: (url) => {
-        const socket = new FakeSocket(url);
+      createSocket: (url, protocols) => {
+        const socket = new FakeSocket(url, protocols);
         sockets.push(socket);
         return socket;
       },

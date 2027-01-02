@@ -1,5 +1,6 @@
 {
   "runs": 5,
+  "cpu_benchmark_target_ms": 160,
   "pages": {
     "home": {"max_ready_ms": 3652, "max_lcp_ms": 3639, "report_only": true},
     "issue_list": {"max_ready_ms": 5090, "max_lcp_ms": 2072, "report_only": true},

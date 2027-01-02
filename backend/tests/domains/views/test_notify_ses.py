@@ -43,7 +43,7 @@ def rejected_count() -> int:
 
 
 @pytest.fixture
-def ses(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+def ses(repositories: Any, rate_limits_table: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """A moto SES v2 client and the process-wide sender resolved from settings.
 
     Rides the mock the `repositories` fixture already opened, so the table writes
@@ -80,7 +80,7 @@ def test_an_assignment_is_sent_through_ses(
     assert email_sender() is not None
     assert len(inbox_of(repositories, workspace, MEMBER)) == 1
     [message] = sent_messages()
-    assert message.source == SENDER
+    assert message.source == f"Standupless <{SENDER}>"
     assert message.destinations["ToAddresses"] == ["member@example.com"]
     assert message.subject == f"[{issue['key']}] Ship it"
     assert f"/w/acme/issues/{issue['key']}" in message.body

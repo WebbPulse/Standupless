@@ -280,6 +280,43 @@ describe('the product API client', () => {
     expect(fetchStub).toHaveBeenCalledTimes(1);
   });
 
+  it('asks once and shows the server sentence when the personal daily limit is spent', async () => {
+    const message =
+      'You have made 20,000 requests to your own account today, which is the daily limit.';
+    const fetchStub = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            success: false,
+            status: 429,
+            error_code: 'DAILY_REQUEST_LIMIT_REACHED',
+            message,
+            details: { resource: 'personal_requests', limit: 20000 },
+          }),
+          {
+            status: 429,
+            headers: {
+              'content-type': 'application/json',
+              'Retry-After': '7200',
+            },
+          }
+        )
+      )
+    );
+    vi.stubGlobal('fetch', fetchStub);
+    const { apiClient } = await importClientSignedIn();
+    const { errorMessage } = await import('../lib/errors');
+
+    const refusal: unknown = await apiClient
+      .get('/workspaces')
+      .catch((error: unknown) => error);
+
+    expect(errorMessage(refusal, 'Could not load your workspaces.')).toBe(
+      message
+    );
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
+
   it('replays a write refused with a 429', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {

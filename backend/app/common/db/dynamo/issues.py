@@ -15,7 +15,7 @@ index sparse: an unassigned issue costs nothing in `ws_assignee-updated_at-index
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any, Callable, Collection, Iterable, Iterator, Literal, Mapping
+from typing import Any, Callable, Collection, Iterable, Iterator, Literal, Mapping, TypedDict
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field, PrivateAttr, TypeAdapter
@@ -172,6 +172,15 @@ SYSTEM_STAMP_NAMES: dict[str, str] = {"#by": "updated_by", "#source": "updated_s
 
 SYSTEM_STAMP_VALUES: dict[str, str] = {":system": SYSTEM_ACTOR}
 """The expression values `SYSTEM_STAMP` reads."""
+
+
+class IssueUpdate(TypedDict):
+    """One conditional write of an issue row, shaped for both a plain update and a transaction's."""
+
+    update_expression: str
+    expression_names: dict[str, str]
+    expression_values: dict[str, Any]
+    condition: Any
 
 
 class IssueWriteConflict(ConditionFailed):
@@ -627,6 +636,14 @@ def as_issue(item: Mapping[str, Any]) -> Issue:
     return Issue.model_validate(fields).at_revision(int(item.get(REVISION) or 0))
 
 
+def _projection(attributes: Collection[str] | None) -> dict[str, Any]:
+    """The query arguments that read only the named attributes, or none of them for whole rows."""
+    if attributes is None:
+        return {}
+    names = {f"#a{index}": name for index, name in enumerate(sorted(attributes))}
+    return {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
+
+
 class IssueRepository:
     """Reads and writes `issues` rows, every method workspace first."""
 
@@ -826,11 +843,16 @@ class IssueRepository:
         """Delete every row this table holds for one workspace, for the workspace purge."""
         return delete_partition(self._repository, ISSUES, workspace_id)
 
-    def get(self, workspace_id: str, issue_id: str, *, include_deleted: bool = False) -> Issue | None:
-        """One issue of this workspace, or `None`; a deleted issue only with `include_deleted`."""
+    def get(
+        self, workspace_id: str, issue_id: str, *, include_deleted: bool = False, consistent: bool = False
+    ) -> Issue | None:
+        """One issue of this workspace, or `None`; a deleted issue only with `include_deleted`.
+
+        `consistent` reads the row strongly, so a write that just landed is seen.
+        """
         if not workspace_id or not issue_id:
             return None
-        item = self._repository.get({"workspace_id": workspace_id, "issue_id": issue_id})
+        item = self._repository.get({"workspace_id": workspace_id, "issue_id": issue_id}, consistent=consistent)
         if item is None:
             return None
         issue = as_issue(item)
@@ -862,6 +884,10 @@ class IssueRepository:
         self._repository.put(as_issue_item(issue), condition=Attr("issue_id").not_exists())
         return issue
 
+    def create_action(self, issue: Issue) -> dict[str, Any]:
+        """The transaction Put `create` would make, conditional on the id being free."""
+        return self._repository.put_action(as_issue_item(issue), condition=Attr("issue_id").not_exists())
+
     def replace(
         self,
         issue: Issue,
@@ -884,6 +910,22 @@ class IssueRepository:
         A deleted row is refused unless `restoring`, so a stale writer can never
         pull an issue back out of the trash.
         """
+        read_at = issue.read_revision()
+        change = self._replacement(issue, condition=condition, keep_import_batch=keep_import_batch, restoring=restoring)
+        try:
+            stored = self._repository.update(
+                {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id}, **change, return_values="ALL_NEW"
+            )
+        except ConditionFailed as exc:
+            if read_at is not None and self._moved_on(issue, read_at):
+                raise IssueWriteConflict(exc.table, exc.condition, exc.key) from exc
+            raise
+        return as_issue(stored) if stored is not None else issue
+
+    def _replacement(
+        self, issue: Issue, *, condition: Any = None, keep_import_batch: bool = False, restoring: bool = False
+    ) -> IssueUpdate:
+        """The conditional update `replace` writes, on its own or inside a transaction."""
         item = as_issue_item(issue)
         dropped = ("workspace_id", "issue_id", *CONSUMER_OWNED_ATTRIBUTES)
         for attribute in dropped if keep_import_batch else (*dropped, "import_batch_id"):
@@ -916,21 +958,12 @@ class IssueRepository:
         expression = "SET " + ", ".join(sets)
         if removes:
             expression += " REMOVE " + ", ".join(removes)
-        key = {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id}
-        try:
-            stored = self._repository.update(
-                key,
-                update_expression=expression,
-                expression_names=names,
-                expression_values=values,
-                condition=guard,
-                return_values="ALL_NEW",
-            )
-        except ConditionFailed as exc:
-            if read_at is not None and self._moved_on(issue, read_at):
-                raise IssueWriteConflict(exc.table, exc.condition, exc.key) from exc
-            raise
-        return as_issue(stored) if stored is not None else issue
+        return {
+            "update_expression": expression,
+            "expression_names": names,
+            "expression_values": values,
+            "condition": guard,
+        }
 
     def _moved_on(self, issue: Issue, read_at: int) -> bool:
         """Whether the row still exists but no longer stands at the revision `issue` was read at."""
@@ -972,11 +1005,25 @@ class IssueRepository:
         the deleted parent simply drops out of every read that resolves it. The
         deleter becomes `updated_by`, so the row never names an earlier writer.
         """
+        return self.replace(self._trashed(issue, actor_id, now, source))
+
+    def soft_delete_action(
+        self, issue: Issue, actor_id: str, now: datetime, *, source: str | None = None
+    ) -> dict[str, Any]:
+        """The transaction Update `soft_delete` would make, for an issue that is still unarchived."""
+        return self._repository.update_action(
+            {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+            **self._replacement(
+                self._trashed(issue, actor_id, now, source), condition=Attr("archived_at").not_exists()
+            ),
+        )
+
+    def _trashed(self, issue: Issue, actor_id: str, now: datetime, source: str | None) -> Issue:
+        """The issue as it stands in the trash, still at the revision it was read at."""
         deleted = issue.model_copy(
             update={"deleted_at": now, "deleted_by": actor_id, "updated_by": actor_id, "updated_source": source}
         )
-        deleted.at_revision(issue.read_revision())
-        return self.replace(deleted)
+        return deleted.at_revision(issue.read_revision())
 
     def restore(self, issue: Issue, actor_id: str, now: datetime, *, source: str | None = None) -> Issue:
         """Take one deleted issue back out of the trash, raising `ConditionFailed` when it is not there.
@@ -985,6 +1032,25 @@ class IssueRepository:
         status that no longer exists. `updated_at` moves, so the restored issue
         sorts as freshly touched and no sweep acts on it within the hour.
         """
+        return self.replace(
+            self._untrashed(issue, actor_id, now, source), condition=Attr("deleted_at").exists(), restoring=True
+        )
+
+    def restore_action(
+        self, issue: Issue, actor_id: str, now: datetime, *, source: str | None = None
+    ) -> dict[str, Any]:
+        """The transaction Update `restore` would make, for a deleted issue that is not archived."""
+        return self._repository.update_action(
+            {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+            **self._replacement(
+                self._untrashed(issue, actor_id, now, source),
+                condition=Attr("deleted_at").exists() & Attr("archived_at").not_exists(),
+                restoring=True,
+            ),
+        )
+
+    def _untrashed(self, issue: Issue, actor_id: str, now: datetime, source: str | None) -> Issue:
+        """The issue as it stands once restored, still at the revision it was read at."""
         restored = issue.model_copy(
             update={
                 "deleted_at": None,
@@ -994,8 +1060,7 @@ class IssueRepository:
                 "updated_source": source,
             }
         )
-        restored.at_revision(issue.read_revision())
-        return self.replace(restored, condition=Attr("deleted_at").exists(), restoring=True)
+        return restored.at_revision(issue.read_revision())
 
     def iter_trash(self, workspace_id: str, team_id: str, *, max_items: int = 2000) -> list[Issue]:
         """Every deleted issue of one team, newest number first, from the trash partition."""
@@ -1354,7 +1419,39 @@ class IssueRepository:
         alone: an archive is not an edit and must not reorder the list view, but
         `updated_by` and `updated_source` name the archiver for the outbound webhook.
         """
-        stamp = serialize_datetime(archived_at)
+        change = self._archiving(issue, archived_at, actor_id, source, expect_updated_at)
+        try:
+            item = self._repository.update(
+                {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id}, **change, return_values="ALL_NEW"
+            )
+        except ConditionFailed:
+            return None
+        return as_issue(item) if item is not None else None
+
+    def archive_action(
+        self,
+        issue: Issue,
+        archived_at: datetime,
+        *,
+        actor_id: str,
+        source: str | None = None,
+        expect_updated_at: datetime | None = None,
+    ) -> dict[str, Any]:
+        """The transaction Update `archive` would make, under the same conditions."""
+        return self._repository.update_action(
+            {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+            **self._archiving(issue, archived_at, actor_id, source, expect_updated_at),
+        )
+
+    def _archiving(
+        self,
+        issue: Issue,
+        archived_at: datetime,
+        actor_id: str,
+        source: str | None,
+        expect_updated_at: datetime | None,
+    ) -> IssueUpdate:
+        """The conditional update that stamps one issue archived."""
         condition = (
             Attr("issue_id").exists()
             & Attr("deleted_at").not_exists()
@@ -1363,33 +1460,27 @@ class IssueRepository:
         )
         if expect_updated_at is not None:
             condition = condition & Attr("updated_at").eq(serialize_datetime(expect_updated_at))
-        try:
-            item = self._repository.update(
-                {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
-                update_expression="SET #archived = :archived, #status_key = :status_key, #changed = :changed, "
-                "#by = :by, #source = :source, " + REVISION_BUMP,
-                expression_names={
-                    "#archived": "archived_at",
-                    "#status_key": "ws_team_status",
-                    "#changed": CHANGED_AT,
-                    "#by": "updated_by",
-                    "#source": "updated_source",
-                    "#rev": REVISION,
-                },
-                expression_values={
-                    **REVISION_STEP,
-                    ":by": actor_id,
-                    ":source": source,
-                    ":archived": stamp,
-                    ":changed": changed_stamp(),
-                    ":status_key": archived_ws_team_status(issue.workspace_id, issue.team_id, issue.status_id),
-                },
-                condition=condition,
-                return_values="ALL_NEW",
-            )
-        except ConditionFailed:
-            return None
-        return as_issue(item) if item is not None else None
+        return {
+            "update_expression": "SET #archived = :archived, #status_key = :status_key, #changed = :changed, "
+            "#by = :by, #source = :source, " + REVISION_BUMP,
+            "expression_names": {
+                "#archived": "archived_at",
+                "#status_key": "ws_team_status",
+                "#changed": CHANGED_AT,
+                "#by": "updated_by",
+                "#source": "updated_source",
+                "#rev": REVISION,
+            },
+            "expression_values": {
+                **REVISION_STEP,
+                ":by": actor_id,
+                ":source": source,
+                ":archived": serialize_datetime(archived_at),
+                ":changed": changed_stamp(),
+                ":status_key": archived_ws_team_status(issue.workspace_id, issue.team_id, issue.status_id),
+            },
+            "condition": condition,
+        }
 
     def unarchive(self, issue: Issue, actor_id: str, now: datetime, *, source: str | None = None) -> Issue | None:
         """Restore one archived issue, or `None` when it is gone, not archived or moved since it was read.
@@ -1401,36 +1492,49 @@ class IssueRepository:
         try:
             item = self._repository.update(
                 {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
-                update_expression="REMOVE #archived SET #status_key = :status_key, #updated = :now, #by = :by, "
-                "#changed = :changed, #source = :source, " + REVISION_BUMP,
-                expression_names={
-                    "#rev": REVISION,
-                    "#changed": CHANGED_AT,
-                    "#source": "updated_source",
-                    "#archived": "archived_at",
-                    "#status_key": "ws_team_status",
-                    "#updated": "updated_at",
-                    "#by": "updated_by",
-                },
-                expression_values={
-                    ":status_key": status_partition_key(
-                        issue.model_copy(update={"archived_at": None}), issue.status_id
-                    ),
-                    ":now": serialize_datetime(now),
-                    ":by": actor_id,
-                    ":source": source,
-                    ":changed": changed_stamp(),
-                    **REVISION_STEP,
-                },
-                condition=Attr("issue_id").exists()
-                & Attr("deleted_at").not_exists()
-                & Attr("archived_at").exists()
-                & Attr("status_id").eq(issue.status_id),
+                **self._unarchiving(issue, actor_id, now, source),
                 return_values="ALL_NEW",
             )
         except ConditionFailed:
             return None
         return as_issue(item) if item is not None else None
+
+    def unarchive_action(
+        self, issue: Issue, actor_id: str, now: datetime, *, source: str | None = None
+    ) -> dict[str, Any]:
+        """The transaction Update `unarchive` would make, under the same conditions."""
+        return self._repository.update_action(
+            {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+            **self._unarchiving(issue, actor_id, now, source),
+        )
+
+    def _unarchiving(self, issue: Issue, actor_id: str, now: datetime, source: str | None) -> IssueUpdate:
+        """The conditional update that clears one issue's archive stamp."""
+        return {
+            "update_expression": "REMOVE #archived SET #status_key = :status_key, #updated = :now, #by = :by, "
+            "#changed = :changed, #source = :source, " + REVISION_BUMP,
+            "expression_names": {
+                "#rev": REVISION,
+                "#changed": CHANGED_AT,
+                "#source": "updated_source",
+                "#archived": "archived_at",
+                "#status_key": "ws_team_status",
+                "#updated": "updated_at",
+                "#by": "updated_by",
+            },
+            "expression_values": {
+                ":status_key": status_partition_key(issue.model_copy(update={"archived_at": None}), issue.status_id),
+                ":now": serialize_datetime(now),
+                ":by": actor_id,
+                ":source": source,
+                ":changed": changed_stamp(),
+                **REVISION_STEP,
+            },
+            "condition": Attr("issue_id").exists()
+            & Attr("deleted_at").not_exists()
+            & Attr("archived_at").exists()
+            & Attr("status_id").eq(issue.status_id),
+        }
 
     def iter_changed_since(
         self, workspace_id: str, team_id: str, since: datetime, *, max_items: int = 500
@@ -1526,6 +1630,27 @@ class IssueRepository:
         self._repository.delete({"workspace_id": workspace_id, "issue_id": issue_id})
         return True
 
+    def delete_live_action(self, workspace_id: str, issue_id: str) -> dict[str, Any]:
+        """A transaction Delete of one issue row, conditional on it being neither archived nor in the trash."""
+        return self._repository.delete_action(
+            {"workspace_id": workspace_id, "issue_id": issue_id},
+            condition=Attr("issue_id").exists() & Attr("deleted_at").not_exists() & Attr("archived_at").not_exists(),
+        )
+
+    def count_live(self, workspace_id: str) -> int:
+        """How many unarchived issues the workspace holds outside the trash, counted strongly consistently.
+
+        DynamoDB counts the partition without returning a row, so it costs a
+        request per megabyte of issues stored, archived ones included.
+        """
+        if not workspace_id:
+            return 0
+        return self._repository.count(
+            Key("workspace_id").eq(workspace_id),
+            filter_expression=Attr("archived_at").not_exists() & Attr("deleted_at").not_exists(),
+            consistent=True,
+        )
+
     def get_by_number(
         self, workspace_id: str, team_id: str, number: int, *, include_deleted: bool = False
     ) -> Issue | None:
@@ -1573,7 +1698,15 @@ class IssueRepository:
             ascending=ascending,
         )
 
-    def read_team_newest(self, workspace_id: str, team_id: str, *, below: int | None, max_items: int) -> list[Issue]:
+    def read_team_newest(
+        self,
+        workspace_id: str,
+        team_id: str,
+        *,
+        below: int | None,
+        max_items: int,
+        attributes: Collection[str] | None = None,
+    ) -> list[Issue]:
         """Up to `max_items` of a team's issues numbered below `below`, newest first.
 
         Follows `LastEvaluatedKey` across pages, so a large team is read to the
@@ -1591,6 +1724,9 @@ class IssueRepository:
             team_id: The team to read.
             below: Read only issues numbered below this, or `None` from the newest.
             max_items: The most issues to answer.
+            attributes: Read only these attributes of each issue, or `None` for all
+                of them. An issue read this way holds defaults for the rest, so it
+                is for weighing and never for answering or writing.
 
         Returns:
             Up to `max_items` issues, newest number first.
@@ -1606,6 +1742,7 @@ class IssueRepository:
             IndexName=KEY_NUMBER_INDEX,
             ScanIndexForward=False,
             Limit=min(max_items, TEAM_READ_PAGE),
+            **_projection(attributes),
         )
         return [as_issue(item) for item in iter_all(source, reason="lookup-without-index", max_items=max_items)]
 
@@ -2124,17 +2261,38 @@ class IssueRepository:
         )
         return [str(item["issue_id"]) for item in items]
 
-    def iter_for_assignee(self, workspace_id: str, assignee_id: str, *, max_items: int = 1000) -> list[Issue]:
-        """Every issue assigned to one person in one workspace, newest first and capped."""
-        if not workspace_id or not assignee_id:
+    def iter_for_assignee(
+        self,
+        workspace_id: str,
+        assignee_id: str,
+        *,
+        max_items: int = 1000,
+        attributes: Collection[str] | None = None,
+    ) -> list[Issue]:
+        """Every issue assigned to one person in one workspace, newest first and capped.
+
+        Args:
+            workspace_id: The workspace read.
+            assignee_id: The person whose issues are read.
+            max_items: The most issues to answer.
+            attributes: Read only these attributes of each issue, or `None` for all
+                of them. An issue read this way holds defaults for the rest, so it
+                is for weighing and never for answering or writing.
+
+        Returns:
+            Up to `max_items` issues, last updated first.
+        """
+        if not workspace_id or not assignee_id or max_items <= 0:
             return []
-        items = self._repository.iter_query(
-            Key("ws_assignee").eq(ws_assignee(workspace_id, assignee_id)),
-            index_name=ASSIGNEE_UPDATED_INDEX,
-            max_items=max_items,
-            ascending=False,
+        source = page_source(
+            self._repository.table.query,
+            KeyConditionExpression=Key("ws_assignee").eq(ws_assignee(workspace_id, assignee_id)),
+            IndexName=ASSIGNEE_UPDATED_INDEX,
+            ScanIndexForward=False,
+            Limit=min(max_items, TEAM_READ_PAGE),
+            **_projection(attributes),
         )
-        return [as_issue(item) for item in items]
+        return [as_issue(item) for item in iter_all(source, reason="lookup-without-index", max_items=max_items)]
 
     def list_children(
         self,

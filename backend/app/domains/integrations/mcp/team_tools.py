@@ -1092,7 +1092,7 @@ def _team_fields(required_name: bool) -> Mapping[str, Any]:
             "midnight in it, and the standup digest defaults to it. A sub-team inherits its parent's"
         ),
         "private": boolean(
-            "Whether only team members can see the team and its issues; needs the Business plan to turn on"
+            "Whether only team members can see the team and its issues; turning it on needs a plan with private teams"
         ),
         "parent_team_id": nullable(PARENT_ARGUMENT if required_name else f"{PARENT_ARGUMENT}; {PARENT_CLEARED}"),
     }

@@ -96,7 +96,7 @@ from app.common.issue_rules import COMPLETED_CATEGORIES
 from app.common.notification_pause import bypasses_hold, held_until
 from app.common.project_update_report import report_for_item
 from app.common.push import deliver_push, wants_push
-from app.common.stream_deadline import deadline_stream_router
+from app.common.stream_deadline import current_deadline, deadline_stream_router
 from app.common.team_privacy import person_can_see_initiative, person_can_see_team
 from app.common.trash_stream import touches_trash
 from app.common.triage_duty import duty_notified
@@ -1520,7 +1520,8 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     reminders that have come due on every tick, the project update reminder
     sweep every quarter hour, the standup digest sweep every five minutes, and
     the issue due date and Pulse digest sweeps every hour, and nothing else. Each sweep
-    runs on the first tick of its window, so a late tick does not skip a pass. The sweeps
+    starts on the first tick of its window, so a late tick does not skip a pass, and one
+    out of time is carried on by the next tick. The digests with a send time go first. The sweeps
     are imported here rather than at the top because they build on this module's
     writers.
 
@@ -1532,21 +1533,21 @@ def handle_record(repositories: Repositories, record: Mapping[str, Any]) -> None
     """
     repositories = _GRANT.narrow(repositories)
     if is_digest_flush(record):
-        flush_due(repositories)
-        flush_due_chats(repositories)
-        from app.domains.views.consumers import due_reminders, issue_reminders, pulse_digest, standups
-        from app.domains.views.consumers.project_reminders import run_reminders, sweep_due
+        deadline = current_deadline()
+        flush_due(repositories, deadline=deadline)
+        flush_due_chats(repositories, deadline=deadline)
+        from app.domains.views.consumers import (
+            due_reminders,
+            issue_reminders,
+            project_reminders,
+            pulse_digest,
+            standups,
+        )
 
         now = datetime.now(timezone.utc)
-        issue_reminders.run_issue_reminders(repositories, now)
-        if sweep_due(repositories, now):
-            run_reminders(repositories, now)
-        if standups.sweep_due(repositories, now):
-            standups.run_standups(repositories, now)
-        if due_reminders.sweep_due(repositories, now):
-            due_reminders.run_due_reminders(repositories, now)
-        if pulse_digest.sweep_due(repositories, now):
-            pulse_digest.run_pulse_digests(repositories, now)
+        issue_reminders.run_issue_reminders(repositories, now, deadline=deadline)
+        for sweep in (standups.sweep, pulse_digest.sweep, due_reminders.sweep, project_reminders.sweep):
+            sweep(repositories, now, deadline)
         return
 
     physical = source_table(record)

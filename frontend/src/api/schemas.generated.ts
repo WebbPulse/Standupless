@@ -509,10 +509,12 @@ export const AuditLogReadSchema = z.looseObject({
 
 /** The workspace's authentication policy and whether its plan allows turning it on. */
 export const AuthPolicyReadSchema = z.looseObject({
-  allowed_methods: z.array(z.enum(['password', 'google', 'github', 'passkey'])),
+  allowed_methods: z.array(
+    z.enum(['password', 'google', 'github', 'apple', 'passkey'])
+  ),
   available: z.boolean(),
   current_method: z
-    .enum(['password', 'google', 'github', 'passkey'])
+    .enum(['password', 'google', 'github', 'apple', 'passkey'])
     .nullable()
     .default(null),
   require_two_factor: z.boolean(),
@@ -551,8 +553,11 @@ export const BillingReadSchema = z.looseObject({
   features: z.array(z.string()).default(() => []),
   guests_per_seat: z.number(),
   has_billing_account: z.boolean().default(false),
+  issue_limit: z.number().nullable().default(null),
   limits: z.record(z.string(), z.number()).default(() => ({})),
+  monthly_requests: z.number().nullable().default(null),
   plan: z.string(),
+  pro_available: z.boolean().default(false),
   seats_in_use: z.number(),
   storage_bytes: z.number(),
   subscription_status: z.string().nullable().default(null),
@@ -5211,7 +5216,7 @@ export const WorkspaceFeaturesSchema = z.looseObject({
 export const WorkspaceReadSchema = z.looseObject({
   accent_color: z.string().nullable().default(null),
   auth_policy_allowed_methods: z
-    .array(z.enum(['password', 'google', 'github', 'passkey']))
+    .array(z.enum(['password', 'google', 'github', 'apple', 'passkey']))
     .nullable()
     .default(null),
   auth_policy_blocked: z.boolean().default(false),

@@ -4,7 +4,7 @@
  * the browser suite waits on after a sign out.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSite } from './entry';
 
 const TEMPLATE =
@@ -57,7 +57,7 @@ describe('buildSite', () => {
     expect(file('terms/index.html')).toContain('Terms of Service');
     expect(file('privacy/index.html')).toContain('Privacy Policy');
     expect(file('index.html')).toContain(
-      'Issues, cycles and projects for software teams'
+      'An issue tracker built for coding agents'
     );
   });
 
@@ -91,5 +91,27 @@ describe('buildSite', () => {
     expect(file('robots.txt')).toContain(
       'Sitemap: https://standupless.dev/sitemap.xml'
     );
+  });
+});
+
+describe('the pricing page in a build with Pro on sale', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('prints Free and Pro in the page and its description', async () => {
+    vi.stubEnv('VITE_BILLING_PRO_ENABLED', 'true');
+    vi.resetModules();
+    const { buildSite: buildProSite } = await import('./entry');
+    const pricing =
+      buildProSite(TEMPLATE, 'https://api.standupless.dev').find(
+        (entry) => entry.fileName === 'pricing/index.html'
+      )?.contents ?? '';
+
+    for (const text of ['Free', 'Pro', '$0', '$8', '$10']) {
+      expect(pricing).toContain(text);
+    }
+    expect(pricing).not.toMatch(/Standard|Business/);
   });
 });

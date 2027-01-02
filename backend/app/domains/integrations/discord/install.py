@@ -22,6 +22,7 @@ from app.common.db.dynamo.discord import DiscordInstallation, discord_install_ke
 from app.domains.integrations.chat.destinations import turn_off
 from app.domains.integrations.discord import api
 from app.domains.integrations.install_admin import NOT_ADMIN, is_current_admin
+from app.domains.integrations.install_revoke import revoke_refused
 
 _log = logging.getLogger(__name__)
 
@@ -55,18 +56,87 @@ class BotUnavailable(Exception):
     """The bot is no longer in the workspace's Discord server."""
 
 
+def _revoke_exchanged(answer: Mapping[str, Any]) -> None:
+    """Revoke the installer's grant that a refused install exchanged, when the answer carries one.
+
+    This ends only that person's tokens. A connected server is served by the App's
+    own bot token, so it keeps working whoever's install was refused.
+    """
+    token = str(answer.get("access_token", "") or "")
+    if token:
+        api.revoke_token(token)
+
+
+def _guild_id(answer: Mapping[str, Any]) -> str:
+    """The id of the server an install answer names, or an empty string when it names none."""
+    guild = answer.get("guild")
+    guild_id = str(guild.get("id", "")) if isinstance(guild, Mapping) else ""
+    return guild_id if guild_id.isdigit() else ""
+
+
+def _leave_unconnected(repositories: Repositories, answer: Mapping[str, Any]) -> None:
+    """Take the bot out of the server a refused install named, unless a workspace is connected to it.
+
+    Discord adds the bot while the person authorizes it, before the install is
+    checked here. Leaving is best effort and never changes the refusal: when the
+    connection cannot be read the bot stays, and a failure is only logged.
+
+    Args:
+        repositories: The stores that say which workspace a server is connected to.
+        answer: The exchanged answer of the refused install.
+    """
+    guild_id = _guild_id(answer)
+    if not guild_id:
+        return
+    try:
+        if repositories.github.discord.bound_workspace(guild_id):
+            return
+        api.bot("DELETE", f"/users/@me/guilds/{guild_id}")
+    except Exception as error:
+        _log.warning(
+            "The bot could not leave the Discord server of a refused install.",
+            extra={
+                "event": "integrations.discord.refused_install_leave_failed",
+                "error_type": type(error).__name__,
+            },
+        )
+        return
+    _log.info(
+        "The bot left the Discord server of a refused install.",
+        extra={"event": "integrations.discord.refused_install_left"},
+    )
+
+
 def bind(repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]) -> DiscordInstallation:
     """Record the server an install answer names as this workspace's installation, or `InstallRejected`.
 
     The person must be an admin of the workspace now, not only when the install started.
     The user access token the answer also carries is never stored: the bot acts
-    with the App's own token, so the installer's grant is not needed again.
+    with the App's own token, so the installer's grant is not needed again. Any
+    failure revokes that grant before it is raised. A refusal also takes the bot out
+    of a server no workspace is connected to. An unexpected failure leaves the bot
+    where it is, because the installation may already be partly stored.
     """
+    try:
+        return _bind(repositories, workspace_id, user_id, answer)
+    except InstallRejected:
+        revoke_refused("discord", lambda: _revoke_exchanged(answer))
+        _leave_unconnected(repositories, answer)
+        raise
+    except Exception:
+        revoke_refused("discord", lambda: _revoke_exchanged(answer))
+        raise
+
+
+def _bind(
+    repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]
+) -> DiscordInstallation:
+    """Check and store the server one exchanged answer names, or `InstallRejected`."""
     if not is_current_admin(repositories, workspace_id, user_id):
         raise InstallRejected(NOT_ADMIN)
-    guild = answer.get("guild") or {}
-    guild_id = str(guild.get("id", "") if isinstance(guild, Mapping) else "")
-    if not guild_id.isdigit():
+    guild = answer.get("guild")
+    guild_id = _guild_id(answer)
+    if not guild_id:
         raise InstallRejected("error")
     store = repositories.github.discord
     holder = store.bound_workspace(guild_id)
@@ -104,7 +174,11 @@ def register_commands() -> bool:
     except api.DiscordError as error:
         _log.warning(
             "Discord refused the command registration.",
-            extra={"event": "integrations.discord.commands_failed", "status": error.status_code, "code": error.code},
+            extra={
+                "event": "integrations.discord.commands_failed",
+                "status": error.status_code,
+                "error_code": error.code,
+            },
         )
         return False
     return True
@@ -148,7 +222,7 @@ def disconnect(repositories: Repositories, workspace_id: str) -> bool:
     except api.DiscordError as error:
         _log.info(
             "The bot could not leave the Discord server; forgetting it anyway.",
-            extra={"event": "integrations.discord.leave_failed", "status": error.status_code, "code": error.code},
+            extra={"event": "integrations.discord.leave_failed", "status": error.status_code, "error_code": error.code},
         )
     _forget(repositories, workspace_id, DISCONNECTED_REASON, notify=False)
     return True

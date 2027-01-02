@@ -70,6 +70,7 @@ import {
   ShellGuestGate,
   ShellPublicRoute,
 } from './components/routes/ShellRoutes';
+import { PurchaseRoute } from './components/billing/PurchaseOnly';
 import WorkspaceLayout from './components/workspace/WorkspaceLayout';
 import WorkspaceProvider from './contexts/WorkspaceContext';
 import ForgotPassword from './pages/authentication/ForgotPassword';
@@ -252,11 +253,15 @@ const LIKELY_NEXT_PAGES = [Inbox, Reviews, Projects, Views, Cycles, TeamTriage];
 const ROUTES = (
   <>
     <Route path="/" element={<Landing />} />
+    <Route element={<PurchaseRoute />}>
+      <Route element={<ShellPublicRoute />}>
+        <Route path={PRICING_PATH} element={<Pricing />} />
+      </Route>
+    </Route>
     <Route element={<ShellPublicRoute />}>
       <Route path={PRIVACY_PATH} element={<Privacy />} />
       <Route path={TERMS_PATH} element={<Terms />} />
       <Route path={REFUNDS_PATH} element={<Refunds />} />
-      <Route path={PRICING_PATH} element={<Pricing />} />
       <Route path={CONTACT_PATH} element={<Contact />} />
       <Route path={DOWNLOAD_PATH} element={<Download />} />
     </Route>

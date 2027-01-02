@@ -2146,6 +2146,23 @@ describe('inbox touch gestures', () => {
     pointer.coarse = true;
   });
 
+  it('leaves the title the room by keeping every action in the menu', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('Cache the token');
+    for (const name of ['Mark ENG-1 read', 'Snooze ENG-1', 'Remove ENG-1']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    await user.click(
+      screen.getByRole('button', { name: 'More actions for ENG-1' })
+    );
+
+    for (const name of [/^Mark as read/, /^Snooze/, /^Delete/]) {
+      expect(screen.getByRole('menuitem', { name })).toBeInTheDocument();
+    }
+  });
+
   it('removes a row on a long swipe left, with undo', async () => {
     renderPage();
 

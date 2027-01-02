@@ -3,7 +3,9 @@
 A notice is the kind of thing that changed, its id, its workspace and its team,
 and what happened to it. It carries no field of the row, so a connection that
 receives it learns nothing it could not already read, and the visibility check
-before a send is about the team alone.
+before a send is about the team alone. An issue's notice also says whether the
+change touched the team's triage inbox, so a client re-reads that count only when
+it may have moved; a client that hears no such word reads it on every change.
 
 Issues, comments, cycles, projects and initiatives are announced, and so is any
 team config row, a status, label, override or team setting, as a `config` notice
@@ -16,7 +18,7 @@ on a document is skipped because it belongs to no team the check could use.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Mapping
 
 from webbpulse.dynamodb import table_name
@@ -43,6 +45,8 @@ class Notice:
     `team_id` is the team that decides who may read it, or `None` for a project,
     which may sit in several teams named by `team_ids`, for an initiative with no
     lead team, and for a workspace config row every team inherits. `initiative` marks the one kind a guest never sees.
+    `triage` says whether an issue waited in this team's triage before or after the
+    change, and is `None` for every other kind.
     """
 
     kind: NoticeKind
@@ -51,6 +55,7 @@ class Notice:
     team_id: str | None
     action: str
     team_ids: tuple[str, ...] = ()
+    triage: bool | None = None
 
     @property
     def dedupe_key(self) -> tuple[str, str, str, str | None]:
@@ -59,7 +64,7 @@ class Notice:
 
     def message(self) -> dict[str, Any]:
         """The JSON a connection receives: names and ids, never content."""
-        return {
+        message: dict[str, Any] = {
             "type": "change",
             "kind": self.kind,
             "id": self.id,
@@ -67,6 +72,20 @@ class Notice:
             "workspace_id": self.workspace_id,
             "team_id": self.team_id,
         }
+        if self.triage is not None:
+            message["triage"] = self.triage
+        return message
+
+    def merged_with(self, earlier: Notice) -> Notice:
+        """This notice, still saying triage was touched when an earlier one for the same row did.
+
+        Args:
+            earlier: The notice this one replaces in its batch.
+
+        Returns:
+            This notice, with `triage` true when either was.
+        """
+        return replace(self, triage=True) if earlier.triage else self
 
 
 def _images(record: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -81,14 +100,20 @@ def _text(image: Mapping[str, Any], name: str) -> str:
 
 
 def _issue_notices(record: Mapping[str, Any], action: str) -> list[Notice]:
-    """An issue change, told to its team, and to its old team too when it moved."""
+    """An issue change, told to its team, and to its old team too when it moved.
+
+    Each team hears only whether the issue waited in its own triage.
+    """
     new, old = _images(record)
     image = new or old
     workspace_id, issue_id = _text(image, "workspace_id"), _text(image, "issue_id")
     if not workspace_id or not issue_id:
         return []
     teams = [team for team in (_text(new, "team_id"), _text(old, "team_id")) if team]
-    return [Notice("issue", issue_id, workspace_id, team, action) for team in dict.fromkeys(teams)]
+    waiting = {_text(row, "team_id") for row in (new, old) if row.get("in_triage") is True}
+    return [
+        Notice("issue", issue_id, workspace_id, team, action, triage=team in waiting) for team in dict.fromkeys(teams)
+    ]
 
 
 def _comment_notices(record: Mapping[str, Any], action: str) -> list[Notice]:
@@ -192,6 +217,6 @@ def batch_notices(records: list[Mapping[str, Any]]) -> list[Notice]:
     seen: dict[tuple[str, str, str, str | None], Notice] = {}
     for record in records:
         for notice in notices_for(record):
-            seen.pop(notice.dedupe_key, None)
-            seen[notice.dedupe_key] = notice
+            earlier = seen.pop(notice.dedupe_key, None)
+            seen[notice.dedupe_key] = notice if earlier is None else notice.merged_with(earlier)
     return list(seen.values())

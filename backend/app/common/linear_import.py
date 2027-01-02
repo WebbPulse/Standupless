@@ -7,8 +7,9 @@ one page of one Linear connection and writes what it found. The job walks a
 fixed list of phases, per mapped team its cycles, its projects with their
 milestones and updates, its issues with their comments, and then a second walk
 over the issues for sub-issue and relation links, and finally the workspace's
-initiatives, the dependencies between its projects and its customers, with
-their statuses and tiers mapped onto the workspace's own lists. `phase_index` and
+initiatives, the dependencies between its projects, its customers, with
+their statuses and tiers mapped onto the workspace's own lists, and those
+customers' requests, which `linear_customer_requests` writes. `phase_index` and
 `after` say where it is, and `cursor` counts the steps so the queue's
 duplicate guard works unchanged. Two phases per team are the admin's choice: one
 opens the team's walk by creating a status for each Linear workflow state the
@@ -19,7 +20,9 @@ Every row an import writes gets an id derived from the workspace and the Linear
 id, with the Linear creation time as its time part, so a step that runs twice,
 and a later import of the same Linear workspace, finds the rows already written
 and updates them rather than writing them again. Each issue's `external_ref`
-carries its Linear identifier and URL.
+carries its Linear identifier and URL, and its started, completed, cancelled and
+archived dates are Linear's own, which `import_dates` weighs against any status
+change, archive or restore made in Standupless since.
 
 The personal API key the admin pasted is sealed beside the job in `key.json`,
 bound to the workspace and import, and is the only copy kept. It is opened in
@@ -47,6 +50,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from webbpulse.dynamodb import ConditionFailed
 
+from app.common import issue_usage
 from app.common.cell_excerpt import cell_excerpt
 from app.common.core.config import settings
 from app.common.core.constants import ISSUE_BODY_MAX_BYTES
@@ -54,9 +58,11 @@ from app.common.csv_import import RowProblem, parse_datetime
 from app.common.date_resolution import DateEdge, DateResolution, snap
 from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.team_config import CATEGORY_BY_STATE_TYPE
+from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
 from app.common.linear_api import (
     CUSTOMERS_QUERY,
     CYCLES_QUERY,
+    FORBIDDEN_CODE,
     INITIATIVES_QUERY,
     ISSUE_COMMENTS_QUERY,
     ISSUE_LABELS_QUERY,
@@ -123,6 +129,13 @@ COUNT_NAMES: tuple[str, ...] = (
     "project_relations",
     "statuses",
     "templates",
+    "customers",
+    "customer_statuses",
+    "customer_tiers",
+    "customer_requests",
+    "customer_requests_on_projects",
+    "customer_requests_without_issue",
+    "customer_requests_without_customer",
 )
 """The tallies a Linear import keeps, which the status read and the summary show."""
 
@@ -151,10 +164,11 @@ TRANSIENT_CODES = frozenset({"unreachable", "unavailable"})
 PROJECT_DEPENDENCY_TYPES = frozenset({"dependency", "blocks"})
 """The Linear project relation types that are a dependency between two projects."""
 
-WORKSPACE_PHASES: tuple[str, ...] = ("initiatives", "project_relations", "customers")
+WORKSPACE_PHASES: tuple[str, ...] = ("initiatives", "project_relations", "customers", "customer_requests")
 """What the import reads once for the workspace after every team: dependencies need every project written.
 
-Customers come last so a job queued before they were read keeps its place.
+Customers and then their requests come last, since a request needs its customer and
+its issue written, and a job queued before they were read keeps its place.
 """
 
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -588,6 +602,11 @@ def _author(context: TeamContext, user: Any) -> str:
     member = _member(context, user)
     if member is not None:
         return member
+    return placeholder_author(user)
+
+
+def placeholder_author(user: Any) -> str:
+    """The `linear:<name>` placeholder a Linear user who is not a member is written as."""
     name = str(user.get("name") or "").strip() if isinstance(user, dict) else ""
     return f"{LINEAR_AUTHOR_PREFIX}{(name or 'Linear user')[:80]}"
 
@@ -612,6 +631,10 @@ def run_step(repositories: Any, job: Any, client: LinearClient) -> StepResult:
         return _project_relations_step(repositories, job, client)
     if phase == "customers":
         return _customers_step(repositories, job, client)
+    if phase == "customer_requests":
+        from app.common.linear_customer_requests import customer_requests_step
+
+        return customer_requests_step(repositories, job, client)
     mapping = job.linear_teams[index]
     context = _team_context(repositories, job.workspace_id, mapping.team_id)
     handlers = {
@@ -623,6 +646,22 @@ def run_step(repositories: Any, job: Any, client: LinearClient) -> StepResult:
         TEMPLATES_PHASE: _templates_step,
     }
     return handlers[phase](repositories, job, client, mapping, context)
+
+
+def skippable(exc: LinearError) -> bool:
+    """Whether an optional phase may end with a warning on this failure instead of stopping the import.
+
+    Args:
+        exc: What Linear answered, or that it did not.
+
+    Returns:
+        True for a rejected query and for a key that may not read this part of
+        the workspace; False for a refused key, a rate limit and a failure a
+        retry can fix.
+    """
+    if isinstance(exc, LinearAuthFailed):
+        return exc.code == FORBIDDEN_CODE
+    return not isinstance(exc, LinearRateLimited) and exc.code not in TRANSIENT_CODES
 
 
 def _page(
@@ -1066,7 +1105,11 @@ def _templates_step(
             raise
         _log.warning(
             "Linear rejected the templates query, so the import goes on without them.",
-            extra={"event": "issue.import.linear_templates_skipped", "import_id": job.import_id, "code": exc.code},
+            extra={
+                "event": "issue.import.linear_templates_skipped",
+                "import_id": job.import_id,
+                "error_code": exc.code,
+            },
         )
         team = mapping.linear_key or mapping.name or mapping.linear_team_id
         result.warn("templates", f"Linear would not list the templates of {team} ({exc.code}), left out")
@@ -1280,6 +1323,15 @@ def _estimate(context: TeamContext, value: Any, identifier: str, result: StepRes
         return None
 
 
+def _source_dates(node: dict[str, Any]) -> SourceDates:
+    """When Linear says an issue was started, completed or cancelled, and archived."""
+    return SourceDates(
+        started_at=_instant(node.get("startedAt")),
+        finished_at=_instant(node.get("completedAt")) or _instant(node.get("canceledAt")),
+        archived_at=_instant(node.get("archivedAt")),
+    )
+
+
 def _write_issue(
     repositories: Any,
     job: Any,
@@ -1293,7 +1345,6 @@ def _write_issue(
     from app.common.db.dynamo.activity import build_activity
     from app.common.db.dynamo.issues import Issue, issue_key
     from app.common.issue_import import _assignable
-    from app.common.sla import apply_sla
 
     identifier = str(node.get("identifier") or node.get("id"))
     title = str(node.get("title") or "").strip()[:500]
@@ -1343,6 +1394,7 @@ def _write_issue(
         updated = existing.model_copy(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
+        stamp_reimport(repositories, existing, updated, _source_dates(node))
         repositories.issues.replace(updated, keep_import_batch=True)
         result.add("issues_updated")
         return issue_id
@@ -1362,9 +1414,9 @@ def _write_issue(
         updated_source=job.source,
         **fields,
     )
-    apply_sla(repositories, None, issue)
+    stamp_new_issue(repositories, issue, _source_dates(node))
     try:
-        created = repositories.issues.create(issue)
+        created = issue_usage.create(repositories, issue)
     except ConditionFailed:
         return issue_id
     repositories.activity.record(
@@ -1562,7 +1614,7 @@ def _project_relations_step(repositories: Any, job: Any, client: LinearClient) -
             extra={
                 "event": "issue.import.linear_project_relations_skipped",
                 "import_id": job.import_id,
-                "code": exc.code,
+                "error_code": exc.code,
             },
         )
         result.warn("project_relations", f"Linear would not list project dependencies ({exc.code}), left out")
@@ -1662,7 +1714,8 @@ def _customers_step(repositories: Any, job: Any, client: LinearClient) -> StepRe
     ignoring case, is added to the end of its list with Linear's colour. A domain
     another customer already claims stays with that customer. The phase is
     fail-soft the way project dependencies are: a workspace whose Linear plan
-    has no customers, or a query Linear rejects, ends it with a warning.
+    has no customers, a key that may not read them, or a query Linear rejects,
+    ends it with a warning.
     """
     from app.common.customer_fields import STATUS, TIER, materialise_customer_fields
     from app.common.db.dynamo.customers import Customer
@@ -1670,14 +1723,16 @@ def _customers_step(repositories: Any, job: Any, client: LinearClient) -> StepRe
     result = StepResult()
     try:
         page = _page(client, CUSTOMERS_QUERY, ("customers",), {}, job.after)
-    except (LinearAuthFailed, LinearRateLimited):
-        raise
     except LinearError as exc:
-        if exc.code in TRANSIENT_CODES:
+        if not skippable(exc):
             raise
         _log.warning(
             "Linear rejected the customers query, so the import goes on without them.",
-            extra={"event": "issue.import.linear_customers_skipped", "import_id": job.import_id, "code": exc.code},
+            extra={
+                "event": "issue.import.linear_customers_skipped",
+                "import_id": job.import_id,
+                "error_code": exc.code,
+            },
         )
         result.warn("customers", f"Linear would not list customers ({exc.code}), left out")
         return result

@@ -1,12 +1,14 @@
 /**
  * The All issues, Active and Backlog switch beside a team's name on its issue
  * list and board. Each segment is a link that keeps the filters on screen and
- * swaps the preset, so the choice sits in the URL and survives a reload.
+ * swaps the preset, so the choice sits in the URL and survives a reload. On a
+ * phone the switch takes the header's last line, leaving the first to the name.
  */
 
 import type React from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { cn } from '@webbpulse/ui';
+import { PHONE_FULL_LINE_CLASS } from '../ui/page-header';
 import {
   TEAM_ISSUE_SCOPES,
   teamScopeHref,
@@ -36,7 +38,10 @@ export const TeamIssueScopeTabs: React.FC<TeamIssueScopeTabsProps> = ({
   return (
     <nav
       aria-label="Issue presets"
-      className="ml-2 flex shrink-0 items-center gap-1"
+      className={cn(
+        'ml-2 flex shrink-0 items-center gap-1 max-sm:ml-0',
+        PHONE_FULL_LINE_CLASS
+      )}
     >
       {TEAM_ISSUE_SCOPES.map(({ scope, label }) => (
         <Link

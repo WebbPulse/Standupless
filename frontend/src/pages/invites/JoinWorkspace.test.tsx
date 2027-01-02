@@ -4,13 +4,14 @@
  * the workspace, joins on request and explains a dead link.
  */
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ApiError } from '@webbpulse/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
 import type { InviteLinkPreview, MemberRead, UserRead } from '../../types/Api';
+import { keepInviteToken, keptInviteToken } from '../../lib/inviteToken';
 import JoinWorkspace from './JoinWorkspace';
 
 const previewInviteLink =
@@ -84,6 +85,34 @@ const MEMBER: MemberRead = {
   joined_at: '2026-10-20T00:00:00Z',
 };
 
+/**
+ * A refusal the API answers with this status and code.
+ *
+ * @param status - The HTTP status.
+ * @param code - The envelope's error code.
+ * @returns The error the client throws for it.
+ */
+const refusal = (status: number, code: string): ApiError =>
+  new ApiError({
+    status,
+    statusText: 'Refused',
+    body: {
+      success: false,
+      status,
+      message: 'Refused.',
+      request_id: 'req-2',
+      error_code: code,
+    },
+    url: '/api/invites/link/join',
+    method: 'POST',
+  });
+
+/** Shows the address the router holds, so a rewrite can be asserted. */
+const AddressProbe = () => {
+  const { pathname, search, hash } = useLocation();
+  return <p data-testid="address">{`${pathname}${search}${hash}`}</p>;
+};
+
 /** Mounts the page at `path`. */
 const renderPage = (path: string) =>
   render(
@@ -91,6 +120,7 @@ const renderPage = (path: string) =>
       <Routes>
         <Route path="/join" element={<JoinWorkspace />} />
       </Routes>
+      <AddressProbe />
     </MemoryRouter>
   );
 
@@ -164,6 +194,7 @@ describe('JoinWorkspace', () => {
     expect(
       await screen.findByText('You have joined Acme.')
     ).toBeInTheDocument();
+    expect(keptInviteToken('join')).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the workspace' })
     ).toHaveAttribute('href', '/w/acme');
@@ -179,6 +210,7 @@ describe('JoinWorkspace', () => {
       await screen.findByText('You are already a member of Acme.')
     ).toBeInTheDocument();
     expect(joinInviteLink).not.toHaveBeenCalled();
+    expect(keptInviteToken('join')).toBeNull();
   });
 
   it('explains a dead link', async () => {
@@ -217,5 +249,81 @@ describe('JoinWorkspace', () => {
     expect(
       screen.queryByText(/Could not join the workspace/)
     ).not.toBeInTheDocument();
+    expect(keptInviteToken('join')).toBe('tok-abc');
+  });
+
+  it.each([
+    { label: 'the fragment', from: '/join#token=tok-abc', to: '/join' },
+    { label: 'the query', from: '/join?token=tok-abc', to: '/join' },
+    {
+      label: 'both, keeping the rest',
+      from: '/join?token=old&ref=mail#token=tok-abc',
+      to: '/join?ref=mail',
+    },
+  ])('takes the token out of the address from $label', ({ from, to }) => {
+    useAuthMock.mockReturnValue(session());
+    renderPage(from);
+
+    expect(screen.getByTestId('address').textContent).toBe(to);
+    expect(keptInviteToken('join')).toBe('tok-abc');
+  });
+
+  it('asks the browser to send no referrer', () => {
+    useAuthMock.mockReturnValue(session());
+    renderPage('/join#token=tok-abc');
+
+    expect(
+      document.querySelector('meta[name="referrer"]')?.getAttribute('content')
+    ).toBe('no-referrer');
+  });
+
+  it('drops the token of a dead link and leaves the invite token alone', async () => {
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    keepInviteToken('invite', 'tok-other');
+    previewInviteLink.mockRejectedValue(refusal(400, 'INVALID_INVITE'));
+    renderPage('/join#token=tok-abc');
+
+    await screen.findByText('Refused.');
+    expect(keptInviteToken('join')).toBeNull();
+    expect(keptInviteToken('invite')).toBe('tok-other');
+  });
+
+  it.each([
+    { status: 400, code: 'INVALID_INVITE', kept: null },
+    { status: 403, code: 'MEMBER_SUSPENDED', kept: null },
+    { status: 403, code: 'PLAN_LIMIT_REACHED', kept: 'tok-abc' },
+    { status: 503, code: 'UNAVAILABLE', kept: 'tok-abc' },
+  ])(
+    'holds $kept after a join refused with $code',
+    async ({ status, code, kept }) => {
+      useAuthMock.mockReturnValue(
+        session({ isAuthenticated: true, user: VERIFIED })
+      );
+      previewInviteLink.mockResolvedValue(PREVIEW);
+      joinInviteLink.mockRejectedValue(refusal(status, code));
+      const user = userEvent.setup();
+      renderPage('/join#token=tok-abc');
+      await user.click(
+        await screen.findByRole('button', { name: 'Join Acme' })
+      );
+
+      await screen.findByText('Refused.');
+      expect(keptInviteToken('join')).toBe(kept);
+    }
+  );
+
+  it('keeps the token when the preview is refused for an unconfirmed address', async () => {
+    useAuthMock.mockReturnValue(
+      session({ isAuthenticated: true, user: VERIFIED })
+    );
+    previewInviteLink.mockRejectedValue(UNVERIFIED_REFUSAL);
+    renderPage('/join#token=tok-abc');
+
+    await waitFor(() => {
+      expect(previewInviteLink).toHaveBeenCalled();
+    });
+    expect(keptInviteToken('join')).toBe('tok-abc');
   });
 });

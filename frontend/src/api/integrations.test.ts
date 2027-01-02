@@ -144,6 +144,9 @@ vi.mock('./client', () => ({
     delete: (path: string, options?: unknown) =>
       del(path, withoutParse(options)),
   },
+  apiHostClient: {
+    get: (path: string, options?: unknown) => get(path, withoutParse(options)),
+  },
   isApiErrorWithStatus: (error: unknown) => error instanceof FakeApiError,
 }));
 

@@ -2935,6 +2935,7 @@
                 "password",
                 "google",
                 "github",
+                "apple",
                 "passkey"
               ],
               "type": "string"
@@ -2954,6 +2955,7 @@
                   "password",
                   "google",
                   "github",
+                  "apple",
                   "passkey"
                 ],
                 "type": "string"
@@ -3012,6 +3014,7 @@
                     "password",
                     "google",
                     "github",
+                    "apple",
                     "passkey"
                   ],
                   "type": "string"
@@ -3268,6 +3271,18 @@
             "title": "Has Billing Account",
             "type": "boolean"
           },
+          "issue_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many unarchived issues the plan allows, or null for no cap.",
+            "title": "Issue Limit"
+          },
           "limits": {
             "additionalProperties": {
               "type": "integer"
@@ -3275,9 +3290,27 @@
             "title": "Limits",
             "type": "object"
           },
+          "monthly_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many API requests the workspace may make in a UTC calendar month, or null for no cap.",
+            "title": "Monthly Requests"
+          },
           "plan": {
             "title": "Plan",
             "type": "string"
+          },
+          "pro_available": {
+            "default": false,
+            "description": "Whether Pro is on sale. While it is, Checkout refuses Standard and Business.",
+            "title": "Pro Available",
+            "type": "boolean"
           },
           "seats_in_use": {
             "title": "Seats In Use",
@@ -3874,6 +3907,7 @@
             "default": "standard",
             "enum": [
               "standard",
+              "pro",
               "business"
             ],
             "title": "Plan",
@@ -4329,6 +4363,58 @@
           "scopes"
         ],
         "title": "ConnectedAppWorkspaceRead",
+        "type": "object"
+      },
+      "ContentReportCreate": {
+        "description": "The body a content report takes.\n\nNames its target the way a reaction does: a `comment` carries the `issue_id` or\nthe `document_id` it belongs to, and an `issue` needs neither.",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "issue_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Id"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Reason",
+            "type": "string"
+          },
+          "target_id": {
+            "minLength": 1,
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_kind": {
+            "enum": [
+              "issue",
+              "comment"
+            ],
+            "title": "Target Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "target_kind"
+        ],
+        "title": "ContentReportCreate",
         "type": "object"
       },
       "ConversionRequest": {
@@ -25036,9 +25122,11 @@
         "type": "object"
       },
       "ShareTokenBody": {
-        "description": "The body an anonymous read takes: the share token, kept out of the address.",
+        "additionalProperties": false,
+        "description": "The body an anonymous read takes: the share token, kept out of the address.\n\nA field the route does not know is refused, and so is a token far longer than\nany that is minted, before anything is hashed or looked up.",
         "properties": {
           "token": {
+            "maxLength": 256,
             "minLength": 1,
             "title": "Token",
             "type": "string"
@@ -25051,6 +25139,7 @@
         "type": "object"
       },
       "ShareViewBody": {
+        "additionalProperties": false,
         "description": "The body `POST /api/shared/view` takes: the share token and which page to read.",
         "properties": {
           "cursor": {
@@ -25072,6 +25161,7 @@
             "type": "integer"
           },
           "token": {
+            "maxLength": 256,
             "minLength": 1,
             "title": "Token",
             "type": "string"
@@ -36725,7 +36815,7 @@
     },
     "/api/github/webhooks": {
       "post": {
-        "description": "Claim and enqueue one signed GitHub delivery, then answer at once.\n\n`GitHubSignatureMiddleware` has already refused an oversized body with 413, an\nunconfigured secret with 503 and a bad signature with 401, so the body read here\nis one GitHub signed and `json.loads` never sees a forged delivery. The\ndelivery id and the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions.\nThose claims last only as long as GitHub's redelivery window, so a delivery\nwhose signed event time is older than that window is refused as stale. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose verified body the gate replays.\n    repositories: The repositories, for the delivery claims.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    200 for a delivery acknowledged but not queued, a stale one included, or\n    202 once it is queued.",
+        "description": "Claim and enqueue one signed GitHub delivery, then answer at once.\n\n`GitHubSignatureMiddleware` has already refused an oversized body with 413, an\nunconfigured secret with 503 and a bad signature with 401, so the body read here\nis one GitHub signed and `json.loads` never sees a forged delivery. A delivery\nthat can change nothing is answered first, before any write. The delivery id\nand the body digest are then claimed in `idempotency`, which makes\nGitHub's redelivery of a request whose response it never saw, or a replay of a\ncaptured body under any id, a no-op rather than a second set of transitions.\nThose claims last only as long as GitHub's redelivery window, so a delivery\nwhose signed event time is older than that window is refused as stale. A\nfailed enqueue releases the claims, so GitHub's redelivery of the error it was\nanswered does the work rather than being dropped as a replay.\n\nArgs:\n    request: The incoming request, whose verified body the gate replays.\n    repositories: The repositories, for the delivery claims.\n    x_github_event: The event name GitHub delivered.\n    x_github_delivery: GitHub's id for the delivery.\n\nReturns:\n    200 for a delivery acknowledged but not queued, a stale one included, or\n    202 once it is queued.",
         "operationId": "receive_webhook_api_github_webhooks_post",
         "parameters": [
           {
@@ -39136,7 +39226,7 @@
         ]
       },
       "post": {
-        "description": "Create a workspace and make the caller its first owner.\n\nThe membership is written after the workspace, because a workspace with no\nowner is recoverable while an owner row pointing at nothing is not. The\ncreation opens the new workspace's audit log with its creator as the actor,\nsince there is no earlier admin to act for. A workspace an e2e user creates is\nstamped `e2e_owned`, which is what the e2e plan limit exemption reads. Only a\nsigned in person may create one: an API key or MCP token is bound to one\nworkspace and is refused with a 403 `API_KEY_ACTOR_REFUSED`.\n\nArgs:\n    payload: The new workspace's name and slug.\n    request: The incoming request, for the audit context.\n    claims: The caller's verified claims.\n    repositories: The serving repository bundle.\n\nReturns:\n    The created workspace, with the caller as its owner.\n\nRaises:\n    HTTPException: 403 for a delegated credential, 401 for a deleted account,\n        409 when the slug is taken.",
+        "description": "Create a workspace and make the caller its first owner.\n\nWhile Pro is on sale a person may own one Free workspace, which\n`create_owned_workspace` judges here and nowhere else. The\ncreation opens the new workspace's audit log with its creator as the actor,\nsince there is no earlier admin to act for. A workspace an e2e user creates is\nstamped `e2e_owned`, which is what the e2e plan limit exemption reads. Only a\nsigned in person may create one: an API key or MCP token is bound to one\nworkspace and is refused with a 403 `API_KEY_ACTOR_REFUSED`.\n\nArgs:\n    payload: The new workspace's name and slug.\n    request: The incoming request, for the audit context.\n    claims: The caller's verified claims.\n    repositories: The serving repository bundle.\n\nReturns:\n    The created workspace, with the caller as its owner.\n\nRaises:\n    HTTPException: 403 for a delegated credential or a second Free workspace,\n        401 for a deleted account, 409 when the slug is taken.",
         "operationId": "create_workspace_api_workspaces_post",
         "requestBody": {
           "content": {
@@ -51407,7 +51497,7 @@
     },
     "/api/workspaces/{workspace_id}/inbox/devices": {
       "post": {
-        "description": "Register the caller's phone for push, and set its badge.\n\nThe app calls this each time it opens a workspace, which keeps the device from\naging out and adds the workspace to what its badge counts. A device belongs to a\nperson, so a key acting for no one is refused.",
+        "description": "Register the caller's phone for push, and set its badge.\n\nThe app calls this each time it opens a workspace, which keeps the device from\naging out and adds the workspace to what its badge counts. A device belongs to a\nperson's sign-in and stops hearing when that ends, so a credential that is not a\nsign-in is refused, and so is an access token outliving a session already ended.",
         "operationId": "register_push_device_api_workspaces__workspace_id__inbox_devices_post",
         "parameters": [
           {
@@ -54084,7 +54174,7 @@
     },
     "/api/workspaces/{workspace_id}/issues": {
       "get": {
-        "description": "One page of the issues the caller may see, filtered and sorted.\n\nEvery id filter repeats, ORing its values, and `none` matches the unset field\nwhere the field can be unset. Filters are applied after the key read rather\nthan through an index, so adding one costs no GSI. The cursor is a position in\nthe filtered, sorted set and is bound to the filter, so a cursor carried to a\ndifferent filter starts over rather than skipping rows.\n\nThe exception is a filter on one person: `subscriber_id=me`, one `creator_id`\nor one `assignee_id` reads that person's own index instead of every team, which\nis what the My issues tabs ask for. Any other `subscriber_id` is matched after\nthe read, against the subscriptions of each person it names.\n\n`match=any` keeps an issue meeting any one condition rather than all of them.\n`groups` is a JSON array of condition objects, each holding these same filter\nnames plus its own `match`, and each counting as one condition, which is how\n\"status is Todo and (label is Bug or priority is Urgent)\" is said. A group may\nhold groups of its own, two levels at most, so a client can wrap its own\nconditions in one group under the list's fixed scope. `content`\nmatches title and description text, `label_id_all` wants every label named,\nand `completed_after` and `completed_before` bound the day an issue was done.\n`cycle_added` keeps the issues added to their cycle at `planned`, before it\nstarted or within its first day, or `after_start`, and `cycle_added_not` drops\nthem, while `cycle_added_after` and `cycle_added_before` bound the day an issue\njoined its cycle; an issue in no cycle meets none of them.\nThe `completed_desc` sort puts the latest `completed_at` first and issues not\ncompleted last.\n`customer_id` keeps the issues one of the named customers asked for and\n`customer_id_not` drops them, `none` standing for no customer request and\n`important` for an important one, and the `customer_requests_desc`,\n`customer_important_desc` and `customer_revenue_desc` sorts put the most\nrequested, most importantly requested or highest revenue issues first.\n`customer_status_id` and `customer_tier_id` keep the issues an asking\ncustomer holds one of the named statuses or tiers, their `_not` forms drop\nthem, and `none` stands for no customer request. `customer_revenue_min` and\n`_max`, and `customer_size_min` and `_max`, keep the issues one asking\ncustomer falls within, inclusive. `customer_request_count_min` and `_max`\nbound the request count, and `customer_important` keeps the issues with an\nimportant request, or with `false` the rest.\n`release_id` keeps the issues that shipped in one of the named releases and\n`release_id_not` drops them, `none` standing for an issue in no release.\nGuests may use neither.\n\nArchived issues are left out unless `include_archived` is set, and\n`archived_only` lists nothing but them, the archive view. That read goes\nstraight to each status's archived partition of the status index rather than\nreading every issue of the team and dropping the live ones. Issues awaiting\ntriage are left out the same way unless `include_triage` is set, and\n`triage_only` lists nothing but them.\n\n`issue_id` keeps only the named issues, and `key` names them by key instead,\nup to 100 in one read, each resolved as the by-key read resolves it, so a\none-off list of keys costs one request; a key naming nothing is skipped.\n\n`include_sub_teams` with a `team_id` rolls that team's sub-teams the caller\nmay see into the list, so a parent team's views show its sub-teams' issues.\n`reverse` turns the sort around, issues lacking the sorted value still last.\n`completed_by_recency` lists the completed and cancelled issues after the open\nones, newest closed first, whatever the sort.\nEach sub-issue carries its parent's `parent_key` and `parent_title`, so a row\nlisted apart from its parent can still name it.\n\nEvery body carries `synced_at`. Sent back as `updated_since` with the same\nfilter, it turns the read into a delta: only the issues changed since, every\none in the list's sort order and unpaged, plus `removed_ids` for issues that\nleft the filter, were archived or were deleted. `resync_required` asks for a\nfull read instead, when the cursor is older than deletions are remembered or\nthe delta is too large to carry. A delta costs one key-bounded query per team\non the change feed index, so a poll that finds nothing reads almost nothing.\n\nThe first page of a full read carries `total` and `total_is_lower_bound` for\nthe whole list, read from the maintained counts when the filter is a team,\nstatus, assignee, creator or project scope, so it never walks the list; see\n`issue_list_total`. `status_totals` holds the exact count per status when the\ncounts answered. `totals_by=assignee` or `totals_by=project` adds `group_totals`,\nthe exact count per assignee or project id with `none` for the rest, when the\ncounts can split the list that way. Later pages and delta reads carry no total.\n\n`totals_by=focus` reads a list of one person's assigned, created or subscribed\nissues in Focus order, the My issues grouping: section by section, most\npressing first, so rows only ever arrive in or below the section being read.\nIts first page carries `group_totals` per section and `status_totals`, both\nexact unless the person holds more issues than one keyed read gathers, and\nevery page carries `focus_sections`, each issue's section. Any other list,\none narrowed to a team or one with no single person to key it by, reads as it\nwould with no `totals_by`, so a view grouped by Focus keeps working with the\ncounts it had; see `focus_page`.\n\nA delta answer carries a weak `ETag` over its body. Two polls that find the\nsame thing answer the same body, so a poll that sends the tag back in\n`If-None-Match` gets a 304 with no body instead. A full read carries none,\nbecause its cursor moves with the clock.",
+        "description": "One page of the issues the caller may see, filtered and sorted.\n\nEvery id filter repeats, ORing its values, and `none` matches the unset field\nwhere the field can be unset. Filters are applied after the key read rather\nthan through an index, so adding one costs no GSI. The cursor is a position in\nthe filtered, sorted set and is bound to the filter, so a cursor carried to a\ndifferent filter starts over rather than skipping rows.\n\nThe exception is a filter on one person: `subscriber_id=me`, one `creator_id`\nor one `assignee_id` reads that person's own index instead of every team, which\nis what the My issues tabs ask for. Any other `subscriber_id` is matched after\nthe read, against the subscriptions of each person it names.\n\n`match=any` keeps an issue meeting any one condition rather than all of them.\n`groups` is a JSON array of condition objects, each holding these same filter\nnames plus its own `match`, and each counting as one condition, which is how\n\"status is Todo and (label is Bug or priority is Urgent)\" is said. A group may\nhold groups of its own, two levels at most, so a client can wrap its own\nconditions in one group under the list's fixed scope. `content`\nmatches title and description text, `label_id_all` wants every label named,\nand `completed_after` and `completed_before` bound the day an issue was done.\n`cycle_added` keeps the issues added to their cycle at `planned`, before it\nstarted or within its first day, or `after_start`, and `cycle_added_not` drops\nthem, while `cycle_added_after` and `cycle_added_before` bound the day an issue\njoined its cycle; an issue in no cycle meets none of them.\nThe `completed_desc` sort puts the latest `completed_at` first and issues not\ncompleted last.\n`customer_id` keeps the issues one of the named customers asked for and\n`customer_id_not` drops them, `none` standing for no customer request and\n`important` for an important one, and the `customer_requests_desc`,\n`customer_important_desc` and `customer_revenue_desc` sorts put the most\nrequested, most importantly requested or highest revenue issues first.\n`customer_status_id` and `customer_tier_id` keep the issues an asking\ncustomer holds one of the named statuses or tiers, their `_not` forms drop\nthem, and `none` stands for no customer request. `customer_revenue_min` and\n`_max`, and `customer_size_min` and `_max`, keep the issues one asking\ncustomer falls within, inclusive. `customer_request_count_min` and `_max`\nbound the request count, and `customer_important` keeps the issues with an\nimportant request, or with `false` the rest.\n`release_id` keeps the issues that shipped in one of the named releases and\n`release_id_not` drops them, `none` standing for an issue in no release.\nGuests may use neither.\n\nArchived issues are left out unless `include_archived` is set, and\n`archived_only` lists nothing but them, the archive view. That read goes\nstraight to each status's archived partition of the status index rather than\nreading every issue of the team and dropping the live ones. Issues awaiting\ntriage are left out the same way unless `include_triage` is set, and\n`triage_only` lists nothing but them.\n\n`issue_id` keeps only the named issues, and `key` names them by key instead,\nup to 100 in one read, each resolved as the by-key read resolves it, so a\none-off list of keys costs one request; a key naming nothing is skipped.\n\n`include_sub_teams` with a `team_id` rolls that team's sub-teams the caller\nmay see into the list, so a parent team's views show its sub-teams' issues.\n`reverse` turns the sort around, issues lacking the sorted value still last.\n`completed_by_recency` lists the completed and cancelled issues after the open\nones, newest closed first, whatever the sort.\nEach sub-issue carries its parent's `parent_key` and `parent_title`, so a row\nlisted apart from its parent can still name it.\n\nEvery body carries `synced_at`. Sent back as `updated_since` with the same\nfilter, it turns the read into a delta: only the issues changed since, every\none in the list's sort order and unpaged, plus `removed_ids` for issues that\nleft the filter, were archived or were deleted. `resync_required` asks for a\nfull read instead, when the cursor is older than deletions are remembered or\nthe delta is too large to carry. A delta costs one key-bounded query per team\non the change feed index, so a poll that finds nothing reads almost nothing.\n\nThe first page of a full read carries `total` and `total_is_lower_bound` for\nthe whole list, read from the maintained counts when the filter is a team,\nstatus, assignee, creator or project scope, so it never walks the list; see\n`issue_list_total`. `status_totals` holds the exact count per status when the\ncounts answered. `totals_by=assignee` or `totals_by=project` adds `group_totals`,\nthe exact count per assignee or project id with `none` for the rest, when the\ncounts can split the list that way. Later pages and delta reads carry no total.\n\n`totals_by=focus` reads a list of one person's assigned, created or subscribed\nissues in Focus order, the My issues grouping: section by section, most\npressing first, so rows only ever arrive in or below the section being read.\nIts first page carries `group_totals` per section and `status_totals`, both\nexact unless the person holds more issues than one keyed read gathers, and\nevery page carries `focus_sections`, each issue's section. Any other list,\none narrowed to a team or one with no single person to key it by, reads as it\nwould with no `totals_by`, so a view grouped by Focus keeps working with the\ncounts it had; see `focus_page`.\n\n`totals_by=status` reads the same lists by status group instead, across every\nteam: triage first, then by category and position, like named statuses of one\ncategory counting as one group. Its first page carries `status_totals`,\nsubscribed issues included; see `status_group_page`.\n\nA delta answer carries a weak `ETag` over its body. Two polls that find the\nsame thing answer the same body, so a poll that sends the tag back in\n`If-None-Match` gets a 304 with no body instead. A full read carries none,\nbecause its cursor moves with the clock.",
         "operationId": "list_issues_api_workspaces__workspace_id__issues_get",
         "parameters": [
           {
@@ -55462,7 +55552,8 @@
                   "enum": [
                     "assignee",
                     "project",
-                    "focus"
+                    "focus",
+                    "status"
                   ],
                   "type": "string"
                 },
@@ -64862,6 +64953,58 @@
         ]
       }
     },
+    "/api/workspaces/{workspace_id}/reports": {
+      "post": {
+        "description": "Send a report of one issue or comment to support.\n\nOpen to every signed-in member who can see the content, viewers and guests\nincluded, because it changes nothing in the workspace. Support receives a copy\nof the reported text as it is stored now, and who reported it. A 204 means the mail\nprovider took the report; anything else means support did not get it.",
+        "operationId": "report_content_api_workspaces__workspace_id__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentReportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request validation failed."
+          }
+        },
+        "security": [
+          {
+            "IdentityBearer": []
+          }
+        ],
+        "summary": "Report Content",
+        "tags": [
+          "discussion"
+        ]
+      }
+    },
     "/api/workspaces/{workspace_id}/reviews": {
       "get": {
         "description": "Open pull requests asking the caller for a review, or holding their changes request or approval.",
@@ -67166,6 +67309,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67204,6 +67357,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67251,6 +67414,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67312,6 +67485,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67357,6 +67540,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67428,6 +67621,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67476,6 +67679,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67533,6 +67746,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67604,6 +67827,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67651,6 +67884,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -67724,6 +67967,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67773,6 +68026,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67818,6 +68081,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67879,6 +68152,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -67924,6 +68207,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -67985,6 +68278,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68030,6 +68333,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68152,6 +68465,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68197,6 +68520,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68702,6 +69035,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68747,6 +69090,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68818,6 +69171,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -68866,6 +69229,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68923,6 +69296,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -68992,6 +69375,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -69594,6 +69987,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -69639,6 +70042,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -69700,6 +70113,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -69759,6 +70182,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -69806,6 +70239,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -69865,6 +70308,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -69936,6 +70389,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -69984,6 +70447,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70055,6 +70528,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -70124,6 +70607,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70179,6 +70672,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70240,6 +70743,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70280,6 +70793,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70341,6 +70864,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70389,6 +70922,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70450,6 +70993,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70495,6 +71048,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70566,6 +71129,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70614,6 +71187,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70671,6 +71254,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70740,6 +71333,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -70818,6 +71421,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -70873,6 +71486,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -70954,6 +71577,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71004,6 +71637,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -71089,6 +71732,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71134,6 +71787,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71195,6 +71858,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71240,6 +71913,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71311,6 +71994,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71359,6 +72052,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71416,6 +72119,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71477,6 +72190,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -71536,6 +72259,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71581,6 +72314,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71640,6 +72383,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -71727,6 +72480,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -71807,6 +72570,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -71856,6 +72629,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71914,6 +72697,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -71984,6 +72777,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72067,6 +72870,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -72125,6 +72938,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72186,6 +73009,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -72235,6 +73068,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -72280,6 +73123,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72775,6 +73628,16 @@
             }
           },
           {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          {
             "description": "Also answer the inherited statuses the team hid.",
             "in": "query",
             "name": "include_hidden",
@@ -72830,6 +73693,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -72903,6 +73776,16 @@
             }
           },
           {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "replacement_status_id",
             "required": false,
@@ -72966,6 +73849,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73037,6 +73930,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73092,6 +73995,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73153,6 +74066,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73198,6 +74121,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73257,6 +74190,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           },
@@ -73321,6 +74264,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73392,6 +74345,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73440,6 +74403,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73501,6 +74474,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73546,6 +74529,16 @@
             "schema": {
               "minLength": 1,
               "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
               "type": "string"
             }
           }
@@ -73607,6 +74600,16 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Team Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -73652,6 +74655,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -73712,6 +74716,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74546,6 +75551,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74604,6 +75610,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74681,6 +75688,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74752,6 +75760,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74828,6 +75837,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }
@@ -74895,6 +75905,7 @@
             "name": "team_id",
             "required": true,
             "schema": {
+              "minLength": 1,
               "title": "Team Id",
               "type": "string"
             }

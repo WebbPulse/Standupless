@@ -8,7 +8,7 @@ import { ApiError } from '@webbpulse/api-client';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
   BillingRead,
@@ -18,6 +18,11 @@ import type {
   WorkspaceRole,
 } from '../../types/Api';
 import BillingSettings from './BillingSettings';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const getBilling = vi.fn<() => Promise<BillingRead>>();
 const getStorageUsage = vi.fn<() => Promise<StorageUsageRead>>();
@@ -135,6 +140,10 @@ beforeEach(() => {
   });
   createCheckoutSession.mockResolvedValue('https://checkout.stripe/x');
   createPortalSession.mockResolvedValue('https://billing.stripe/x');
+});
+
+afterEach(() => {
+  leaveMobileApp();
 });
 
 describe('the plan and usage', () => {
@@ -327,6 +336,45 @@ describe('the portal and the Checkout return', () => {
     expect(
       screen.queryByRole('button', { name: 'Manage billing' })
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['a free workspace on sale', plan()],
+    [
+      'a free workspace before plans are on sale',
+      plan({ billing_enabled: false }),
+    ],
+    [
+      'a paid workspace with a billing account',
+      plan({
+        plan: 'business',
+        has_billing_account: true,
+        subscription_status: 'active',
+        billing_interval: 'year',
+        billed_seats: 3,
+      }),
+    ],
+  ])('sells nothing in the mobile app on %s', async (_name, billing) => {
+    enterMobileApp();
+    getBilling.mockResolvedValue(billing);
+    const { container } = renderPage(
+      '/w/engineering/settings/billing?checkout=cancelled'
+    );
+    expect(await screen.findByText('Storage')).toBeInTheDocument();
+    expect(screen.getByText('Seats')).toBeInTheDocument();
+    expect(
+      sellingContent(container.querySelector('main') ?? container)
+    ).toEqual([]);
+  });
+
+  it('offers a member no way to buy in the mobile app', async () => {
+    enterMobileApp();
+    useWorkspaceMock.mockReturnValue(resolved('member'));
+    const { container } = renderPage();
+    expect(await screen.findByText('Storage')).toBeInTheDocument();
+    expect(
+      sellingContent(container.querySelector('main') ?? container)
+    ).toEqual([]);
   });
 
   it('thanks the admin on the way back from a paid Checkout', async () => {

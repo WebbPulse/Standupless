@@ -66,7 +66,7 @@ from __future__ import annotations
 
 import hmac
 from datetime import datetime, timedelta
-from typing import Any, Literal, Mapping
+from typing import Any, Iterable, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
@@ -174,10 +174,21 @@ class InviteLink(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
-SignInMethod = Literal["password", "google", "github", "passkey"]
+SignInMethod = Literal["password", "google", "github", "apple", "passkey"]
 
-SIGN_IN_METHODS: tuple[SignInMethod, ...] = ("password", "google", "github", "passkey")
+SIGN_IN_METHODS: tuple[SignInMethod, ...] = ("password", "google", "github", "apple", "passkey")
 """Every way a person can sign in, in the order the settings page lists them."""
+
+METHODS_BEFORE_APPLE: frozenset[SignInMethod] = frozenset({"password", "google", "github", "passkey"})
+"""The methods a policy could name before Apple was one, all a stored `allowed_methods` ever holds."""
+
+ALLOWS_APPLE = "allows_apple"
+"""The stored attribute saying whether a policy allows Apple, absent from a row saved before it could."""
+
+
+def limits_sign_in(methods: Iterable[str]) -> bool:
+    """Whether allowing only these methods refuses some way of signing in."""
+    return set(methods) != set(SIGN_IN_METHODS)
 
 
 class AuthPolicy(BaseModel):
@@ -189,6 +200,44 @@ class AuthPolicy(BaseModel):
     updated_at: datetime | None = None
     updated_by: str | None = None
     enforced_since: datetime | None = None
+
+    @classmethod
+    def from_item(cls, item: Mapping[str, Any]) -> "AuthPolicy":
+        """The policy a stored row describes.
+
+        A row without `ALLOWS_APPLE` was saved before Apple could be named. Naming
+        every method of that time meant no limit, so it still reads as every method;
+        a shorter list was a real limit and keeps refusing Apple. A row with the
+        attribute was saved by someone who could choose, and is read as written.
+        """
+        fields = dict(item)
+        allows_apple = fields.pop(ALLOWS_APPLE, None)
+        if allows_apple is None:
+            if METHODS_BEFORE_APPLE == set(fields.get("allowed_methods", METHODS_BEFORE_APPLE)):
+                fields["allowed_methods"] = list(SIGN_IN_METHODS)
+            return cls.model_validate(fields)
+        named: set[str] = set(fields.get("allowed_methods") or ())
+        if allows_apple is True:
+            named.add("apple")
+        fields["allowed_methods"] = [method for method in SIGN_IN_METHODS if method in named]
+        return cls.model_validate(fields)
+
+    def to_item(self, workspace_id: str) -> dict[str, Any]:
+        """The row this policy is stored as.
+
+        Apple is kept out of `allowed_methods` and in `ALLOWS_APPLE`, because a
+        function still running the previous version fails to read a method it does
+        not know, which would refuse the whole workspace during a deploy.
+        """
+        item = as_item(self, workspace_id=workspace_id, member_key=AUTH_POLICY_KEY)
+        item["allowed_methods"] = [method for method in self.allowed_methods if method in METHODS_BEFORE_APPLE]
+        item[ALLOWS_APPLE] = "apple" in self.allowed_methods
+        return item
+
+    @property
+    def limits_methods(self) -> bool:
+        """Whether this policy refuses some way of signing in."""
+        return limits_sign_in(self.allowed_methods)
 
     def tightened_from(self, previous: "AuthPolicy") -> bool:
         """Whether this policy asks more of a sign-in than `previous` did."""
@@ -496,11 +545,13 @@ class MembershipRepository:
         """Delete every row this table holds for one workspace, for the workspace purge."""
         return delete_partition(self._repository, MEMBERSHIPS, workspace_id)
 
-    def get(self, workspace_id: str, user_id: str) -> Membership | None:
+    def get(self, workspace_id: str, user_id: str, *, consistent: bool = False) -> Membership | None:
         """This user's workspace membership, or `None` when they are not a member."""
         if not workspace_id or not user_id:
             return None
-        item = self._repository.get({"workspace_id": workspace_id, "member_key": workspace_member_key(user_id)})
+        item = self._repository.get(
+            {"workspace_id": workspace_id, "member_key": workspace_member_key(user_id)}, consistent=consistent
+        )
         return _as_membership(item) if item is not None else None
 
     def get_team_membership(self, workspace_id: str, team_id: str, user_id: str) -> Membership | None:
@@ -924,7 +975,7 @@ class MembershipRepository:
         if not workspace_id:
             return AuthPolicy()
         item = self._repository.get({"workspace_id": workspace_id, "member_key": AUTH_POLICY_KEY})
-        return AuthPolicy() if item is None else AuthPolicy.model_validate(item)
+        return AuthPolicy() if item is None else AuthPolicy.from_item(item)
 
     def set_auth_policy(
         self,
@@ -962,7 +1013,7 @@ class MembershipRepository:
             updated_by=updated_by,
         )
         policy.enforced_since = moment if policy.tightened_from(previous) else previous.delegated_cutoff()
-        self._repository.put(as_item(policy, workspace_id=workspace_id, member_key=AUTH_POLICY_KEY))
+        self._repository.put(policy.to_item(workspace_id))
         return policy
 
     def list_approved_domains(self, workspace_id: str) -> list[ApprovedDomain]:

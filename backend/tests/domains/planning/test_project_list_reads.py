@@ -27,6 +27,7 @@ from webbpulse.dynamodb import Page, Repository, new_ulid
 from app.common.db.dynamo.planning import (
     BLOCKED_BY_READY_KEY,
     MIGRATION_PARTITION,
+    PREFIX_RANGE_ROWS,
     PROJECT_BLOCKED_BY,
     PROJECT_ORDER_ATTRIBUTE,
     PROJECT_ORDER_READY_KEY,
@@ -39,7 +40,9 @@ from app.common.db.dynamo.planning import (
     project_key,
     project_relation_key,
 )
+from scripts import backfill_project_order_index
 from scripts.backfill_project_blocked_by import run as run_blocked_by
+from scripts.backfill_project_blocked_by import settle
 from scripts.backfill_project_order_index import run
 from tests.domains.helpers import MEMBER, sign_in
 from tests.domains.planning.conftest import OTHER_TEAM, WORKSPACE, seed_project
@@ -235,18 +238,19 @@ def _reads_for_one_page(
     return _measure(client, workspace, reads)
 
 
-def test_a_page_reads_the_same_whatever_the_workspace_holds(
+def test_a_page_s_reads_are_bounded_by_the_page_whatever_the_workspace_holds(
     client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
 ) -> None:
-    """A page of five makes the same reads at 5 projects as at 50, milestones and dependencies included.
+    """A page of five reads no more at 90 projects than at 50, milestones and dependencies included.
 
-    The workspace grows behind the first page: the 45 projects added sort after
-    it and carry their own milestones and a chain of dependencies, so every read
-    that grew with the workspace rather than the page would show as a difference.
-    The one row allowed between them is the peek past the page, which only the
-    larger workspace has to read. The blocked-by marker is read first, as a warm
-    function holds it, so the one marker read a cold function makes is not
-    counted against the smaller size.
+    The workspace grows behind the first page: the projects added sort after it
+    and carry their own milestones and a chain of dependencies, so every read that
+    grew with the workspace rather than the page would show as a difference. A
+    small workspace answers each kind of row in one query. A larger one may add
+    the page's share of a range read for each kind and the one query a project it
+    falls back on, both set by the page. The blocked-by marker is read first, as a
+    warm function holds it, so the one marker read a cold function makes is not
+    counted.
     """
     sign_in(client, MEMBER)
     template = seed_project(client, workspace, name="Template", target_date="2020-01-01")["project_id"]
@@ -259,12 +263,19 @@ def test_a_page_reads_the_same_whatever_the_workspace_holds(
     _seed_plans(repositories, large)
     at_large = _measure(client, workspace, planning_reads)
 
-    for size, measured in ((len(small), at_small), (len(small) + len(large), at_large)):
+    larger = _seed(repositories, template, 40, target_date="2029-01-01")
+    _seed_plans(repositories, larger)
+    at_larger = _measure(client, workspace, planning_reads)
+
+    for size, measured in ((5, at_small), (50, at_large), (90, at_larger)):
         print(f"projects={size} calls={measured.calls} items={measured.items} units={measured.units}")
-    assert at_large.calls == at_small.calls
-    assert 0 <= at_large.items - at_small.items <= 1
-    assert 0 <= at_large.units - at_small.units <= 0.5
-    assert at_large.items <= PAGE + 1 + 2 + PAGE * MILESTONES_PER_PROJECT + 2 * PAGE
+    kinds = 3
+    answered = PAGE + 1 + 2 + PAGE * MILESTONES_PER_PROJECT + 2 * PAGE
+    assert at_small.calls == 1 + kinds
+    assert at_small.items <= answered
+    for measured in (at_large, at_larger):
+        assert measured.calls <= 1 + kinds * (1 + PAGE)
+        assert measured.items <= answered + kinds * PREFIX_RANGE_ROWS * PAGE
 
 
 def test_the_prefix_read_before_the_backfill_grows_with_the_workspace(
@@ -324,6 +335,49 @@ def test_pages_walk_the_filtered_order_with_no_gaps(client: TestClient, workspac
     assert walked == expected
     assert narrowed == sorted(elsewhere)
     assert with_archived == sorted(archived) + expected
+
+
+def test_a_page_behind_many_filtered_rows_takes_few_reads(
+    client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
+) -> None:
+    """Sixty archived projects ahead of the page are passed in five index reads, not one for every three rows."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template", target_date="2026-05-01")["project_id"]
+    _seed(repositories, template, 60, target_date="2026-01-01", archived_at=EPOCH)
+    assert repositories.planning.project_order_ready()
+    planning_reads.calls = 0
+
+    rows, last_key = repositories.planning.page_projects(
+        WORKSPACE, limit=2, start_key=None, keep=lambda row: row.archived_at is None
+    )
+
+    assert [row.project_id for row in rows] == [template]
+    assert last_key is None
+    assert planning_reads.calls == 5
+
+
+def test_range_and_single_reads_answer_the_same_milestones_and_dependencies(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However far the range read gets before its bound, each project answers its own rows and no other's."""
+    sign_in(client, MEMBER)
+    template = seed_project(client, workspace, name="Template")["project_id"]
+    ids = _seed(repositories, template, 12)
+    _seed_plans(repositories, ids)
+    planning = repositories.planning
+    asked = ids[::2]
+    single = {
+        project_id: planning.list_milestones_of_projects(WORKSPACE, [project_id])[project_id] for project_id in asked
+    }
+    pairs = {(ids[index], ids[index + 1]) for index in range(11)}
+
+    for rows in (1, 2, 3, 100):
+        monkeypatch.setattr("app.common.db.dynamo.planning.PREFIX_RANGE_ROWS", rows)
+        relations = planning.list_relations_of_projects(WORKSPACE, asked)
+        assert planning.list_milestones_of_projects(WORKSPACE, asked) == single
+        assert {(row.project_id, row.target_project_id) for row in relations} == pairs
+        assert len(relations) == len(pairs)
+    assert all(len(rows) == MILESTONES_PER_PROJECT for rows in single.values())
 
 
 def test_a_page_carries_dependencies_on_projects_outside_it(
@@ -389,6 +443,94 @@ def test_the_backfill_stamps_old_rows_and_switches_the_list_onto_the_index(
     assert listed == sorted(ids[1:]) + [template]
 
 
+def _strip_order(repositories: Any, project_id: str) -> None:
+    """Take `project_order` off one project, as a row saved before the index has it.
+
+    Args:
+        repositories: The bundle holding the planning repository.
+        project_id: The project to strip.
+    """
+    repositories.planning._repository.remove_attributes(
+        {"workspace_id": WORKSPACE, "planning_key": project_key(project_id)}, [PROJECT_ORDER_ATTRIBUTE]
+    )
+
+
+def test_the_backfill_keeps_a_target_date_edited_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A project moved to a new date between the scan and its stamp keeps the order that edit saved."""
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Moved", target_date="2026-05-01")["project_id"]
+    _strip_order(repositories, project_id)
+    stored = list(repositories.planning._repository.iter_scan())
+    edited = client.patch(f"/api/workspaces/{workspace}/projects/{project_id}", json={"target_date": "2026-09-01"})
+
+    tally = run(repositories.planning, stored, dry_run=False)
+
+    assert edited.status_code == 200, edited.text
+    row = repositories.planning._get(WORKSPACE, project_key(project_id))
+    assert row[PROJECT_ORDER_ATTRIBUTE] == f"0#2026-09-01#{project_id}"
+    assert (tally.stamped, tally.skipped, tally.changed, tally.unstamped) == (0, 1, 1, 0)
+
+
+def test_the_backfill_stamps_a_changed_row_from_its_second_read(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A row that changed since the scan and still lacks the right order is stamped in the same run."""
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Moved", target_date="2026-05-01")["project_id"]
+    row = dict(repositories.planning._get(WORKSPACE, project_key(project_id)))
+    _strip_order(repositories, project_id)
+
+    tally = run(repositories.planning, [row | {PROJECT_ORDER_ATTRIBUTE: "1#stale"}], dry_run=False)
+
+    after = repositories.planning._get(WORKSPACE, project_key(project_id))
+    assert after[PROJECT_ORDER_ATTRIBUTE] == f"0#2026-05-01#{project_id}"
+    assert (tally.stamped, tally.skipped, tally.changed, tally.unstamped) == (1, 0, 1, 0)
+
+
+def test_the_backfill_skips_a_project_deleted_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A project deleted between the scan and its stamp is not brought back."""
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Gone", target_date="2026-05-01")["project_id"]
+    _strip_order(repositories, project_id)
+    stored = list(repositories.planning._repository.iter_scan())
+    repositories.planning._repository.delete({"workspace_id": WORKSPACE, "planning_key": project_key(project_id)})
+
+    tally = run(repositories.planning, stored, dry_run=False)
+
+    assert repositories.planning._get(WORKSPACE, project_key(project_id)) is None
+    assert (tally.stamped, tally.skipped, tally.unstamped) == (0, 1, 0)
+
+
+def test_the_marker_waits_while_a_row_keeps_changing(
+    client: TestClient, workspace: str, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row that changes under every attempt is reported unstamped, and the list is not switched over."""
+    planning = repositories.planning
+    marker = {"workspace_id": MIGRATION_PARTITION, "planning_key": PROJECT_ORDER_READY_KEY}
+    planning._repository.delete(marker)
+    sign_in(client, MEMBER)
+    project_id = seed_project(client, workspace, name="Busy", target_date="2026-05-01")["project_id"]
+    _strip_order(repositories, project_id)
+    monkeypatch.setenv("DYNAMODB_TABLE_PREFIX", "restored-after-the-test")
+    monkeypatch.setattr("app.common.db.dynamo.planning.PlanningRepository", lambda: planning)
+    monkeypatch.setattr(backfill_project_order_index, "stored_rows", lambda: list(planning._repository.iter_scan()))
+    monkeypatch.setattr(backfill_project_order_index, "index_status", lambda _name: "ACTIVE")
+    with monkeypatch.context() as busy:
+        busy.setattr(planning, "stamp_project_order", lambda _item: None)
+        held = backfill_project_order_index.main(["--stage", "test"])
+        marked_while_busy = planning._repository.get(marker)
+
+    finished = backfill_project_order_index.main(["--stage", "test"])
+
+    assert (held, marked_while_busy) == (1, None)
+    assert finished == 0
+    assert planning._repository.get(marker) is not None
+
+
 def test_the_blocked_by_backfill_writes_missing_rows_and_switches_the_page_onto_them(
     client: TestClient, workspace: str, repositories: Any, planning_reads: PlanningReads
 ) -> None:
@@ -429,6 +571,87 @@ def test_the_blocked_by_backfill_writes_missing_rows_and_switches_the_page_onto_
     assert planning._get(WORKSPACE, orphan) is None
     assert page[0]["blocked_by_project_ids"] == []
     assert [row["blocked_by_project_ids"] for row in page[1:]] == [[project_id] for project_id in ids[: PAGE - 1]]
+
+
+def _dependency(client: TestClient, workspace: str, repositories: Any) -> tuple[ProjectRelation, dict[str, str]]:
+    """Link two new projects and name the blocked-by row of the dependency.
+
+    Args:
+        client: The planning client, signed in.
+        workspace: The workspace to seed.
+        repositories: The bundle holding the planning repository.
+
+    Returns:
+        The stored dependency and the key of its blocked-by row.
+    """
+    first = seed_project(client, workspace, name="First", target_date="2026-01-01")["project_id"]
+    later = seed_project(client, workspace, name="Later", target_date="2026-12-01")["project_id"]
+    relation = repositories.planning.create_project_relation(
+        ProjectRelation(
+            workspace_id=WORKSPACE,
+            planning_key=project_relation_key(first, later),
+            relation_id=new_ulid(),
+            project_id=first,
+            target_project_id=later,
+            created_by=MEMBER,
+        )
+    )
+    return relation, {"workspace_id": WORKSPACE, "planning_key": blocked_by_key(first, later)}
+
+
+def test_the_blocked_by_backfill_does_not_restore_a_dependency_removed_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A dependency deleted between the scan and the write gets no blocked-by row."""
+    planning = repositories.planning
+    sign_in(client, MEMBER)
+    relation, key = _dependency(client, workspace, repositories)
+    planning._repository.delete(key)
+    stored = list(planning._repository.iter_scan())
+    planning.delete_project_relation(relation)
+
+    tally = run_blocked_by(planning, stored, dry_run=False)
+
+    assert planning._repository.get(key) is None
+    assert (tally.written, tally.changed) == (0, 1)
+
+
+def test_the_blocked_by_backfill_keeps_a_dependency_added_after_the_scan(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A dependency stored after the scan passed it keeps the blocked-by row that looked orphaned."""
+    planning = repositories.planning
+    sign_in(client, MEMBER)
+    relation, key = _dependency(client, workspace, repositories)
+    stored = [row for row in planning._repository.iter_scan() if row["planning_key"] != relation.planning_key]
+
+    tally = run_blocked_by(planning, stored, dry_run=False)
+
+    assert planning._repository.get(key) is not None
+    assert (tally.removed, tally.changed) == (0, 1)
+
+
+def test_the_blocked_by_backfill_scans_again_until_nothing_is_left(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """A dependency row that goes after its blocked-by row was written is cleaned up by the next pass."""
+    planning = repositories.planning
+    sign_in(client, MEMBER)
+    relation, key = _dependency(client, workspace, repositories)
+    planning._repository.delete(key)
+    passes: list[int] = []
+
+    def scan() -> list[dict[str, Any]]:
+        """The stored rows, with the dependency's own row removed before the second pass."""
+        passes.append(1)
+        if len(passes) == 2:
+            planning.delete(WORKSPACE, relation.planning_key)
+        return list(planning._repository.iter_scan())
+
+    tally, settled = settle(planning, scan)
+
+    assert planning._repository.get(key) is None
+    assert (len(passes), tally.written, tally.removed, settled) == (3, 1, 1, True)
 
 
 def test_deleting_a_dependency_removes_its_blocked_by_row(client: TestClient, workspace: str) -> None:

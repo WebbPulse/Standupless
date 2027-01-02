@@ -24,8 +24,9 @@ from typing import Any
 
 import pytest
 from webbpulse.e2e import worker_id
-from webbpulse.e2e.ephemeral import EphemeralUser, create_ephemeral_user, describe_delete_failure
-from webbpulse.e2e.identity import IdentitySession, login
+from webbpulse.e2e.ephemeral import EphemeralUser, create_ephemeral_user, describe_delete_failure, generate_password
+from webbpulse.e2e.identity import IdentitySession, login, refresh
+from webbpulse.e2e.masking import mask_in_runner_log
 
 WRITES = pytest.mark.e2e_writes
 
@@ -201,7 +202,7 @@ class TestEmailChange:
 
 
 class TestSessions:
-    """The session list and revoking another device."""
+    """The session list, revoking another device, and a password change ending the others."""
 
     @WRITES
     def test_list_marks_this_session_and_revokes_another(self, anon: Any, account: Account) -> None:
@@ -267,6 +268,35 @@ class TestSessions:
         assert after.status_code == 200, f"the current session was signed out: {after.status_code}."
         remaining = after.json()["sessions"]
         assert len(remaining) == 1 and remaining[0]["current"], "another session survived revoke-others."
+
+    @WRITES
+    def test_a_password_change_refuses_the_other_session_at_its_next_refresh(self, anon: Any, account: Account) -> None:
+        """A second sign in refreshes until the password changes, and the one that asked carries on.
+
+        The second session refreshes once beforehand, so its refusal afterwards can only
+        come from the change. The user is this case's own and is deleted afterwards.
+        """
+        credentials = account.user.credentials
+        other = login(anon, credentials.email, credentials.password)
+        before = refresh(other)
+        assert before.status_code == 200, f"the second session could not refresh at all: {before.status_code}."
+
+        new_password = generate_password()
+        mask_in_runner_log(new_password)
+        changed = account.session.client.post(
+            "/api/auth/password",
+            json={"current_password": credentials.password, "new_password": new_password},
+        )
+        assert changed.status_code == 200, f"the password change answered {changed.status_code}: {changed.text[:300]}"
+
+        refused = refresh(other)
+        assert refused.status_code == 401, (
+            f"the second session's refresh answered {refused.status_code} after the password change."
+        )
+        kept = refresh(account.session)
+        assert kept.status_code == 200, f"the session that changed the password was signed out: {kept.status_code}."
+        me = account.session.client.get("/api/users/me")
+        assert me.status_code == 200, f"the refreshed session was refused with {me.status_code}."
 
     def test_anonymous_revoke_others_is_refused(self, anon: Any) -> None:
         """Signing out other sessions needs a session of its own."""

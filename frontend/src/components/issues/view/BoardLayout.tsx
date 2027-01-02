@@ -29,11 +29,15 @@
  * the selection instead, and Shift+click selects the range from the last
  * toggled card.
  *
+ * A long column draws only the cards near the viewport and holds the height of
+ * the rest, and of the cards the server counted but no page has read yet.
+ *
  * Native drag and drop keeps this dependency free. The keyboard path to the
  * same writes is the property shortcuts on the focused card.
  */
 
-import React, { useMemo, useState } from 'react';
+import type React from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LuChevronRight, LuEllipsis, LuEyeOff, LuPlus } from 'react-icons/lu';
 import type { OrderedIssueRead } from '../../../api/issues';
@@ -77,13 +81,17 @@ import {
   type DropLanding,
 } from './issueDrop';
 import { useIssuePrefetch } from '../../../hooks/useIssuePrefetch';
+import { BoardColumnCell } from './BoardColumnCell';
+import { placeListFeet } from './listFeet';
 import {
-  FILL_CARDS_STEP,
-  FIRST_PAINT_CARDS,
-  useFocusBeyondDrawn,
-  useProgressiveLimit,
-  useScrollFocusedIntoView,
-} from './progressiveRender';
+  knownUnread,
+  setSize,
+  unreadInPart,
+  unreadToShow,
+  type GroupPaging,
+  type SetPlace,
+} from './setPlaces';
+import { CardHeights, type CardFocusHandlers } from './windowCards';
 
 /** Where a dragged card would land. */
 interface DropTarget {
@@ -130,6 +138,9 @@ interface BoardCardProps {
   onDragStart: (event: React.DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (event: React.DragEvent) => void;
+  focusHandlers: CardFocusHandlers;
+  /** Where the card stands in its column or swimlane cell. */
+  place: SetPlace;
 }
 
 /** One compact card. */
@@ -140,6 +151,8 @@ const BoardCard: React.FC<BoardCardProps> = ({
   onDragStart,
   onDragEnd,
   onDragOver,
+  focusHandlers,
+  place,
 }) => {
   const env = useIssueViewEnv();
   const shows = (property: (typeof env.state.visible)[number]): boolean =>
@@ -153,10 +166,14 @@ const BoardCard: React.FC<BoardCardProps> = ({
     <li
       data-row-id={issue.id}
       aria-selected={isSelected}
+      aria-posinset={place.position}
+      aria-setsize={place.size}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onDragOver={onDragOver}
+      onFocus={focusHandlers.onFocus}
+      onBlur={focusHandlers.onBlur}
       onMouseMove={() => {
         if (!isFocused) env.focus(issue.id);
       }}
@@ -347,41 +364,31 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     return cells;
   }, [lanes]);
 
-  const tallestCell = useMemo(
-    () =>
-      lanes.reduce(
-        (tallest, { cells }) =>
-          cells.reduce(
-            (most, cell) => Math.max(most, cell.issues.length),
-            tallest
-          ),
-        0
-      ),
-    [lanes]
-  );
-  const [revealed, setRevealed] = useState(false);
-  const { limit: cardLimit } = useProgressiveLimit(
-    tallestCell,
-    FIRST_PAINT_CARDS,
-    FILL_CARDS_STEP,
-    drag !== null || revealed
-  );
-  const drawnIds = useMemo(
-    () =>
-      new Set(
-        lanes.flatMap(({ cells }) =>
-          cells.flatMap((cell) =>
-            cell.issues.slice(0, cardLimit).map((issue) => issue.id)
-          )
-        )
-      ),
-    [lanes, cardLimit]
-  );
-  const focusBeyond = useFocusBeyondDrawn(
-    (id) => !byId.has(id) || drawnIds.has(id)
-  );
-  if (focusBeyond && !revealed) setRevealed(true);
-  useScrollFocusedIntoView(revealed);
+  const shownProperties = state.visible.join(' ');
+  const heights = useMemo(
+    () => ({ for: shownProperties, cards: new CardHeights() }),
+    [shownProperties]
+  ).cards;
+
+  const { listLoad } = env;
+  const pagingOf = (column: IssueGroup): GroupPaging => ({
+    load: groupLoad?.(column.key),
+    listLoad,
+    state,
+    statuses: context.statuses,
+  });
+  const unreadIn = (column: IssueGroup): number =>
+    laneField === 'none' ? (knownUnread(column, pagingOf(column)) ?? 0) : 0;
+  const feet =
+    listLoad === undefined || !columns.some((column) => unreadIn(column) > 0)
+      ? null
+      : placeListFeet(
+          listLoad,
+          state,
+          context.statuses,
+          [...columns, ...hidden, ...empty].map((column) => column.key),
+          columns.map((column) => column.key)
+        );
 
   const cellIssues = (lane: string, column: string): OrderedIssueRead[] =>
     lanes
@@ -430,7 +437,11 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
       if (drag === null) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
-      if ((event.target as HTMLElement).closest('[data-row-id]') !== null)
+      if (
+        (event.target as HTMLElement).closest(
+          '[data-row-id], [data-window-gap]'
+        ) !== null
+      )
         return;
       if (
         target?.lane !== lane ||
@@ -442,12 +453,13 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
     };
 
   const overCard =
-    (lane: string, column: string, index: number) =>
+    (lane: string, column: string, index: number, cards = 1) =>
     (event: React.DragEvent): void => {
       if (drag === null) return;
       event.preventDefault();
       const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      const at = event.clientY > box.top + box.height / 2 ? index + 1 : index;
+      const at =
+        event.clientY > box.top + box.height / 2 ? index + cards : index;
       if (
         target?.lane !== lane ||
         target.column !== column ||
@@ -500,15 +512,32 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
       laneField === 'none' ? undefined : lane
     );
     const isEmpty = cell.issues.length === 0;
-    const load =
-      laneField === 'none' && cardLimit >= cell.issues.length
-        ? groupLoad?.(column.key)
-        : undefined;
+    const load = laneField === 'none' ? groupLoad?.(column.key) : undefined;
+    const paging =
+      load ?? (feet?.keys.has(column.key) === true ? listLoad : undefined);
+    const unread = unreadIn(column);
+    const toShow = unreadToShow(column, pagingOf(column));
+    const size = setSize(
+      cell.issues.length,
+      laneField === 'none' ? toShow : unreadInPart(toShow)
+    );
     return (
-      <ul
+      <BoardColumnCell
         key={column.key}
-        aria-label={cellLabel}
+        label={cellLabel}
+        issues={cell.issues}
+        heights={heights}
+        draggedId={
+          drag?.lane === lane.key && drag.column === column.key
+            ? drag.lead
+            : null
+        }
+        slot={showsPlaceholder ? target.index : null}
+        placeholder={placeholder}
         onDragOver={overCell(lane.key, column.key, cell.issues.length)}
+        onDragOverGap={(index, cards) =>
+          overCard(lane.key, column.key, index, cards)
+        }
         onDrop={(event) => {
           event.preventDefault();
           drop(
@@ -525,72 +554,79 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
           laneField === 'none' ? 'min-h-24' : 'min-h-12',
           isTarget && drag !== null ? 'bg-surface/80' : 'bg-surface/40'
         )}
-      >
-        {cell.issues.slice(0, cardLimit).map((issue, index) => (
-          <React.Fragment key={issue.id}>
-            {showsPlaceholder && target.index === index && placeholder}
-            <BoardCard
-              issue={issue}
-              draggable={editable(issue)}
-              dimmed={drag?.ids.includes(issue.id) ?? false}
-              onDragStart={(event) => {
-                const card = event.currentTarget as HTMLElement;
-                const ids = draggedIds(issue.id, env.selected, order);
-                event.dataTransfer.effectAllowed = 'move';
-                startIssueDrag(event.dataTransfer, {
-                  issues: ids.flatMap((id) => {
-                    const held = byId.get(id);
-                    return held === undefined ? [] : [held];
-                  }),
-                  canEdit: (held) => canDragIssue(env, held),
-                  update: env.update,
-                  queryKey: env.queryKey,
-                });
-                setCountDragImage(
-                  event.dataTransfer,
-                  card,
-                  ids.length,
-                  `${String(ids.length)} issues`,
-                  { x: event.clientX, y: event.clientY }
-                );
-                setDrag({
-                  ids,
-                  lead: issue.id,
-                  lane: lane.key,
-                  column: column.key,
-                  height: card.getBoundingClientRect().height,
-                });
-              }}
-              onDragEnd={endDrag}
-              onDragOver={overCard(lane.key, column.key, index)}
-            />
-          </React.Fragment>
-        ))}
-        {showsPlaceholder && target.index >= cell.issues.length && placeholder}
-        {load !== undefined && (
-          <li className="shrink-0">
-            <GroupLoadFoot load={load} label={column.label} />
-          </li>
+        renderCard={(issue, index, focusHandlers) => (
+          <BoardCard
+            issue={issue}
+            draggable={editable(issue)}
+            dimmed={drag?.ids.includes(issue.id) ?? false}
+            onDragStart={(event) => {
+              const card = event.currentTarget as HTMLElement;
+              const ids = draggedIds(issue.id, env.selected, order);
+              event.dataTransfer.effectAllowed = 'move';
+              startIssueDrag(event.dataTransfer, {
+                issues: ids.flatMap((id) => {
+                  const held = byId.get(id);
+                  return held === undefined ? [] : [held];
+                }),
+                canEdit: (held) => canDragIssue(env, held),
+                update: env.update,
+                queryKey: env.queryKey,
+              });
+              setCountDragImage(
+                event.dataTransfer,
+                card,
+                ids.length,
+                `${String(ids.length)} issues`,
+                { x: event.clientX, y: event.clientY }
+              );
+              setDrag({
+                ids,
+                lead: issue.id,
+                lane: lane.key,
+                column: column.key,
+                height: card.getBoundingClientRect().height,
+              });
+            }}
+            onDragEnd={endDrag}
+            onDragOver={overCard(lane.key, column.key, index)}
+            focusHandlers={focusHandlers}
+            place={{ position: index + 1, size }}
+          />
         )}
-        {onCreate !== undefined && drag === null && (
-          <li className="shrink-0">
-            <button
-              type="button"
-              aria-label={`New issue at the end of ${cellLabel}`}
-              onClick={onCreate}
-              className={cn(
-                'flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-left text-sm text-text-faint transition-[opacity,color,background-color] duration-100 pointer-coarse:h-11 hover:bg-raised hover:text-text-muted focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent',
-                isEmpty
-                  ? 'opacity-100'
-                  : 'opacity-0 group-focus-within/cell:opacity-100 group-hover/cell:opacity-100 pointer-coarse:opacity-100'
-              )}
-            >
-              <LuPlus aria-hidden="true" className="h-3.5 w-3.5" />
-              New issue
-            </button>
-          </li>
+        renderFoot={(heightFor) => (
+          <>
+            {paging !== undefined && (
+              <li className="shrink-0">
+                <GroupLoadFoot
+                  load={paging}
+                  label={load === undefined ? 'this board' : column.label}
+                  reserve={unread}
+                  reserveStyle={{ height: heightFor(unread) }}
+                  retries={load !== undefined || feet?.retryKey === column.key}
+                />
+              </li>
+            )}
+            {onCreate !== undefined && drag === null && (
+              <li className="shrink-0">
+                <button
+                  type="button"
+                  aria-label={`New issue at the end of ${cellLabel}`}
+                  onClick={onCreate}
+                  className={cn(
+                    'flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-left text-sm text-text-faint transition-[opacity,color,background-color] duration-100 pointer-coarse:h-11 hover:bg-raised hover:text-text-muted focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent',
+                    isEmpty
+                      ? 'opacity-100'
+                      : 'opacity-0 group-focus-within/cell:opacity-100 group-hover/cell:opacity-100 pointer-coarse:opacity-100'
+                  )}
+                >
+                  <LuPlus aria-hidden="true" className="h-3.5 w-3.5" />
+                  New issue
+                </button>
+              </li>
+            )}
+          </>
         )}
-      </ul>
+      />
     );
   };
 
@@ -699,7 +735,7 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
                     requests={column.requests}
                     groupKey={column.key}
                   />
-                  <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 pointer-coarse:opacity-100">
+                  <span className="ml-auto flex items-center opacity-0 group-focus-within/col:opacity-100 group-hover/col:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
                     <Menu
                       label={`${column.label} column`}
                       align="end"
@@ -788,9 +824,14 @@ export const BoardLayout: React.FC<BoardLayoutProps> = ({
               </section>
             );
           })}
-          {env.listLoad !== undefined && (
+          {listLoad !== undefined && (feet === null || feet.trailing) && (
             <div className="sticky left-0">
-              <GroupLoadFoot load={env.listLoad} label="this board" />
+              <GroupLoadFoot
+                load={listLoad}
+                label="this board"
+                retries={feet === null || feet.retryKey === null}
+                quiet={feet !== null}
+              />
             </div>
           )}
         </div>

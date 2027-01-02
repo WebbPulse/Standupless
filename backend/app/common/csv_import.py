@@ -181,6 +181,25 @@ SOURCE_KEY_MAX = 120
 ALIAS_HEADERS: tuple[str, ...] = ("issue id",)
 """Columns carrying a row's other identity, such as Jira's numeric `Issue id`, which a parent column may name."""
 
+STARTED_HEADERS: tuple[str, ...] = ("started", "started at", "started_at")
+"""Columns dating when a row was started, read from any file without being mapped."""
+
+FINISHED_HEADERS: tuple[str, ...] = (
+    "completed",
+    "completed at",
+    "completed_at",
+    "canceled",
+    "canceled at",
+    "cancelled",
+    "cancelled at",
+    "resolved",
+    "accepted at",
+)
+"""Columns dating when a row was completed or cancelled, used when the mapped completion column holds no date."""
+
+ARCHIVED_HEADERS: tuple[str, ...] = ("archived", "archived at", "archived_at")
+"""Columns dating when a row was archived. A flag such as `true` is no date, so it archives nothing."""
+
 PRIORITY_WORDS: dict[str, str] = {
     "": "none",
     "0": "none",
@@ -326,6 +345,9 @@ class RawRow:
     created_at: Optional[datetime] = None
     parent: Optional[str] = None
     completed: bool = False
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    archived_at: Optional[datetime] = None
     aliases: list[str] = field(default_factory=list)
     problems: list[RowProblem] = field(default_factory=list)
 
@@ -409,6 +431,17 @@ def _cell(row: Sequence[str], headers: Sequence[str], header: Optional[str]) -> 
     """The first non-empty value under one header, or the empty string."""
     values = _cells(row, headers, header)
     return values[0] if values else ""
+
+
+def _dated(row: Sequence[str], headers: Sequence[str], names: Sequence[str]) -> Optional[datetime]:
+    """The first cell that reads as a date under any of `names`, matched to the headers without case."""
+    for wanted in names:
+        for header in dict.fromkeys(name for name in headers if name.strip().lower() == wanted):
+            for value in _cells(row, headers, header):
+                found = parse_datetime(value)
+                if found is not None:
+                    return found
+    return None
 
 
 def split_labels(values: Sequence[str]) -> list[str]:
@@ -580,7 +613,11 @@ def read_row(line: int, row: Sequence[str], headers: Sequence[str], mapping: Map
     raw.source_key = source_key[:SOURCE_KEY_MAX] or None
 
     raw.parent = _cell(row, headers, mapping.get("parent"))[:TITLE_MAX] or None
-    raw.completed = parse_completed(_cell(row, headers, mapping.get("completed")))
+    completed_text = _cell(row, headers, mapping.get("completed"))
+    raw.completed = parse_completed(completed_text)
+    raw.started_at = _dated(row, headers, STARTED_HEADERS)
+    raw.finished_at = parse_datetime(completed_text) or _dated(row, headers, FINISHED_HEADERS)
+    raw.archived_at = _dated(row, headers, ARCHIVED_HEADERS)
     raw.aliases = [
         value
         for header in dict.fromkeys(name for name in headers if name.strip().lower() in ALIAS_HEADERS)

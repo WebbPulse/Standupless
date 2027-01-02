@@ -5,7 +5,7 @@
  * only a stored rule may be cleared back to the default.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StatusRead, TransitionRead } from '../../types/Api';
@@ -110,6 +110,49 @@ describe('the transitions section', () => {
 
     expect(await screen.findByText('Set for this team')).toBeInTheDocument();
     expect(screen.getAllByText('Inherited default')).toHaveLength(3);
+  });
+
+  it('shows the release hold as off until a status is chosen, and offers only open ones', async () => {
+    renderSection();
+
+    const select = await screen.findByLabelText(
+      'A release leaves the issue open'
+    );
+    expect(
+      screen.getByText('Off unless you choose a status')
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        within(select)
+          .getAllByRole('option')
+          .map((option) => option.textContent)
+      ).toEqual(['Do not move the issue', 'Todo', 'In Progress']);
+    });
+
+    await userEvent.selectOptions(select, 'st-1');
+
+    await waitFor(() => {
+      expect(createTransition).toHaveBeenCalledWith({
+        trigger: 'release_held',
+        status_id: 'st-1',
+      });
+    });
+  });
+
+  it('clears a finished status when the branch rule becomes a release hold', async () => {
+    renderSection();
+
+    const status = await screen.findByLabelText('Move the issue to');
+    await waitFor(() => {
+      expect(within(status).getByText('Done')).toBeInTheDocument();
+    });
+    await userEvent.selectOptions(status, 'st-3');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Event'),
+      'release_held'
+    );
+
+    expect(status).toHaveValue('');
   });
 
   it('creates a rule when a trigger has none stored', async () => {

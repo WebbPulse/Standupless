@@ -9,6 +9,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   clearPolledQueryCache,
   invalidateQueries,
+  setPolledQueryData,
 } from '@webbpulse/api-client/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -20,6 +21,7 @@ import { projectsKey } from '../lib/queryKeys';
 import {
   PROJECTS_PAGE_LIMIT,
   type ProjectNarrowing,
+  heldProject,
   listAllProjects,
   listProjectsAfter,
   usePagedWorkspaceProjects,
@@ -243,5 +245,39 @@ describe('usePagedWorkspaceProjects', () => {
     expect(listProjects.mock.lastCall?.[1]).toEqual({
       limit: PROJECTS_PAGE_LIMIT,
     });
+  });
+});
+
+describe('heldProject', () => {
+  beforeEach(() => {
+    clearPolledQueryCache();
+    listProjects.mockReset();
+  });
+
+  it('finds a row the whole list holds', () => {
+    setPolledQueryData(projectsKey('ws-1', '', ''), [projectOf('a')]);
+
+    expect(heldProject('ws-1', 'a')?.name).toBe('a');
+    expect(listProjects).not.toHaveBeenCalled();
+  });
+
+  it('finds a row the projects page drew', async () => {
+    listProjects.mockResolvedValue({
+      projects: [projectOf('a')],
+      next_cursor: 'more',
+    });
+    const { result } = renderHook(() => usePagedWorkspaceProjects('ws-1', ''));
+    await waitFor(() => {
+      expect(result.current.projects).toHaveLength(1);
+    });
+
+    expect(heldProject('ws-1', 'a')?.name).toBe('a');
+  });
+
+  it('answers nothing for a project or a workspace no list holds', () => {
+    setPolledQueryData(projectsKey('ws-1', '', ''), [projectOf('a')]);
+
+    expect(heldProject('ws-1', 'b')).toBeUndefined();
+    expect(heldProject('ws-2', 'a')).toBeUndefined();
   });
 });

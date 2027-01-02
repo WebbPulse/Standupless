@@ -998,6 +998,68 @@ export const directedGroups = (
   ];
 };
 
+/** The groupings whose groups are all known, in order, before every project is read. */
+const FIXED_GROUPINGS: ReadonlySet<ProjectGrouping> = new Set([
+  'none',
+  'status',
+  'health',
+  'priority',
+  'team',
+]);
+
+/** What {@link settledGroups} needs to tell which rows can still move. */
+export interface ArrivingProjects {
+  /** The groups of the rows loaded so far, in the order they are drawn. */
+  groups: ProjectGroup[];
+  /** Every group the finished list could hold, empty ones too, in the same order. */
+  possible: ProjectGroup[];
+  /** Every project loaded so far, in the order the server listed them. */
+  loaded: readonly ProjectRead[];
+  ordering: ProjectOrdering;
+}
+
+/**
+ * The groups that can be drawn while later pages of projects are still to
+ * come, without anything drawn now moving when they land.
+ *
+ * The server lists projects by target date with undated ones last, so a page
+ * yet to come holds nothing earlier than the last date loaded. Rows before
+ * that date are in their final place, as long as the list runs by target date
+ * too. Only the first group the list could hold is drawn, since any later one
+ * moves down as the first one fills. In any other order or grouping nothing is
+ * settled until the last page, and the same holds if the rows did not come in
+ * date order.
+ *
+ * @param arriving - The loaded rows, their groups and the order they are drawn in.
+ * @returns The first group with only its settled rows, or no groups.
+ */
+export const settledGroups = ({
+  groups,
+  possible,
+  loaded,
+  ordering,
+}: ArrivingProjects): ProjectGroup[] => {
+  const first = possible[0];
+  const last = loaded[loaded.length - 1];
+  if (ordering !== 'target' || first === undefined || last === undefined)
+    return [];
+  if (!FIXED_GROUPINGS.has(first.kind)) return [];
+  const inDateOrder = loaded.every((project, index) => {
+    const before = loaded[index - 1];
+    return (
+      before === undefined ||
+      byDate(before.target_date, project.target_date) <= 0
+    );
+  });
+  if (!inDateOrder) return [];
+  const group = groups.find((item) => item.key === first.key);
+  if (group === undefined) return [];
+  const rows = group.rows.filter(
+    (project) => byDate(project.target_date, last.target_date) < 0
+  );
+  return rows.length === 0 ? [] : [{ ...group, rows }];
+};
+
 /** The second level grouping in force: none when it repeats the first or the first is none. */
 export const effectiveRows = (
   grouping: ProjectGrouping,

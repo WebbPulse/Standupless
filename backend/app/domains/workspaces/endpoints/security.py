@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.common import audit
 from app.common.api.dependencies.authz import AuthzContext, Capability, refuse_api_key_actor, require
 from app.common.api.dependencies.repositories import Repositories, get_repositories
-from app.common.db.dynamo.memberships import SIGN_IN_METHODS
+from app.common.db.dynamo.memberships import SIGN_IN_METHODS, limits_sign_in
 from app.common.plan_features import Feature, enforce_feature, has_feature
 from app.domains.workspaces.schemas.security import AuthPolicyRead, AuthPolicyUpdate
 
@@ -72,7 +72,7 @@ def update_auth_policy(
         enforce_feature(repositories, context.workspace_id, Feature.AUTH_POLICY)
     if require_two_factor and not context.two_factor:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ENABLE_TWO_FACTOR_FIRST)
-    if set(allowed_methods) != set(SIGN_IN_METHODS) and context.sign_in_method not in allowed_methods:
+    if limits_sign_in(allowed_methods) and context.sign_in_method not in allowed_methods:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=KEEP_YOUR_SIGN_IN_METHOD)
     policy = repositories.memberships.set_auth_policy(
         context.workspace_id,

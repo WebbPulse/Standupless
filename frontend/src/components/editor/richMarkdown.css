@@ -1,7 +1,7 @@
 @reference '../../index.css';
 
 .rich-markdown {
-  @apply text-sm leading-6 break-words whitespace-pre-wrap text-text outline-none;
+  @apply text-sm leading-6 break-words whitespace-break-spaces text-text outline-none;
 }
 
 @media (pointer: coarse) {
@@ -68,6 +68,10 @@
   @apply overflow-x-auto rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs leading-5 text-text;
 }
 
+.rich-markdown pre[data-markdown-source] {
+  @apply break-words whitespace-pre-wrap;
+}
+
 .rich-markdown pre code {
   @apply rounded-none bg-transparent p-0 text-xs;
 }
@@ -105,27 +109,31 @@
   @apply list-none pl-0;
 }
 
-.rich-markdown ul[data-type='taskList'] ul[data-type='taskList'] {
-  @apply pl-5;
-}
-
-.rich-markdown li[data-type='taskItem'] {
+.rich-markdown ul[data-type='taskList'] > li {
   @apply flex items-start gap-2;
 }
 
-.rich-markdown li[data-type='taskItem'] > label {
+.rich-markdown ul[data-type='taskList'] > li > label {
   @apply flex shrink-0 select-none;
 }
 
-.rich-markdown li[data-type='taskItem'] > label input {
+.rich-markdown ul[data-type='taskList'] > li > label input {
   @apply mt-1.5 h-3.5 w-3.5 accent-[var(--color-accent)];
 }
 
-.rich-markdown li[data-type='taskItem'] > div {
-  @apply min-w-0 flex-1;
+.rich-markdown ul[data-type='taskList'] > li > div {
+  @apply mt-0 min-w-0 flex-1;
 }
 
-.rich-markdown li[data-type='taskItem'][data-checked='true'] > div {
+.rich-markdown ul[data-type='taskList'] > li > div > * + * {
+  @apply mt-1;
+}
+
+.rich-markdown
+  ul[data-type='taskList']
+  > li[data-checked='true']
+  > div
+  > p:first-child {
   @apply text-text-muted line-through;
 }
 

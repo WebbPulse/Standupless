@@ -7,7 +7,8 @@
  *
  * The term, team, kind and status filter live in the address, so a search can
  * be shared, survives a reload and comes back on the back button. Typing
- * replaces the entry rather than pushing one per keystroke.
+ * replaces the entry rather than pushing one per keystroke, and the page holds
+ * the term itself, so an address that lands late never undoes a keystroke.
  *
  * An exact issue key short circuits to that issue, since typing a key is the
  * most common search and the index is not the right answer for it.
@@ -45,12 +46,7 @@ import {
   LuSearch,
   LuX,
 } from 'react-icons/lu';
-import {
-  Link,
-  useLocation,
-  useNavigate,
-  useSearchParams,
-} from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { searchAll } from '../../api/views';
 import ProjectStatusGlyph from '../../components/planning/ProjectStatusGlyph';
 import { ErrorAlert } from '../../components/ui/alert';
@@ -63,6 +59,8 @@ import { SelectField } from '../../components/ui/select';
 import Spinner from '../../components/ui/spinner';
 import { StatusIcon } from '../../components/ui/StatusIcon';
 import WorkspaceShell from '../../components/workspace/WorkspaceShell';
+import { useAuth } from '../../hooks/useAuth';
+import { useHeldSearchParams } from '../../hooks/useHeldSearchParams';
 import { useProjectStatuses } from '../../hooks/useProjectStatuses';
 import { useShortcut } from '../../hooks/useShortcuts';
 import { useWorkspace } from '../../hooks/useWorkspace';
@@ -242,7 +240,7 @@ export const Search: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const auth = useQueryAuth();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useHeldSearchParams();
 
   const term = params.get('q') ?? '';
   const teamId = params.get('team') ?? '';
@@ -253,15 +251,24 @@ export const Search: React.FC = () => {
     StatusCategory | '';
 
   const workspaceId = workspace?.id ?? '';
+  const viewerId = useAuth().user?.id ?? '';
   const slug = workspace?.slug ?? '';
 
   const recentListId = useId();
   const [recentState, setRecentState] = useState(() => ({
     workspaceId,
-    rows: readRecentSearches(workspaceId),
+    viewerId,
+    rows: readRecentSearches(workspaceId, viewerId),
   }));
-  if (recentState.workspaceId !== workspaceId) {
-    setRecentState({ workspaceId, rows: readRecentSearches(workspaceId) });
+  if (
+    recentState.workspaceId !== workspaceId ||
+    recentState.viewerId !== viewerId
+  ) {
+    setRecentState({
+      workspaceId,
+      viewerId,
+      rows: readRecentSearches(workspaceId, viewerId),
+    });
   }
   const recent = recentState.rows;
   const [termFocused, setTermFocused] = useState(false);
@@ -272,9 +279,9 @@ export const Search: React.FC = () => {
   /** Replaces the list on screen with the one storage now holds. */
   const showRecent = useCallback(
     (rows: RecentSearch[]) => {
-      setRecentState({ workspaceId, rows });
+      setRecentState({ workspaceId, viewerId, rows });
     },
-    [workspaceId]
+    [workspaceId, viewerId]
   );
 
   /** Remembers the search on screen, when its term is one the index can run. */
@@ -289,14 +296,14 @@ export const Search: React.FC = () => {
       return;
     }
     showRecent(
-      recordRecentSearch(workspaceId, {
+      recordRecentSearch(workspaceId, viewerId, {
         q: trimmed,
         team: teamId,
         type: tab,
         status: statusCategory,
       })
     );
-  }, [term, workspaceId, teamId, tab, statusCategory, showRecent]);
+  }, [term, workspaceId, viewerId, teamId, tab, statusCategory, showRecent]);
 
   /** Runs a recent search again, putting its term and filters in the address. */
   const rerunSearch = useCallback(
@@ -308,9 +315,9 @@ export const Search: React.FC = () => {
       if (entry.status !== '') next.set('status', entry.status);
       setParams(next, { replace: false });
       setHighlight(-1);
-      showRecent(recordRecentSearch(workspaceId, entry));
+      showRecent(recordRecentSearch(workspaceId, viewerId, entry));
     },
-    [setParams, showRecent, workspaceId]
+    [setParams, showRecent, workspaceId, viewerId]
   );
 
   const setParam = useCallback(
@@ -762,7 +769,7 @@ export const Search: React.FC = () => {
                       event.preventDefault();
                     }}
                     onClick={() => {
-                      clearRecentSearches(workspaceId);
+                      clearRecentSearches(workspaceId, viewerId);
                       showRecent([]);
                       setHighlight(-1);
                     }}
@@ -820,7 +827,9 @@ export const Search: React.FC = () => {
                           }}
                           onClick={(event) => {
                             event.stopPropagation();
-                            showRecent(forgetRecentSearch(workspaceId, entry));
+                            showRecent(
+                              forgetRecentSearch(workspaceId, viewerId, entry)
+                            );
                             setHighlight(-1);
                           }}
                           className="shrink-0 rounded-xs p-0.5 text-text-faint hover:text-text focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none"

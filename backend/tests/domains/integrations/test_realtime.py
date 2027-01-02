@@ -151,10 +151,40 @@ def test_connect_reads_a_bearer_header_too(repositories: Any, workspace: str) ->
     assert websocket.handle_event(repositories, event, verifier)["statusCode"] == 200
 
 
+def subprotocol_event(offered: str, *, header: str = "Sec-WebSocket-Protocol", **query: str) -> dict[str, Any]:
+    """A `$connect` offering a token as a subprotocol, the way the web app opens its socket."""
+    return ws_event(
+        "$connect",
+        "c-1",
+        headers={header: f"standupless.v1, standupless.bearer.{offered}"},
+        queryStringParameters={"workspace_id": WORKSPACE, **query},
+    )
+
+
+@pytest.mark.parametrize("header", ["Sec-WebSocket-Protocol", "sec-websocket-protocol"])
+def test_connect_reads_a_token_offered_as_a_subprotocol(repositories: Any, workspace: str, header: str) -> None:
+    """A browser's token comes outside the URL, and the answer selects the other subprotocol, never the token."""
+    response = websocket.handle_event(repositories, subprotocol_event(f"token-{MEMBER}", header=header), verifier)
+
+    assert response == {"statusCode": 200, "headers": {"Sec-WebSocket-Protocol": "standupless.v1"}}
+    [row] = repositories.realtime_connections.list_for_workspace(WORKSPACE)
+    assert row.user_id == MEMBER
+
+
+def test_a_bad_subprotocol_token_is_not_rescued_by_a_good_query_token(repositories: Any, workspace: str) -> None:
+    """The offered token is the one checked, so a refused one cannot fall back to the URL."""
+    response = websocket.handle_event(repositories, subprotocol_event("forged", token=f"token-{MEMBER}"), verifier)
+
+    assert response == {"statusCode": 401}
+    assert repositories.realtime_connections.list_for_workspace(WORKSPACE) == []
+
+
 @pytest.mark.parametrize(
     ("event", "status"),
     [
         (connect_event("c-1", None), 401),
+        (subprotocol_event(""), 401),
+        (subprotocol_event(f"token-{OUTSIDER}"), 403),
         (ws_event("$connect", "c-1", queryStringParameters={"token": "forged", "workspace_id": WORKSPACE}), 401),
         (connect_event("c-1", MEMBER, workspace_id=None), 400),
         (connect_event("c-1", OUTSIDER), 403),
@@ -351,6 +381,7 @@ def test_an_issue_write_becomes_one_notice_without_content() -> None:
         "action": "updated",
         "workspace_id": WORKSPACE,
         "team_id": TEAM,
+        "triage": False,
     }
     assert "secret" not in json.dumps(notice.message())
 
@@ -360,6 +391,50 @@ def test_a_moved_issue_tells_both_teams() -> None:
     notices = notices_for(record("MODIFY", issue_image(OTHER_TEAM), issue_image(TEAM)))
 
     assert {notice.team_id for notice in notices} == {TEAM, OTHER_TEAM}
+
+
+@pytest.mark.parametrize(
+    ("event", "new", "old"),
+    [
+        ("INSERT", {"in_triage": True}, None),
+        ("MODIFY", {"in_triage": False}, {"in_triage": True}),
+        ("MODIFY", {"in_triage": True}, {"in_triage": False}),
+        ("MODIFY", {"in_triage": True, "title": "Newer"}, {"in_triage": True}),
+        ("REMOVE", None, {"in_triage": True}),
+    ],
+)
+def test_a_change_to_an_issue_in_triage_says_so(
+    event: str, new: dict[str, Any] | None, old: dict[str, Any] | None
+) -> None:
+    """Entering, leaving, changing within or being deleted from triage all mark the notice."""
+    images = [None if fields is None else issue_image(**fields) for fields in (new, old)]
+    [notice] = notices_for(record(event, images[0], images[1]))
+
+    assert notice.message()["triage"] is True
+
+
+def test_a_move_out_of_triage_marks_only_the_team_it_waited_in() -> None:
+    """The team an issue moved to does not hear that it waited in another team's triage."""
+    notices = notices_for(record("MODIFY", issue_image(OTHER_TEAM, in_triage=False), issue_image(TEAM, in_triage=True)))
+
+    assert {notice.team_id: notice.triage for notice in notices} == {TEAM: True, OTHER_TEAM: False}
+
+
+def test_a_batch_keeps_the_triage_mark_of_a_replaced_notice() -> None:
+    """A later write outside triage does not hide that the issue left triage in the same batch."""
+    [notice] = batch_notices(
+        [
+            record("MODIFY", issue_image(in_triage=False), issue_image(in_triage=True), event_id="e1"),
+            record("MODIFY", issue_image(title="Newer"), issue_image(), event_id="e2"),
+        ]
+    )
+
+    assert notice.triage is True
+
+
+def test_only_issue_notices_speak_of_triage() -> None:
+    """Every other kind leaves the field out."""
+    assert "triage" not in Notice("cycle", "c-1", WORKSPACE, TEAM, "updated").message()
 
 
 def test_a_removed_issue_is_announced_from_its_old_image() -> None:

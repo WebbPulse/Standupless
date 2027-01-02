@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.common.db.dynamo.share_links import ShareLinkView
 from app.domains.views.schemas.view import VIEW_NAME_MAX, SortField
@@ -43,6 +43,8 @@ MAX_FILTER_VALUE_LENGTH = 200
 DEFAULT_SHARED_PAGE = 50
 
 MAX_SHARED_PAGE = 100
+
+MAX_SHARE_TOKEN_LENGTH = 256
 
 
 class ShareLinkCreate(BaseModel):
@@ -120,9 +122,15 @@ class ShareLinkListRead(BaseModel):
 
 
 class ShareTokenBody(BaseModel):
-    """The body an anonymous read takes: the share token, kept out of the address."""
+    """The body an anonymous read takes: the share token, kept out of the address.
 
-    token: str = Field(min_length=1)
+    A field the route does not know is refused, and so is a token far longer than
+    any that is minted, before anything is hashed or looked up.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=MAX_SHARE_TOKEN_LENGTH)
 
 
 class ShareViewBody(ShareTokenBody):

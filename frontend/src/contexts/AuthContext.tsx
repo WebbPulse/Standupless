@@ -8,9 +8,19 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getIdentityClient } from '../api/identityClient';
+import { useDeviceSession } from '../hooks/useDeviceSession';
+import {
+  endDeviceSession,
+  expireDrafts,
+  leaveDeviceSession,
+} from '../lib/deviceSession';
+import { dropInviteTokens } from '../lib/inviteToken';
 import { isMobileShell } from '../lib/mobile';
 import { preferencesOf, setPreferences } from '../lib/preferences';
-import { clearQueryPersistence } from '../lib/queryPersistence';
+import {
+  clearQueryPersistence,
+  stopQueryPersistence,
+} from '../lib/queryPersistence';
 import { isAppShell, SHELL_SIGN_IN_PATH } from '../lib/shell';
 import { clearSignedIn, useSignedInHint } from '../lib/signedInHint';
 import {
@@ -173,15 +183,25 @@ const usePreferenceSync = (user: UserRead | null): void => {
 };
 
 /**
- * Deletes the device copy of the workspace's reads once a signed in session
- * ends, however it ended: a sign out here, one in another tab, or an expired
- * session. The `@webbpulse/auth` provider empties the in-memory polled query
+ * Deletes the device copy of the workspace's reads, and any join or invite
+ * token this tab is keeping, once a signed in session ends, however it ended:
+ * a sign out here, one in another tab, or an expired session. The `@webbpulse/auth` provider empties the in-memory polled query
  * cache and shared reads itself on every identity change, so the next person
  * signing in on this browser paints from neither copy.
+ *
+ * A tab that finds out late, after the browser moved on to another session,
+ * stops saving and reloads, so the new session keeps its copy. A page that loads to a
+ * server answer of no session deletes whatever an earlier one left. A load
+ * that could not reach the server deletes nothing.
+ *
+ * @param isAuthenticated - Whether a session is held.
+ * @param isLoading - Whether the session is still unknown.
+ * @param failed - Whether the session could not be checked.
  */
 const useSignedOutPersistenceClear = (
   isAuthenticated: boolean,
-  isLoading: boolean
+  isLoading: boolean,
+  failed: boolean
 ): void => {
   const signedIn = useRef(false);
 
@@ -190,11 +210,22 @@ const useSignedOutPersistenceClear = (
       signedIn.current = true;
       return;
     }
-    if (!isLoading && signedIn.current) {
+    if (isLoading) return;
+    if (signedIn.current) {
       signedIn.current = false;
-      void clearQueryPersistence();
+      dropInviteTokens();
+      if (leaveDeviceSession()) void clearQueryPersistence();
+      else stopQueryPersistence();
+      return;
     }
-  }, [isAuthenticated, isLoading]);
+    if (failed) return;
+    if (endDeviceSession()) {
+      expireDrafts();
+      void clearQueryPersistence();
+    } else {
+      stopQueryPersistence();
+    }
+  }, [isAuthenticated, isLoading, failed]);
 };
 
 /**
@@ -214,11 +245,13 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
     logout: packageLogout,
     isAuthenticated,
     isLoading,
+    error,
     user,
   } = userAuth.useAuth();
 
   useSignedInHint(isAuthenticated, isLoading);
-  useSignedOutPersistenceClear(isAuthenticated, isLoading);
+  useSignedOutPersistenceClear(isAuthenticated, isLoading, error !== null);
+  useDeviceSession(isAuthenticated ? user?.id : undefined);
   useTimezoneCapture(isAuthenticated ? user : null, setUser);
   usePreferenceSync(isAuthenticated ? user : null);
   useThemeSync(isAuthenticated ? user : null, setUser);
@@ -243,7 +276,9 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
       } catch {
         void 0;
       }
-      void clearQueryPersistence();
+      dropInviteTokens();
+      if (leaveDeviceSession()) void clearQueryPersistence();
+      else stopQueryPersistence();
       clearSignedIn();
       void navigate(to, { replace: true });
     },

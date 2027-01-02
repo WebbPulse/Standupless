@@ -49,7 +49,7 @@ HEADING_TEXT = "Standupless"
 HEADING_SIZE = 104
 HEADING_BASELINE = 408
 
-SUBTITLE_TEXT = "An issue tracker for small software teams."
+SUBTITLE_TEXT = "An issue tracker built for coding agents."
 SUBTITLE_SIZE = 34
 SUBTITLE_BASELINE = 471
 

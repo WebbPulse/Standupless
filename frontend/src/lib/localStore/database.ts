@@ -53,12 +53,16 @@ const ReferenceRecordSchema = z.object({
   value: SyncReferenceReadSchema,
 });
 
+const BodyKeySchema = z.object({ key: z.string() });
+
 const MetaRecordSchema = z.object({ key: z.string(), value: z.unknown() });
 
 /** Everything a store database holds, as read when a tab opens it. */
 export interface StoreSnapshot {
   issues: SyncIssue[];
   bodies: BodyEntry[];
+  /** Keys of stored descriptions that do not parse, such as ones written before they named a team. */
+  unreadableBodyKeys: string[];
   reference: SyncReference | null;
   teams: TeamMeta[];
   meta: StoreMeta | null;
@@ -189,6 +193,10 @@ export class LocalDatabase {
     return {
       issues: parseRows(SyncIssueReadSchema, issueRows),
       bodies: parseRows(BodyEntrySchema, bodyRows),
+      unreadableBodyKeys: parseRows(
+        BodyKeySchema,
+        bodyRows.filter((row) => !BodyEntrySchema.safeParse(row).success)
+      ).map((row) => row.key),
       reference:
         parseRows(ReferenceRecordSchema, referenceRows)[0]?.value ?? null,
       teams,

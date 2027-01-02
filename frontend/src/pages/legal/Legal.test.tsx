@@ -126,6 +126,15 @@ describe('Terms', () => {
     ).toHaveAttribute('href', '/privacy');
   });
 
+  it('rules out abuse and says how to report it', () => {
+    renderPage(<Terms />);
+
+    expect(screen.getByText(/harass, threaten or abuse/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/choose Report from its menu, or email/)
+    ).toBeInTheDocument();
+  });
+
   it('states the paid plan terms and links the refund policy', () => {
     renderPage(<Terms />);
 

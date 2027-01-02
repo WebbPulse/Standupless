@@ -42,10 +42,15 @@ export const StoreMetaSchema = z.object({
 /** What the store knows about itself. */
 export type StoreMeta = z.infer<typeof StoreMetaSchema>;
 
-/** One cached issue description, keyed by issue id and the body version it was read at. */
+/**
+ * One cached issue description, keyed by issue id and the body version it was
+ * read at. It names its issue's team itself, so losing the team drops it even
+ * when the issue's row was evicted first.
+ */
 export const BodyEntrySchema = z.object({
   key: z.string().min(1),
   id: z.string().min(1),
+  team_id: z.string().min(1),
   body_version: z.string(),
   body: z.string(),
   last_read_at: z.number(),
@@ -118,6 +123,12 @@ export type StoreMessage = z.infer<typeof StoreMessageSchema>;
 
 /** The message every tab's store closes and forgets itself on, sent on sign out. */
 export const WipeMessageSchema = z.object({ type: z.literal('wipe') });
+
+/** The message the stores it names close and forget themselves on, sent when a workspace is lost. */
+export const DiscardMessageSchema = z.object({
+  type: z.literal('discard'),
+  names: z.array(z.string()),
+});
 
 /** A broadcast channel, narrowed to what the store uses, so tests can pass an in-memory one. */
 export interface ChannelLike {

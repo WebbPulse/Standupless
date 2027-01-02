@@ -5,12 +5,13 @@
  */
 
 import { IDBFactory } from 'fake-indexeddb';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelHub } from '../../test/localStore';
 import { openLocalDatabase } from './database';
 import { LOCAL_STORE_WIPE_CHANNEL, localStoreName } from './names';
 import {
   LOCAL_STORE_REGISTRY_KEY,
+  discardLostWorkspaces,
   discardOtherUsers,
   discardStaleVersions,
   listLocalStores,
@@ -171,6 +172,99 @@ describe('discardOtherUsers', () => {
     expect(await discardOtherUsers(refusing, 'u1')).toEqual([]);
     expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
       JSON.stringify([theirs])
+    );
+  });
+});
+
+describe('a delete a frozen tab holds up', () => {
+  it('keeps only its own name in the index while the others go', async () => {
+    const held = localStoreName('u2', 'w1');
+    const free = localStoreName('u3', 'w1');
+    await create(held);
+    await create(free);
+    registerLocalStore(held);
+    registerLocalStore(free);
+    const frozen = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = factory.open(held);
+      request.onsuccess = () => {
+        resolve(request.result);
+      };
+      request.onerror = () => {
+        reject(request.error ?? new Error('Could not open the database'));
+      };
+    });
+
+    const discarding = discardOtherUsers(factory, 'u1');
+    await vi.waitFor(() => {
+      expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
+        JSON.stringify([held])
+      );
+    });
+
+    frozen.close();
+    expect((await discarding).sort()).toEqual([held, free].sort());
+    expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBeNull();
+  });
+});
+
+describe('discardLostWorkspaces', () => {
+  it('deletes only this person’s databases for workspaces they lost, naming them to every tab', async () => {
+    const lost = localStoreName('u1', 'w2');
+    await create(localStoreName('u1', 'w1'));
+    await create(lost);
+    await create(localStoreName('u2', 'w2'));
+    await create('standupless:u1:w2');
+
+    const deleted = await discardLostWorkspaces('u1', ['w1'], {
+      factory,
+      openChannel: hub.open,
+    });
+
+    expect(deleted).toEqual([lost]);
+    expect(await names()).toEqual(
+      [
+        'standupless:u1:w2',
+        localStoreName('u1', 'w1'),
+        localStoreName('u2', 'w2'),
+      ].sort()
+    );
+    expect(hub.posted).toEqual([
+      {
+        name: LOCAL_STORE_WIPE_CHANNEL,
+        message: { type: 'discard', names: [lost] },
+      },
+    ]);
+  });
+
+  it('deletes all of this person’s databases when no workspace is left', async () => {
+    await create(localStoreName('u1', 'w1'));
+    await create(localStoreName('u1', 'w2'));
+    await create(localStoreName('u2', 'w1'));
+
+    await discardLostWorkspaces('u1', [], { factory, openChannel: hub.open });
+
+    expect(await names()).toEqual([localStoreName('u2', 'w1')]);
+  });
+
+  it('never rejects and keeps a database it could not delete in the index', async () => {
+    const lost = localStoreName('u1', 'w2');
+    registerLocalStore(lost);
+    const refusing = Object.assign(factory, {
+      deleteDatabase: (): IDBOpenDBRequest => {
+        throw new DOMException('refused');
+      },
+    });
+
+    await expect(
+      discardLostWorkspaces('u1', [], {
+        factory: refusing,
+        openChannel: () => {
+          throw new Error('no channels');
+        },
+      })
+    ).resolves.toEqual([]);
+    expect(localStorage.getItem(LOCAL_STORE_REGISTRY_KEY)).toBe(
+      JSON.stringify([lost])
     );
   });
 });

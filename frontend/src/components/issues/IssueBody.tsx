@@ -110,7 +110,7 @@ const StaticBody: React.FC<{
           : undefined
       }
     >
-      <Markdown source={body} className={BODY_CLASS} />
+      <Markdown source={body} className={BODY_CLASS} standIn />
     </div>
   );
 

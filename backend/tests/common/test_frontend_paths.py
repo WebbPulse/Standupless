@@ -28,6 +28,9 @@ API_PREFIX = "/api"
 
 METHODS = ("get", "post", "put", "patch", "delete")
 
+CLIENTS = ("apiClient", "apiHostClient")
+"""The clients a module sends requests through: the data client, and the one held to the API host."""
+
 IDENTITY_PREFIXES = ("/api/auth",)
 """Paths served by the `webbpulse.identity` package rather than by a product domain.
 
@@ -189,14 +192,15 @@ def _first_argument(source: str, start: int) -> str:
 
 
 def _calls(source: str) -> "list[tuple[str, str]]":
-    """Every `apiClient.<method>(<pathExpression>)` in one module, as method and expression.
+    """Every `<client>.<method>(<pathExpression>)` in one module, as method and expression.
 
-    A `conditionalGet(<pathExpression>, ...)` counts as a GET, since it sends its
-    path through `apiClient.get`. The generic type argument and the options
+    Both clients in `CLIENTS` count, since the same backend serves whichever host a
+    call goes to. A `conditionalGet(<pathExpression>, ...)` counts as a GET, since it
+    sends its path through `apiClient.get`. The generic type argument and the options
     argument are both skipped: the path is always the first argument, and only
     its text is needed.
     """
-    pattern = re.compile(r"(?:apiClient\.(" + "|".join(METHODS) + r")|\b" + CONDITIONAL_GET + r")\s*(?:<[^(]*>)?\s*\(")
+    pattern = re.compile(rf"\b(?:(?:{'|'.join(CLIENTS)})\.({'|'.join(METHODS)})|{CONDITIONAL_GET})\s*(?:<[^(]*>)?\s*\(")
     found: list[tuple[str, str]] = []
     for match in pattern.finditer(source):
         argument = _first_argument(source, match.end() - 1)
@@ -244,6 +248,28 @@ def test_the_frontend_api_modules_were_parsed() -> None:
         name for name in _module_sources() if name not in {"identityClient.ts", "bootSession.ts", "authorizerDenial.ts"}
     }
     assert modules == expected, f"no requests parsed out of {sorted(expected - modules)}"
+
+
+@pytest.mark.parametrize("client", CLIENTS)
+def test_a_request_through_either_client_is_parsed(client: str) -> None:
+    """A call is read the same way whichever client sends it, so moving one to the API host keeps it checked.
+
+    Args:
+        client: The client the call goes through.
+    """
+    assert _calls(f"await {client}.post<Started>(startPath(id), body);") == [("POST", "startPath(id)")]
+
+
+def test_the_calls_held_to_the_api_host_are_checked() -> None:
+    """The single sign-on start and the four provider links are among the requests this file checks."""
+    held = {
+        ("sso.ts", "POST", "/api/auth/sso/start"),
+        ("integrations.ts", "GET", "/api/workspaces/{}/github/install-url"),
+        ("integrations.ts", "GET", "/api/workspaces/{}/slack/install-url"),
+        ("integrations.ts", "GET", "/api/workspaces/{}/discord/install-url"),
+        ("integrations.ts", "GET", "/api/workspaces/{}/discord/me/link-url"),
+    }
+    assert held <= set(frontend_requests()), f"not parsed: {sorted(held - set(frontend_requests()))}"
 
 
 def _matches_partly_interpolated(method: str, path: str, served: "set[tuple[str, str]]") -> bool:

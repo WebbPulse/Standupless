@@ -65,7 +65,7 @@ locals {
     }
     discussion = {
       secrets     = true
-      ses         = false
+      ses         = true
       memory      = 512
       tables      = ["comments", "reactions", "attachments", "subscriptions", "activity", "rate-limits"]
       read_tables = ["memberships", "workspaces", "users", "teams", "issues", "api-keys", "planning"]
@@ -308,30 +308,37 @@ locals {
     ])
   }
 
+  lambda_domain_hosts_derived = local.custom_domain && var.domain_name == "standupless.dev"
+
   lambda_domain_environment = {
     for name, domain in local.lambda_domain_catalog : name => merge(
       {
-        DEBUG                 = "false"
         APP_ENVIRONMENT       = var.environment
         DYNAMODB_TABLE_PREFIX = local.prefix
         RESOURCE_PREFIX       = local.prefix
 
-        RATE_LIMITS_TABLE = module.dynamodb.table_names["rate-limits"]
+        RATE_LIMITS_TABLE            = module.dynamodb.table_names["rate-limits"]
+        PERSONAL_REQUEST_CAP_ENABLED = tostring(var.personal_request_cap_enabled)
 
-        FRONTEND_URL    = local.frontend_url
-        API_URL         = local.api_url
-        ALLOWED_ORIGINS = local.allowed_origins
+        FRONTEND_URL = local.frontend_url
 
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "https://xray.${var.aws_region}.amazonaws.com/v1/traces"
 
         IDENTITY_ISSUER   = local.identity_issuer
         IDENTITY_AUDIENCE = local.identity_audience
-        IDENTITY_JWKS_URL = "${local.identity_issuer}/.well-known/jwks.json"
 
         BILLING_ENABLED          = tostring(var.billing_enabled)
+        BILLING_PRO_ENABLED      = tostring(var.billing_pro_enabled)
         PLAN_LIMIT_E2E_EXEMPTION = tostring(var.plan_limit_e2e_exemption_enabled)
       },
+      local.lambda_domain_hosts_derived ? {} : {
+        API_URL         = local.api_url
+        ALLOWED_ORIGINS = local.allowed_origins
+      },
       domain.secrets ? { APP_SECRETS_ARN = module.app_secrets.arns["app"] } : {},
+      local.same_origin_api && contains(["identity", "workspaces", "views", "discussion", "admin", "integrations"], name) ? {
+        ORIGIN_VERIFY_HEADER = local.origin_verify_header
+      } : {},
       name == "workspaces" ? {
         BILLING_BUSINESS_ENABLED = tostring(var.billing_business_enabled)
         IDENTITY_E2E_USER_IDS    = jsonencode(var.identity_e2e_user_ids)
@@ -415,22 +422,7 @@ locals {
       } : {},
 
       name == "identity" ? merge({
-        IDENTITY_ENVIRONMENT       = var.environment
-        IDENTITY_PRODUCT_NAME      = "Standupless"
-        IDENTITY_RP_NAME           = "Standupless"
-        IDENTITY_SUPPORT_EMAIL     = "support@${local.active_domain}"
-        IDENTITY_FRONTEND_BASE_URL = local.frontend_url
-        IDENTITY_MCP_LOGIN_URL     = "${local.frontend_url}/login"
-
-        IDENTITY_MCP_INCLUDE_GRANTED_SCOPES = "true"
-
-        IDENTITY_EMAIL_FROM            = local.email_from
-        IDENTITY_SES_CONFIGURATION_SET = module.ses.configuration_set_name
-
-        IDENTITY_REGISTRATION_ENABLED    = "true"
-        IDENTITY_REGISTRATION_ATTRIBUTES = jsonencode(["display_name"])
-
-        IDENTITY_TOTP_CIPHER = "secret"
+        IDENTITY_ENVIRONMENT = var.environment
 
         IDENTITY_EPHEMERAL_USERS_ENABLED = tostring(var.ephemeral_users_enabled)
 
@@ -438,19 +430,18 @@ locals {
         IDENTITY_PASSKEYS_PASSWORDLESS  = tostring(var.passkeys_passwordless)
         IDENTITY_PASSKEYS_SECOND_FACTOR = tostring(var.passkeys_second_factor)
 
-        IDENTITY_WEBAUTHN_ORIGINS = local.identity_webauthn_origins
-
-        IDENTITY_OAUTH_REDIRECT_URIS = local.identity_oauth_redirect_uris
-        IDENTITY_GOOGLE_CLIENT_ID    = var.oauth_google_client_id
-        IDENTITY_GITHUB_CLIENT_ID    = var.oauth_github_client_id
-        IDENTITY_APPLE_CLIENT_ID     = var.oauth_apple_client_id
-        IDENTITY_APPLE_TEAM_ID       = var.oauth_apple_team_id
-        IDENTITY_APPLE_KEY_ID        = var.oauth_apple_key_id
+        IDENTITY_GOOGLE_CLIENT_ID = var.oauth_google_client_id
+        IDENTITY_GITHUB_CLIENT_ID = var.oauth_github_client_id
+        IDENTITY_APPLE_CLIENT_ID  = var.oauth_apple_client_id
+        IDENTITY_APPLE_TEAM_ID    = var.oauth_apple_team_id
+        IDENTITY_APPLE_KEY_ID     = var.oauth_apple_key_id
 
         IDENTITY_DESKTOP_HANDOFF_SCHEMES = jsonencode(var.desktop_handoff_schemes)
 
         IDENTITY_E2E_USER_IDS = jsonencode(var.identity_e2e_user_ids)
         },
+
+        local.lambda_domain_hosts_derived ? {} : { IDENTITY_SUPPORT_EMAIL = "support@${local.active_domain}" },
 
       module.identity.identity_environment) : {},
 
@@ -618,8 +609,9 @@ locals {
         })
         } : name == "integrations-stream-consumer" && local.integrations_stream_enabled ? {
         issues = merge(local.lambda_domain_stream_defaults, {
-          stream_arn      = module.dynamodb.stream_arns["issues"]
-          filter_patterns = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          stream_arn                         = module.dynamodb.stream_arns["issues"]
+          filter_patterns                    = [jsonencode({ eventName = ["INSERT", "MODIFY", "REMOVE"] })]
+          maximum_batching_window_in_seconds = 0
         })
         comments = merge(local.lambda_domain_stream_defaults, {
           stream_arn      = module.dynamodb.stream_arns["comments"]
@@ -687,7 +679,7 @@ module "lambda_domain" {
   for_each = local.lambda_domains
 
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/lambda-function"
-  version = "2.89.0"
+  version = "2.110.0"
 
   function_name = "${local.prefix}-${each.key}"
   role_name     = "${local.prefix}-lambda-${each.key}"
@@ -714,10 +706,15 @@ module "lambda_domain" {
   dynamodb_stream_event_sources = {
     for key, source in local.lambda_domain_stream_sources[each.key] : key => merge(source, {
       on_failure_destination_arn = aws_sqs_queue.stream_failures[each.key].arn
+      function_name              = lookup(local.backend_event_source_targets, each.key, null)
     })
   }
 
-  sqs_event_sources = local.lambda_domain_sqs_sources[each.key]
+  sqs_event_sources = {
+    for key, source in local.lambda_domain_sqs_sources[each.key] : key => merge(source, {
+      function_name = lookup(local.backend_event_source_targets, each.key, null)
+    })
+  }
 
   log_retention_days           = 7
   log_format                   = "JSON"
@@ -760,6 +757,26 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Effect   = "Allow"
           Action   = local.dynamodb_domain_read_actions
           Resource = local.lambda_domain_read_arns[each.key]
+        },
+      ] : [],
+      contains(local.identity_session_reader_domains, each.key) ? [
+        {
+          Sid      = "ReadSessionsBeforeAPush"
+          Effect   = "Allow"
+          Action   = local.identity_session_read_actions
+          Resource = local.identity_session_read_arns
+        },
+      ] : [],
+      contains(local.identity_session_ender_domains, each.key) ? [
+        {
+          Sid      = "RemovePhonesOfEndedSessions"
+          Effect   = "Allow"
+          Action   = ["dynamodb:DeleteItem", "dynamodb:Query"]
+          Resource = [module.dynamodb.table_arns["inbox"]]
+          Condition = {
+            "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["pushdevice#*"] }
+            Null                      = { "dynamodb:LeadingKeys" = "false" }
+          }
         },
       ] : [],
       each.key == "admin" ? [

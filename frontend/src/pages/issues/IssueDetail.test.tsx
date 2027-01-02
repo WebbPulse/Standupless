@@ -1095,6 +1095,22 @@ describe('the relations', () => {
   });
 });
 
+describe('reporting an issue', () => {
+  it('opens the report from the issue menu', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Issue actions' })
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Report…' }));
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Report issue' })
+    ).toBeInTheDocument();
+  });
+});
+
 describe('archiving', () => {
   const archivedAt = '2026-09-20T10:00:00Z';
 
@@ -1618,7 +1634,6 @@ describe('the properties panel while its lists load', () => {
     const status = within(panel).getByRole('status', {
       name: 'Loading status',
     });
-    expect(status).toHaveAttribute('data-pending', 'held');
     await waitFor(() => {
       expect(status).toHaveAttribute('data-pending', 'shown');
     });

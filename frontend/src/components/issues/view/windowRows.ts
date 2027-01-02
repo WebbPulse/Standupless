@@ -12,6 +12,7 @@
  */
 
 import {
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -21,9 +22,17 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { RowFocusContext } from './IssueViewContext';
+import { whenIdle } from './progressiveRender';
 
 /** How many rows past each edge of the viewport a window draws. */
 export const WINDOW_OVERSCAN_ROWS = 20;
+
+/**
+ * How many rows past each edge a list draws until its first paint, and how
+ * many it draws before it is measured. Rows out of sight hold that paint up,
+ * so the rest of the overscan follows it.
+ */
+export const FIRST_PAINT_OVERSCAN_ROWS = 4;
 
 /** The row height to assume where the `--spacing-row` token cannot be read. */
 const FALLBACK_ROW_HEIGHT = 36;
@@ -73,19 +82,20 @@ export const rowWindow = (place: WindowPlace): RowRange => {
 };
 
 /**
- * The pieces a windowed list draws: the window's rows, the pinned row on its
- * own when it falls outside the window, and gaps for every row between.
+ * The pieces a windowed list draws: the window's rows, each pinned row that
+ * falls outside the window, and gaps for every row between.
  *
  * @param range - The window, or null to draw every row; a window reaching
  *   past the rows held is cut to them.
  * @param count - How many rows the list holds.
- * @param pinned - A row to draw wherever it falls, or null.
+ * @param pins - Rows to draw wherever they fall; an index the list does not
+ *   hold is ignored.
  * @returns The pieces in order, covering every row once.
  */
-export const windowPieces = (
+export const windowPiecesWith = (
   range: RowRange | null,
   count: number,
-  pinned: number | null
+  pins: readonly number[]
 ): WindowPiece[] => {
   if (range === null)
     return count > 0 ? [{ kind: 'rows', start: 0, end: count }] : [];
@@ -93,15 +103,12 @@ export const windowPieces = (
   const end = Math.min(range.end, count);
   const runs: RowRange[] = [];
   if (end > start) runs.push({ start, end });
-  if (
-    pinned !== null &&
-    pinned >= 0 &&
-    pinned < count &&
-    (pinned < start || pinned >= end)
-  ) {
-    runs.push({ start: pinned, end: pinned + 1 });
-    runs.sort((a, b) => a.start - b.start);
+  for (const pin of new Set(pins)) {
+    if (pin >= 0 && pin < count && (pin < start || pin >= end)) {
+      runs.push({ start: pin, end: pin + 1 });
+    }
   }
+  runs.sort((a, b) => a.start - b.start);
   const pieces: WindowPiece[] = [];
   let at = 0;
   for (const run of runs) {
@@ -112,6 +119,21 @@ export const windowPieces = (
   if (count > at) pieces.push({ kind: 'gap', rows: count - at });
   return pieces;
 };
+
+/**
+ * The pieces a windowed list draws with at most one pinned row.
+ *
+ * @param range - The window, or null to draw every row.
+ * @param count - How many rows the list holds.
+ * @param pinned - A row to draw wherever it falls, or null.
+ * @returns The pieces in order, covering every row once.
+ */
+export const windowPieces = (
+  range: RowRange | null,
+  count: number,
+  pinned: number | null
+): WindowPiece[] =>
+  windowPiecesWith(range, count, pinned === null ? [] : [pinned]);
 
 /**
  * One list row's height in pixels, from the `--spacing-row` token in force on
@@ -139,9 +161,14 @@ export interface RowWindow {
 
 /**
  * Tracks which of a list's rows are near the viewport, measuring again on
- * every scroll of any scroller and every resize, at most once a frame. Draws
- * every row until the list has been measured a frame after it mounts, while
- * windowing is off, and where the page has no layout to measure.
+ * every scroll of any scroller and every resize, at most once a frame. The
+ * first measurement runs before the list is painted, and until it has run only
+ * the first rows are drawn, so regrouping a long list never builds every row.
+ * A list starts with a small overscan and widens to the full one when the
+ * browser is idle after the first paint, or on the first scroll or resize if
+ * that is sooner. Once widened it stays wide, whatever the count does.
+ * Draws every row while windowing is off and where the page has no layout to
+ * measure.
  *
  * @param count - How many rows the list holds.
  * @param enabled - False to draw every row, as during a drag.
@@ -149,7 +176,8 @@ export interface RowWindow {
  */
 export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
   const [node, setNode] = useState<HTMLElement | null>(null);
-  const [range, setRange] = useState<RowRange | null>(null);
+  const [range, setRange] = useState<RowRange | null | undefined>(undefined);
+  const widened = useRef(false);
   const ref = useCallback((next: HTMLElement | null) => {
     setNode(next);
   }, []);
@@ -169,18 +197,29 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
         rowHeight: rowHeightOf(node),
         viewportHeight: window.innerHeight,
         count,
-        overscan: WINDOW_OVERSCAN_ROWS,
+        overscan: widened.current
+          ? WINDOW_OVERSCAN_ROWS
+          : FIRST_PAINT_OVERSCAN_ROWS,
       });
       setRange((held) =>
-        held !== null && held.start === next.start && held.end === next.end
-          ? held
-          : next
+        held?.start === next.start && held.end === next.end ? held : next
       );
     };
     const schedule = (): void => {
+      widened.current = true;
       if (frame === 0) frame = requestAnimationFrame(measure);
     };
-    schedule();
+    // eslint-disable-next-line react-x/set-state-in-effect -- the list must be measured before it is painted, and only a layout effect can
+    measure();
+    let cancelIdle = (): void => undefined;
+    const paint = widened.current
+      ? 0
+      : requestAnimationFrame(() => {
+          cancelIdle = whenIdle(() => {
+            widened.current = true;
+            startTransition(measure);
+          });
+        });
     window.addEventListener('scroll', schedule, {
       capture: true,
       passive: true,
@@ -188,12 +227,18 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
     window.addEventListener('resize', schedule);
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
+      if (paint !== 0) cancelAnimationFrame(paint);
+      cancelIdle();
       window.removeEventListener('scroll', schedule, { capture: true });
       window.removeEventListener('resize', schedule);
     };
   }, [node, enabled, count]);
 
-  return { ref, range: enabled ? range : null, node };
+  const drawn =
+    range === undefined
+      ? { start: 0, end: Math.min(count, FIRST_PAINT_OVERSCAN_ROWS) }
+      : range;
+  return { ref, range: enabled ? drawn : null, node };
 };
 
 /** A subscription for a view with no focus store, which never changes. */
@@ -296,10 +341,11 @@ const scrollerOf = (node: HTMLElement): Element => {
   return document.scrollingElement ?? document.documentElement;
 };
 
-/** A row the reader can see, and where its top sat. */
+/** A row the reader can see, where its top sat, and how far down the list was scrolled. */
 interface Anchor {
   id: string;
   top: number;
+  scrollTop: number;
 }
 
 /**
@@ -318,10 +364,26 @@ const anchorIn = (node: HTMLElement, scroller: Element): Anchor | null => {
     const rect = row.getBoundingClientRect();
     if (rect.bottom > edge) {
       const id = row.dataset['rowId'];
-      return id === undefined ? null : { id, top: rect.top };
+      return id === undefined
+        ? null
+        : { id, top: rect.top, scrollTop: scroller.scrollTop };
     }
   }
   return null;
+};
+
+/**
+ * How far the reader has scrolled since a row was remembered. A list that
+ * shrank to less than where they were is pulled up by the browser, which is
+ * not their scrolling and counts for nothing.
+ *
+ * @param scroller - What scrolls the list.
+ * @param from - How far down it was scrolled then.
+ * @returns The distance in pixels, negative for upwards.
+ */
+const scrolledSince = (scroller: Element, from: number): number => {
+  const end = scroller.scrollHeight - scroller.clientHeight;
+  return scroller.scrollTop - Math.min(from, end);
 };
 
 /**
@@ -332,7 +394,10 @@ const anchorIn = (node: HTMLElement, scroller: Element): Anchor | null => {
  * folding a group, moves nothing, so what they clicked stays under the pointer.
  *
  * The row is remembered again on every scroll and whenever rows are drawn or
- * dropped, since a long jump lands where no row is drawn yet.
+ * dropped, since a long jump lands where no row is drawn yet. Rows can also
+ * land between a scroll and the frame that reports it, so the distance scrolled
+ * since then is left out, or the reader would be carried back to where they
+ * were.
  *
  * A list at its very top stays there, as with the browser's own anchoring.
  * Groups are read separately, so on opening a lower group can land first and
@@ -389,7 +454,11 @@ export const useScrollAnchor = (
         `[data-row-id="${CSS.escape(last.id)}"]`
       );
       const moved =
-        row === null ? 0 : row.getBoundingClientRect().top - last.top;
+        row === null
+          ? 0
+          : row.getBoundingClientRect().top -
+            last.top +
+            scrolledSince(scroller, last.scrollTop);
       if (Math.abs(moved) >= 1 && 'scrollBy' in scroller) {
         scroller.scrollBy(0, moved);
       }

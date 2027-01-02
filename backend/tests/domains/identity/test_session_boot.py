@@ -115,6 +115,7 @@ def test_a_suspended_membership_is_left_out(boot_hooks: StanduplessIdentityHooks
         {"require_two_factor": True},
         {"require_two_factor": False, "require_sso": True},
         {"require_two_factor": False, "allowed_methods": ["password"]},
+        {"require_two_factor": False, "allowed_methods": ["password", "google", "github", "passkey"]},
     ],
 )
 def test_a_session_dependent_policy_leaves_the_list_out(
@@ -126,6 +127,22 @@ def test_a_session_dependent_policy_leaves_the_list_out(
     assert payload is not None
     assert "boot" not in payload
     assert isinstance(payload.get("user"), dict)
+
+
+@pytest.mark.usefixtures("estate")
+def test_a_policy_open_before_apple_keeps_the_list(boot_hooks: StanduplessIdentityHooks, repositories: Any) -> None:
+    """A row saved before Apple could be named, listing every method of its time, still admits every session."""
+    repositories.memberships._repository.put(
+        {
+            "workspace_id": SHARED,
+            "member_key": "policy#auth",
+            "require_two_factor": False,
+            "allowed_methods": ["password", "google", "github", "passkey"],
+        }
+    )
+    payload = boot_hooks.session_payload(_row(repositories, MEMBER))
+    assert payload is not None
+    assert SHARED in _workspace_ids(payload)
 
 
 @pytest.mark.usefixtures("estate")

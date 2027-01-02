@@ -18,6 +18,7 @@ from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.slack import SlackInstallation, slack_install_key
 from app.domains.integrations.chat.destinations import turn_off
 from app.domains.integrations.install_admin import NOT_ADMIN, is_current_admin
+from app.domains.integrations.install_revoke import revoke_refused
 from app.domains.integrations.slack import api
 from app.domains.integrations.slack.tokens import TokenKeyMissing, open_token, sealed_fields
 
@@ -47,17 +48,65 @@ class BotUnavailable(Exception):
     """The workspace has no installation, or its token will not open."""
 
 
+def _slack_team_id(answer: Mapping[str, Any]) -> str:
+    """The Slack team an `oauth.v2.access` answer names, or `""`."""
+    team = answer.get("team") or {}
+    return str(team.get("id", "") if isinstance(team, Mapping) else "")
+
+
+def _serves_install(repositories: Repositories, workspace_id: str, slack_team_id: str) -> bool:
+    """Whether a stored installation, this workspace's or another's, already uses the Slack team's bot."""
+    if not slack_team_id:
+        return False
+    store = repositories.github.slack
+    current = store.get(workspace_id)
+    if current is not None and current.slack_team_id == slack_team_id:
+        return True
+    return bool(store.bound_workspace(slack_team_id))
+
+
+def _revoke_exchanged(repositories: Repositories, workspace_id: str, answer: Mapping[str, Any]) -> None:
+    """Revoke the token of a refused install, unless a stored installation depends on the same bot.
+
+    A Slack team has one bot for the App, and `auth.revoke` deactivates it and takes
+    it out of its channels, so revoking for a team that is already connected would
+    break that connection.
+    """
+    token = str(answer.get("access_token", "") or "")
+    if not token:
+        return
+    if _serves_install(repositories, workspace_id, _slack_team_id(answer)):
+        _log.info(
+            "Kept the token of a refused install, because the Slack team is already connected.",
+            extra={"event": "integrations.slack.refused_install_revoke_skipped"},
+        )
+        return
+    if not api.call("auth.revoke", token).get("revoked"):
+        raise api.SlackError("not_revoked")
+
+
 def bind(repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]) -> SlackInstallation:
     """Record the `oauth.v2.access` answer as this workspace's installation, or `InstallRejected`.
 
     The person must be an admin of the workspace now, not only when the install started.
+    Any failure revokes the exchanged token before it is raised, unless the Slack team
+    is already connected.
     """
+    try:
+        return _bind(repositories, workspace_id, user_id, answer)
+    except Exception:
+        revoke_refused("slack", lambda: _revoke_exchanged(repositories, workspace_id, answer))
+        raise
+
+
+def _bind(repositories: Repositories, workspace_id: str, user_id: str, answer: Mapping[str, Any]) -> SlackInstallation:
+    """Check and store one exchanged answer, or `InstallRejected`."""
     if not is_current_admin(repositories, workspace_id, user_id):
         raise InstallRejected(NOT_ADMIN)
     if answer.get("is_enterprise_install"):
         raise InstallRejected("enterprise_unsupported")
     team = answer.get("team") or {}
-    slack_team_id = str(team.get("id", "") if isinstance(team, Mapping) else "")
+    slack_team_id = _slack_team_id(answer)
     token = str(answer.get("access_token", ""))
     if not slack_team_id or not token or answer.get("token_type", "bot") != "bot":
         raise InstallRejected("error")

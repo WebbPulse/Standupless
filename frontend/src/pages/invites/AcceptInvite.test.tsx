@@ -11,6 +11,7 @@ import { ApiError } from '@webbpulse/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextType } from '../../contexts/AuthContextDefinition';
 import type { MemberRead, UserRead, WorkspaceRead } from '../../types/Api';
+import { keptInviteToken } from '../../lib/inviteToken';
 import AcceptInvite from './AcceptInvite';
 
 const listWorkspaces = vi.fn<() => Promise<WorkspaceRead[]>>();
@@ -98,6 +99,34 @@ const LoginProbe = () => {
   return <p>{`login ${location.search}`}</p>;
 };
 
+/**
+ * A refusal the API answers with this status and code.
+ *
+ * @param status - The HTTP status.
+ * @param code - The envelope's error code.
+ * @returns The error the client throws for it.
+ */
+const refusal = (status: number, code: string): ApiError =>
+  new ApiError({
+    status,
+    statusText: 'Refused',
+    body: {
+      success: false,
+      status,
+      message: 'Refused.',
+      request_id: 'req-2',
+      error_code: code,
+    },
+    url: '/api/invites/accept',
+    method: 'POST',
+  });
+
+/** Shows the address the router holds, so a rewrite can be asserted. */
+const AddressProbe = () => {
+  const { pathname, search, hash } = useLocation();
+  return <p data-testid="address">{`${pathname}${search}${hash}`}</p>;
+};
+
 /** Mounts the page at `path` with a login route to be redirected onto. */
 const renderPage = (path: string) =>
   render(
@@ -106,6 +135,7 @@ const renderPage = (path: string) =>
         <Route path="/invites/accept" element={<AcceptInvite />} />
         <Route path="/login" element={<LoginProbe />} />
       </Routes>
+      <AddressProbe />
     </MemoryRouter>
   );
 
@@ -274,5 +304,47 @@ describe('AcceptInvite', () => {
     expect(
       screen.queryByText('Confirm your email address first.')
     ).not.toBeInTheDocument();
+    expect(keptInviteToken('invite')).toBe('tok-abc');
   });
+
+  it.each([
+    { label: 'the fragment', address: '/invites/accept#token=tok-abc' },
+    { label: 'the query', address: '/invites/accept?token=tok-abc' },
+  ])('takes the token out of the address from $label', ({ address }) => {
+    useAuthMock.mockReturnValue(session({ isLoading: true }));
+    renderPage(address);
+
+    expect(screen.getByTestId('address').textContent).toBe('/invites/accept');
+    expect(keptInviteToken('invite')).toBe('tok-abc');
+  });
+
+  it('asks the browser to send no referrer', () => {
+    useAuthMock.mockReturnValue(session({ isLoading: true }));
+    renderPage('/invites/accept#token=tok-abc');
+
+    expect(
+      document.querySelector('meta[name="referrer"]')?.getAttribute('content')
+    ).toBe('no-referrer');
+  });
+
+  it.each([
+    { status: 400, code: 'INVALID_INVITE', kept: null },
+    { status: 403, code: 'INVITE_EMAIL_MISMATCH', kept: null },
+    { status: 422, code: 'VALIDATION_ERROR', kept: null },
+    { status: 403, code: 'PLAN_LIMIT_REACHED', kept: 'tok-abc' },
+    { status: 503, code: 'UNAVAILABLE', kept: 'tok-abc' },
+  ])(
+    'holds $kept after an accept refused with $code',
+    async ({ status, code, kept }) => {
+      useAuthMock.mockReturnValue(
+        session({ isAuthenticated: true, user: VERIFIED })
+      );
+      listWorkspaces.mockResolvedValue([]);
+      acceptInvite.mockRejectedValue(refusal(status, code));
+      renderPage('/invites/accept#token=tok-abc');
+
+      await screen.findByText('Refused.');
+      expect(keptInviteToken('invite')).toBe(kept);
+    }
+  );
 });

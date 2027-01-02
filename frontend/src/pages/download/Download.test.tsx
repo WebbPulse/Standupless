@@ -1,7 +1,7 @@
 /**
  * The download page links every build on the `desktop-latest` release, treats
- * the macOS app as the signed and notarized app it is, and keeps the Windows
- * SmartScreen steps while the Windows installer stays unsigned.
+ * the macOS app as the signed and notarized app it is, and says the Windows
+ * installer is signed through Azure Trusted Signing.
  */
 
 import { render, screen, within } from '@testing-library/react';
@@ -79,17 +79,34 @@ describe('Download', () => {
     }
   });
 
-  it('keeps the Windows SmartScreen steps', () => {
+  it('says the Windows installer is signed', () => {
     renderPage();
 
     const section = firstLaunch();
     expect(
       within(section).getByText(
-        'Run the installer. SmartScreen says it protected your PC.'
+        /Windows installer is signed through Azure Trusted Signing/
       )
     ).toBeInTheDocument();
     expect(
-      within(section).getByText('Choose More info, then Run anyway.')
+      within(section).getByText(
+        'SmartScreen may still warn for a while, until the signing certificate builds reputation.'
+      )
     ).toBeInTheDocument();
+  });
+
+  it('gives no SmartScreen workaround for Windows', () => {
+    renderPage();
+
+    const text = document.body.textContent ?? '';
+    for (const workaround of [
+      'Run anyway',
+      'More info',
+      'not signed yet',
+      'unsigned',
+      'protected your PC',
+    ]) {
+      expect(text).not.toContain(workaround);
+    }
   });
 });

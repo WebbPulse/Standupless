@@ -12,6 +12,11 @@ Priority tab alone while the priority inbox is on. A snoozed row is not unread u
 its time comes, and nothing runs at that moment, so it raises the badge at the next
 send rather than on the dot.
 
+A phone hears only while the session that registered it is signed in, and that is read
+before every send rather than trusted to whatever ended the session. A phone whose
+session is over is removed, and one whose session cannot be read is skipped. Someone
+suspended from a workspace hears nothing from it.
+
 Nothing here may fail the work that called it, so every entry point swallows and
 logs, and the log carries no token.
 """
@@ -19,10 +24,12 @@ logs, and the log carries no token.
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from urllib.parse import quote
 
 from app.common.api.dependencies.repositories import Repositories
 from app.common.core.config import settings
+from app.common.db.dynamo.base import utc_now
 from app.common.db.dynamo.inbox import Notification
 from app.common.db.dynamo.push_devices import PushDevice
 from app.common.db.dynamo.users import User
@@ -30,6 +37,7 @@ from app.common.inbox import INBOX_KINDS
 from app.common.inbox_summary import notification_summary
 from app.common.notification_pause import bypasses_hold, held_until
 from app.common.push_senders import PushAlert, PushMessage, PushOutcome, sender_for
+from app.common.sessions import SessionState, session_state
 
 _log = logging.getLogger(__name__)
 
@@ -39,25 +47,58 @@ TITLE_LIMIT = 120
 BODY_LIMIT = 240
 """The most body text an alert carries."""
 
+SESSION_SETTLE = timedelta(minutes=10)
+"""How long a registration may name a session that cannot be found yet before it is removed."""
+
 
 def _clip(text: str, limit: int) -> str:
     """`text` shortened to `limit` characters."""
     return text if len(text) <= limit else f"{text[: limit - 3].rstrip()}..."
 
 
+def _live_devices(repositories: Repositories, user: User) -> list[PushDevice]:
+    """The devices a person may hear on now, removing those whose session is over.
+
+    A read that fails raises, so the caller sends nothing rather than guessing.
+    """
+    store = repositories.inbox.push_devices
+    states: dict[str, SessionState] = {}
+    live: list[PushDevice] = []
+    for device in store.for_user(user.id):
+        if user.disabled or not device.session_id:
+            store.remove_ended(device)
+            continue
+        if device.session_id not in states:
+            states[device.session_id] = session_state(user.id, device.session_id)
+        state = states[device.session_id]
+        if state is SessionState.LIVE:
+            live.append(device)
+        elif state is SessionState.ENDED or device.registered_at + SESSION_SETTLE < utc_now():
+            store.remove_ended(device)
+    return live
+
+
+def _is_active_member(repositories: Repositories, workspace_id: str, user_id: str) -> bool:
+    """Whether someone belongs to a workspace and is not suspended from it."""
+    membership = repositories.memberships.get(workspace_id, user_id)
+    return membership is not None and not membership.is_suspended
+
+
 def wants_push(repositories: Repositories, recipient: User | None, kind: str) -> bool:
-    """Whether this person could get an alert for one kind: the switch is on and a device is registered."""
+    """Whether this person could get an alert for one kind: the switch is on and a signed in device is registered."""
     if recipient is None or not recipient.wants_notification(kind, "push"):
         return False
     try:
-        return bool(repositories.inbox.push_devices.for_user(recipient.id))
+        return bool(_live_devices(repositories, recipient))
     except Exception as exc:
         _log.warning("Could not read push devices", extra={"error_type": type(exc).__name__})
         return False
 
 
 def _workspace_badge(repositories: Repositories, workspace_id: str, user: User) -> int:
-    """One workspace's contribution to the badge, the number its sidebar shows."""
+    """One workspace's contribution to the badge, the number its sidebar shows, or none once suspended."""
+    if not _is_active_member(repositories, workspace_id, user.id):
+        return 0
     if not user.priority_inbox:
         return repositories.inbox.unread_count(workspace_id, user.id)
     priority = frozenset(kind for kind in INBOX_KINDS if user.is_priority(kind))
@@ -104,10 +145,10 @@ def _send(repositories: Repositories, device: PushDevice, message: PushMessage) 
 def _deliver(repositories: Repositories, row: Notification, recipient: User | None, urgent: bool) -> None:
     """Send one row to each of its recipient's devices, as an alert or as a badge alone."""
     user = recipient if recipient is not None else repositories.users.get(row.recipient_id)
-    if user is None or user.disabled:
+    if user is None:
         return
-    devices = repositories.inbox.push_devices.for_user(user.id)
-    if not devices:
+    devices = _live_devices(repositories, user)
+    if not devices or not _is_active_member(repositories, row.workspace_id, user.id):
         return
     held = held_until(user) is not None and not bypasses_hold(user, row.kind, urgent)
     shows = user.wants_notification(row.kind, "push") and not held
@@ -153,12 +194,12 @@ def sync_push_badge(repositories: Repositories, user_id: str) -> None:
     someone with no device, which is everyone outside the mobile app.
     """
     try:
-        devices = repositories.inbox.push_devices.for_user(user_id)
-        if not devices:
+        if not repositories.inbox.push_devices.for_user(user_id):
             return
         user = repositories.users.get(user_id)
         if user is None:
             return
+        devices = _live_devices(repositories, user)
         counts: dict[str, int] = {}
         for device in devices:
             _send(repositories, device, PushMessage(badge=_badge(repositories, device, user, counts)))

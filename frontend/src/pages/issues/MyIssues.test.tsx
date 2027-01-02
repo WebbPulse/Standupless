@@ -11,6 +11,7 @@
  */
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -19,6 +20,7 @@ import {
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { waitForListEndTrigger } from '@webbpulse/api-client/testing';
+import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderedIssueRead } from '../../api/issues';
@@ -29,6 +31,7 @@ import {
   CreateIssueContext,
   type CreateIssueState,
 } from '../../hooks/useCreateIssue';
+import type { MemberActivity } from '../../hooks/useMemberActivity';
 import type {
   IssueListRead,
   MemberActivityListRead,
@@ -52,6 +55,21 @@ vi.mock('../../api/members', () => ({
   listMemberActivity: vi.fn(),
   listMemberIssues: (_w: string, userId: string) => listMemberIssues(userId),
 }));
+
+/** Stands in for the feed of touched issues in the one test that sets it. */
+const touchedFeed = vi.hoisted<{ hook: (() => MemberActivity) | null }>(() => ({
+  hook: null,
+}));
+
+vi.mock('../../hooks/useMemberActivity', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('../../hooks/useMemberActivity')>();
+  return {
+    ...original,
+    useTouchedIssues: (workspaceId: string, userId: string): MemberActivity =>
+      (touchedFeed.hook ?? original.useTouchedIssues)(workspaceId, userId),
+  };
+});
 
 const listIssues =
   vi.fn<(query: Record<string, unknown>) => Promise<IssueListRead>>();
@@ -312,7 +330,15 @@ const rowIds = (): string[] =>
     (node) => node.getAttribute('data-row-id') ?? ''
   );
 
+/** Lets every read and redraw that is still to come happen. */
+const settle = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 50));
+  });
+};
+
 afterEach(() => {
+  touchedFeed.hook = null;
   vi.unstubAllGlobals();
 });
 
@@ -606,6 +632,82 @@ describe('my issues', () => {
     await waitFor(() => {
       expect(listMemberIssues).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('reads every activity page while the pager stays on screen', async () => {
+    installFakeIntersectionObserver();
+    const [first, second] = myActivity.activity;
+    if (first === undefined || second === undefined)
+      throw new Error('The activity fixture needs two rows.');
+    listMemberIssues
+      .mockResolvedValueOnce({ activity: [first], next_cursor: 'cur-2' })
+      .mockResolvedValueOnce({ activity: [second], next_cursor: 'cur-3' })
+      .mockResolvedValueOnce({ activity: [], next_cursor: null });
+    renderPage('/w/mine/issues?tab=activity');
+
+    await waitFor(() => {
+      expect(rowIds()).toHaveLength(1);
+    });
+    await reachListEnd();
+    await waitFor(() => {
+      expect(listMemberIssues).toHaveBeenCalledTimes(3);
+    });
+    await settle();
+    expect(listMemberIssues).toHaveBeenCalledTimes(3);
+    expect(rowIds()).toHaveLength(2);
+  });
+
+  it('reads on when an activity page lands before its wait is drawn', async () => {
+    installFakeIntersectionObserver();
+    const onRead = vi.fn();
+    /** Three pages, the last one empty, whose reads start and end in one draw. */
+    const useQuickFeed = (): MemberActivity => {
+      const [pages, setPages] = useState(1);
+      const [isPaging, setIsPaging] = useState(false);
+      return {
+        activity: myActivity.activity.slice(0, pages),
+        isLoading: false,
+        error: null,
+        isPaging,
+        hasMore: pages < 3,
+        loadMore: () => {
+          onRead();
+          setIsPaging(true);
+          setPages((loaded) => loaded + 1);
+          setIsPaging(false);
+        },
+        pageError: null,
+      };
+    };
+    touchedFeed.hook = useQuickFeed;
+    renderPage('/w/mine/issues?tab=activity');
+
+    await waitFor(() => {
+      expect(rowIds()).toHaveLength(1);
+    });
+    await reachListEnd();
+    await settle();
+    expect(onRead).toHaveBeenCalledTimes(2);
+    expect(rowIds()).toHaveLength(2);
+  });
+
+  it('does not ask again by itself after a later activity page fails', async () => {
+    installFakeIntersectionObserver();
+    listMemberIssues
+      .mockResolvedValueOnce({ ...myActivity, next_cursor: 'cur-2' })
+      .mockRejectedValue(new Error('Offline'));
+    renderPage('/w/mine/issues?tab=activity');
+
+    await waitFor(() => {
+      expect(rowIds()).toHaveLength(2);
+    });
+    await reachListEnd();
+    await settle();
+    expect(listMemberIssues).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await settle();
+    expect(listMemberIssues).toHaveBeenCalledTimes(3);
   });
 
   it('says so when the caller has no activity yet', async () => {

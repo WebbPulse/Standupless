@@ -790,7 +790,7 @@ export const SubIssues: React.FC<SubIssuesProps> = ({
               const noPriority = child.priority === 'none';
               const noAssignee = child.assignee_id === null;
               const faded =
-                'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 max-sm:hidden';
+                'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100 max-sm:hidden';
               const touch = 'pointer-coarse:h-11 pointer-coarse:w-9';
               return (
                 <React.Fragment key={child.id}>
@@ -805,7 +805,7 @@ export const SubIssues: React.FC<SubIssuesProps> = ({
                     }}
                     onDragEnd={endDrag}
                     className={cn(
-                      'group/row -mx-1 flex h-7 min-w-0 items-center gap-0.5 rounded-sm px-0.5 transition-colors duration-100 hover:bg-raised focus-within:bg-raised pointer-coarse:h-11',
+                      'group/row -mx-1 flex h-7 min-w-0 items-center gap-0.5 rounded-sm px-0.5 transition-colors duration-100 hover:bg-raised focus-within:bg-raised has-[[aria-expanded=true]]:bg-raised pointer-coarse:h-11',
                       dragId === child.id && 'opacity-40'
                     )}
                   >

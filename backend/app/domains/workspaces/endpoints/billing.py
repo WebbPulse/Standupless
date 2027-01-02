@@ -26,7 +26,14 @@ from app.common.api.dependencies.authz import (
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.db.dynamo.workspaces import BillingInterval, Plan, Workspace
 from app.common.plan_features import features_of
-from app.common.plan_limits import guests_per_seat_of, limits_of, plan_of, storage_limit_of
+from app.common.plan_limits import (
+    guests_per_seat_of,
+    issue_limit_of,
+    limits_of,
+    monthly_requests_of,
+    plan_of,
+    storage_limit_of,
+)
 from app.domains.workspaces.schemas.billing import (
     BillingRead,
     BillingSessionRead,
@@ -47,7 +54,7 @@ NOT_FOUND = {"error_code": "NOT_FOUND", "message": "Resource not found"}
 
 BILLING_DISABLED = {"error_code": "BILLING_DISABLED", "message": "Billing is not enabled"}
 
-PLAN_UNAVAILABLE = {"error_code": "PLAN_UNAVAILABLE", "message": "That plan is not on sale yet"}
+PLAN_UNAVAILABLE = {"error_code": "PLAN_UNAVAILABLE", "message": "That plan is not on sale"}
 
 ALREADY_SUBSCRIBED = {
     "error_code": "ALREADY_SUBSCRIBED",
@@ -130,10 +137,13 @@ def read_billing(
         comp_expires_at=workspace.comp_expires_at if comp else None,
         billing_enabled=billing.billing_enabled(),
         business_available=billing.business_available(),
+        pro_available=billing.pro_available(),
         features=sorted(str(feature) for feature in features_of(workspace)),
         limits={str(resource): value for resource, value in limits_of(workspace).items()},
         storage_bytes=storage_limit_of(workspace),
         guests_per_seat=guests_per_seat_of(workspace),
+        issue_limit=issue_limit_of(workspace),
+        monthly_requests=monthly_requests_of(workspace),
     )
 
 
@@ -156,7 +166,7 @@ def create_checkout_session(
     refuse_api_key_actor(context)
     _require_billing()
     plan = Plan(body.plan)
-    if plan == Plan.BUSINESS and not billing.business_available():
+    if not billing.plan_available(plan):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=PLAN_UNAVAILABLE)
     workspace = _workspace(repositories, context.workspace_id)
     if billing.is_paid(workspace):

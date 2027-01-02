@@ -28,12 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.common.core.config import settings  # noqa: E402
 from app.common.db.dynamo.client import get_client, table_name  # noqa: E402
-from app.common.db.dynamo.tables import TABLES  # noqa: E402
+from app.common.db.dynamo.tables import EXPORTED_TABLES  # noqa: E402
 
 
 def create_product_tables(client: Any, existing: set[str]) -> None:
-    """Create any missing Standupless table, reporting each one."""
-    for spec in TABLES:
+    """Create any missing Standupless table, the rate limiter's included, reporting each one."""
+    for spec in EXPORTED_TABLES:
         name = table_name(spec)
         if name in existing:
             print(f"exists  {name}")

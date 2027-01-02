@@ -16,6 +16,7 @@ import httpx
 import pytest
 from boto3.dynamodb.types import TypeSerializer
 from fastapi.testclient import TestClient
+from webbpulse.events import RetryLater
 from webbpulse.identity.oauth import OAuthLinkRecord
 
 from app.common import issue_keys
@@ -133,6 +134,21 @@ class FakeGithub:
         self.on_github: dict[int, list[dict[str, Any]]] = {}
         self.missing: set[str] = set()
         self.tokens = 0
+        self.issues: list[dict[str, Any]] = []
+        self.refuse: dict[str, Exception] = {}
+        self.lose_answer: set[str] = set()
+
+    def _answer(self, call: str) -> None:
+        """Fail a call whose write landed but whose answer the test loses, once."""
+        if call in self.lose_answer:
+            self.lose_answer.discard(call)
+            raise github_issues.GitHubUnavailable(f"{call} did not answer")
+
+    def _refuse(self, call: str) -> None:
+        """Fail a call before it writes anything, once."""
+        error = self.refuse.pop(call, None)
+        if error is not None:
+            raise error
 
     def installation_token(self, installation_id: str) -> str:
         """A placeholder token, counted so a test can see a lazy mint."""
@@ -141,14 +157,22 @@ class FakeGithub:
 
     def create_issue(self, token: str, repository_id: str, **fields: Any) -> dict[str, Any]:
         """Record an opened issue and answer with number 55."""
+        self._refuse("create_issue")
         self.created.append(fields)
-        return github_issue(
-            number=55,
+        opened = github_issue(
+            number=54 + len(self.created),
             title=fields["title"],
             body=fields["body"],
             labels=list(fields.get("labels", [])),
             assignees=[{"id": GITHUB_USER_ID}] if fields.get("assignees") else [],
         )
+        self.issues.append({**opened, "user": {"login": f"{APP_SLUG}[bot]"}, "created_at": utc_now().isoformat()})
+        self._answer("create_issue")
+        return opened
+
+    def list_issues_created_since(self, token: str, repository_id: str, since: Any) -> list[dict[str, Any]]:
+        """The issues opened on GitHub, newest first."""
+        return list(reversed(self.issues))
 
     def update_issue(self, token: str, repository_id: str, number: int, changes: Mapping[str, Any]) -> dict[str, Any]:
         """Record a patch and answer with the patched record."""
@@ -163,11 +187,18 @@ class FakeGithub:
 
     def create_comment(self, token: str, repository_id: str, number: int, body: str) -> dict[str, Any]:
         """Record a posted comment and answer with the next id, starting at 4242."""
+        self._refuse("create_comment")
         self.comments.append((number, body))
         comment_id = 4241 + len(self.comments)
         self.on_github.setdefault(number, []).append(
-            {"id": comment_id, "body": body, "user": {"login": f"{APP_SLUG}[bot]"}}
+            {
+                "id": comment_id,
+                "body": body,
+                "user": {"login": f"{APP_SLUG}[bot]"},
+                "created_at": utc_now().isoformat(),
+            }
         )
+        self._answer("create_comment")
         return {"id": comment_id, "body": body}
 
     def update_comment(self, token: str, repository_id: str, comment_id: str, body: str) -> dict[str, Any]:
@@ -193,6 +224,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> FakeGithub:
     for name in (
         "installation_token",
         "create_issue",
+        "list_issues_created_since",
         "update_issue",
         "create_comment",
         "update_comment",
@@ -612,6 +644,223 @@ def test_a_new_local_issue_opens_on_github_once(
     sync = repositories.github.get_issue_sync(WORKSPACE, issue.issue_id)
     assert (sync.state, sync.number, sync.origin) == ("linked", 55, "standupless")
     assert repositories.github.issue_sync_for_github(WORKSPACE, REPOSITORY_ID, 55).issue_id == issue.issue_id
+
+
+@pytest.fixture
+def stale_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let a retry take over a failed attempt's claim without waiting for it to age."""
+    monkeypatch.setattr(issue_sync, "PENDING_STALE", timedelta(minutes=-1))
+
+
+def rate_limited() -> github_issues.GitHubRateLimited:
+    """GitHub refusing a call until a minute has passed."""
+    return github_issues.GitHubRateLimited("slow down", retry_after=60.0)
+
+
+def test_a_rate_limited_create_opens_the_issue_on_a_later_attempt(
+    repositories: Any, synced: TeamSync, github: FakeGithub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry while the claim is fresh fails rather than dropping the create, and one after it opens one issue."""
+    issue = new_local_issue(repositories)
+    job = sqs_record(issue_job(issue, created=True))
+    github.refuse["create_issue"] = rate_limited()
+
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, job)
+    with pytest.raises(issue_sync.ClaimHeld):
+        dispatch.handle_record(repositories, job)
+    monkeypatch.setattr(issue_sync, "PENDING_STALE", timedelta(minutes=-1))
+    dispatch.handle_record(repositories, job)
+
+    assert len(github.created) == 1
+    sync = repositories.github.get_issue_sync(WORKSPACE, issue.issue_id)
+    assert (sync.state, sync.number) == ("linked", 55)
+
+
+def test_a_create_whose_answer_was_lost_is_adopted(
+    repositories: Any, synced: TeamSync, github: FakeGithub, stale_claims: None
+) -> None:
+    """A retry links the issue the lost create opened, and carries an edit made in between."""
+    issue = new_local_issue(repositories)
+    job = sqs_record(issue_job(issue, created=True))
+    github.lose_answer.add("create_issue")
+    with pytest.raises(github_issues.GitHubUnavailable):
+        dispatch.handle_record(repositories, job)
+    repositories.issues.replace(issue.model_copy(update={"title": "Renamed", "updated_at": utc_now()}))
+
+    dispatch.handle_record(repositories, job)
+
+    assert len(github.created) == 1
+    assert github.updated == [(55, {"title": "Renamed"})]
+    assert repositories.github.get_issue_sync(WORKSPACE, issue.issue_id).number == 55
+
+
+def test_a_lost_create_never_adopts_an_issue_synced_elsewhere(
+    repositories: Any, synced: TeamSync, github: FakeGithub, stale_claims: None
+) -> None:
+    """An identical GitHub issue that mirrors another issue is left to it."""
+    first = new_local_issue(repositories)
+    dispatch.handle_record(repositories, sqs_record(issue_job(first, created=True)))
+    second = repositories.issues.create(first.model_copy(update={"issue_id": "issue-twin", "key": "ABC-41"}))
+    github.refuse["create_issue"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, sqs_record(issue_job(second, created=True)))
+
+    dispatch.handle_record(repositories, sqs_record(issue_job(second, created=True)))
+
+    assert repositories.github.get_issue_sync(WORKSPACE, first.issue_id).number == 55
+    assert repositories.github.get_issue_sync(WORKSPACE, second.issue_id).number == 56
+
+
+def comment_job(comment: Any) -> dict[str, Any]:
+    """One outbound comment sync job."""
+    return {
+        "kind": issue_sync.COMMENT_SYNC_JOB,
+        "workspace_id": WORKSPACE,
+        "issue_id": comment.issue_id,
+        "comment_id": comment.comment_id,
+    }
+
+
+def test_a_comment_whose_answer_was_lost_is_adopted(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    stale_claims: None,
+    enqueued: list[tuple[str, Any]],
+) -> None:
+    """A retry pairs the comment already on GitHub, and an identical later comment still posts its own."""
+    issue = open_issue(repositories)
+    first = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+    github.lose_answer.add("create_comment")
+    with pytest.raises(github_issues.GitHubUnavailable):
+        dispatch.handle_record(repositories, sqs_record(comment_job(first)))
+    dispatch.handle_record(repositories, sqs_record(comment_job(first)))
+
+    assert len(github.comments) == 1
+    row = repositories.github.get_comment_sync(WORKSPACE, issue.issue_id, first.comment_id)
+    assert (row.state, row.github_comment_id) == ("linked", "4242")
+
+    twin = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+    github.refuse["create_comment"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, sqs_record(comment_job(twin)))
+    dispatch.handle_record(repositories, sqs_record(comment_job(twin)))
+
+    assert len(github.comments) == 2
+    assert repositories.github.get_comment_sync(WORKSPACE, issue.issue_id, twin.comment_id).github_comment_id == "4243"
+
+
+def test_a_comment_waits_for_its_issue_to_be_opened_on_github(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    stale_claims: None,
+    enqueued: list[tuple[str, Any]],
+) -> None:
+    """A comment whose issue was put off is put off too, and is posted once the issue is there."""
+    issue = new_local_issue(repositories)
+    opening = sqs_record(issue_job(issue, created=True))
+    github.refuse["create_issue"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, opening)
+    comment = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+
+    with pytest.raises(RetryLater):
+        dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+    dispatch.handle_record(repositories, opening)
+    before = len(github.comments)
+    dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+
+    assert len(github.comments) == before + 1
+    assert repositories.github.get_comment_sync(WORKSPACE, issue.issue_id, comment.comment_id).state == "linked"
+
+
+def test_a_comment_does_not_wait_for_an_issue_that_was_given_up_on(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    enqueued: list[tuple[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim older than any deferral holds nothing back, and the comment is left alone."""
+    issue = new_local_issue(repositories)
+    github.refuse["create_issue"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, sqs_record(issue_job(issue, created=True)))
+    comment = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+    later = utc_now() + timedelta(days=1, minutes=1)
+    monkeypatch.setattr(issue_sync, "utc_now", lambda: later)
+
+    dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+
+    assert github.comments == []
+
+
+def test_a_rate_limited_comment_is_not_dropped_while_its_claim_is_fresh(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    enqueued: list[tuple[str, Any]],
+) -> None:
+    """A retry before the claim is stale fails, so the queue keeps the job."""
+    issue = open_issue(repositories)
+    comment = repositories.comments.create(build_comment(WORKSPACE, issue.issue_id, TEAM, MEMBER, "On it"))
+    github.refuse["create_comment"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+
+    with pytest.raises(issue_sync.ClaimHeld):
+        dispatch.handle_record(repositories, sqs_record(comment_job(comment)))
+
+
+def test_a_rate_limited_backlink_is_not_dropped_while_its_claim_is_fresh(
+    repositories: Any,
+    synced: TeamSync,
+    github: FakeGithub,
+    enqueued: list[tuple[str, Any]],
+) -> None:
+    """A retry before the claim is stale fails, so the backlink is still posted later."""
+    issue = open_issue(repositories)
+    github.refuse["create_comment"] = rate_limited()
+    with pytest.raises(github_issues.GitHubRateLimited):
+        issue_sync.ensure_backlink(repositories, WORKSPACE, issue.issue_id)
+
+    with pytest.raises(issue_sync.ClaimHeld):
+        issue_sync.ensure_backlink(repositories, WORKSPACE, issue.issue_id)
+
+
+def listing_client(pages: list[list[dict[str, Any]]]) -> httpx.Client:
+    """An HTTP client that answers issue list pages in turn."""
+    answers = iter(pages)
+    return httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=next(answers))))
+
+
+def test_the_issue_search_stops_at_the_given_time_and_skips_pull_requests() -> None:
+    """Only issues opened since the time are answered."""
+    since = utc_now()
+    new = (since + timedelta(minutes=1)).isoformat()
+    old = (since - timedelta(minutes=1)).isoformat()
+    page = [
+        {"number": 3, "created_at": new, "pull_request": {}},
+        {"number": 2, "created_at": new},
+        {"number": 1, "created_at": old},
+    ]
+
+    found = github_issues.list_issues_created_since("t", REPOSITORY_ID, since, client=listing_client([page]))
+
+    assert [entry["number"] for entry in found] == [2]
+
+
+def test_an_unfinished_issue_search_raises() -> None:
+    """A repository too busy to search to the end never reads as having no match."""
+    since = utc_now()
+    page = [{"number": 1, "created_at": (since + timedelta(minutes=1)).isoformat()}] * github_issues.ISSUE_PAGE_SIZE
+
+    with pytest.raises(github_issues.GitHubError, match="far enough"):
+        github_issues.list_issues_created_since(
+            "t", REPOSITORY_ID, since, client=listing_client([page] * github_issues.ISSUE_PAGES)
+        )
 
 
 def test_a_local_edit_patches_only_what_changed(

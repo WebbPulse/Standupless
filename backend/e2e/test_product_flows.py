@@ -1808,6 +1808,31 @@ class TestIssueDetail:
         assert joined.json()["subscribed"] is True
 
     @WRITES
+    def test_a_teammate_can_be_subscribed_and_removed(
+        self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+    ) -> None:
+        """Another member is subscribed to the issue, lists as a follower and is taken off again.
+
+        The teammate is an agent, the one member a run can create without an invite a
+        second account has to accept. Only a subscription made for someone else reaches
+        the notify consumer through the subscriptions stream.
+        """
+        agents = f"/api/workspaces/{workspace['id']}/agents"
+        agent = _created(api.post(agents, json={"name": run_scope.slug("follower")[-39:].strip("-")}), "agent")
+        try:
+            path = f"/api/workspaces/{workspace['id']}/issues/{issue['id']}/subscribers"
+            added = api.put(f"{path}/{agent['id']}")
+            assert added.status_code == 200, added.text[:400]
+            assert agent["id"] in [row["user_id"] for row in added.json()["subscribers"]]
+
+            removed = api.delete(f"{path}/{agent['id']}")
+            assert removed.status_code == 200, removed.text[:400]
+            assert agent["id"] not in [row["user_id"] for row in removed.json()["subscribers"]]
+        finally:
+            api.delete(f"{agents}/{agent['id']}")
+
+    @WRITES
+    @pytest.mark.parametrize("link_type", ["relates_to", "blocks"])
     def test_a_link_between_two_issues_round_trips(
         self,
         api: Any,
@@ -1815,8 +1840,12 @@ class TestIssueDetail:
         workspace: "dict[str, Any]",
         team: "dict[str, Any]",
         issue: "dict[str, Any]",
+        link_type: str,
     ) -> None:
-        """One issue is linked to another, the link lists and is then taken back."""
+        """One issue is linked to another, the link lists and is then taken back.
+
+        A blocking link is the one kind the notify consumer reads from the relations stream.
+        """
         issues_path = f"/api/workspaces/{workspace['id']}/issues"
         target = _created(
             api.post(issues_path, json={"team_id": team["id"], "title": run_scope.name("link-target")}),
@@ -1824,7 +1853,7 @@ class TestIssueDetail:
         )
         links = f"{issues_path}/{issue['id']}/links"
         created = _created(
-            api.post(links, json={"type": "relates_to", "target_issue_id": target["id"]}),
+            api.post(links, json={"type": link_type, "target_issue_id": target["id"]}),
             "issue link",
         )
 
@@ -1956,6 +1985,31 @@ class TestIssueDetail:
         assert removed.status_code in (200, 204), removed.text[:400]
 
     @WRITES
+    def test_a_reaction_round_trips_on_a_comment(
+        self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]", issue: "dict[str, Any]"
+    ) -> None:
+        """Reacting to a comment lists the group back and then takes the reaction away.
+
+        Only a reaction to a comment reaches the notify consumer through the reactions stream.
+        """
+        thread = f"/api/workspaces/{workspace['id']}/issues/{issue['id']}/comments"
+        comment = _created(api.post(thread, json={"body": run_scope.name("reacted")}), "comment")
+        path = f"/api/workspaces/{workspace['id']}/reactions"
+        scope = {"target_id": comment["id"], "target_kind": "comment", "issue_id": issue["id"]}
+        try:
+            added = api.put(path, json={**scope, "emoji": REACTION})
+            assert added.status_code in (200, 201), added.text[:400]
+
+            listed = api.get(path, params=scope)
+            assert listed.status_code == 200, listed.text[:400]
+            assert [group["emoji"] for group in listed.json()["reactions"]] == [REACTION]
+
+            removed = api.delete(path, params={**scope, "emoji": REACTION})
+            assert removed.status_code in (200, 204), removed.text[:400]
+        finally:
+            api.delete(f"/api/workspaces/{workspace['id']}/comments/{comment['id']}", params={"issue_id": issue["id"]})
+
+    @WRITES
     def test_a_comment_accepts_an_edit(
         self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]", issue: "dict[str, Any]"
     ) -> None:
@@ -2079,9 +2133,8 @@ class TestWorkspaceAdministration:
     def test_an_invite_round_trips(self, api: Any, run_scope: RunScope, workspace: "dict[str, Any]") -> None:
         """An invite is created, lists and is then revoked.
 
-        Redeeming it is not driven here: acceptance needs a second account, and
-        `POST /api/invites/accept` is reachable through no gateway prefix today, so a
-        run that tried would fail on a known edge gap rather than on this flow.
+        Redeeming one needs a second person with a verified address, which
+        `test_email_intake.py` drives.
         """
         path = f"/api/workspaces/{workspace['id']}/invites"
         email = run_scope.name("invitee@example.com")
@@ -3096,15 +3149,16 @@ class _WebSocket:
     """The smallest WebSocket client these cases need, over the standard library alone.
 
     The e2e group installs no WebSocket package, and the cases need only the opening
-    handshake, masked text frames out and text, ping and close frames in. The URL
-    carries the access token, so nothing here ever puts the URL in a message.
+    handshake, masked text frames out and text, ping and close frames in. The URL or
+    the offered subprotocols carry the access token, so neither is ever put in a message.
     """
 
-    def __init__(self, url: str, timeout: float = 15.0, cookie: str = "") -> None:
-        """Open the TCP and TLS connection and send the upgrade, recording the status it answers.
+    def __init__(self, url: str, timeout: float = 15.0, cookie: str = "", subprotocols: "tuple[str, ...]" = ()) -> None:
+        """Open the TCP and TLS connection and send the upgrade, recording what it answers.
 
         `cookie` is sent as the `Cookie` header when set, the way a browser sends the
-        staging gate's session to every host under the staging apex.
+        staging gate's session to every host under the staging apex. `subprotocols` are
+        offered the way a browser offers them, and `subprotocol` is the one selected.
         """
         parts = urlsplit(url)
         host = parts.hostname or ""
@@ -3118,9 +3172,10 @@ class _WebSocket:
             target = f"{target}?{parts.query}"
         key = base64.b64encode(os.urandom(16)).decode()
         cookie_line = f"Cookie: {cookie}\r\n" if cookie else ""
+        protocol_line = f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}\r\n" if subprotocols else ""
         request = (
             f"GET {target} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{cookie_line}\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{cookie_line}{protocol_line}\r\n"
         )
         self._sock.sendall(request.encode())
         self._buffer = b""
@@ -3133,6 +3188,10 @@ class _WebSocket:
         status_line = head.split(b"\r\n", 1)[0].decode("latin-1")
         fields = status_line.split(" ")
         self.status = int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else 0
+        answered = [line.decode("latin-1").partition(":") for line in head.split(b"\r\n")[1:]]
+        self.subprotocol = next(
+            (value.strip() for name, _, value in answered if name.strip().lower() == "sec-websocket-protocol"), ""
+        )
 
     def _read(self, size: int) -> bytes:
         """Exactly `size` bytes from the socket, after whatever the handshake read ahead."""
@@ -3258,6 +3317,39 @@ class TestRealtimeNotices:
         socket_ = _WebSocket(f"{url}?{query}", cookie=_gate_cookie(gate_cookies))
         try:
             assert socket_.status == 401, f"a bad token answered {socket_.status} on the WebSocket connect"
+        finally:
+            socket_.close()
+
+    def test_a_bad_token_offered_as_a_subprotocol_is_refused(self, e2e_env: Any, gate_cookies: Any) -> None:
+        """A bad token outside the URL answers 401 too, so the route read it from the handshake."""
+        url = _realtime_url(e2e_env)
+        socket_ = _WebSocket(
+            f"{url}?{urlencode({'workspace_id': ABSENT_ID})}",
+            cookie=_gate_cookie(gate_cookies),
+            subprotocols=("standupless.v1", "standupless.bearer.not-a-token"),
+        )
+        try:
+            assert socket_.status == 401, f"a bad subprotocol token answered {socket_.status}"
+        finally:
+            socket_.close()
+
+    @WRITES
+    def test_a_member_connects_with_the_token_outside_the_url(
+        self, api: Any, workspace: "dict[str, Any]", e2e_env: Any, gate_cookies: Any
+    ) -> None:
+        """The gateway opens the socket and hands back the one subprotocol a browser needs selected."""
+        url = _realtime_url(e2e_env)
+        socket_ = _WebSocket(
+            f"{url}?{urlencode({'workspace_id': workspace['id']})}",
+            cookie=_gate_cookie(gate_cookies),
+            subprotocols=("standupless.v1", f"standupless.bearer.{_bearer(api)}"),
+        )
+        try:
+            assert socket_.status == 101, f"the subprotocol connect answered {socket_.status}"
+            assert socket_.subprotocol == "standupless.v1", "the gateway did not select standupless.v1"
+            socket_.send_json({"action": "heartbeat"})
+            pong = socket_.receive_json(time.monotonic() + 15)
+            assert pong == {"action": "pong", "connected": True}, f"the heartbeat answered {pong}"
         finally:
             socket_.close()
 

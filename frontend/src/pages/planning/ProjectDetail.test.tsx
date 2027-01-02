@@ -440,11 +440,10 @@ describe('ProjectDetail', () => {
 
   it('reads the project lists while the project read is still in flight', async () => {
     getProject.mockReturnValue(new Promise(() => undefined));
-    listProjects.mockResolvedValue({ projects: [launch], next_cursor: null });
     renderPage();
 
     await waitFor(() => {
-      expect(listTeamMembers).toHaveBeenCalled();
+      expect(listIssues).toHaveBeenCalled();
     });
     expect(listIssues).toHaveBeenCalledWith(
       expect.objectContaining({ project_id: 'prj-1' })
@@ -461,6 +460,9 @@ describe('ProjectDetail', () => {
 
     expect(await screen.findByText('Getting it out')).toBeInTheDocument();
     expect(getProject).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(listTeamMembers).toHaveBeenCalled();
+    });
   });
 
   it('waits on its own read for a project the list does not hold', async () => {
@@ -468,10 +470,28 @@ describe('ProjectDetail', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(listProjects).toHaveBeenCalled();
+      expect(getProject).toHaveBeenCalled();
     });
     await act(() => Promise.resolve());
     expect(screen.queryByText('Getting it out')).not.toBeInTheDocument();
+  });
+
+  it('reads no project list until a dependency picker opens', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const row = await screen.findByRole('group', { name: 'Properties' });
+    await waitFor(() => {
+      expect(listProjectUpdates).toHaveBeenCalled();
+    });
+    expect(listProjects).not.toHaveBeenCalled();
+
+    await user.click(
+      within(row).getByRole('button', { name: 'Blocking: Blocking' })
+    );
+    await waitFor(() => {
+      expect(listProjects).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows the overview from the id alone', async () => {

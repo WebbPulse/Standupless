@@ -31,3 +31,21 @@ describe('outlineOf', () => {
     expect(outlineOf('#hashtag\n\n#')).toEqual([]);
   });
 });
+
+describe('outlineOf on very long lines', () => {
+  it.each([
+    ['a gap before the last word', `# a${' '.repeat(64_000)}x`],
+    ['open brackets', `# ${'['.repeat(40_000)}`],
+    ['links that never close', `# ${'[a]('.repeat(20_000)}`],
+  ])('reads a heading with %s quickly', (_, source) => {
+    const started = performance.now();
+    outlineOf(source);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('drops closing hashes only after a space', () => {
+    expect(
+      outlineOf('# One ## \n# Two##\n# C # D #').map((e) => e.text)
+    ).toEqual(['One', 'Two##', 'C # D']);
+  });
+});

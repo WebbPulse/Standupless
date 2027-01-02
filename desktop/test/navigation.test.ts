@@ -136,4 +136,17 @@ void describe('sign-in', () => {
       ['allow', 'allow', 'allow', 'external']
     );
   });
+
+  void it('keeps Sign in with Apple in the window until it is back in the app', () => {
+    assert.deepEqual(
+      walk([
+        `${env.apiOrigin}/api/auth/oauth/apple/start`,
+        'https://appleid.apple.com/auth/authorize?response_mode=form_post',
+        `${env.apiOrigin}/api/auth/oauth/callback`,
+        `${env.appOrigin}/`,
+        'https://appleid.apple.com/',
+      ]),
+      ['allow', 'allow', 'allow', 'allow', 'external']
+    );
+  });
 });

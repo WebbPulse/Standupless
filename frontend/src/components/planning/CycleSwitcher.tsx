@@ -3,7 +3,8 @@
  * the team's cycles, the current one first, then upcoming soonest first, then
  * previous ones most recent first, each marked with where it sits. Arrows
  * beside it step to the cycle before or after in date order and stand
- * disabled at either end. The command palette offers the same steps, plus a
+ * disabled at either end; a phone leaves them out, since the list does the same
+ * job and the name needs the room. The command palette offers the same steps, plus a
  * jump to the running cycle under Linear's `G` then `V`, while the page is open.
  *
  * Stepping skips cancelled cycles, since nothing happens in them, unless the
@@ -280,6 +281,7 @@ export const CycleSwitcher: React.FC<CycleSwitcherProps> = ({
       <IconButton
         label="Previous cycle"
         size="sm"
+        className="max-sm:hidden"
         disabled={previous === null}
         onClick={() => {
           open(previous);
@@ -290,6 +292,7 @@ export const CycleSwitcher: React.FC<CycleSwitcherProps> = ({
       <IconButton
         label="Next cycle"
         size="sm"
+        className="max-sm:hidden"
         disabled={next === null}
         onClick={() => {
           open(next);

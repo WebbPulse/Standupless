@@ -23,7 +23,7 @@ from webbpulse.e2e import E2EEnvironment, LoginForm, RouteSpec
 from webbpulse.e2e.browser import DEFAULT_ARTIFACTS_DIR
 from webbpulse.e2e.page_budget import PathTemplater, Templater
 
-pytest_plugins = ["webbpulse.e2e", "webbpulse.e2e.page_budget"]
+pytest_plugins = ["webbpulse.e2e", "webbpulse.e2e.page_budget", "webbpulse.e2e.visual", "report_only"]
 
 CORS_REQUEST_HEADERS = (
     "authorization",

@@ -310,7 +310,7 @@ describe('TeamIssuesPage first read', () => {
     expect(startedReads()[0]).toMatchObject({ team_id: TEAM.id });
   });
 
-  it('reads each open status group once and leaves Done unread', async () => {
+  it('reads each open status group once and only counts Done', async () => {
     getDisplayDefaults.mockResolvedValue(
       TeamDisplayDefaultsReadSchema.parse({
         team_id: TEAM.id,
@@ -335,9 +335,17 @@ describe('TeamIssuesPage first read', () => {
     open();
 
     expect(await screen.findByText('rows 1')).toBeTruthy();
-    const read = listIssues.mock.calls.map(([, query]) => query.status_id);
+    const queries = listIssues.mock.calls.map(([, query]) => query);
+    const read = queries
+      .filter((query) => query.limit !== 1)
+      .map((query) => query.status_id);
     expect(new Set(read)).toEqual(new Set(['st-doing', 'st-todo']));
     expect(read).toHaveLength(2);
+    expect(
+      queries
+        .filter((query) => query.limit === 1)
+        .map((query) => query.status_id)
+    ).toEqual(['st-done']);
 
     fireEvent.click(screen.getByRole('button', { name: 'open done' }));
 
@@ -346,7 +354,7 @@ describe('TeamIssuesPage first read', () => {
       team_id: TEAM.id,
       status_id: 'st-done',
     });
-    expect(listIssues).toHaveBeenCalledTimes(3);
+    expect(listIssues).toHaveBeenCalledTimes(4);
   });
 
   it('reads only page one of an ungrouped list until its foot asks', async () => {

@@ -1,11 +1,12 @@
 /**
  * The identity route that starts a single sign-on. It answers the identity
  * provider URL to send the browser to and sets the cookie that binds the
- * callback to this browser, so it always goes out with credentials.
+ * callback to this browser, so it always goes out with credentials and to the
+ * API host, which serves the callback.
  */
 
 import { z } from 'zod';
-import apiClient from './client';
+import { apiHostClient } from './client';
 import type { SsoStartRead, SsoStartRequest } from '../types/Api';
 
 /**
@@ -28,8 +29,10 @@ export const SSO_START_PATH = '/auth/sso/start';
 export const startSsoSignIn = async (
   body: SsoStartRequest
 ): Promise<SsoStartRead> => {
-  const response = await apiClient.post<SsoStartRead>(SSO_START_PATH, body, {
-    parse: SsoStartReadSchema,
-  });
+  const response = await apiHostClient.post<SsoStartRead>(
+    SSO_START_PATH,
+    body,
+    { parse: SsoStartReadSchema }
+  );
   return response.data;
 };

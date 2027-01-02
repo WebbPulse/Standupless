@@ -2,9 +2,10 @@
  * The public download page at `/download`: the desktop installer for the
  * visitor's platform first, every other build beside it, the app store
  * listings once they exist, and plain first launch steps for each platform:
- * the signed macOS app opens like any other, and the unsigned Windows
- * installer gets past SmartScreen. Every link points at a fixed name on the
- * `desktop-latest` release, so a new version never breaks one.
+ * the signed macOS app opens like any other, and the Windows installer is
+ * signed through Azure Trusted Signing, with a note that SmartScreen may still
+ * warn until the certificate builds reputation. Every link points at a fixed
+ * name on the `desktop-latest` release, so a new version never breaks one.
  */
 
 import type React from 'react';
@@ -117,9 +118,12 @@ const FIRST_LAUNCH: FirstLaunch[] = [
     steps: [
       {
         id: 'windows-1',
-        text: 'Run the installer. SmartScreen says it protected your PC.',
+        text: 'Run the installer and follow its steps.',
       },
-      { id: 'windows-2', text: 'Choose More info, then Run anyway.' },
+      {
+        id: 'windows-2',
+        text: 'SmartScreen may still warn for a while, until the signing certificate builds reputation.',
+      },
     ],
   },
   {
@@ -324,8 +328,8 @@ const Download: React.FC = () => {
               </h2>
               <p className="text-sm leading-relaxed text-text-muted">
                 The macOS app is signed and notarized by Apple, so it opens like
-                any other app. The Windows installer is not signed yet, so
-                SmartScreen warns the first time you run it.
+                any other app. The Windows installer is signed through Azure
+                Trusted Signing.
               </p>
             </div>
           </div>

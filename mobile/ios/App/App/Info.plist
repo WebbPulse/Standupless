@@ -35,6 +35,10 @@
     <false/>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Standupless uses the camera when you take a photo or video to attach to your work, or a photo for a profile picture, logo, icon or emoji.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Standupless uses the microphone to record sound when you take a video to attach.</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
       <key>UIApplicationSupportsMultipleScenes</key>

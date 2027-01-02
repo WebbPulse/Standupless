@@ -367,16 +367,16 @@ class AuditLogRead(TypedDict):
 
 
 class AuthPolicyRead(TypedDict):
-    allowed_methods: list[Literal["password", "google", "github", "passkey"]]
+    allowed_methods: list[Literal["password", "google", "github", "apple", "passkey"]]
     available: bool
-    current_method: NotRequired[Literal["password", "google", "github", "passkey"] | None]
+    current_method: NotRequired[Literal["password", "google", "github", "apple", "passkey"] | None]
     require_two_factor: bool
     updated_at: NotRequired[str | None]
     updated_by: NotRequired[str | None]
 
 
 class AuthPolicyUpdate(TypedDict):
-    allowed_methods: NotRequired[list[Literal["password", "google", "github", "passkey"]] | None]
+    allowed_methods: NotRequired[list[Literal["password", "google", "github", "apple", "passkey"]] | None]
     require_two_factor: NotRequired[bool | None]
 
 
@@ -413,8 +413,11 @@ class BillingRead(TypedDict):
     features: NotRequired[list[str]]
     guests_per_seat: int
     has_billing_account: NotRequired[bool]
+    issue_limit: NotRequired[int | None]
     limits: NotRequired[dict[str, int]]
+    monthly_requests: NotRequired[int | None]
     plan: str
+    pro_available: NotRequired[bool]
     seats_in_use: int
     storage_bytes: int
     subscription_status: NotRequired[str | None]
@@ -528,7 +531,7 @@ class ChannelUpdate(TypedDict, closed=True):
 
 class CheckoutCreate(TypedDict):
     interval: NotRequired[Literal["month", "year"]]
-    plan: NotRequired[Literal["standard", "business"]]
+    plan: NotRequired[Literal["standard", "pro", "business"]]
 
 
 class CommentAnchor(TypedDict):
@@ -562,6 +565,14 @@ class ConnectedAppWorkspaceRead(TypedDict):
     name: str
     new_scopes: NotRequired[list[str]]
     scopes: list[str]
+
+
+class ContentReportCreate(TypedDict):
+    document_id: NotRequired[str | None]
+    issue_id: NotRequired[str | None]
+    reason: NotRequired[str]
+    target_id: str
+    target_kind: Literal["issue", "comment"]
 
 
 class ConversionRequest(TypedDict):
@@ -2996,11 +3007,11 @@ class ShareLinkRead(TypedDict):
     url: str
 
 
-class ShareTokenBody(TypedDict):
+class ShareTokenBody(TypedDict, closed=True):
     token: str
 
 
-class ShareViewBody(TypedDict):
+class ShareViewBody(TypedDict, closed=True):
     cursor: NotRequired[str | None]
     limit: NotRequired[int]
     token: str

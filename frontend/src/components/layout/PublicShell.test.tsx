@@ -6,7 +6,9 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { noteAppSheet } from '../../lib/purchases';
 import PublicShell from './PublicShell';
+import { sellingContent, leaveMobileApp } from '../../lib/mobileAppTesting';
 
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({
@@ -31,6 +33,10 @@ afterEach(() => {
   delete (window as { standuplessDesktop?: unknown }).standuplessDesktop;
 });
 
+afterEach(() => {
+  leaveMobileApp();
+});
+
 describe('PublicShell', () => {
   it('carries the section links and the footer in a browser', () => {
     renderShell();
@@ -38,6 +44,17 @@ describe('PublicShell', () => {
       screen.getByRole('navigation', { name: 'Product' })
     ).toBeInTheDocument();
     expect(screen.getByRole('contentinfo')).toBeInTheDocument();
+  });
+
+  it('links to pricing on the web but not in a sheet the mobile app opened', () => {
+    const web = renderShell();
+    expect(screen.getAllByRole('link', { name: 'Pricing' })).toHaveLength(2);
+    web.unmount();
+    window.history.replaceState(null, '', '/terms?in-app=1');
+    noteAppSheet();
+    const { container } = renderShell();
+    expect(screen.getByRole('contentinfo')).toBeInTheDocument();
+    expect(sellingContent(container)).toEqual([]);
   });
 
   it('drops the marketing links and the footer in the desktop app', () => {

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from webbpulse.e2e.page_budget import cpu_throttle_rate, load_budget_file
 
 from scripts.write_page_budget_gate import gate_budget, main
 
@@ -121,3 +122,19 @@ def test_the_committed_budget_reports_every_page_without_failing() -> None:
     assert isinstance(pages, dict)
     for page, thresholds in pages.items():
         assert _over_threshold(thresholds, {"max_ready_ms": 99999, "max_lcp_ms": 99999}) == [], page
+
+
+def test_the_committed_budget_emulates_one_device_on_fast_and_slow_runners(tmp_path: Path) -> None:
+    """The suite and the gate file read the same CPU target, and a fast runner is slowed to match a slow one."""
+    source = Path(__file__).resolve().parents[2] / "page-budget.json"
+    gate = tmp_path / "page-budget.gate.json"
+    assert main([str(source), str(gate)]) == 0
+
+    target = load_budget_file(source).cpu_benchmark_target_ms
+
+    assert target is not None
+    assert json.loads(gate.read_text())["cpu_benchmark_target_ms"] == target
+    for benchmark in (27.3, 44.3, 61.3):
+        rate = cpu_throttle_rate("slow4g", benchmark, target)
+        assert rate is not None
+        assert rate * benchmark == pytest.approx(target, rel=0.01)

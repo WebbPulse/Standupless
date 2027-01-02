@@ -96,7 +96,9 @@ export const listLocalStores = async (
 
 /**
  * Deletes one database. A delete another tab's open connection blocks waits
- * until that tab closes it, which every store connection does on a version change.
+ * until that tab closes it, which every store connection does on a version
+ * change. A frozen tab cannot hear the change, so the wait can last until that
+ * tab wakes or closes.
  *
  * @param factory - The IndexedDB factory.
  * @param name - The database to delete.
@@ -127,6 +129,28 @@ const forget = (deleted: readonly string[]): void => {
 };
 
 /**
+ * Deletes databases side by side. Each name leaves the local index as soon as
+ * its own database is gone, so one that waits on a frozen tab holds back no
+ * other, and one the browser refuses to delete stays listed for the next try.
+ *
+ * @param factory - The IndexedDB factory.
+ * @param names - The databases to delete.
+ * @returns The names deleted, once every delete has settled.
+ */
+const deleteAll = async (
+  factory: IDBFactory,
+  names: readonly string[]
+): Promise<string[]> => {
+  const results = await Promise.allSettled(
+    names.map(async (name) => {
+      await deleteDatabase(factory, name);
+      forget([name]);
+    })
+  );
+  return names.filter((_, index) => results[index]?.status === 'fulfilled');
+};
+
+/**
  * Deletes the store databases of one person and workspace written under any other schema version.
  *
  * @param factory - The IndexedDB factory.
@@ -150,9 +174,7 @@ export const discardStaleVersions = async (
       parts.version !== version
     );
   });
-  await Promise.all(stale.map((name) => deleteDatabase(factory, name)));
-  forget(stale);
-  return stale;
+  return deleteAll(factory, stale);
 };
 
 /**
@@ -174,14 +196,7 @@ export const discardOtherUsers = async (
     const parts = parseLocalStoreName(name);
     return parts !== null && parts.userId !== userId;
   });
-  const results = await Promise.allSettled(
-    others.map((name) => deleteDatabase(factory, name))
-  );
-  const deleted = others.filter(
-    (_, index) => results[index]?.status === 'fulfilled'
-  );
-  forget(deleted);
-  return deleted;
+  return deleteAll(factory, others);
 };
 
 /** What a wipe runs against; each defaults to the browser's own. */
@@ -225,12 +240,55 @@ export const wipeLocalStores = async (
     return [];
   }
   const names = await listLocalStores(factory);
-  const results = await Promise.allSettled(
-    names.map((name) => deleteDatabase(factory, name))
-  );
-  const deleted = names.filter(
-    (_, index) => results[index]?.status === 'fulfilled'
-  );
-  forget(deleted);
-  return deleted;
+  return deleteAll(factory, names);
+};
+
+/**
+ * Tells every tab to close and forget the stores it names.
+ *
+ * @param open - Opens the channel the tabs hear it on.
+ * @param names - The database names.
+ */
+const announceDiscard = (open: OpenChannel, names: readonly string[]): void => {
+  try {
+    const channel = open(LOCAL_STORE_WIPE_CHANNEL);
+    channel.post({ type: 'discard', names });
+    channel.close();
+  } catch {
+    return;
+  }
+};
+
+/**
+ * Deletes one person's store databases for every workspace they no longer
+ * have, telling each tab first so a tab still showing one drops it from
+ * memory. An empty list of workspaces deletes all of that person's databases.
+ * Other people's databases are left alone. Never rejects; a database the
+ * browser refuses to delete stays in the local index, so a later call tries
+ * it again.
+ *
+ * @param userId - The signed in person.
+ * @param workspaceIds - The workspaces they still have, from a read that succeeded.
+ * @param options - The factory and channel to use instead of the browser's.
+ * @returns The names deleted.
+ */
+export const discardLostWorkspaces = async (
+  userId: string,
+  workspaceIds: readonly string[],
+  options: WipeOptions = {}
+): Promise<string[]> => {
+  const factory =
+    options.factory === undefined ? browserIndexedDb() : options.factory;
+  if (factory === null) return [];
+  const names = (await listLocalStores(factory)).filter((name) => {
+    const parts = parseLocalStoreName(name);
+    return (
+      parts !== null &&
+      parts.userId === userId &&
+      !workspaceIds.includes(parts.workspaceId)
+    );
+  });
+  if (names.length === 0) return [];
+  announceDiscard(options.openChannel ?? openBrowserChannel, names);
+  return deleteAll(factory, names);
 };

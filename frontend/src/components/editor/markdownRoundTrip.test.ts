@@ -149,9 +149,9 @@ const EXACT: [string, string][] = [
 
 const NORMALIZED: [string, string, string][] = [
   [
-    'tables pad their columns',
-    '| a | b |\n| --- | --- |\n| 1 | 2 |',
+    'tables lose the padding of their columns',
     '| a   | b   |\n| --- | --- |\n| 1   | 2   |',
+    '| a | b |\n| --- | --- |\n| 1 | 2 |',
   ],
   [
     'star bullets become dashes',

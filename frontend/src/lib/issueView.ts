@@ -1877,6 +1877,19 @@ export const statusGroupKey = (status: StatusRead): string =>
     ? TRIAGE_GROUP_KEY
     : `${status.category}:${status.name.trim().toLowerCase()}`;
 
+/**
+ * Orders statuses by group key, which settles groups at one position the way
+ * the server pages them, whatever order the teams were read in.
+ *
+ * @param left - One status.
+ * @param right - The other.
+ * @returns Below zero, zero or above zero, as a sort takes it.
+ */
+const byStatusGroupKey = (left: StatusRead, right: StatusRead): number => {
+  const [a, b] = [statusGroupKey(left), statusGroupKey(right)];
+  return a === b ? 0 : a < b ? -1 : 1;
+};
+
 /** The key labels are grouped under, shared by like named labels across teams, and by their group's name. */
 export const labelGroupKey = (label: ScopedLabel): string =>
   (label.group_name === undefined
@@ -2378,7 +2391,8 @@ const groupShells = (
         (left, right) =>
           STATUS_CATEGORY_ORDER.indexOf(left.category) -
             STATUS_CATEGORY_ORDER.indexOf(right.category) ||
-          left.position - right.position
+          left.position - right.position ||
+          byStatusGroupKey(left, right)
       );
       for (const status of ordered) {
         const key = statusGroupKey(status);

@@ -128,7 +128,7 @@ def probe_run(tmp_path: Path) -> tuple[Path, str]:
     """
     suite = tmp_path / "backend"
     suite.mkdir()
-    for name in ("conftest.py", "route_coverage_allowlist.py", "pytest.ini"):
+    for name in ("conftest.py", "report_only.py", "route_coverage_allowlist.py", "pytest.ini"):
         shutil.copy(E2E_DIR / name, suite / name)
     (suite / "test_probe.py").write_text(PROBE, encoding="utf-8")
     environment = {name: value for name, value in os.environ.items() if not name.startswith(("E2E_", "PYTEST_"))}

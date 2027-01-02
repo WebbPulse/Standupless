@@ -7,6 +7,7 @@ on:
       - "frontend/**"
       - "backend/openapi.json"
       - ".github/workflows/deploy-frontend.yml"
+      - "terraform/env/*.tfvars"
   workflow_dispatch:
 
 permissions:
@@ -15,10 +16,16 @@ permissions:
 concurrency:
   group: frontend-deploy-workflow-${{ github.ref_name }}
   cancel-in-progress: false
-  queue: max
 
 jobs:
+  turn:
+    name: Wait for this deploy's turn on staging
+    permissions:
+      contents: read
+    uses: WebbPulse/.github/.github/workflows/staging-turn.yml@v3
+
   resolve-env:
+    needs: turn
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
@@ -29,6 +36,10 @@ jobs:
       role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
       build-env-json: ${{ steps.pick.outputs.build-env-json }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: terraform/env
       - id: pick
         env:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
@@ -49,6 +60,14 @@ jobs:
             export STANDUPLESS_MOBILE_APP_ID="dev.standupless.app.staging"
           fi
 
+          if [ "$REF_NAME" = "main" ]; then TFVARS=terraform/env/production.tfvars; else TFVARS=terraform/env/staging.tfvars; fi
+          test -f "$TFVARS"
+          if grep -Eq '^[[:space:]]*billing_pro_enabled[[:space:]]*=[[:space:]]*true([[:space:]]|$)' "$TFVARS"; then
+            export VITE_BILLING_PRO_ENABLED=true
+          else
+            export VITE_BILLING_PRO_ENABLED=false
+          fi
+
           BUILD_ENV=$(python3 -c 'import json, os; print(json.dumps({
               "VITE_API_URL": os.environ["VITE_API_URL"],
               "VITE_DATA_API_URL": os.environ.get("VITE_DATA_API_URL", ""),
@@ -57,6 +76,7 @@ jobs:
                   if os.environ["VITE_API_URL"].startswith("https://api.")
                   else os.environ.get("VITE_REALTIME_URL", "")
               ),
+              "VITE_BILLING_PRO_ENABLED": os.environ["VITE_BILLING_PRO_ENABLED"],
               "VITE_DESKTOP_HANDOFF_SCHEMES": os.environ["VITE_DESKTOP_HANDOFF_SCHEMES"],
               "STANDUPLESS_MOBILE_APP_ID": os.environ["STANDUPLESS_MOBILE_APP_ID"],
               "STANDUPLESS_APPLE_TEAM_ID": os.environ.get("STANDUPLESS_APPLE_TEAM_ID", ""),

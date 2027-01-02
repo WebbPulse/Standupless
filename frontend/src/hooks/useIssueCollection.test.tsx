@@ -17,7 +17,11 @@ import type {
 } from '../api/issues';
 import type { StatusGroupPlan } from '../lib/statusGroupLoading';
 import type { IssueListRead } from '../types/Api';
-import { useIssueCollection } from './useIssueCollection';
+import {
+  issueCollectionKey,
+  prefetchIssueCollection,
+  useIssueCollection,
+} from './useIssueCollection';
 
 const listIssues =
   vi.fn<
@@ -293,6 +297,197 @@ describe('useIssueCollection first page', () => {
     });
   });
 
+  /** Mounts a list of 100 rows read of 120, all in Todo and counted by status. */
+  const mountCounted = async () => {
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 100),
+        next_cursor: 'c1',
+        synced_at: '2026-09-17T02:00:00Z',
+        status_totals: { 'st-todo': 120 },
+      })
+    );
+    const hook = renderHook(() => useIssueCollection('ws-1', 'team-1', query));
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 20 });
+    });
+    return hook;
+  };
+
+  it('counts the groups again when an issue not read yet moves', async () => {
+    const hook = await mountCounted();
+    const moved = {
+      ...issue('110', '2026-09-17T03:00:00Z'),
+      status_id: 'st-doing',
+    };
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({ issues: [moved], synced_at: '2026-09-17T03:00:00Z' }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: [moved, ...rowsFrom(0, 99)],
+        next_cursor: 'c2',
+        synced_at: '2026-09-17T03:00:00Z',
+        status_totals: { 'st-todo': 119, 'st-doing': 1 },
+      })
+    );
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({
+        'st-todo': 20,
+        'st-doing': 0,
+      });
+    });
+    expect(hook.result.current.issues).toHaveLength(100);
+  });
+
+  it('counts again in one small read when an issue outside the list changes', async () => {
+    const hook = await mountCounted();
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(100, 10), next_cursor: 'c2' })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 10 });
+    });
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        removed_ids: ['elsewhere'],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 1),
+        next_cursor: 'c9',
+        total: 119,
+        status_totals: { 'st-todo': 119 },
+      })
+    );
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 9 });
+    });
+    expect(listIssues).toHaveBeenCalledTimes(3);
+    expect(listIssues.mock.calls[2]?.[1]).toEqual({ ...query, limit: 1 });
+    expect(hook.result.current.issues).toHaveLength(110);
+    listIssues.mockResolvedValueOnce(page({ issues: rowsFrom(110, 9) }));
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(119);
+    });
+    expect(listIssues.mock.calls[3]?.[1]).toMatchObject({ cursor: 'c2' });
+  });
+
+  it('takes a page that lands after a recount off the new counts', async () => {
+    const hook = await mountCounted();
+    let land: (answer: IssueListRead) => void = () => undefined;
+    listIssues.mockReturnValueOnce(
+      new Promise((resolve) => {
+        land = resolve;
+      })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        removed_ids: ['elsewhere'],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+    listIssues.mockResolvedValueOnce(
+      page({
+        issues: rowsFrom(0, 1),
+        next_cursor: 'c9',
+        total: 119,
+        status_totals: { 'st-todo': 119 },
+      })
+    );
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+    await waitFor(() => {
+      expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 19 });
+    });
+
+    act(() => {
+      land(page({ issues: rowsFrom(100, 10), next_cursor: 'c2' }));
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(110);
+    });
+    expect(hook.result.current.more).toMatchObject({
+      total: 119,
+      unread: { 'st-todo': 9 },
+    });
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(110, 9), next_cursor: null })
+    );
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(119);
+    });
+    expect(listIssues.mock.lastCall?.[1]).toMatchObject({ cursor: 'c2' });
+  });
+
+  it('folds in a change to a row it holds without counting again', async () => {
+    const hook = await mountCounted();
+    listIssueDelta.mockResolvedValueOnce({
+      page: page({
+        issues: [
+          { ...issue('5', '2026-09-17T03:00:00Z'), status_id: 'st-doing' },
+        ],
+        synced_at: '2026-09-17T03:00:00Z',
+      }),
+      etag: undefined,
+    });
+
+    act(() => {
+      invalidateQueries(hook.result.current.queryKey);
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues[0]?.status_id).toBe('st-doing');
+    });
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 20 });
+  });
+
+  it('takes a row read twice off the counts once', async () => {
+    const hook = await mountCounted();
+    listIssues.mockResolvedValueOnce(
+      page({ issues: rowsFrom(99, 11), next_cursor: 'c2' })
+    );
+
+    act(() => {
+      hook.result.current.more?.fetchNext();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(110);
+    });
+    expect(hook.result.current.more?.unread).toEqual({ 'st-todo': 10 });
+  });
+
   it('reads past 500 rows a page at a time', async () => {
     for (let index = 0; index < 6; index += 1) {
       listIssues.mockResolvedValueOnce(
@@ -426,5 +621,200 @@ describe('useIssueCollection group paging during the first read', () => {
       expect(hook.result.current.issues).toHaveLength(101);
     });
     expect(listIssues).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('useIssueCollection closed group totals', () => {
+  /** A list with one open group and one closed group left unread. */
+  const plan: StatusGroupPlan = { active: ['st-todo'], deferred: ['st-done'] };
+
+  /** Lands the closed group's count. */
+  let landCount: () => void;
+
+  /** The closed group's count, answered once `landCount` is called. */
+  let count: Promise<IssueListRead>;
+
+  beforeEach(() => {
+    clearPolledQueryCache();
+    listIssues.mockReset();
+    listIssueDelta.mockReset();
+    count = new Promise<IssueListRead>((resolve) => {
+      landCount = () => {
+        resolve(
+          page({
+            issues: [
+              { ...issue('z', '2026-09-17T02:00:00Z'), status_id: 'st-done' },
+            ],
+            next_cursor: 'c1',
+            total: 1240,
+            total_is_lower_bound: false,
+          })
+        );
+      };
+    });
+    listIssues.mockImplementation((_workspaceId, asked) =>
+      asked.status_id === 'st-done'
+        ? count
+        : Promise.resolve(page({ issues: rowsFrom(0, 3), total: 3 }))
+    );
+  });
+
+  it('draws the open rows before the count and reads no closed row', async () => {
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(3);
+    });
+    expect(hook.result.current.groups?.get('st-done')?.total).toBeNull();
+
+    act(() => {
+      landCount();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.groups?.get('st-done')).toMatchObject({
+        requested: false,
+        total: 1240,
+        totalIsLowerBound: false,
+        loadedCount: 0,
+        hasMore: true,
+      });
+    });
+    expect(hook.result.current.issues).toHaveLength(3);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(
+      listIssues.mock.calls
+        .map(([, asked]) => asked)
+        .find((asked) => asked.status_id === 'st-done')
+    ).toEqual({ team_id: 'team-1', status_id: 'st-done', limit: 1 });
+  });
+
+  it('reads a closed group asked for while the counts are still landing', async () => {
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(3);
+    });
+    listIssues.mockImplementation(() =>
+      Promise.resolve(
+        page({
+          issues: [
+            {
+              ...issue('z', '2026-09-17T02:00:00Z'),
+              status_id: 'st-done',
+            },
+          ],
+          total: 1,
+        })
+      )
+    );
+
+    act(() => {
+      hook.result.current.groups?.get('st-done')?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(4);
+    });
+    act(() => {
+      landCount();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.groups?.get('st-done')).toMatchObject({
+        requested: true,
+        loadedCount: 1,
+        hasMore: false,
+        total: 1,
+      });
+    });
+    expect(
+      listIssues.mock.calls.filter(
+        ([, asked]) => asked.status_id === 'st-done' && asked.limit !== 1
+      )
+    ).toHaveLength(1);
+  });
+
+  it("reads an open group's second page while a count is pending and keeps it once the count lands", async () => {
+    listIssues.mockImplementation((_workspaceId, asked) => {
+      if (asked.status_id === 'st-done') return count;
+      return Promise.resolve(
+        asked.cursor === undefined
+          ? page({ issues: rowsFrom(0, 3), next_cursor: 'c2', total: 5 })
+          : page({ issues: rowsFrom(3, 2), total: 5 })
+      );
+    });
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(3);
+    });
+
+    act(() => {
+      hook.result.current.groups?.get('st-todo')?.fetchNext();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(5);
+    });
+    expect(hook.result.current.groups?.get('st-done')?.total).toBeNull();
+    act(() => {
+      landCount();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.groups?.get('st-done')?.total).toBe(1240);
+    });
+    expect(hook.result.current.issues).toHaveLength(5);
+  });
+
+  it('keeps the count shown while a full read counts the group again', async () => {
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(3);
+    });
+    act(() => {
+      landCount();
+    });
+    await waitFor(() => {
+      expect(hook.result.current.groups?.get('st-done')?.total).toBe(1240);
+    });
+    listIssueDelta.mockResolvedValue({
+      page: page({ resync_required: true }),
+      etag: undefined,
+    });
+    listIssues.mockImplementation((_workspaceId, asked) =>
+      asked.status_id === 'st-done'
+        ? new Promise<IssueListRead>(() => undefined)
+        : Promise.resolve(page({ issues: rowsFrom(0, 4), total: 4 }))
+    );
+
+    act(() => {
+      invalidateQueries(issueCollectionKey('ws-1', 'team-1', query, true));
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.issues).toHaveLength(4);
+    });
+    expect(hook.result.current.groups?.get('st-done')?.total).toBe(1240);
+  });
+
+  it('folds in the counts of a prefetched list', async () => {
+    await prefetchIssueCollection('ws-1', 'team-1', query, plan);
+    const hook = renderHook(() =>
+      useIssueCollection('ws-1', 'team-1', query, true, { statusGroups: plan })
+    );
+    expect(hook.result.current.issues).toHaveLength(3);
+
+    act(() => {
+      landCount();
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.groups?.get('st-done')?.total).toBe(1240);
+    });
   });
 });

@@ -44,16 +44,19 @@ from app.domains.integrations import github_issues
 from app.domains.integrations.issue_sync import (
     GITHUB_AUTHOR_PREFIX,
     PENDING_STALE,
+    ClaimHeld,
     _author_for_github,
     _comment_author,
     _escape,
     _parse_time,
+    _plain,
     _positive_id,
     _Token,
     is_backlink,
     issue_url,
     outbound_comment_body,
     own_delivery,
+    posted_copy,
 )
 from app.domains.integrations.service import conflict, not_found, unprocessable
 
@@ -325,7 +328,12 @@ def push_thread_comment(repositories: Repositories, comment: Comment) -> None:
     The root's first post is the opening comment and its edits re-render it. A
     reply is posted only when it was written after the thread was synced, so
     syncing an old thread does not replay its history. A comment GitHub wrote, or
-    one already paired from GitHub, is never posted back.
+    one already paired from GitHub, is never posted back. A claim a failed attempt
+    left is taken over once it is stale, and the copy that attempt may have posted
+    is adopted rather than posted again.
+
+    Raises:
+        ClaimHeld: Another attempt holds a claim that is not stale yet.
     """
     if comment.author_id.startswith(GITHUB_AUTHOR_PREFIX) or comment.source == GITHUB:
         return
@@ -360,7 +368,7 @@ def push_thread_comment(repositories: Repositories, comment: Comment) -> None:
     if existing is not None and (existing.repository_id, existing.number) != (thread.repository_id, thread.number):
         repositories.github.delete_thread_comment(existing)
         existing = None
-    if existing is None:
+    if existing is None or (existing.state == "pending" and existing.origin == "standupless"):
         pending = ThreadComment(
             workspace_id=workspace_id,
             github_key=thread_comment_key(comment.issue_id, comment.comment_id),
@@ -374,16 +382,23 @@ def push_thread_comment(repositories: Repositories, comment: Comment) -> None:
             body=comment.body,
         )
         if not repositories.github.claim_thread_comment(pending, stale_before=utc_now() - PENDING_STALE):
-            return
+            raise ClaimHeld("another attempt is posting this thread comment to GitHub")
         body = render()
         found = None
         if comment is root:
             found = _posted_opener(
                 github_issues.list_comments(token(), thread.repository_id, thread.number), root.comment_id
             )
+        elif existing is not None:
+            found = posted_copy(
+                github_issues.list_comments(token(), thread.repository_id, thread.number),
+                (body, outbound_comment_body(repositories, comment.author_id, existing.body)),
+                comment.created_at,
+                lambda found_id: repositories.github.thread_comment_for_github(workspace_id, found_id) is not None,
+            )
         if found is not None:
             response = found
-            if str(found.get("body") or "") != body:
+            if _plain(found.get("body")) != _plain(body):
                 response = github_issues.update_comment(token(), thread.repository_id, str(found.get("id")), body)
         else:
             response = github_issues.create_comment(token(), thread.repository_id, thread.number, body)

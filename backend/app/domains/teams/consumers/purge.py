@@ -2,6 +2,8 @@
 
 Repeats the delete route's own purges first, so a team deleted before a later
 membership or label write landed leaves nothing behind, then removes the row.
+Alert integration keys are revoked here and only then are the integration rows
+removed, since the rows are what name the keys.
 The private marker goes last of all, so the issues a private team held stay
 hidden until every earlier stage has purged them.
 The removal is conditional on the tombstone, so a replayed message is a no-op.
@@ -29,6 +31,7 @@ def step(repositories: Repositories, job: PurgeJob, deadline: Deadline) -> int |
     workspace_id, team_id = job.workspace_id, job.team_id
     repositories.memberships.delete_team_memberships(workspace_id, team_id)
     revoke_team_integration_keys(repositories, workspace_id, team_id)
+    repositories.team_config.delete_team_alert_integrations(workspace_id, team_id)
     repositories.alerts.delete_team_alerts(workspace_id, team_id)
     repositories.team_config.delete_for_team(workspace_id, team_id)
     repositories.counters.delete_for_team(workspace_id, team_id)

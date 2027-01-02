@@ -13,7 +13,7 @@ from typing import Any, Optional
 import pytest
 from fastapi.testclient import TestClient
 
-from app.common import issue_focus, issue_keyed_reads, issue_writes
+from app.common import issue_keyed_reads, issue_person_pages, issue_writes
 from app.common.db.dynamo.issues import IssueRepository
 from tests.domains.helpers import GUEST, MEMBER, OWNER, make_team, make_workspace, sign_in
 from tests.domains.issues.conftest import OTHER_TEAM, create_issue
@@ -270,7 +270,7 @@ def test_focus_past_the_keyed_cap_flags_its_total(
 ) -> None:
     """Focus order gathers one bounded set, so past the bound its total is a floor and no count claims to be exact."""
     monkeypatch.setattr(issue_keyed_reads, "KEYED_READ_CAP", 3)
-    monkeypatch.setattr(issue_focus, "KEYED_READ_CAP", 3)
+    monkeypatch.setattr(issue_person_pages, "KEYED_READ_CAP", 3)
     sign_in(client, OWNER)
     for index in range(5):
         create_issue(client, workspace, title=f"Mine {index}")
@@ -287,7 +287,7 @@ def test_focus_flags_its_total_when_the_read_stops_before_the_cap(
 ) -> None:
     """A read its row budget stopped short is a floor too, though it gathered fewer issues than the cap."""
     monkeypatch.setattr(issue_keyed_reads, "KEYED_READ_CAP", 3)
-    monkeypatch.setattr(issue_focus, "KEYED_READ_CAP", 3)
+    monkeypatch.setattr(issue_person_pages, "KEYED_READ_CAP", 3)
     monkeypatch.setattr(issue_writes, "LIST_FILL_BUDGET", issue_writes.FillBudget(rows=2, seconds=8.0))
     sign_in(client, OWNER)
     for index in range(5):

@@ -197,8 +197,7 @@ const HIGHLIGHT_CORE = /node_modules[\\/]highlight\.js[\\/]lib[\\/]core\.js$/;
 /**
  * KaTeX, the equation renderer. It loads on demand with its stylesheet and
  * fonts the first time an equation is shown, so it stays out of the vendor
- * chunk and lands in the lazy chunk that imports it. Mermaid shares the same
- * copy.
+ * chunk and lands in the lazy chunk that imports it.
  */
 const MATH_MODULES = /node_modules[\\/]katex[\\/]/;
 
@@ -237,6 +236,13 @@ const dependencyClosure = (roots: string[]): Set<string> => {
   return seen;
 };
 
+/** The packages the diagram renderer is imported from: Mermaid and its plugins. */
+const MERMAID_ROOTS = [
+  'mermaid',
+  '@mermaid-js/plugin-hand-drawn',
+  '@mermaid-js/plugin-math',
+];
+
 /**
  * The packages only the diagram renderer brings in. Mermaid and everything it
  * alone depends on load on demand the first time a diagram is shown, so they
@@ -252,9 +258,11 @@ const mermaidOnlyPackages = (): Set<string> => {
     )
   ) as { dependencies?: Record<string, string> };
   const others = dependencyClosure(
-    Object.keys(app.dependencies ?? {}).filter((name) => name !== 'mermaid')
+    Object.keys(app.dependencies ?? {}).filter(
+      (name) => !MERMAID_ROOTS.includes(name)
+    )
   );
-  const mermaid = dependencyClosure(['mermaid']);
+  const mermaid = dependencyClosure(MERMAID_ROOTS);
   return new Set([...mermaid].filter((name) => !others.has(name)));
 };
 

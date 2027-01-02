@@ -137,3 +137,35 @@ def test_a_guest_cannot_replace_the_rules(client: TestClient, workspace: str) ->
     response = client.put(PATH, json={"rules": []})
 
     assert response.status_code == 403
+
+
+def test_a_release_held_rule_keeps_the_defaults_beside_it(
+    client: TestClient, workspace: str, repositories: Any
+) -> None:
+    """The optional rule is off until set, and setting it alone does not turn the default rules off."""
+    status_ids = statuses_by_category(repositories)
+    sign_in(client, ADMIN)
+    defaults = client.get(PATH).json()
+    assert "release_held" not in {row["trigger"] for row in defaults}
+
+    created = client.post(PATH, json={"trigger": "release_held", "status_id": status_ids["unstarted"]})
+
+    assert created.status_code == 201
+    assert client.get(PATH).json() == [*defaults, created.json()]
+
+
+def test_a_release_held_rule_may_not_finish_the_issue(client: TestClient, workspace: str, repositories: Any) -> None:
+    """A release that leaves an issue open can't complete or cancel it, by any of the three writes."""
+    status_ids = statuses_by_category(repositories)
+    sign_in(client, ADMIN)
+    created = client.post(PATH, json={"trigger": "release_held", "status_id": status_ids["unstarted"]}).json()
+
+    for category in ("completed", "cancelled"):
+        rule = {"trigger": "release_held", "status_id": status_ids[category], "branch_pattern": "main"}
+        assert client.post(PATH, json=rule).status_code == 422
+        assert client.put(PATH, json={"rules": [rule]}).status_code == 422
+        patch = client.patch(f"{PATH}/{created['transition_id']}", json={"status_id": status_ids[category]})
+        assert patch.status_code == 422
+
+    stored = repositories.team_config.list_transitions(WORKSPACE, TEAM)
+    assert [(row.trigger, row.status_id) for row in stored] == [("release_held", status_ids["unstarted"])]

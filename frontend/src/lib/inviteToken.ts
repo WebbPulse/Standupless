@@ -6,6 +6,9 @@
  * the return address names only the page.
  */
 
+import { ApiError, getErrorCode } from '@webbpulse/api-client';
+import { UNPROCESSABLE } from './errors';
+
 /** The parameter a link carries its token in. */
 const TOKEN_PARAM = 'token';
 
@@ -78,7 +81,8 @@ export const keptInviteToken = (kind: InviteTokenKind): string | null => {
 };
 
 /**
- * Drops the token this tab is keeping, once it has been used.
+ * Drops the token this tab is keeping, once it has been used or has turned out
+ * to open nothing.
  *
  * @param kind - The page the token belongs to.
  */
@@ -88,4 +92,33 @@ export const dropInviteToken = (kind: InviteTokenKind): void => {
   } catch {
     return;
   }
+};
+
+/** Drops every token this tab is keeping, when the session ends. */
+export const dropInviteTokens = (): void => {
+  dropInviteToken('join');
+  dropInviteToken('invite');
+};
+
+/** The codes the API answers for a token that will not work on a second try. */
+const SPENT_CODES: ReadonlySet<string> = new Set([
+  'INVALID_INVITE',
+  'INVITE_EMAIL_MISMATCH',
+  'MEMBER_SUSPENDED',
+]);
+
+/**
+ * Whether a refusal means the token is of no more use to this visitor: the
+ * link is dead, was sent to another address, names a workspace they already
+ * belong to, or is malformed. A network failure, a full plan, a required
+ * single sign-on or an unconfirmed address can all clear up, so those keep it.
+ *
+ * @param error - Anything a `catch` bound.
+ * @returns True when the kept token should be dropped.
+ */
+export const isInviteTokenSpent = (error: unknown): boolean => {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === UNPROCESSABLE) return true;
+  const code = getErrorCode(error);
+  return typeof code === 'string' && SPENT_CODES.has(code);
 };

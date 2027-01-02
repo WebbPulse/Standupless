@@ -427,6 +427,17 @@ describe('agent sessions', () => {
       text.indexOf('Thanks for the fix')
     );
   });
+
+  it('draws an open comment menu outside the timeline, so no later row can cover it', async () => {
+    const user = userEvent.setup();
+    renderTimeline();
+    const actions = await screen.findByRole('button', {
+      name: 'Comment actions',
+    });
+    await user.click(actions);
+
+    expect(screen.getByRole('menu').closest('li')).toBeNull();
+  });
 });
 
 describe('agent changes', () => {

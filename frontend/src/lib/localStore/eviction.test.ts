@@ -35,6 +35,7 @@ const fullTeam = (id: string, lastViewedAt: number): TeamMeta => ({
 const body = (id: string, lastReadAt: number): BodyEntry => ({
   key: `${id}:v1`,
   id,
+  team_id: id.charAt(0),
   body_version: 'v1',
   body: 'x'.repeat(100),
   last_read_at: lastReadAt,

@@ -38,7 +38,7 @@ import Link from '@tiptap/extension-link';
 import Paragraph from '@tiptap/extension-paragraph';
 import { TaskItem } from '@tiptap/extension-list';
 import { TableKit } from '@tiptap/extension-table';
-import { Placeholder } from '@tiptap/extensions';
+import { Placeholder, TrailingNode } from '@tiptap/extensions';
 import { Markdown, type MarkdownManager } from '@tiptap/markdown';
 import {
   Plugin,
@@ -53,6 +53,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { Marked, type Token } from 'marked';
 import { codeSpanIssueKey } from '../../lib/issueDisplay';
 import { isLinkTarget } from '../../lib/markdown';
+import { exceedsMarkdownLimits } from '../../lib/markdownLimits';
 import { escapeInlineMath } from '../../lib/math';
 import { BlockHandle } from './blockHandle';
 import { Callout } from './Callout';
@@ -69,7 +70,10 @@ import { DocumentLinkSuggestion } from './DocumentLinkSuggestion';
 import { EmojiSuggestion } from './EmojiSuggestion';
 import { EmoticonConversion } from './emoticons';
 import { BlockMath, InlineMath, inlineMathTokenizer } from './mathNodes';
+import { MarkdownSource, sourceDocument } from './markdownSource';
 import { MediaImage, MediaUpload } from './mediaNodes';
+import { boundReading, type ParseBudget } from './parseBudget';
+import { PlainTable } from './plainTable';
 import { SpreadsheetPaste } from './tablePaste';
 import { TableShortcut } from './tableShortcut';
 import { VideoEmbed, VideoEmbedPaste, videoEmbedTokenizer } from './videoEmbed';
@@ -139,8 +143,9 @@ const ISSUE_KEY = /(?<![\w/-])([A-Z][A-Z0-9]{1,5}-\d{1,9})(?![\w-])/g;
  * as breaks, a bare video link alone in its paragraph read as an embed,
  * `<2026-10-01>` read as a date chip and `$x^2$` read as an equation.
  */
-const createMarked = (): Marked => {
+const createMarked = (): { instance: Marked; budget: ParseBudget } => {
   const instance = new Marked({ gfm: true, breaks: true });
+  const budget = boundReading(instance);
   const refuse = (): undefined => undefined;
   instance.use({
     tokenizer: {
@@ -149,7 +154,7 @@ const createMarked = (): Marked => {
     },
     extensions: [videoEmbedTokenizer, dateChipTokenizer, inlineMathTokenizer],
   });
-  return instance;
+  return { instance, budget };
 };
 
 /** Whether every token is plain text, so the source can be kept verbatim. */
@@ -189,16 +194,36 @@ const preferVerbatimText = (
   };
 };
 
-/** The Markdown extension with the Standupless dialect applied. */
-const StanduplessMarkdown = Markdown.extend({
-  onBeforeCreate(event) {
-    this.parent?.(event);
-    const manager = this.editor.markdown;
-    if (manager !== undefined) {
-      preferVerbatimText(manager, manager.instance as unknown as Marked);
-    }
-  },
-});
+/**
+ * The Markdown extension with the Standupless dialect applied. A text that
+ * could expand too far, or that costs too much to read, becomes its source.
+ */
+const standuplessMarkdown = (): AnyExtension => {
+  const { instance, budget } = createMarked();
+  return Markdown.extend({
+    onBeforeCreate(event) {
+      const { options } = this.editor;
+      const { content, contentType } = options;
+      const opened =
+        contentType === 'markdown' && typeof content === 'string'
+          ? content
+          : null;
+      if (opened !== null) options.content = '';
+      this.parent?.(event);
+      const manager = this.editor.markdown;
+      if (manager === undefined) return;
+      const parse = manager.parse.bind(manager);
+      manager.parse = (markdown) =>
+        exceedsMarkdownLimits(markdown)
+          ? sourceDocument(markdown)
+          : (budget.run(() => parse(markdown)) ?? sourceDocument(markdown));
+      preferVerbatimText(manager, instance);
+      if (opened === null) return;
+      const parsed = manager.parse(opened);
+      if ((parsed.content?.length ?? 0) > 0) options.content = parsed;
+    },
+  }).configure({ marked: instance as never });
+};
 
 /** A hard break written as the single newline the static renderer reads. */
 const NewlineBreak = HardBreak.extend({
@@ -634,6 +659,27 @@ const BoundedLink = Link.extend({
   inclusive: () => false,
 });
 
+/**
+ * The empty paragraph that gives the caret somewhere to go below a closing
+ * list, table or code block. It waits for the editor to be focused, so a body
+ * that is only being read does not grow a line as the editor loads.
+ */
+const FocusedTrailingNode = TrailingNode.extend({
+  addProseMirrorPlugins() {
+    const { editor } = this;
+    return (this.parent?.() ?? []).map((plugin: Plugin) => {
+      const append = plugin.spec.appendTransaction;
+      return new Plugin({
+        ...plugin.spec,
+        appendTransaction: (transactions, previous, state) =>
+          editor.isFocused
+            ? append?.call(plugin, transactions, previous, state)
+            : null,
+      });
+    });
+  },
+});
+
 /** The extensions a rich Markdown surface is built from. */
 export const markdownExtensions = (
   options: MarkdownExtensionOptions = {}
@@ -646,13 +692,16 @@ export const markdownExtensions = (
       paragraph: false,
       codeBlock: false,
       orderedList: false,
+      trailingNode: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       dropcursor: { color: false, width: 2, class: 'rich-drop-cursor' },
     }),
     CollapsingParagraph,
     NewlineBreak,
     HighlightedCodeBlock,
+    MarkdownSource,
     LinearOrderedList,
+    FocusedTrailingNode,
     BoundedLink.configure({
       openOnClick: false,
       autolink: true,
@@ -663,7 +712,8 @@ export const markdownExtensions = (
     }),
     LinearTaskList,
     TaskItem.configure({ nested: true }),
-    TableKit.configure({ table: { resizable: false } }),
+    TableKit.configure({ table: false }),
+    PlainTable.configure({ resizable: false }),
     SpreadsheetPaste,
     TableShortcut,
     MediaImage.configure({ inline: false, allowBase64: false }),
@@ -693,7 +743,7 @@ export const markdownExtensions = (
         ? {}
         : { issueLook: options.issueLook }),
     }),
-    StanduplessMarkdown.configure({ marked: createMarked() as never }),
+    standuplessMarkdown(),
   ] as AnyExtension[];
   if (options.placeholder !== undefined) {
     extensions.push(

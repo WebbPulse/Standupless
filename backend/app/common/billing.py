@@ -33,6 +33,7 @@ from webbpulse.integrations.stripe import (
     load_stripe_settings,
 )
 
+from app.common import issue_usage
 from app.common.api.dependencies.repositories import Repositories
 from app.common.core.config import settings
 from app.common.db.dynamo.memberships import APP_ROLE, UNBILLED_PERSON_ROLES
@@ -60,7 +61,8 @@ HANDLED_EVENTS = SUBSCRIPTION_EVENTS | {"checkout.session.completed", "invoice.p
 OWNER_KEY = "workspace_id"
 """The Stripe metadata key naming the workspace a customer and its subscriptions belong to."""
 
-PAID_PLANS = (Plan.STANDARD, Plan.BUSINESS)
+PAID_PLANS = (Plan.STANDARD, Plan.PRO, Plan.BUSINESS)
+"""Every plan a price can name, on sale or not, so an old subscription keeps resolving."""
 
 INTERVAL_WORDS = {BillingInterval.MONTH: "monthly", BillingInterval.YEAR: "annual"}
 
@@ -101,9 +103,23 @@ def billing_enabled() -> bool:
     return bool(settings.BILLING_ENABLED)
 
 
+def pro_available() -> bool:
+    """Whether Pro is on sale, which takes Standard and Business off it."""
+    return settings.pro_on_sale
+
+
 def business_available() -> bool:
-    """Whether the Business plan is on sale yet."""
-    return billing_enabled() and bool(settings.BILLING_BUSINESS_ENABLED)
+    """Whether the Business plan is on sale."""
+    return billing_enabled() and bool(settings.BILLING_BUSINESS_ENABLED) and not pro_available()
+
+
+def plan_available(plan: Plan) -> bool:
+    """Whether Checkout sells `plan` right now."""
+    if plan == Plan.PRO:
+        return pro_available()
+    if plan == Plan.BUSINESS:
+        return business_available()
+    return plan == Plan.STANDARD and billing_enabled() and not pro_available()
 
 
 def is_paid(workspace: Workspace) -> bool:
@@ -266,7 +282,9 @@ def _sync_subscription(
     customer_id = _object_id(subscription.get("customer"))
     if customer_id and customer_id != workspace.stripe_customer_id:
         changes["stripe_customer_id"] = customer_id
-    repositories.workspaces.set_billing(workspace.id, **changes)
+    updated = repositories.workspaces.set_billing(workspace.id, **changes)
+    if settings.pro_on_sale:
+        issue_usage.clear_on_plan_change(repositories, workspace, updated)
     if changes["plan"] != workspace.plan:
         from app.common import audit
 

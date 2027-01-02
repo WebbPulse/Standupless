@@ -101,3 +101,19 @@ export const parseRealtimeUrl = (value: unknown): string => {
 export const realtimeUrl: string = parseRealtimeUrl(
   import.meta.env['VITE_REALTIME_URL']
 );
+
+/**
+ * Whether this build shows the Free and Pro plans. The frontend deploy sets it
+ * from `billing_pro_enabled` in the environment's tfvars, the same switch the
+ * checkout follows, so only the exact word `true` turns it on.
+ *
+ * @param value - The raw `VITE_BILLING_PRO_ENABLED` value.
+ * @returns True when Pro is on sale.
+ */
+export const parseBillingProEnabled = (value: unknown): boolean =>
+  value === 'true';
+
+/** Whether Pro is on sale in the environment this bundle was built for. */
+export const billingProEnabled: boolean = parseBillingProEnabled(
+  import.meta.env['VITE_BILLING_PRO_ENABLED']
+);

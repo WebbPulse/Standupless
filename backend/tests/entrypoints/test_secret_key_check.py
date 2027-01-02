@@ -1,4 +1,4 @@
-"""Startup reports whether `SECRET_KEY` is a published literal, and nothing else about it."""
+"""Startup reports whether `SECRET_KEY` is a published literal and long enough, and nothing else about it."""
 
 from __future__ import annotations
 
@@ -15,7 +15,12 @@ from webbpulse.logging import JsonFormatter
 from app import lambda_api
 from app.common.composition.wiring import build_domain_app
 from app.common.core.config import settings
-from app.common.core.secret_key_check import COULD_NOT_CHECK, KNOWN_SECRET_KEY_LITERALS, STARTUP_CHECK_EVENT
+from app.common.core.secret_key_check import (
+    COULD_NOT_CHECK,
+    KNOWN_SECRET_KEY_LITERALS,
+    MINIMUM_KEY_BYTES,
+    STARTUP_CHECK_EVENT,
+)
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 
@@ -24,6 +29,8 @@ PUBLISHED_KEY = re.compile(
 )
 
 FRAGMENT_LENGTH = 6
+
+ANSWERS = ("known_literal", "meets_minimum_length")
 
 
 def _check_events(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -36,12 +43,13 @@ def _assert_nothing_derived(record: logging.LogRecord, key: str) -> None:
     line = JsonFormatter().format(record)
     payload = json.loads(line)
     standard = {"timestamp", "level", "message", "logger", "trace_id", "span_id", "request_id", "user_id"}
-    assert set(payload) - standard == {"event", "secret_key_known_literal"}
-    assert payload["message"] == "secret key checked against known literals"
-    assert payload["secret_key_known_literal"] in (True, False, COULD_NOT_CHECK)
+    assert set(payload) - standard == {"event", *ANSWERS}
+    assert payload["message"] == "secret key checked against known literals and the minimum length"
+    assert all(payload[answer] in (True, False, COULD_NOT_CHECK) for answer in ANSWERS)
     assert record.exc_info is None
     fragments = {key[start : start + FRAGMENT_LENGTH] for start in range(len(key) - FRAGMENT_LENGTH + 1)}
-    published_words = {fragment for fragment in fragments if fragment in "secret_key_known_literal"}
+    published = " ".join((STARTUP_CHECK_EVENT, payload["message"], *ANSWERS))
+    published_words = {fragment for fragment in fragments if fragment in published}
     assert not [fragment for fragment in fragments - published_words if fragment in line]
 
 
@@ -58,7 +66,7 @@ def test_starting_the_api_with_a_published_key_reports_true_once(
         assert client.get("/health").status_code == 200
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] is True
+    assert record.__dict__["known_literal"] is True
     _assert_nothing_derived(record, key)
 
 
@@ -74,7 +82,30 @@ def test_starting_the_api_with_a_private_key_reports_false_once(
         assert client.get("/health").status_code == 200
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] is False
+    assert record.__dict__["known_literal"] is False
+    assert record.__dict__["meets_minimum_length"] is True
+    _assert_nothing_derived(record, key)
+
+
+@pytest.mark.parametrize(
+    ("key", "long_enough"),
+    [
+        ("k" * (MINIMUM_KEY_BYTES - 1), False),
+        ("k" * MINIMUM_KEY_BYTES, True),
+        ("é" * (MINIMUM_KEY_BYTES // 2), True),
+    ],
+)
+def test_the_minimum_length_is_reported_in_bytes_and_a_short_key_still_starts(
+    key: str, long_enough: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One byte short answers no, 32 bytes answers yes however few characters hold them, and the API starts."""
+    monkeypatch.setenv("SECRET_KEY", key)
+
+    with caplog.at_level(logging.INFO), TestClient(lambda_api.build_app()) as client:
+        assert client.get("/health").status_code == 200
+
+    (record,) = _check_events(caplog)
+    assert record.__dict__["meets_minimum_length"] is long_enough
     _assert_nothing_derived(record, key)
 
 
@@ -98,7 +129,7 @@ def test_an_unset_key_is_not_reported_as_safe(
         pass
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] == COULD_NOT_CHECK
+    assert [record.__dict__[answer] for answer in ANSWERS] == [COULD_NOT_CHECK, COULD_NOT_CHECK]
 
 
 def test_a_failing_check_reports_could_not_check_and_the_api_still_starts(
@@ -118,7 +149,7 @@ def test_a_failing_check_reports_could_not_check_and_the_api_still_starts(
         assert client.get("/health").status_code == 200
 
     (record,) = _check_events(caplog)
-    assert record.__dict__["secret_key_known_literal"] == COULD_NOT_CHECK
+    assert record.__dict__["known_literal"] == COULD_NOT_CHECK
     _assert_nothing_derived(record, key)
     assert key not in caplog.text
 

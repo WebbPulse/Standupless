@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Any, Iterator
 
 import pytest
@@ -22,6 +23,8 @@ from fastapi.testclient import TestClient
 from webbpulse.audit import AuditQuery
 
 from app.common import issue_import, linear_api, linear_import
+from app.common.composition.domains import DOMAINS
+from app.common.composition.wiring import build_domain_app
 from app.common.linear_api import LinearClient
 from app.domains.integrations.consumers import import_jobs
 from app.domains.integrations.mcp.transport import INSUFFICIENT_SCOPE
@@ -367,7 +370,7 @@ def test_an_import_carries_comments_links_and_planning(
     }
     assert (job["created_count"], job["linked_count"], job["labels_created"]) == (4, 1, 3)
     assert job["phase"] is None
-    assert job["phase_index"] == job["phase_count"] == 7
+    assert job["phase_index"] == job["phase_count"] == 8
 
 
 def test_no_account_or_invite_is_made_for_unmatched_people(
@@ -468,6 +471,214 @@ def test_a_second_import_updates_instead_of_duplicating(
     assert len(repositories.planning.list_initiatives(WORKSPACE)) == 1
     names = [label.name for label in repositories.team_config.list_labels(WORKSPACE, TEAM)]
     assert sorted(names) == ["Bug", "Frontend", "Type"]
+
+
+STARTED = "2026-09-02T08:00:00.000Z"
+
+FINISHED = "2026-09-03T15:30:00.000Z"
+
+ARCHIVED = "2026-09-20T06:00:00.000Z"
+
+
+def moment(value: str) -> datetime:
+    """One of Linear's timestamps as the aware datetime an issue stores."""
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def date_the_sample(fake: FakeLinear) -> None:
+    """Give the sample issues the dates Linear keeps: one started, one completed, one cancelled and archived."""
+    sample_issue(fake, 1).update(startedAt=STARTED)
+    sample_issue(fake, 3).update(startedAt=STARTED, completedAt=FINISHED)
+    sample_issue(fake, 4).update(canceledAt=FINISHED, archivedAt=ARCHIVED)
+
+
+def clear_the_dates(fake: FakeLinear) -> None:
+    """Take every date off the sample issues, so an import stamps its own as the first importer did."""
+    for node in fake.issues[LINEAR_TEAM]:
+        for name in ("startedAt", "completedAt", "canceledAt", "archivedAt"):
+            node.pop(name, None)
+
+
+def status_id(repositories: Any, name: str) -> str:
+    """The id of one of the team's statuses by its name."""
+    statuses = repositories.team_config.list_statuses(WORKSPACE, TEAM)
+    return next(status.status_id for status in statuses if status.name == name)
+
+
+@pytest.fixture
+def issues_client(repositories: Any) -> Iterator[TestClient]:
+    """A signed in client for the issues application on the same tables, for changes a person makes here."""
+    from app.common.api.dependencies.repositories import bind_repositories
+
+    app = build_domain_app(DOMAINS["issues"])
+    bind_repositories(app, repositories)
+    with TestClient(app) as test_client:
+        sign_in(test_client, OWNER)
+        yield test_client
+
+
+def move(issues_client: TestClient, repositories: Any, issue: Any, name: str) -> None:
+    """Move one issue to a named status as a person would, through the issue route."""
+    response = issues_client.patch(
+        f"/api/workspaces/{WORKSPACE}/issues/{issue.issue_id}", json={"status_id": status_id(repositories, name)}
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_an_import_carries_linears_own_dates(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, linear: FakeLinear
+) -> None:
+    """Each issue keeps the day Linear says it was started, completed or cancelled, not the day of the import."""
+    date_the_sample(linear)
+
+    assert start(client).json()["status"] == "completed"
+
+    started, todo, done, cancelled = (imported_issue(repositories, linear, number) for number in (1, 2, 3, 4))
+    assert (started.started_at, started.completed_at, started.cancelled_at) == (moment(STARTED), None, None)
+    assert (todo.started_at, todo.completed_at, todo.cancelled_at) == (None, None, None)
+    assert (done.started_at, done.completed_at, done.cancelled_at) == (moment(STARTED), moment(FINISHED), None)
+    assert (cancelled.completed_at, cancelled.cancelled_at) == (None, moment(FINISHED))
+
+
+def test_an_archived_linear_issue_arrives_archived(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, linear: FakeLinear
+) -> None:
+    """An archived issue carries Linear's archive date and sits with the team's archived issues, not its live ones."""
+    date_the_sample(linear)
+
+    start(client)
+
+    archived = imported_issue(repositories, linear, 4)
+    assert archived.archived_at == moment(ARCHIVED)
+    column = repositories.issues.iter_archived_for_status(WORKSPACE, TEAM, archived.status_id, max_items=10)
+    assert [issue.issue_id for issue in column] == [archived.issue_id]
+    assert [imported_issue(repositories, linear, number).archived_at for number in (1, 2, 3)] == [None] * 3
+
+
+def test_a_second_import_corrects_dates_an_earlier_one_stamped(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, linear: FakeLinear
+) -> None:
+    """Issues stamped with the day of an earlier import take Linear's dates, and an archived one is archived."""
+    clear_the_dates(linear)
+    start(client)
+    assert imported_issue(repositories, linear, 3).completed_at > moment(FINISHED)
+    assert imported_issue(repositories, linear, 4).archived_at is None
+    date_the_sample(linear)
+
+    start(client)
+
+    done, cancelled = (imported_issue(repositories, linear, number) for number in (3, 4))
+    assert imported_issue(repositories, linear, 1).started_at == moment(STARTED)
+    assert (done.started_at, done.completed_at) == (moment(STARTED), moment(FINISHED))
+    assert (cancelled.cancelled_at, cancelled.archived_at) == (moment(FINISHED), moment(ARCHIVED))
+    column = repositories.issues.iter_archived_for_status(WORKSPACE, TEAM, cancelled.status_id, max_items=10)
+    assert [issue.issue_id for issue in column] == [cancelled.issue_id]
+
+
+def test_a_second_import_follows_a_status_moved_in_linear(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, linear: FakeLinear
+) -> None:
+    """An issue completed and then reopened in Linear since the last import changes its dates with its status."""
+    date_the_sample(linear)
+    start(client)
+    shipped = sample_issue(linear, 3)["state"]
+    sample_issue(linear, 1).update(state=shipped, completedAt=FINISHED)
+    sample_issue(linear, 3).update(state=sample_issue(linear, 2)["state"], startedAt=None, completedAt=None)
+
+    start(client)
+
+    completed, reopened = (imported_issue(repositories, linear, number) for number in (1, 3))
+    assert status_name(repositories, completed.status_id) == "Done"
+    assert (completed.started_at, completed.completed_at) == (moment(STARTED), moment(FINISHED))
+    assert status_name(repositories, reopened.status_id) == "Todo"
+    assert reopened.completed_at is None
+
+
+def test_a_second_import_keeps_a_later_status_change_and_its_dates(
+    client: TestClient,
+    issues_client: TestClient,
+    repositories: Any,
+    workspace: str,
+    bucket: str,
+    linear: FakeLinear,
+) -> None:
+    """A status changed in Standupless after Linear's last move stays, with the dates that change produced."""
+    date_the_sample(linear)
+    start(client)
+    move(issues_client, repositories, imported_issue(repositories, linear, 1), "Done")
+    move(issues_client, repositories, imported_issue(repositories, linear, 3), "Todo")
+    move(issues_client, repositories, imported_issue(repositories, linear, 3), "Done")
+    before = [imported_issue(repositories, linear, number) for number in (1, 3)]
+    sample_issue(linear, 1)["title"] = "Renamed in Linear"
+
+    start(client)
+
+    after = [imported_issue(repositories, linear, number) for number in (1, 3)]
+    assert after[0].title == "Renamed in Linear"
+    for kept, was in zip(after, before, strict=True):
+        assert (kept.status_id, kept.status_changed_at) == (was.status_id, was.status_changed_at)
+        assert (kept.started_at, kept.completed_at) == (was.started_at, was.completed_at)
+        assert kept.completed_at > moment(FINISHED)
+
+
+def test_a_second_import_takes_a_linear_move_made_after_the_change_here(
+    client: TestClient,
+    issues_client: TestClient,
+    repositories: Any,
+    workspace: str,
+    bucket: str,
+    linear: FakeLinear,
+) -> None:
+    """When Linear's own move is the later of the two, its status and date win over the earlier change here."""
+    date_the_sample(linear)
+    start(client)
+    issue = imported_issue(repositories, linear, 1)
+    move(issues_client, repositories, issue, "Todo")
+    later = datetime.now(UTC)
+    sample_issue(linear, 1).update(state=sample_issue(linear, 3)["state"], completedAt=later.isoformat())
+
+    start(client)
+
+    completed = imported_issue(repositories, linear, 1)
+    assert status_name(repositories, completed.status_id) == "Done"
+    assert completed.completed_at == later
+
+
+def test_a_second_import_leaves_an_archive_choice_made_here(
+    client: TestClient,
+    issues_client: TestClient,
+    repositories: Any,
+    workspace: str,
+    bucket: str,
+    linear: FakeLinear,
+) -> None:
+    """An issue a person restored stays live and one a person archived stays archived on their date."""
+    date_the_sample(linear)
+    start(client)
+    restored, put_away = (imported_issue(repositories, linear, number) for number in (4, 2))
+    path = f"/api/workspaces/{WORKSPACE}/issues"
+    assert issues_client.post(f"{path}/{restored.issue_id}/unarchive").status_code == 200
+    assert issues_client.post(f"{path}/{put_away.issue_id}/archive").status_code == 200
+    archived_at = imported_issue(repositories, linear, 2).archived_at
+    assert archived_at is not None
+
+    start(client)
+
+    assert imported_issue(repositories, linear, 4).archived_at is None
+    assert imported_issue(repositories, linear, 2).archived_at == archived_at
+
+
+def test_a_second_import_restores_an_issue_linear_restored(
+    client: TestClient, repositories: Any, workspace: str, bucket: str, linear: FakeLinear
+) -> None:
+    """An issue only an import ever archived comes back when Linear no longer has it archived."""
+    date_the_sample(linear)
+    start(client)
+    sample_issue(linear, 4)["archivedAt"] = None
+
+    start(client)
+
+    assert imported_issue(repositories, linear, 4).archived_at is None
 
 
 def add_dependent_projects(fake: FakeLinear) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -664,7 +875,7 @@ def test_the_queue_runs_a_linear_import_a_step_at_a_time(
     middle = client.get(f"/api/workspaces/{WORKSPACE}/imports/{job['import_id']}").json()
     assert middle["status"] == "running"
     assert middle["phase"] == "projects"
-    assert (middle["phase_index"], middle["phase_count"]) == (1, 7)
+    assert (middle["phase_index"], middle["phase_count"]) == (1, 8)
 
     drain(repositories, queued)
 
@@ -1058,7 +1269,7 @@ def test_the_queue_reports_the_optional_phases(
     middle = client.get(f"/api/workspaces/{WORKSPACE}/imports/{job['import_id']}").json()
 
     assert middle["phase"] == "cycles"
-    assert (middle["phase_index"], middle["phase_count"]) == (1, 9)
+    assert (middle["phase_index"], middle["phase_count"]) == (1, 10)
     assert [team["create_statuses"] for team in middle["linear_teams"]] == [True]
 
 

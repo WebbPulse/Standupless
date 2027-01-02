@@ -45,11 +45,12 @@ from typing import Any, Callable, Optional
 from fastapi import HTTPException
 from webbpulse.dynamodb import ConditionFailed, new_ulid
 
-from app.common import issue_import
+from app.common import issue_import, issue_usage
 from app.common.api.dependencies.authz import AuthzContext
 from app.common.core.config import settings
 from app.common.csv_import import parse_priority, status_category
 from app.common.db.dynamo.base import utc_now
+from app.common.import_dates import SourceDates, stamp_new_issue, stamp_reimport
 from app.common.issue_import import AsanaProjectMapping
 from app.common.linear_import import (
     KeyGone,
@@ -478,6 +479,11 @@ def _label_ids(
     return list(dict.fromkeys(ids))
 
 
+def _source_dates(task: dict[str, Any]) -> SourceDates:
+    """When Asana says a task was completed, the only one of the dates it keeps on a task."""
+    return SourceDates(finished_at=_instant(task.get("completed_at")))
+
+
 @dataclass
 class TaskWriter:
     """What writing one project's tasks needs: the job, the mapping, the team and its statuses."""
@@ -495,7 +501,6 @@ class TaskWriter:
         from app.common.db.dynamo.activity import build_activity
         from app.common.db.dynamo.issues import Issue, issue_key
         from app.common.issue_import import _assignable
-        from app.common.sla import apply_sla
 
         repositories, job, context, result = self.repositories, self.job, self.context, self.result
         gid = str(task.get("gid") or "")
@@ -540,6 +545,7 @@ class TaskWriter:
             updated = existing.model_copy(
                 update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
             )
+            stamp_reimport(repositories, existing, updated, _source_dates(task))
             repositories.issues.replace(updated, keep_import_batch=True)
             result.add("issues_updated")
             return issue_id
@@ -559,9 +565,9 @@ class TaskWriter:
             updated_source=job.source,
             **fields,
         )
-        apply_sla(repositories, None, issue)
+        stamp_new_issue(repositories, issue, _source_dates(task))
         try:
-            created = repositories.issues.create(issue)
+            created = issue_usage.create(repositories, issue)
         except ConditionFailed:
             return issue_id
         repositories.activity.record(

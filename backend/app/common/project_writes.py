@@ -129,7 +129,7 @@ def milestone_markers(
     """The dated milestones of each listed project, earliest first, read under each project's own key.
 
     Undated milestones are left out, since the timeline has nowhere to mark them.
-    The reads grow with the listed projects, not with the workspace.
+    The reads grow with the listed projects at most, not with the workspace.
     """
     markers: dict[str, list[ProjectMilestoneMarkerRead]] = {}
     for project_id, milestones in repositories.planning.list_milestones_of_projects(workspace_id, project_ids).items():

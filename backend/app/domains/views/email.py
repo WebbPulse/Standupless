@@ -615,6 +615,8 @@ def _entry_line(entry: DigestEntry) -> str:
         return _project_due_line(entry.due_state)
     if entry.kind == INITIATIVE_UPDATE_DUE:
         return _initiative_due_line(entry.due_state)
+    if entry.kind == STANDUP_DIGEST:
+        return f"The standup for {_standup_day_label(entry.standup_date)} is ready."
     actor = entry.actor_name.strip() or "Someone"
     if entry.kind == "project_update":
         health = _HEALTH_LABELS.get(entry.health, "updated").lower()
@@ -649,6 +651,12 @@ def _entry_group(entry: DigestEntry, workspace_slug: str) -> tuple[str, str, str
             f"initiative#{entry.initiative_id}",
             f"Initiative: {name}",
             link(workspace_slug, entry.initiative_id, entry.initiative_name),
+        )
+    if entry.kind == STANDUP_DIGEST:
+        return (
+            f"standup#{entry.team_id}#{entry.standup_date}",
+            f"Standup: {entry.issue_title.strip() or entry.issue_key}",
+            standup_url(workspace_slug, entry.issue_key, entry.standup_date),
         )
     title = entry.issue_title.strip() or "Untitled issue"
     label = f"{entry.issue_key} {title}" if entry.issue_key else title
@@ -734,6 +742,10 @@ def render_single(
             unsubscribe_links=unsubscribe_links,
             report=entry.report,
         )
+    if entry.kind == STANDUP_DIGEST:
+        return render_standup_ready(
+            entry, to=to, workspace_slug=workspace_slug, accent=accent, unsubscribe_links=unsubscribe_links
+        )
     return render_notification(
         kind=entry.kind,
         to=to,
@@ -784,7 +796,11 @@ def render_digest(
         groups.setdefault(key, (label, link, []))[2].append(entry)
 
     subjects = {_entry_group(entry, workspace_slug)[0] for entry in ordered}
-    if len(subjects) == 1 and ordered[0].kind not in (*PROJECT_KINDS, *INITIATIVE_KINDS):
+    if len(subjects) == 1 and ordered[0].kind not in (
+        *PROJECT_KINDS,
+        *INITIATIVE_KINDS,
+        STANDUP_DIGEST,
+    ):
         title = ordered[0].issue_title.strip() or "Untitled issue"
         subject = f"[{ordered[0].issue_key}] {title}" if ordered[0].issue_key else title
     else:
@@ -906,6 +922,38 @@ def render_standup_digest(
         subject=f"[{digest.team_key}] Standup for {label}",
         preheader=headline,
         blocks=blocks,
+        footer_note=_STANDUP_REASON.format(product=settings.PROJECT_NAME),
+        footer_links=(*unsubscribe_links, *_settings_link(workspace_slug)),
+        headers=list_unsubscribe_headers(unsubscribe_links),
+        tags={"purpose": "notification", "kind": STANDUP_DIGEST},
+        accent=accent,
+    )
+
+
+def render_standup_ready(
+    entry: DigestEntry,
+    *,
+    to: str,
+    workspace_slug: str,
+    accent: str | None = None,
+    unsubscribe_links: Sequence[EmailLink] = (),
+) -> EmailMessage:
+    """Render the short email that stands in for a standup digest the provider turned away at first.
+
+    It keeps the digest's own subject and links to the standup page, which holds the
+    whole of it.
+    """
+    label = _standup_day_label(entry.standup_date)
+    team = entry.issue_title.strip() or entry.issue_key
+    return render(
+        to=to,
+        subject=f"[{entry.issue_key}] Standup for {label}",
+        preheader=f"{team} standup for {label}.",
+        blocks=[
+            Heading(f"{team} standup"),
+            Paragraph(_entry_line(entry)),
+            Button("Open the standup", standup_url(workspace_slug, entry.issue_key, entry.standup_date), show_url=True),
+        ],
         footer_note=_STANDUP_REASON.format(product=settings.PROJECT_NAME),
         footer_links=(*unsubscribe_links, *_settings_link(workspace_slug)),
         headers=list_unsubscribe_headers(unsubscribe_links),

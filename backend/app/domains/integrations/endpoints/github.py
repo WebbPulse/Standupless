@@ -8,15 +8,17 @@ which `add_github_signature_gate` wraps around the integrations application on
 the raw bytes before routing, so the receiver never parses attacker controlled JSON:
 by the time `receive_webhook` runs, the body is one GitHub signed.
 
-The receiver never calls GitHub. The claims the delivery id, enqueues and
-answers, which keeps the request short enough that GitHub's own timeout cannot
-make it redeliver work that is already running.
+The receiver never calls GitHub. It answers a delivery that can change nothing
+before any database write or queue message, and claims and enqueues the rest, which
+keeps the request short enough that GitHub's own timeout cannot make it redeliver
+work that is already running.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Annotated, Any
 from urllib.parse import quote, urlencode
@@ -28,6 +30,7 @@ from webbpulse.events import EventEnvelope, enqueue
 from app.common.api.dependencies.repositories import Repositories, get_repositories
 from app.common.core.config import settings
 from app.domains.integrations import github_oauth
+from app.domains.integrations.deployments import SUCCESS
 from app.domains.integrations.github_event_time import is_stale
 from app.domains.integrations.install_state import (
     GITHUB_BINDING,
@@ -77,20 +80,15 @@ RELEVANT_EVENTS = frozenset(
     }
 )
 
-
-def _tag_matters(event: str, payload: Any) -> bool:
-    """Whether a `create` or `release` delivery could record a release: a tag created, a Release published.
-
-    A branch created and a Release edited, deleted or saved as a draft stay off the queue.
-    """
-    if not isinstance(payload, dict):
-        return False
-    if event == "create":
-        return payload.get("ref_type") == "tag"
-    return payload.get("action") == "published"
+FILTERED_EVENTS = frozenset({"check_run", "create", "deployment_status", "label", "release"})
+"""The consumed events that matter only in some actions or states."""
 
 
-def _check_run_matters(payload: Any) -> bool:
+IDLE_CHECK_RUN_ACTIONS = frozenset({"rerequested", "requested_action"})
+"""The `check_run` actions that report no new state: a rerun starts a new run with its own `created`."""
+
+
+def _check_run_matters(payload: Mapping[str, Any]) -> bool:
     """Whether a `check_run` delivery could move a linked pull request's check state.
 
     The App's own run listing linked issues is answered without queueing. A run
@@ -98,12 +96,73 @@ def _check_run_matters(payload: Any) -> bool:
     finishing after its pull request merged and its branch went arrives, while a
     trunk commit's runs starting and progressing stay off the queue.
     """
-    check_run = payload.get("check_run") if isinstance(payload, dict) else None
-    if not isinstance(check_run, dict):
+    check_run = payload.get("check_run")
+    if not isinstance(check_run, dict) or payload.get("action") in IDLE_CHECK_RUN_ACTIONS:
         return False
     if not check_run.get("pull_requests") and check_run.get("status") != "completed":
         return False
     return not is_own_check(check_run, settings.GITHUB_APP_SLUG)
+
+
+def _deployment_succeeded(payload: Mapping[str, Any]) -> bool:
+    """Whether a `deployment_status` delivery reports a finished deploy, the only state that records a release."""
+    deployment_status = payload.get("deployment_status")
+    return isinstance(deployment_status, dict) and str(deployment_status.get("state", "")).lower() == SUCCESS
+
+
+def _delivery_matters(event: str, payload: object) -> bool:
+    """Whether the consumer could do anything with a delivery, judged from its body alone.
+
+    Args:
+        event: The `X-GitHub-Event` name.
+        payload: The parsed, signature verified body.
+
+    Returns:
+        False for an event nothing consumes, and for a consumed event whose action
+        or state the consumer would drop.
+    """
+    if event not in RELEVANT_EVENTS:
+        return False
+    if event not in FILTERED_EVENTS:
+        return True
+    if not isinstance(payload, dict):
+        return False
+    if event == "check_run":
+        return _check_run_matters(payload)
+    if event == "deployment_status":
+        return _deployment_succeeded(payload)
+    if event == "create":
+        return payload.get("ref_type") == "tag"
+    return payload.get("action") == ("published" if event == "release" else "edited")
+
+
+def _answer(event: str, payload: object, reason: str | None) -> Response:
+    """Count one delivery by event, action and outcome in the log, and build its answer.
+
+    Args:
+        event: The `X-GitHub-Event` name.
+        payload: The parsed body, or `None` when it could not be parsed.
+        reason: Why the delivery was not queued, or `None` when it was.
+
+    Returns:
+        202 for a queued delivery, or 200 carrying the reason.
+    """
+    action = payload.get("action") if isinstance(payload, dict) else None
+    _log.info(
+        "Answered a GitHub delivery.",
+        extra={
+            "event": "integrations.delivery_answered",
+            "github_event": event,
+            "github_action": action if isinstance(action, str) else "",
+            "outcome": reason or "queued",
+        },
+    )
+    answer: dict[str, bool | str] = {"accepted": True} if reason is None else {"accepted": False, "reason": reason}
+    return Response(
+        content=json.dumps(answer),
+        media_type="application/json",
+        status_code=status.HTTP_202_ACCEPTED if reason is None else status.HTTP_200_OK,
+    )
 
 
 def _settings_url(repositories: Repositories, workspace_id: str, outcome: str) -> str:
@@ -264,8 +323,9 @@ async def receive_webhook(
 
     `GitHubSignatureMiddleware` has already refused an oversized body with 413, an
     unconfigured secret with 503 and a bad signature with 401, so the body read here
-    is one GitHub signed and `json.loads` never sees a forged delivery. The
-    delivery id and the body digest are then claimed in `idempotency`, which makes
+    is one GitHub signed and `json.loads` never sees a forged delivery. A delivery
+    that can change nothing is answered first, before any write. The delivery id
+    and the body digest are then claimed in `idempotency`, which makes
     GitHub's redelivery of a request whose response it never saw, or a replay of a
     captured body under any id, a no-op rather than a second set of transitions.
     Those claims last only as long as GitHub's redelivery window, so a delivery
@@ -284,63 +344,23 @@ async def receive_webhook(
         202 once it is queued.
     """
     body = await request.body()
-
     event = x_github_event or ""
-    if event not in RELEVANT_EVENTS:
-        return Response(
-            content=json.dumps({"accepted": False, "reason": "ignored"}),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
+    try:
+        payload: Any = json.loads(body)
+    except ValueError:
+        return _answer(event, None, "unparseable" if event in RELEVANT_EVENTS else "ignored")
+
+    if not _delivery_matters(event, payload):
+        return _answer(event, payload, "ignored")
+    if is_stale(event, payload):
+        return _answer(event, payload, "stale")
 
     delivery = x_github_delivery or ""
     digest = body_digest(body)
     if not claim_delivery(
         repositories, delivery_scope=DELIVERY_SCOPE, body_scope=BODY_SCOPE, delivery=delivery, digest=digest
     ):
-        _log.info(
-            "Dropped a replayed GitHub delivery.",
-            extra={"event": "integrations.delivery_replayed", "github_event": event},
-        )
-        return Response(
-            content=json.dumps({"accepted": False, "reason": "duplicate"}),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
-
-    try:
-        payload: Any = json.loads(body)
-    except ValueError:
-        return Response(
-            content=json.dumps({"accepted": False, "reason": "unparseable"}),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
-
-    if is_stale(event, payload):
-        _log.warning(
-            "Dropped a GitHub delivery older than the redelivery window.",
-            extra={"event": "integrations.delivery_stale", "github_event": event},
-        )
-        return Response(
-            content=json.dumps({"accepted": False, "reason": "stale"}),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
-
-    if event in ("create", "release") and not _tag_matters(event, payload):
-        return Response(
-            content=json.dumps({"accepted": False, "reason": "ignored"}),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
-
-    if event == "check_run" and not _check_run_matters(payload):
-        return Response(
-            content=json.dumps({"accepted": False, "reason": "ignored"}),
-            media_type="application/json",
-            status_code=status.HTTP_200_OK,
-        )
+        return _answer(event, payload, "duplicate")
 
     installation = payload.get("installation") if isinstance(payload, dict) else None
     installation_id = str((installation or {}).get("id", "")) if isinstance(installation, dict) else ""
@@ -359,8 +379,4 @@ async def receive_webhook(
             repositories, delivery_scope=DELIVERY_SCOPE, body_scope=BODY_SCOPE, delivery=delivery, digest=digest
         )
         raise
-    return Response(
-        content=json.dumps({"accepted": True}),
-        media_type="application/json",
-        status_code=status.HTTP_202_ACCEPTED,
-    )
+    return _answer(event, payload, None)

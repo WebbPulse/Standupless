@@ -741,7 +741,7 @@ def delete_account(
             "workspaces_left": len(plan.leaving),
             "refresh_records_revoked": revocation.refresh_records,
             "connected_apps_revoked": revocation.connected_apps,
-            "api_keys_deleted": revocation.api_keys,
+            "keys_deleted": revocation.api_keys,
             "revoke_failed": list(revocation.failed),
             "purge_requested": purge_requested,
             **auth_strength_of(request).as_log(),

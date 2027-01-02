@@ -87,6 +87,14 @@ locals {
           arns    = flatten([for table in local.backend_identity_table_grants[role].read : [module.identity.table_arns[table], "${module.identity.table_arns[table]}/index/*"]])
         }
       } : {},
+      length(setintersection(local.backend_role_functions[role], local.identity_session_reader_domains)) > 0 && !contains(local.backend_identity_write_tables[role], "refresh-tokens") ? {
+        "${role}-session-read" = {
+          role    = role
+          sid     = "ReadSessionsBeforeAPush"
+          actions = local.identity_session_read_actions
+          arns    = local.identity_session_read_arns
+        }
+      } : {},
     )
   ]...)
 
@@ -276,6 +284,30 @@ locals {
             Resource = local.backend_send_queue_arns[role]
           },
         ] : item if length(local.backend_send_queue_arns[role]) > 0],
+        [for item in [
+          {
+            Sid      = "ReceiveFromTheConsumedQueues"
+            Effect   = "Allow"
+            Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+            Resource = local.backend_queue_source_arns
+          },
+        ] : item if role == "worker" && length(local.backend_queue_source_arns) > 0],
+        [for item in [
+          {
+            Sid      = "ReadTheConsumedStreams"
+            Effect   = "Allow"
+            Action   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+            Resource = local.backend_stream_source_arns
+          },
+        ] : item if role == "worker" && length(local.backend_stream_source_arns) > 0],
+        [for item in [
+          {
+            Sid      = "ParkFailedStreamRecords"
+            Effect   = "Allow"
+            Action   = ["sqs:SendMessage"]
+            Resource = local.backend_stream_failure_arns
+          },
+        ] : item if role == "worker" && length(local.backend_stream_failure_arns) > 0],
         [for item in [
           {
             Sid      = "HoldBackRateLimitedGitHubEvents"

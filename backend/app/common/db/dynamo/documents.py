@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 from webbpulse.dynamodb import ConditionFailed, Repository, new_ulid
 
 from app.common.db.dynamo.base import build_repository, utc_now
-from app.common.db.dynamo.planning import MIGRATION_PARTITION
+from app.common.db.dynamo.planning import MIGRATION_PARTITION, still_reads
 from app.common.db.dynamo.tables import PLANNING
 
 DOCUMENT = "document"
@@ -419,15 +419,16 @@ class DocumentRepository:
         )
         self._recency_ready = True
 
-    def stamp_recency(self, item: Mapping[str, Any]) -> bool:
+    def stamp_recency(self, item: Mapping[str, Any]) -> bool | None:
         """Write `document_recency` onto one stored summary row, for the backfill.
 
         Args:
             item: The stored row, as a scan read it.
 
         Returns:
-            Whether the row was written, false when it is not a summary, already carries
-            the right value, or was deleted since it was read.
+            True when written, False when the row is not a summary or already carries
+            the right value, and `None` when it changed or went since it was read and
+            has to be read again.
         """
         if item.get("kind") != DOCUMENT:
             return False
@@ -440,11 +441,19 @@ class DocumentRepository:
                 update_expression="SET #recency = :recency",
                 expression_names={"#recency": DOCUMENT_RECENCY_ATTRIBUTE},
                 expression_values={":recency": wanted},
-                condition=Attr("planning_key").exists() & Attr("kind").eq(DOCUMENT),
+                condition=Attr("kind").eq(DOCUMENT) & still_reads(item, DOCUMENT_RECENCY_ATTRIBUTE),
             )
         except ConditionFailed:
-            return False
+            return None
         return True
+
+    def reread(self, item: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """One stored row as it stands now, read consistently, or `None` once it is gone.
+
+        Args:
+            item: The row as it was read before.
+        """
+        return self._repository.get(_key(str(item["workspace_id"]), str(item["planning_key"])), consistent=True)
 
     def create(self, document: Document, body: DocumentBody) -> Document:
         """Store a new document's body and summary, raising `ConditionFailed` when the id is taken."""

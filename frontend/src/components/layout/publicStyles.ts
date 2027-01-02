@@ -33,8 +33,8 @@ export interface PublicSectionLink {
 
 /** The home page sections, in page order, that the bar and footer link to. */
 export const PUBLIC_SECTIONS: PublicSectionLink[] = [
+  { id: 'agents', label: 'Agents' },
+  { id: 'api', label: 'MCP and CLI' },
   { id: 'features', label: 'Features' },
-  { id: 'keyboard', label: 'Keyboard' },
   { id: 'github', label: 'GitHub' },
-  { id: 'api', label: 'API' },
 ];

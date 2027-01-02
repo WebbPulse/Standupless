@@ -11,7 +11,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceContextType } from '../../contexts/WorkspaceContextDefinition';
 import type {
   ApprovedDomainRead,
@@ -23,6 +23,11 @@ import type {
   WorkspaceRole,
 } from '../../types/Api';
 import SecuritySettings from './SecuritySettings';
+import {
+  enterMobileApp,
+  leaveMobileApp,
+  sellingContent,
+} from '../../lib/mobileAppTesting';
 
 const getAuthPolicy = vi.fn<() => Promise<AuthPolicyRead>>();
 const updateAuthPolicy =
@@ -127,7 +132,7 @@ const user = (twoFactor: boolean): UserRead => ({
 /** The policy in the shape the contract answers with. */
 const policy = (over: Partial<AuthPolicyRead> = {}): AuthPolicyRead => ({
   require_two_factor: false,
-  allowed_methods: ['password', 'google', 'github', 'passkey'],
+  allowed_methods: ['password', 'google', 'github', 'apple', 'passkey'],
   updated_at: null,
   updated_by: null,
   available: true,
@@ -154,6 +159,10 @@ beforeEach(() => {
   useWorkspaceMock.mockReturnValue(resolved('admin'));
   currentUser = user(true);
   getAuthPolicy.mockResolvedValue(policy());
+});
+
+afterEach(() => {
+  leaveMobileApp();
 });
 
 describe('the workspace security page', () => {
@@ -211,6 +220,18 @@ describe('the workspace security page', () => {
     }
   });
 
+  it('sells nothing in the mobile app', async () => {
+    enterMobileApp();
+    getAuthPolicy.mockResolvedValue(policy({ available: false }));
+    const { container } = renderPage();
+    expect(
+      await screen.findAllByText(/Not included in this workspace's plan/)
+    ).toHaveLength(2);
+    expect(
+      sellingContent(container.querySelector('main') ?? container)
+    ).toEqual([]);
+  });
+
   it('always lets an admin turn the requirement off', async () => {
     currentUser = user(false);
     getAuthPolicy.mockResolvedValue(
@@ -257,7 +278,7 @@ describe('the workspace security page', () => {
 describe('the allowed sign-in methods', () => {
   it('stops allowing a method the admin did not sign in with', async () => {
     updateAuthPolicy.mockResolvedValue(
-      policy({ allowed_methods: ['password', 'google', 'passkey'] })
+      policy({ allowed_methods: ['password', 'google', 'apple', 'passkey'] })
     );
     renderPage();
 
@@ -266,17 +287,32 @@ describe('the allowed sign-in methods', () => {
     expect(github).toBeEnabled();
 
     getAuthPolicy.mockResolvedValue(
-      policy({ allowed_methods: ['password', 'google', 'passkey'] })
+      policy({ allowed_methods: ['password', 'google', 'apple', 'passkey'] })
     );
     await userEvent.click(github);
 
     await waitFor(() => {
       expect(updateAuthPolicy).toHaveBeenCalledWith({
-        allowed_methods: ['password', 'google', 'passkey'],
+        allowed_methods: ['password', 'google', 'apple', 'passkey'],
       });
     });
     await waitFor(() => {
       expect(github).not.toBeChecked();
+    });
+  });
+
+  it('offers Apple and can refuse it alone', async () => {
+    updateAuthPolicy.mockResolvedValue(policy());
+    renderPage();
+
+    const apple = await screen.findByRole('checkbox', { name: 'Apple' });
+    expect(apple).toBeChecked();
+    await userEvent.click(apple);
+
+    await waitFor(() => {
+      expect(updateAuthPolicy).toHaveBeenCalledWith({
+        allowed_methods: ['password', 'google', 'github', 'passkey'],
+      });
     });
   });
 
@@ -308,7 +344,7 @@ describe('the allowed sign-in methods', () => {
     getAuthPolicy.mockResolvedValue(
       policy({
         available: false,
-        allowed_methods: ['password', 'google', 'passkey'],
+        allowed_methods: ['password', 'google', 'apple', 'passkey'],
       })
     );
     updateAuthPolicy.mockResolvedValue(policy({ available: false }));
@@ -321,7 +357,7 @@ describe('the allowed sign-in methods', () => {
 
     await waitFor(() => {
       expect(updateAuthPolicy).toHaveBeenCalledWith({
-        allowed_methods: ['password', 'google', 'github', 'passkey'],
+        allowed_methods: ['password', 'google', 'github', 'apple', 'passkey'],
       });
     });
   });

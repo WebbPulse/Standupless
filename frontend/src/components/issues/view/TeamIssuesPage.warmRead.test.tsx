@@ -173,12 +173,17 @@ const ReadingView: React.FC<IssueViewPageProps> = ({
   );
 };
 
-/** How many issue reads had been sent each time the issue view was drawn. */
+/**
+ * How many reads of issue rows had been sent each time the issue view was
+ * drawn, leaving out the one-row reads that only count a closed group.
+ */
 const readsSentAtDraw: number[] = [];
 
 vi.mock('./IssueViewPage', () => ({
   default: (props: IssueViewPageProps) => {
-    readsSentAtDraw.push(listIssues.mock.calls.length);
+    readsSentAtDraw.push(
+      listIssues.mock.calls.filter(([, query]) => query.limit !== 1).length
+    );
     return <ReadingView {...props} />;
   },
 }));

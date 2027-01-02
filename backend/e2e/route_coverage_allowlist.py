@@ -23,6 +23,10 @@ _TEARDOWN: Final[str] = (
 """Why the team delete route reads as uncovered although the suite calls it."""
 
 UNCOVERED_BY_DESIGN: Final[dict[tuple[str, str], str]] = {
+    ("POST", "/api/workspaces/{workspace_id}/reports"): (
+        "every call emails the support address, so a run would put a false report in front of "
+        "a person each time, and staging's sandboxed mail refuses that address."
+    ),
     ("POST", "/api/github/webhooks"): (
         "GitHub posts this directly with an HMAC over the raw body. The runner holds no "
         "webhook secret, and forging one would assert about this test's own signing rather "
@@ -55,9 +59,9 @@ UNCOVERED_BY_DESIGN: Final[dict[tuple[str, str], str]] = {
         "a link is written by the webhook consumer from a real pull request event, which this run cannot produce."
     ),
     ("POST", "/api/invites/accept"): (
-        "redeeming an invite needs a second account to accept it, and this run holds one "
-        "user. The route is reachable at the edge as of #4; this entry is now only about "
-        "the second account, which an ephemeral user fixture could supply later."
+        "driven by test_email_intake.py through an unrecorded client while that test is "
+        "report-only, so this check cannot see it. STUP-1536 makes the test blocking and "
+        "removes this entry."
     ),
     ("DELETE", "/api/workspaces/{workspace_id}/teams/{team_id}"): _TEARDOWN,
 }

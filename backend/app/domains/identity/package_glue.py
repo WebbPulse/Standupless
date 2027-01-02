@@ -30,7 +30,6 @@ from __future__ import annotations
 import os
 from functools import partial
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 if TYPE_CHECKING:  # pragma: no cover
     from fastapi import APIRouter
@@ -58,8 +57,10 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
     """The `IdentitySettings` fields a deployed environment derives rather than reads.
 
     Each follows from a product setting the function already has: the environment, the
-    product name, the SPA origin, the issuer, and the sender and configuration set the
-    product's own mail uses. Two are product policy rather than configuration: TOTP seeds
+    product name, the SPA origin, the issuer, the sender and configuration set the
+    product's own mail uses, and the mobile app's id, which Apple's account notifications
+    may name as their audience instead of the Services ID the package always accepts. Two
+    are product policy rather than configuration: TOTP seeds
     are sealed with the app secret's master key, and a re-authorization keeps the scopes
     a client already holds. A field whose `IDENTITY_*` variable is set, even empty, keeps
     the variable's value. Nothing is derived without `RESOURCE_PREFIX`, which is the state
@@ -75,7 +76,6 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
     if not settings.RESOURCE_PREFIX.strip():
         return {}
     frontend = settings.frontend_base_url
-    host = urlparse(frontend).hostname or "localhost"
     derived: dict[str, Any] = {
         "environment": settings.APP_ENVIRONMENT,
         "product_name": settings.PROJECT_NAME,
@@ -83,9 +83,10 @@ def derived_identity_fields(settings: "Settings") -> dict[str, Any]:
         "frontend_base_url": frontend,
         "mcp_login_url": f"{frontend}/login",
         "webauthn_origins": [frontend],
-        "support_email": f"support@{host}",
+        "support_email": settings.support_email,
         "totp_cipher": "secret",
         "mcp_include_granted_scopes": True,
+        "apple_notification_audiences": [settings.apns_topic],
     }
     if settings.EMAIL_FROM:
         derived["email_from"] = settings.EMAIL_FROM
@@ -340,14 +341,14 @@ def build_email_sender(identity_settings: Any) -> Any:
     than several that answer 503. The client is built here, never at import. The
     sender sits behind the same per-recipient cap as product mail, with
     verification and reset counted as transactional so notifications cannot use up
-    their allowance.
+    their allowance, and uses the package's client, which gives up on SES before a
+    request runs out of time.
     """
     if not identity_settings.email_from:
         return None
 
-    import boto3
-    from webbpulse.identity.email import SesV2EmailSender
+    from webbpulse.identity.email import SesV2EmailSender, build_ses_client
 
     from app.common.email.cap import capped
 
-    return capped(SesV2EmailSender.from_settings(identity_settings, boto3.client("sesv2")))
+    return capped(SesV2EmailSender.from_settings(identity_settings, build_ses_client()))

@@ -137,6 +137,7 @@ SIGN_IN_METHOD_LABELS: dict[str, str] = {
     "password": "a password",
     "google": "Google",
     "github": "GitHub",
+    "apple": "Apple",
     "passkey": "a passkey",
 }
 """How a refusal names each sign-in method in a sentence."""
@@ -228,6 +229,8 @@ invites people or administers the workspace.
 A `viewer` holds the two read capabilities and nothing else. Every write is
 refused for it before any capability is read, by `refuse_read_only_write`, so a
 route that declares a read capability on a write method cannot admit it either.
+The one exception is a route that sets `allow_read_only_role`, which reporting
+content does because it writes nothing to the workspace.
 """
 
 PERMISSION_SETTINGS: dict[Capability, str] = {
@@ -288,6 +291,7 @@ class AuthzContext:
     sign_in_method: Optional[str] = None
     sso_connection: Optional[str] = None
     auth_time: int = 0
+    session_id: str = ""
     key_team_ids: Optional[tuple[str, ...]] = None
 
     @property
@@ -623,6 +627,11 @@ def _actor(claims: Any) -> ActorKind:
     if _scopes(claims):
         return ActorKind.API_KEY
     return ActorKind.USER
+
+
+def session_id_of(claims: Any) -> str:
+    """The sign-in session an access token was minted for, or empty when it names none."""
+    return str(claims.get("sid", "") or "").strip()
 
 
 CLI_USER_AGENT_PREFIX = "standupless-cli/"
@@ -982,7 +991,7 @@ def policy_refusal(
     if policy.require_sso and role != "owner":
         return AuthPolicyRefusal(reason="sso")
     allowed = tuple(policy.allowed_methods)
-    if set(allowed) != set(SIGN_IN_METHODS) and sign_in_method_of(claims) not in allowed:
+    if policy.limits_methods and sign_in_method_of(claims) not in allowed:
         return AuthPolicyRefusal(reason="sign_in_method", allowed_methods=allowed)
     if policy.require_two_factor and not has_two_factor(claims):
         return AuthPolicyRefusal(reason="two_factor")
@@ -1166,36 +1175,36 @@ def _require_literal_stand_in_scopes(
 def require(
     capability: Capability,
     *,
-    team_param: str = "team_id",
     allow_retired: bool = False,
+    allow_read_only_role: bool = False,
 ) -> Callable[..., AuthzContext]:
     """The dependency a tenant-scoped route declares, naming what it needs.
 
     Returns a FastAPI dependency resolving to an `AuthzContext`. A team-scoped
-    capability additionally reads `team_param` from the path, which is why the
-    parameter name is settable rather than assumed, and answers an absent team
-    with the team's own not-found. Deleting a team skips that check, because a
-    repeat delete of a purged team is a 204 by contract. A write to a retired
-    team is a 409 unless the route sets `allow_retired`, as un-retiring does.
+    capability additionally declares the path's `team_id`, which puts it in the
+    OpenAPI document of every route naming one, and answers an absent team with
+    the team's own not-found. Any text is accepted there, so an id no team could
+    have gets the same not-found rather than a validation error. Deleting a team
+    skips that check, because a repeat delete of a purged team is a 204 by
+    contract. A write to a retired team is a 409 unless the route sets
+    `allow_retired`, as un-retiring does.
+    `allow_read_only_role` admits a viewer to a route that is a POST but changes
+    nothing in the workspace, as reporting content to support is.
     """
     needs_team = capability in TEAM_SCOPED
     checks_team_exists = capability is not Capability.TEAM_DELETE
 
-    def dependency(
-        request: Request,
-        workspace_id: str = Path(..., min_length=1),
-        repositories: RepositoryBundle = Depends(get_repositories),
-        credentials: Optional[HTTPAuthorizationCredentials] = Security(IDENTITY_BEARER),
+    def resolve(
+        request: Request, workspace_id: str, repositories: RepositoryBundle, path_team_id: Optional[str]
     ) -> AuthzContext:
-        """Resolve the caller, their membership and the declared capability."""
-        del credentials
+        """Resolve the caller, their membership and the declared capability, on the path's team when it needs one."""
         claims = _claims(request, repositories)
         user_id = _subject(claims)
         _check_tenant_binding(claims, workspace_id)
 
         role = _membership_role(repositories, workspace_id, user_id, _creator_of(claims))
         _check_auth_policy(repositories, workspace_id, claims, role=role)
-        if request.method not in SAFE_METHODS:
+        if request.method not in SAFE_METHODS and not allow_read_only_role:
             refuse_read_only_write(role)
 
         allowed = WORKSPACE_CAPABILITIES[capability]
@@ -1227,10 +1236,11 @@ def require(
             sign_in_method=sign_in_method_of(claims) if actor is ActorKind.USER else None,
             sso_connection=sso_connection_of(claims) if actor is ActorKind.USER else None,
             auth_time=auth_time_of(claims) if actor is ActorKind.USER else 0,
+            session_id=session_id_of(claims) if actor is ActorKind.USER else "",
             key_team_ids=key_team_ids,
         )
         if needs_team:
-            team_id = str(request.path_params.get(team_param, "") or "").strip()
+            team_id = (path_team_id or "").strip()
             if not team_id:
                 raise _not_found()
             team: Optional[Team] = None
@@ -1255,6 +1265,28 @@ def require(
         _check_workspace_features(request, repositories, workspace_id)
         return context
 
+    def workspace_dependency(
+        request: Request,
+        workspace_id: str = Path(..., min_length=1),
+        repositories: RepositoryBundle = Depends(get_repositories),
+        credentials: Optional[HTTPAuthorizationCredentials] = Security(IDENTITY_BEARER),
+    ) -> AuthzContext:
+        """Resolve the caller on the workspace the path names."""
+        del credentials
+        return resolve(request, workspace_id, repositories, None)
+
+    def team_dependency(
+        request: Request,
+        workspace_id: str = Path(..., min_length=1),
+        team_id: str = Path(..., json_schema_extra={"minLength": 1}),
+        repositories: RepositoryBundle = Depends(get_repositories),
+        credentials: Optional[HTTPAuthorizationCredentials] = Security(IDENTITY_BEARER),
+    ) -> AuthzContext:
+        """Resolve the caller on the workspace and the team the path names."""
+        del credentials
+        return resolve(request, workspace_id, repositories, team_id)
+
+    dependency = team_dependency if needs_team else workspace_dependency
     dependency.__wrapped_capability__ = capability  # type: ignore[attr-defined]
     return dependency
 
@@ -1408,6 +1440,7 @@ def resolve_context(
         sign_in_method=sign_in_method_of(claims) if actor is ActorKind.USER else None,
         sso_connection=sso_connection_of(claims) if actor is ActorKind.USER else None,
         auth_time=auth_time_of(claims) if actor is ActorKind.USER else 0,
+        session_id=session_id_of(claims) if actor is ActorKind.USER else "",
         key_team_ids=key_team_ids,
     )
 

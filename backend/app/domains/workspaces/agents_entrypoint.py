@@ -1,10 +1,10 @@
-"""The workspaces agents consumer's entrypoint, run as its own Lambda function.
+"""The workspaces agents consumer's entrypoint, served to direct invocations only.
 
-Same image as the `workspaces` routes, a different command. Only the integrations
-function invokes it, to make the one `users` write MCP's `update_agent` needs; no
-gateway route and no function URL reach it, so it serves that route and the root
-probes and nothing else. It stays its own function rather than a worker alias,
-because its narrow grant is the point: the shared worker role is a union.
+It runs as its own image function today, and the worker dispatcher also routes the
+`workspaces-agents` alias here. Only the integrations function invokes it, to make the
+one `users` write MCP's `update_agent` needs; no gateway route and no function URL reach
+it, so it serves that route and the root probes and nothing else. Its narrow grant is the
+point, so it never runs as the shared worker role, which the integrations consumers use.
 """
 
 from typing import TYPE_CHECKING

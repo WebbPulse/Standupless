@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
@@ -33,10 +33,11 @@ from app.common.db.dynamo.tables import WORKSPACES
 
 
 class Plan(StrEnum):
-    """Every plan a workspace can be on."""
+    """Every plan a workspace can be on, lowest first, which is the order `PLAN_RANK` compares them in."""
 
     FREE = "free"
     STANDARD = "standard"
+    PRO = "pro"
     BUSINESS = "business"
 
 
@@ -324,11 +325,11 @@ class WorkspaceRepository:
         """Take an injected package repository, or build this table's own."""
         self._repository = build_repository(WORKSPACES, repository)
 
-    def get(self, workspace_id: str) -> Workspace | None:
+    def get(self, workspace_id: str, *, consistent: bool = False) -> Workspace | None:
         """The workspace with this id, or `None`, never an alias row."""
         if not workspace_id or workspace_id.startswith(ALIAS_PREFIX):
             return None
-        item = self._repository.get({"id": workspace_id})
+        item = self._repository.get({"id": workspace_id}, consistent=consistent)
         return _as_workspace(item) if item is not None else None
 
     def _slug_holders(self, slug: str) -> list[Mapping[str, Any]]:
@@ -376,6 +377,16 @@ class WorkspaceRepository:
             raise SlugTaken(WORKSPACES.suffix, "slug is already taken", {"slug": workspace.slug})
         self._repository.put(as_workspace_item(workspace), condition=Attr("id").not_exists())
         return workspace
+
+    def create_action(self, workspace: Workspace) -> dict[str, Any]:
+        """A transaction Put for a new workspace, raising `SlugTaken` when its slug is in use or retired."""
+        if self._slug_holders(workspace.slug):
+            raise SlugTaken(WORKSPACES.suffix, "slug is already taken", {"slug": workspace.slug})
+        return self._repository.put_action(as_workspace_item(workspace), condition=Attr("id").not_exists())
+
+    def transact(self, actions: Sequence[Mapping[str, Any]]) -> None:
+        """Apply `actions`, which may name other tables, as one all-or-nothing transaction."""
+        self._repository.transact_write(actions)
 
     def change_slug(self, workspace_id: str, new_slug: str, *, now: datetime | None = None) -> Workspace | None:
         """Move a workspace to `new_slug`, keeping the old slug as an alias of it.

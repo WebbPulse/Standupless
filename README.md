@@ -50,6 +50,8 @@ frontend/     React + Vite web app, on the shared @webbpulse packages
 cli/          The standupless command line client
 desktop/      Electron app around the web app
 mobile/       Capacitor iOS and Android shells around the web app
+ios/          Native iOS app in SwiftUI, not released yet
+android/      Native Android app in Kotlin and Compose, not released yet
 slack/        Slack App manifests
 discord/      Discord application and command definitions
 scripts/      Helpers the workflows run
@@ -174,6 +176,21 @@ cd mobile && npm ci && npm run sync:staging
 `npm run sync` and `npm run sync:staging` copy the Capacitor configuration into the
 native projects, which then build in Xcode or Android Studio.
 
+The native iOS app in `ios/` will replace the Capacitor one. Its Xcode project is
+generated, so create it with [XcodeGen](https://github.com/yonaskolb/XcodeGen) first:
+
+```bash
+cd ios && xcodegen generate && open Standupless.xcodeproj
+```
+
+The `Standupless` scheme builds for production and `Standupless Staging` for staging.
+
+The native Android app in `android/` will replace the Capacitor one in the same way.
+Open that directory in Android Studio, or build both environments from it with
+`./gradlew assembleProductionDebug assembleStagingDebug`. Every dependency is checked
+against `gradle/verification-metadata.xml`, so a version change needs new checksums:
+`./gradlew --write-verification-metadata sha256 build`.
+
 ---
 
 ## Adding a backend domain
@@ -216,5 +233,5 @@ workflow.
 ---
 
 **License:** PolyForm Strict License 1.0.0, see `LICENSE`. This is not open source.
-The clients in `cli/`, `desktop/` and `mobile/` are under the PolyForm Internal Use
-License 1.0.0, see the `LICENSE` in each directory.
+The clients in `android/`, `cli/`, `desktop/`, `ios/` and `mobile/` are under the
+PolyForm Internal Use License 1.0.0, see the `LICENSE` in each directory.

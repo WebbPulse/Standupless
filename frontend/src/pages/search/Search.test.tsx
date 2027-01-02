@@ -11,8 +11,15 @@
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { joinDeviceSession, resetDeviceSession } from '../../lib/deviceSession';
 import {
   installFakeIntersectionObserver,
   reachListEnd,
@@ -28,6 +35,7 @@ import type {
 } from '../../types/Api';
 import ShortcutProvider from '../../components/shortcuts/ShortcutProvider';
 import BoundKeys from '../../test/BoundKeys';
+import DelayedRouter from '../../test/DelayedRouter';
 import { keysBound } from '../../test/shortcuts';
 import Search from './Search';
 import { hasIndexableTerm } from '../../lib/searchTerms';
@@ -45,7 +53,7 @@ const listMembers = vi.fn<() => Promise<MemberRead[]>>();
 vi.mock('../../hooks/useAuth', () => ({
   useAuth: () => ({
     isAuthenticated: true,
-    user: null,
+    user: { id: 'u-1', display_name: 'Me', email: 'me@example.com' },
     isLoading: false,
     isBusy: false,
     login: vi.fn(),
@@ -217,6 +225,8 @@ beforeEach(() => {
   listMembers.mockReset();
   listMembers.mockResolvedValue([member]);
   globalThis.localStorage.clear();
+  resetDeviceSession();
+  joinDeviceSession('u-1');
 });
 
 describe('indexable terms', () => {
@@ -528,7 +538,9 @@ describe('search page', () => {
     await user.keyboard('{Enter}');
 
     expect(await screen.findByText('Issue page')).toBeInTheDocument();
-    expect(readRecentSearches('ws-1').map((row) => row.q)).toEqual(['cache']);
+    expect(readRecentSearches('ws-1', 'u-1').map((row) => row.q)).toEqual([
+      'cache',
+    ]);
   });
 
   it('starts the highlight over when the term changes', async () => {
@@ -698,9 +710,122 @@ describe('search page', () => {
   });
 });
 
+describe('typing while the address lags', () => {
+  const ADDRESS_LAG_MS = 60;
+
+  /** Buttons that move through history, and one that opens another search. */
+  const Travel = () => {
+    const navigate = useNavigate();
+    return (
+      <>
+        <button type="button" onClick={() => void navigate(-1)}>
+          Back
+        </button>
+        <button type="button" onClick={() => void navigate(1)}>
+          Forward
+        </button>
+        <button
+          type="button"
+          onClick={() => void navigate('/w/mine/search?q=linked')}
+        >
+          Open link
+        </button>
+      </>
+    );
+  };
+
+  const renderLagging = (entry = '/w/mine/search') =>
+    render(
+      <DelayedRouter initialEntries={[entry]} delayMs={ADDRESS_LAG_MS}>
+        <Travel />
+        {routes}
+      </DelayedRouter>
+    );
+
+  const addressParams = () =>
+    new URLSearchParams(screen.getByLabelText('Address').textContent ?? '');
+
+  it.each([0, 20, 70])(
+    'keeps every character typed %i ms apart',
+    async (delay) => {
+      const user = userEvent.setup({ delay });
+      renderLagging();
+      const box = screen.getByLabelText('Search');
+
+      await user.type(box, 'webhook delivery retry');
+
+      expect(box).toHaveValue('webhook delivery retry');
+      await waitFor(() => {
+        expect(addressParams().get('q')).toBe('webhook delivery retry');
+      });
+      expect(box).toHaveValue('webhook delivery retry');
+      await waitFor(() => {
+        expect(search).toHaveBeenLastCalledWith(
+          'webhook delivery retry',
+          expect.anything()
+        );
+      });
+    }
+  );
+
+  it('keeps the term and a filter changed right after each other', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderLagging();
+    const box = screen.getByLabelText('Search');
+
+    await user.type(box, 'cache');
+    await user.selectOptions(screen.getByLabelText('Status'), 'completed');
+    await user.type(box, ' token');
+
+    await waitFor(() => {
+      expect(addressParams().get('q')).toBe('cache token');
+    });
+    expect(addressParams().get('status')).toBe('completed');
+    expect(box).toHaveValue('cache token');
+  });
+
+  it('restores the term on back and forward', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderLagging();
+    const box = screen.getByLabelText('Search');
+
+    await user.type(box, 'cache');
+    await user.click(screen.getByRole('tab', { name: /^Issues/ }));
+    await user.type(box, ' token');
+    await waitFor(() => {
+      expect(addressParams().get('q')).toBe('cache token');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => {
+      expect(box).toHaveValue('cache');
+    });
+    expect(addressParams().get('type')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Forward' }));
+    await waitFor(() => {
+      expect(box).toHaveValue('cache token');
+    });
+    expect(addressParams().get('type')).toBe('issues');
+  });
+
+  it('takes the term of a link opened while on the page', async () => {
+    const user = userEvent.setup({ delay: null });
+    renderLagging();
+    const box = screen.getByLabelText('Search');
+
+    await user.type(box, 'cache');
+    await user.click(screen.getByRole('button', { name: 'Open link' }));
+
+    await waitFor(() => {
+      expect(box).toHaveValue('linked');
+    });
+  });
+});
+
 describe('recent searches', () => {
   const stored = () =>
-    readRecentSearches('ws-1').map((row) => [
+    readRecentSearches('ws-1', 'u-1').map((row) => [
       row.q,
       row.team,
       row.type,
@@ -750,8 +875,13 @@ describe('recent searches', () => {
   });
 
   it('lists recent searches on an empty focused term, newest first', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
-    recordRecentSearch('ws-1', {
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
+    recordRecentSearch('ws-1', 'u-1', {
       q: 'token',
       team: 'proj-1',
       type: 'issues',
@@ -776,7 +906,12 @@ describe('recent searches', () => {
   });
 
   it('hides the list once a term is typed', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);
@@ -790,8 +925,13 @@ describe('recent searches', () => {
   });
 
   it('reruns a recent search on arrow and Enter, restoring its filters', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
-    recordRecentSearch('ws-1', {
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
+    recordRecentSearch('ws-1', 'u-1', {
       q: 'token',
       team: 'proj-1',
       type: 'issues',
@@ -831,7 +971,12 @@ describe('recent searches', () => {
   });
 
   it('reruns a recent search when its row is clicked', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);
@@ -843,8 +988,18 @@ describe('recent searches', () => {
   });
 
   it('removes one recent search and keeps focus in the term', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
-    recordRecentSearch('ws-1', { q: 'token', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'token',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);
@@ -865,7 +1020,12 @@ describe('recent searches', () => {
   });
 
   it('clears every recent search', async () => {
-    recordRecentSearch('ws-1', { q: 'cache', team: '', type: '', status: '' });
+    recordRecentSearch('ws-1', 'u-1', {
+      q: 'cache',
+      team: '',
+      type: '',
+      status: '',
+    });
     const user = userEvent.setup();
     renderPage();
     await focusTerm(user);

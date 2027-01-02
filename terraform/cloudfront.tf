@@ -66,11 +66,15 @@ locals {
     "'sha256-hJDdZrhYO/Sz0zRsk7PDpi1eKISqDF3mDuMaO05uz8Q='",
     "'sha256-7y11iL3EEXHE6qKG6oIk8Cs56YDSzVCdjtiF9H6SwkQ='",
   ]
+
+  frontend_other_build_script_hashes = [
+    "'sha256-I8D0EiPakzWLdqxdTtOkGFNVwEHNI791bEMxKBGF8eA='",
+  ]
 }
 
 module "frontend" {
   source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/spa-frontend"
-  version = "2.98.0"
+  version = "2.110.0"
 
   name                       = "${local.prefix}-frontend"
   origin_access_control_name = "${local.prefix}-frontend-oac"
@@ -90,12 +94,16 @@ module "frontend" {
     domain_name = "api.${local.domain_name}"
   } : null
 
+  api_origin_custom_headers = local.same_origin_api ? {
+    (local.origin_verify_header) = random_password.origin_verify[0].result
+  } : {}
+
   origin_request_policy_id = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
 
   security_headers = {
     content_security_policy = {
       mode        = "enforce"
-      script_src  = local.frontend_inline_script_hashes
+      script_src  = concat(local.frontend_inline_script_hashes, local.frontend_other_build_script_hashes)
       connect_src = concat([local.api_origin], local.realtime_origins, local.attachments_bucket_origins)
       img_src     = concat(["blob:", local.api_origin, "https://avatars.githubusercontent.com"], local.attachments_bucket_origins, local.link_favicon_origins, local.slack_avatar_origins)
       media_src   = concat(["blob:", local.api_origin], local.attachments_bucket_origins)

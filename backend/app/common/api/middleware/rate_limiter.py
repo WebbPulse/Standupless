@@ -12,7 +12,10 @@ A signed-in person, an API key and an MCP grant are counted on the plan-tier
 limits `rate_limit_tiers` defines, by token, person and workspace, instead of the
 GET and default classes. Anonymous callers and the `auth` class stay per IP. The
 `invite_link` class holds the invite link routes to the `auth` cap per caller, so
-nobody can spend a generous tier allowance guessing at link tokens. The API Gateway
+nobody can spend a generous tier allowance guessing at link tokens. A spent monthly
+quota answers `MONTHLY_REQUEST_LIMIT_REACHED` and a person's spent daily quota answers
+`DAILY_REQUEST_LIMIT_REACHED`, so a client can tell either from a burst that clears within
+the minute. The API Gateway
 stage throttle stays as the backstop above both.
 
 Staging is never rate limited, by the shared `webbpulse` convention that
@@ -22,19 +25,33 @@ A consumer's queue or stream batch is never counted either. The Lambda Web Adapt
 posts it to the events path with no caller behind it, so every consumer shared one
 anonymous default bucket, and a refused batch answered 429 inside a successful
 invocation, which the event source mapping reads as handled and deletes (STUP-327).
+
+A GitHub delivery whose signature `SignedDeliveryMiddleware` verified is not counted
+either. One that fails the signature is, per IP, like any anonymous request.
 """
 
 from __future__ import annotations
 
 import os
-from typing import Any, Tuple
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Tuple
 
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from webbpulse.http import client_ip
-from webbpulse.ratelimit import LimitClass, principal_identity
+from webbpulse.ratelimit import LimitClass, principal_identity, rate_limit_headers
 
+from app.common.api.middleware.signed_deliveries import is_signed_delivery
 from app.common.core.config import settings
+
+if TYPE_CHECKING:  # pragma: no cover
+    from webbpulse.ratelimit import RateLimitDecision, RateLimitSubject
+
+MONTHLY_REQUEST_LIMIT_REACHED = "MONTHLY_REQUEST_LIMIT_REACHED"
+"""The `error_code` of a 429 for a workspace that has spent its month of API requests."""
+
+DAILY_REQUEST_LIMIT_REACHED = "DAILY_REQUEST_LIMIT_REACHED"
+"""The `error_code` of a 429 for a person who has spent their day of requests outside any workspace."""
 
 RATE_LIMIT_EXEMPT_EXACT: Tuple[str, ...] = ("/", "/health", "/ready", "/openapi.json")
 
@@ -171,11 +188,87 @@ def is_event_source_batch(request: Request) -> bool:
     return not arrived_through_api_gateway(request)
 
 
+def render_spent_month(decision: RateLimitDecision, subject: RateLimitSubject) -> Response:
+    """The 429 for a spent monthly quota, in the product's flat error envelope.
+
+    Args:
+        decision: The refusal, whose `window` is the month.
+        subject: Who the request counted against, which names the plan.
+
+    Returns:
+        The refusal, with the plan, the limit and the moment the count starts again in `details`.
+    """
+    from app.common.api.middleware.rate_limit_tiers import spent_plan
+
+    plan, essential = spent_plan(subject)
+    resets_at = _month_start_near(datetime.now(UTC) + timedelta(seconds=decision.reset_after))
+    restart = f"The count starts again on {resets_at.day} {resets_at:%B} at 00:00 UTC."
+    message = (
+        f"The {decision.limit:,} requests set aside this month for billing, exports and deletion are used up. "
+        f"{restart} Each owner and admin has their own when signed in, and everyone else shares one, "
+        "API keys included."
+        if essential
+        else f"This workspace has used its {decision.limit:,} API requests for this month. {restart} "
+        "Upgrading or adding seats in billing raises the limit, and workspace exports still work."
+    )
+    resource = "essential_requests" if essential else "requests"
+    return _spent_quota(
+        decision,
+        MONTHLY_REQUEST_LIMIT_REACHED,
+        message,
+        {"resource": resource, "limit": decision.limit, "plan": plan, "resets_at": _iso(resets_at)},
+    )
+
+
+def render_spent_day(decision: RateLimitDecision) -> Response:
+    """The 429 for a person's spent daily quota, in the product's flat error envelope.
+
+    Args:
+        decision: The refusal, whose `window` is the day.
+
+    Returns:
+        The refusal, with the limit and the moment the count starts again in `details`.
+    """
+    near = datetime.now(UTC) + timedelta(seconds=decision.reset_after, hours=1)
+    resets_at = near.replace(hour=0, minute=0, second=0, microsecond=0)
+    message = (
+        f"You have made {decision.limit:,} requests to your own account today, such as your profile, "
+        f"preferences and list of workspaces, which is the daily limit. The count starts again on "
+        f"{resets_at.day} {resets_at:%B} at 00:00 UTC. You are still signed in, and your security "
+        "settings and account deletion still work."
+    )
+    return _spent_quota(
+        decision,
+        DAILY_REQUEST_LIMIT_REACHED,
+        message,
+        {"resource": "personal_requests", "limit": decision.limit, "resets_at": _iso(resets_at)},
+    )
+
+
+def _spent_quota(decision: RateLimitDecision, code: str, message: str, details: dict[str, str | int]) -> Response:
+    """A 429 in the product's flat error envelope, with the headers every refusal carries."""
+    return JSONResponse(
+        status_code=429,
+        content={"success": False, "status": 429, "error_code": code, "message": message, "details": details},
+        headers={**rate_limit_headers(decision), "Retry-After": str(decision.reset_after)},
+    )
+
+
+def _iso(moment: datetime) -> str:
+    """A UTC moment as ISO 8601 with a `Z`."""
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def _month_start_near(moment: datetime) -> datetime:
+    """The first midnight of the month closest to `moment`, which rounding can put just either side."""
+    return (moment + timedelta(hours=1)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
 def build_rate_limit_middleware(**kwargs: Any) -> Any:
     """The configured shared middleware: plan tiers first, then the per-IP classes.
 
     `tiers` defaults to the product's plan-tier limits; pass `tiers=None` to count only
-    the classes. An event source batch skips the limiter entirely.
+    the classes. An event source batch and a signed GitHub delivery skip the limiter entirely.
     """
     from webbpulse.ratelimit import rate_limit_middleware as shared_middleware
 
@@ -195,10 +288,19 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     )
 
     async def middleware(request: Request, call_next: Any) -> Response:
-        """Pass an event source batch straight through and count everything else."""
-        if is_event_source_batch(request):
+        """Pass batches and signed deliveries straight through, count the rest and explain a spent quota."""
+        if is_event_source_batch(request) or is_signed_delivery(request.scope):
             return await call_next(request)
-        return await limited(request, call_next)
+        response = await limited(request, call_next)
+        decision: RateLimitDecision | None = getattr(request.state, "rate_limit_decision", None)
+        subject: RateLimitSubject | None = getattr(request.state, "rate_limit_subject", None)
+        if decision is None or subject is None or decision.allowed:
+            return response
+        if decision.window == "month":
+            return render_spent_month(decision, subject)
+        if decision.window == "day":
+            return render_spent_day(decision)
+        return response
 
     return middleware
 

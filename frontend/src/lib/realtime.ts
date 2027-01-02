@@ -17,16 +17,23 @@
  * produces are written after the change itself. That later flush, which also
  * carries the triage summary, waits for a burst to go quiet before it fires,
  * so the counts every page polls are read once per burst rather than once per
- * window, though never later than a cap after the burst began.
+ * window, though never later than a cap after the burst began. An issue notice
+ * that says it did not touch triage leaves the triage summary alone.
+ *
+ * A hidden page holds what its notices marked and reads it once, the moment it
+ * is shown, so a window left open behind others costs nothing while a busy
+ * workspace changes. The inbox count alone keeps being read where it drives
+ * something outside the page: the desktop app's badge and notifications, or a
+ * browser's desktop notifications.
  *
  * Most notices name exact keys. Where a notice cannot, because a comment names
  * no issue, a project names no team or a list key carries filters, it names a
  * prefix instead, which is matched against the keys the open page has
  * registered through {@link useLiveQueryKey}.
  *
- * The connection opens with the identity access token in the query string,
- * because a browser cannot set headers on a WebSocket. The URL is never
- * logged. A drop reconnects with jittered exponential backoff, a heartbeat
+ * The connection offers the identity access token as a subprotocol, the one
+ * handshake header a browser can set on a WebSocket, so the token stays out of
+ * the URL. A drop reconnects with jittered exponential backoff, a heartbeat
  * every few minutes keeps the gateway's idle timer from closing the socket and
  * proves the server still holds the connection, and a reconnect after a drop
  * re-reads every registered key, since notices sent while it was down are
@@ -46,6 +53,8 @@ import {
 } from '@webbpulse/api-client/react';
 import { getIdentityClient } from '../api/identityClient';
 import { realtimeUrl } from '../config/app';
+import { isDesktopShell } from './desktop';
+import { desktopNotificationsActive } from './desktopNotifications';
 import { issueRefs } from './issueRefs';
 import {
   attachPresenceTransport,
@@ -82,6 +91,8 @@ export interface ChangeNotice {
   action: NoticeAction;
   workspaceId: string;
   teamId: string | null;
+  /** False only when the server says the change did not touch triage. */
+  mayMoveTriage: boolean;
 }
 
 /** The keys one notice marks for a read. */
@@ -106,6 +117,9 @@ const KINDS: readonly NoticeKind[] = [
 ];
 
 const ACTIONS: readonly NoticeAction[] = ['created', 'updated', 'removed'];
+
+/** How the id of a team's triage settings starts in a `config` notice. */
+const TRIAGE_CONFIG_PREFIX = 'triage#';
 
 /** Reads one socket message as a change notice, or null for anything else. */
 export const parseNotice = (data: unknown): ChangeNotice | null => {
@@ -135,6 +149,7 @@ export const parseNotice = (data: unknown): ChangeNotice | null => {
     action: action as NoticeAction,
     workspaceId,
     teamId: typeof teamId === 'string' && teamId !== '' ? teamId : null,
+    mayMoveTriage: message['triage'] !== false,
   };
 };
 
@@ -167,7 +182,10 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
           ['cycleIssues', ws],
           ['projectIssues', ws],
         ],
-        delayedKeys: [inboxCountsKey(ws), triageSummaryKey(ws)],
+        delayedKeys: [
+          inboxCountsKey(ws),
+          ...(notice.mayMoveTriage ? [triageSummaryKey(ws)] : []),
+        ],
         delayedPrefixes: [['inbox', ws]],
       };
     case 'comment':
@@ -226,7 +244,14 @@ export const noticeTargets = (notice: ChangeNotice): NoticeTargets => {
         delayedPrefixes: [],
       };
     case 'config':
-      return { keys: [], prefixes: [], delayedKeys: [], delayedPrefixes: [] };
+      return {
+        keys: [],
+        prefixes: [],
+        delayedKeys: id.startsWith(TRIAGE_CONFIG_PREFIX)
+          ? [triageSummaryKey(ws)]
+          : [],
+        delayedPrefixes: [],
+      };
   }
 };
 
@@ -360,7 +385,7 @@ export interface RealtimeOptions {
   workspaceId: string;
   /** The access token to connect with, refreshed first when `refresh` is set. */
   getToken: (refresh: boolean) => Promise<string | null>;
-  createSocket?: (url: string) => SocketLike;
+  createSocket?: (url: string, protocols: string[]) => SocketLike;
   random?: () => number;
   /** Receives each flush's distinct keys; defaults to `invalidateQueries`. */
   invalidate?: (keys: QueryKey[]) => void;
@@ -371,7 +396,17 @@ export interface RealtimeOptions {
   heartbeatMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
+  /** Whether a hidden page still reads the inbox count; defaults to {@link inboxCountWatched}. */
+  watchesInbox?: () => boolean;
 }
+
+/** Whether the inbox count drives a badge or notifications outside the page. */
+export const inboxCountWatched = (): boolean =>
+  isDesktopShell() || desktopNotificationsActive();
+
+/** Whether the page is hidden: another tab in front, or the window covered or minimized. */
+const pageHidden = (): boolean =>
+  typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
 /** How long notices gather before one flush. */
 export const NOTICE_FLUSH_MS = 500;
@@ -390,6 +425,23 @@ export const BASE_BACKOFF_MS = 1000;
 
 /** The longest reconnect wait. */
 export const MAX_BACKOFF_MS = 60 * 1000;
+
+/** The subprotocol the server selects when it accepts a socket. */
+export const REALTIME_PROTOCOL = 'standupless.v1';
+
+/** What goes before the access token to offer it as a subprotocol. */
+export const BEARER_PROTOCOL_PREFIX = 'standupless.bearer.';
+
+/**
+ * The subprotocols a socket offers: the one the server selects, and the token.
+ *
+ * @param token - The identity access token, whose characters a subprotocol allows.
+ * @returns The list to open the WebSocket with.
+ */
+const realtimeProtocols = (token: string): string[] => [
+  REALTIME_PROTOCOL,
+  `${BEARER_PROTOCOL_PREFIX}${token}`,
+];
 
 const OPEN = 1;
 
@@ -413,7 +465,7 @@ const closeQuietly = (
  */
 export class RealtimeConnection {
   private readonly options: Required<Omit<RealtimeOptions, 'createSocket'>> & {
-    createSocket: (url: string) => SocketLike;
+    createSocket: (url: string, protocols: string[]) => SocketLike;
   };
   private socket: SocketLike | null = null;
   private stopped = true;
@@ -436,10 +488,25 @@ export class RealtimeConnection {
     this.attempts = 0;
     void this.connect();
   };
+  private readonly onVisibility = (): void => {
+    if (pageHidden()) return;
+    if (this.flushTimer !== null) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
+    if (this.delayedTimer === null) {
+      for (const [text, key] of this.delayed) this.pending.set(text, key);
+      for (const [text, key] of this.delayedPrefixes) {
+        this.pendingPrefixes.set(text, key);
+      }
+      this.delayed.clear();
+      this.delayedPrefixes.clear();
+    }
+    this.flush(this.pending, this.pendingPrefixes);
+  };
 
   constructor(options: RealtimeOptions) {
     this.options = {
-      createSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+      createSocket: (url, protocols) =>
+        new WebSocket(url, protocols) as unknown as SocketLike,
       random: Math.random,
       invalidate: (keys) => {
         for (const key of keys) invalidateQueries(key);
@@ -450,6 +517,7 @@ export class RealtimeConnection {
       heartbeatMs: HEARTBEAT_MS,
       baseBackoffMs: BASE_BACKOFF_MS,
       maxBackoffMs: MAX_BACKOFF_MS,
+      watchesInbox: inboxCountWatched,
       ...options,
     };
   }
@@ -461,6 +529,9 @@ export class RealtimeConnection {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onOnline);
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibility, true);
+    }
     void this.connect();
   }
 
@@ -469,6 +540,9 @@ export class RealtimeConnection {
     this.stopped = true;
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility, true);
     }
     this.clearReconnect();
     this.stopHeartbeat();
@@ -519,13 +593,13 @@ export class RealtimeConnection {
       return;
     }
     const query = new URLSearchParams({
-      token,
       workspace_id: this.options.workspaceId,
     });
     let socket: SocketLike;
     try {
       socket = this.options.createSocket(
-        `${this.options.url}?${query.toString()}`
+        `${this.options.url}?${query.toString()}`,
+        realtimeProtocols(token)
       );
     } catch {
       this.scheduleReconnect();
@@ -690,11 +764,20 @@ export class RealtimeConnection {
     );
   }
 
-  /** Invalidates the gathered keys and the live keys under the gathered prefixes. */
+  /**
+   * Invalidates the gathered keys and the live keys under the gathered
+   * prefixes. A hidden page keeps them gathered until it is shown, apart from
+   * a watched inbox count.
+   */
   private flush(
     keys: Map<string, QueryKey>,
     prefixes: Map<string, QueryKey>
   ): void {
+    if (keys.size === 0 && prefixes.size === 0) return;
+    if (pageHidden()) {
+      this.flushWatchedInbox(keys);
+      return;
+    }
     const out = new Map(keys);
     for (const prefix of prefixes.values()) {
       for (const key of liveKeysUnder(prefix)) {
@@ -704,6 +787,15 @@ export class RealtimeConnection {
     keys.clear();
     prefixes.clear();
     this.options.invalidate([...out.values()]);
+  }
+
+  /** Invalidates only the inbox count, when it was gathered and something outside the page shows it. */
+  private flushWatchedInbox(keys: Map<string, QueryKey>): void {
+    const key = inboxCountsKey(this.options.workspaceId);
+    if (!this.options.watchesInbox() || !keys.delete(serializeQueryKey(key))) {
+      return;
+    }
+    this.options.invalidate([key]);
   }
 
   /** Re-reads everything the page holds, after a gap in which notices were lost. */

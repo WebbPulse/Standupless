@@ -18,6 +18,8 @@
  * Every record carries the build it was written by, so a deploy discards
  * what an older bundle stored, and required config that names no status is
  * never stored, so a cached empty read cannot stand in for a failed one.
+ * When a live team list no longer names a team the stored one did, every
+ * record that mentions that team is deleted before the new list is stored.
  *
  * The browser's local storage holds one small index beside it: the workspace
  * id each slug last resolved to, so a reload starts the persister before the
@@ -28,6 +30,7 @@ import { useEffect } from 'react';
 import {
   clearAllPersistedPolledQueries,
   clearPersistedPolledQueries,
+  clearPolledQueryCache,
   createIndexedDbQueryStore,
   listPersistedNamespaces,
   persistPolledQueryCache,
@@ -36,6 +39,7 @@ import {
   type QueryCacheStore,
   type QueryKey,
 } from '@webbpulse/api-client/react';
+import { mayStoreFor } from './deviceSession';
 import {
   WORKSPACES_KEY,
   favoritesKey,
@@ -217,6 +221,158 @@ export const withRequiredConfigGuard = (
         queries.filter((query) => !hollow.includes(query.key))
       );
       if (hollow.length > 0) await base.remove(ns, hollow);
+    },
+    remove: (ns, keys) => base.remove(ns, keys),
+    clear: (ns) => base.clear(ns),
+    ...(listNamespaces === undefined ? {} : { listNamespaces }),
+    ...(clearAll === undefined ? {} : { clearAll }),
+  };
+};
+
+/** A team as the stored team list names it. */
+interface KnownTeam {
+  id: string;
+  key: string;
+}
+
+/** The key heads whose records mix teams in rows that may not name one. */
+const MIXED_TEAM_HEADS: ReadonlySet<string> = new Set([
+  'inbox',
+  'favorites',
+  'reviews',
+  'views',
+  'issue-context',
+]);
+
+/**
+ * Whether a record mixes rows of several teams, some of which may not say
+ * which team they came from.
+ *
+ * @param key - The serialised query key.
+ * @returns True when losing any team makes the whole record suspect.
+ */
+const mixesTeams = (key: string): boolean => {
+  try {
+    const parts: unknown = JSON.parse(key);
+    const head: unknown = Array.isArray(parts) ? parts[0] : undefined;
+    return typeof head === 'string' && MIXED_TEAM_HEADS.has(head);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The teams in a team list whose issues the person can read. A private team
+ * they are not in can still be listed, and does not count.
+ *
+ * @param data - The data stored on the team list's key.
+ * @returns The teams, or null when the data is not a team list.
+ */
+const teamsIn = (data: unknown): KnownTeam[] | null => {
+  if (!Array.isArray(data)) return null;
+  const teams: KnownTeam[] = [];
+  for (const each of data as unknown[]) {
+    if (typeof each !== 'object' || each === null) return null;
+    const id: unknown = Reflect.get(each, 'team_id');
+    const key: unknown = Reflect.get(each, 'key');
+    if (typeof id !== 'string' || id === '') return null;
+    const isPrivate = Reflect.get(each, 'private') === true;
+    if (isPrivate && Reflect.get(each, 'is_member') !== true) continue;
+    teams.push({ id, key: typeof key === 'string' ? key : '' });
+  }
+  return teams;
+};
+
+/**
+ * Whether a record names a team, by the team's id or by the key of one of its
+ * issues, such as OPS-12, anywhere in its query key or its data.
+ *
+ * @param record - The stored record.
+ * @param team - The team to look for.
+ * @returns True when the record mentions the team.
+ */
+const mentionsTeam = (
+  record: { key: string; data: unknown },
+  team: KnownTeam
+): boolean => {
+  const text = `${record.key}\n${JSON.stringify(record.data) ?? ''}`;
+  if (text.includes(team.id)) return true;
+  return (
+    /^[A-Za-z0-9]+$/.test(team.key) &&
+    new RegExp(`\\b${team.key}-\\d`).test(text)
+  );
+};
+
+/**
+ * Wraps a store so that one namespace never outlives the person's access to a
+ * team. Each team list written is compared with the one held before it. When a
+ * team is gone from it, or is now a private team they are not in, every record
+ * mentioning that team or mixing several teams is deleted first and the list is written last, so a tab that stops halfway, or a device that was
+ * offline when access ended, finishes the job on its next successful read.
+ * Records found with no team list to compare against are all deleted, since
+ * nothing shows which teams they came from. Only a list the server answered is
+ * ever written, so a failed or offline read deletes nothing.
+ *
+ * @param base - The store to wrap.
+ * @param namespace - The namespace guarded.
+ * @param workspaceId - The workspace the namespace holds.
+ * @param onLost - Called once the records are deleted, to drop the copies in memory.
+ * @returns The wrapped store.
+ */
+export const withTeamAccessGuard = (
+  base: QueryCacheStore,
+  namespace: string,
+  workspaceId: string,
+  onLost: () => void
+): QueryCacheStore => {
+  const listKey = serializeQueryKey(teamsKey(workspaceId));
+  let known: KnownTeam[] | null = null;
+  let unattributed = false;
+  const lost = new Map<string, KnownTeam>();
+  const isLost = (record: { key: string; data: unknown }): boolean =>
+    record.key !== listKey &&
+    [...lost.values()].some((team) => mentionsTeam(record, team));
+  const listNamespaces = base.listNamespaces?.bind(base);
+  const clearAll = base.clearAll?.bind(base);
+  return {
+    load: async (ns) => {
+      const records = await base.load(ns);
+      if (ns !== namespace) return records;
+      known = teamsIn(records.find((each) => each.key === listKey)?.data);
+      unattributed = known === null && records.length > 0;
+      return records;
+    },
+    save: async (ns, queries) => {
+      if (ns !== namespace) {
+        await base.save(ns, queries);
+        return;
+      }
+      const live = teamsIn(queries.find((each) => each.key === listKey)?.data);
+      let losing = false;
+      const isStale = (record: { key: string; data: unknown }): boolean =>
+        isLost(record) || (losing && mixesTeams(record.key));
+      if (live !== null) {
+        const visible = new Set(live.map((team) => team.id));
+        for (const id of visible) lost.delete(id);
+        const gone = (known ?? []).filter((team) => !visible.has(team.id));
+        for (const team of gone) lost.set(team.id, team);
+        losing = gone.length > 0;
+        if (losing || unattributed) {
+          const doomed = (await base.load(ns))
+            .filter((record) => unattributed || isStale(record))
+            .map((record) => record.key);
+          if (doomed.length > 0) await base.remove(ns, doomed);
+          onLost();
+        }
+      }
+      await base.save(
+        ns,
+        queries.filter((query) => !isStale(query))
+      );
+      if (live !== null) {
+        known = live;
+        unattributed = false;
+      }
     },
     remove: (ns, keys) => base.remove(ns, keys),
     clear: (ns) => base.clear(ns),
@@ -423,6 +579,32 @@ export const rememberWorkspaceId = (
   });
 };
 
+/**
+ * Drops a save once the browser's session is no longer the person's, so a tab
+ * that slept through a sign out writes nothing back when it wakes.
+ *
+ * @param base - The store to write through to.
+ * @param userId - The signed in person.
+ * @returns The guarded store.
+ */
+const withSessionGuard = (
+  base: QueryCacheStore,
+  userId: string
+): QueryCacheStore => {
+  const listNamespaces = base.listNamespaces?.bind(base);
+  const clearAll = base.clearAll?.bind(base);
+  return {
+    load: (namespace) => base.load(namespace),
+    save: async (namespace, queries) => {
+      if (mayStoreFor(userId)) await base.save(namespace, queries);
+    },
+    remove: (namespace, keys) => base.remove(namespace, keys),
+    clear: (namespace) => base.clear(namespace),
+    ...(listNamespaces === undefined ? {} : { listNamespaces }),
+    ...(clearAll === undefined ? {} : { clearAll }),
+  };
+};
+
 /** The persister this tab is running, with the namespace it writes. */
 let running: PolledQueryPersistence | null = null;
 
@@ -470,7 +652,15 @@ export const startQueryPersistence = (
       ? null
       : withIssueLimit(
           withCollectionLimit(
-            withRequiredConfigGuard(base, namespace),
+            withRequiredConfigGuard(
+              withTeamAccessGuard(
+                withSessionGuard(base, userId),
+                namespace,
+                workspaceId,
+                clearPolledQueryCache
+              ),
+              namespace
+            ),
             namespace
           ),
           namespace,
@@ -505,6 +695,16 @@ export const recordOpenedIssue = (
 };
 
 /**
+ * Stops this tab saving, dropping what it had yet to write, and leaves what
+ * the browser holds alone, for a tab whose session ended somewhere else.
+ */
+export const stopQueryPersistence = (): void => {
+  running?.stop();
+  running = null;
+  opened = null;
+};
+
+/**
  * Stops persisting and deletes every namespace this browser holds, for a
  * session that ended. The upstream clear stops writes before anything is
  * deleted, so a read settling during sign out is not written back. The
@@ -524,6 +724,43 @@ export const clearQueryPersistence = async (
       .then(({ wipeLocalStores }) => wipeLocalStores())
       .catch(() => []),
   ]);
+};
+
+/**
+ * Deletes every saved read but the signed in person's own copies of the
+ * workspaces they still have, so neither a lost workspace nor an earlier
+ * person's copy stays on the device. When the workspace this tab is showing is
+ * one of them, persisting stops before its copy is deleted and the copies in
+ * memory go too, so nothing is written back. Never rejects.
+ *
+ * @param userId - The signed in person.
+ * @param workspaceIds - The workspaces they still have, from a read that succeeded.
+ * @param store - The store to use instead of the browser's.
+ */
+export const discardLostNamespaces = async (
+  userId: string,
+  workspaceIds: readonly string[],
+  store?: QueryCacheStore
+): Promise<void> => {
+  if (userId === '') return;
+  const kept = new Set(
+    workspaceIds.map((workspaceId) => persistedNamespace(userId, workspaceId))
+  );
+  const isLost = (namespace: string): boolean =>
+    namespace.startsWith(NAMESPACE_PREFIX) && !kept.has(namespace);
+  const open = running?.namespace;
+  if (open !== undefined && isLost(open)) {
+    running = null;
+    opened = null;
+    await clearPersistedPolledQueries(open, store);
+    clearPolledQueryCache();
+  }
+  const held = await listPersistedNamespaces(store);
+  await Promise.all(
+    held
+      .filter(isLost)
+      .map((namespace) => clearPersistedPolledQueries(namespace, store))
+  );
 };
 
 /**
