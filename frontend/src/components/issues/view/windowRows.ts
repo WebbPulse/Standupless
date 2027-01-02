@@ -12,6 +12,7 @@
  */
 
 import {
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -21,9 +22,17 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { RowFocusContext } from './IssueViewContext';
+import { whenIdle } from './progressiveRender';
 
 /** How many rows past each edge of the viewport a window draws. */
 export const WINDOW_OVERSCAN_ROWS = 20;
+
+/**
+ * How many rows past each edge a list draws until its first paint, and how
+ * many it draws before it is measured. Rows out of sight hold that paint up,
+ * so the rest of the overscan follows it.
+ */
+export const FIRST_PAINT_OVERSCAN_ROWS = 4;
 
 /** The row height to assume where the `--spacing-row` token cannot be read. */
 const FALLBACK_ROW_HEIGHT = 36;
@@ -155,6 +164,9 @@ export interface RowWindow {
  * every scroll of any scroller and every resize, at most once a frame. The
  * first measurement runs before the list is painted, and until it has run only
  * the first rows are drawn, so regrouping a long list never builds every row.
+ * A list starts with a small overscan and widens to the full one when the
+ * browser is idle after the first paint, or on the first scroll or resize if
+ * that is sooner. Once widened it stays wide, whatever the count does.
  * Draws every row while windowing is off and where the page has no layout to
  * measure.
  *
@@ -165,6 +177,7 @@ export interface RowWindow {
 export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [range, setRange] = useState<RowRange | null | undefined>(undefined);
+  const widened = useRef(false);
   const ref = useCallback((next: HTMLElement | null) => {
     setNode(next);
   }, []);
@@ -184,17 +197,29 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
         rowHeight: rowHeightOf(node),
         viewportHeight: window.innerHeight,
         count,
-        overscan: WINDOW_OVERSCAN_ROWS,
+        overscan: widened.current
+          ? WINDOW_OVERSCAN_ROWS
+          : FIRST_PAINT_OVERSCAN_ROWS,
       });
       setRange((held) =>
         held?.start === next.start && held.end === next.end ? held : next
       );
     };
     const schedule = (): void => {
+      widened.current = true;
       if (frame === 0) frame = requestAnimationFrame(measure);
     };
     // eslint-disable-next-line react-x/set-state-in-effect -- the list must be measured before it is painted, and only a layout effect can
     measure();
+    let cancelIdle = (): void => undefined;
+    const paint = widened.current
+      ? 0
+      : requestAnimationFrame(() => {
+          cancelIdle = whenIdle(() => {
+            widened.current = true;
+            startTransition(measure);
+          });
+        });
     window.addEventListener('scroll', schedule, {
       capture: true,
       passive: true,
@@ -202,6 +227,8 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
     window.addEventListener('resize', schedule);
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
+      if (paint !== 0) cancelAnimationFrame(paint);
+      cancelIdle();
       window.removeEventListener('scroll', schedule, { capture: true });
       window.removeEventListener('resize', schedule);
     };
@@ -209,7 +236,7 @@ export const useRowWindow = (count: number, enabled: boolean): RowWindow => {
 
   const drawn =
     range === undefined
-      ? { start: 0, end: Math.min(count, WINDOW_OVERSCAN_ROWS) }
+      ? { start: 0, end: Math.min(count, FIRST_PAINT_OVERSCAN_ROWS) }
       : range;
   return { ref, range: enabled ? drawn : null, node };
 };
