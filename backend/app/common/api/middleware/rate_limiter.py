@@ -12,7 +12,9 @@ A signed-in person, an API key and an MCP grant are counted on the plan-tier
 limits `rate_limit_tiers` defines, by token, person and workspace, instead of the
 GET and default classes. Anonymous callers and the `auth` class stay per IP. The
 `invite_link` class holds the invite link routes to the `auth` cap per caller, so
-nobody can spend a generous tier allowance guessing at link tokens. The API Gateway
+nobody can spend a generous tier allowance guessing at link tokens. A spent monthly
+quota answers `MONTHLY_REQUEST_LIMIT_REACHED`, so a client can tell it from a burst that
+clears within the minute. The API Gateway
 stage throttle stays as the backstop above both.
 
 Staging is never rate limited, by the shared `webbpulse` convention that
@@ -27,14 +29,21 @@ invocation, which the event source mapping reads as handled and deletes (STUP-32
 from __future__ import annotations
 
 import os
-from typing import Any, Tuple
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, Tuple
 
 from fastapi import Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from webbpulse.http import client_ip
-from webbpulse.ratelimit import LimitClass, principal_identity
+from webbpulse.ratelimit import LimitClass, principal_identity, rate_limit_headers
 
 from app.common.core.config import settings
+
+if TYPE_CHECKING:  # pragma: no cover
+    from webbpulse.ratelimit import RateLimitDecision, RateLimitSubject
+
+MONTHLY_REQUEST_LIMIT_REACHED = "MONTHLY_REQUEST_LIMIT_REACHED"
+"""The `error_code` of a 429 for a workspace that has spent its month of API requests."""
 
 RATE_LIMIT_EXEMPT_EXACT: Tuple[str, ...] = ("/", "/health", "/ready", "/openapi.json")
 
@@ -171,6 +180,52 @@ def is_event_source_batch(request: Request) -> bool:
     return not arrived_through_api_gateway(request)
 
 
+def render_spent_month(decision: RateLimitDecision, subject: RateLimitSubject) -> Response:
+    """The 429 for a spent monthly quota, in the product's flat error envelope.
+
+    Args:
+        decision: The refusal, whose `window` is the month.
+        subject: Who the request counted against, which names the plan.
+
+    Returns:
+        The refusal, with the plan, the limit and the moment the count starts again in `details`.
+    """
+    from app.common.api.middleware.rate_limit_tiers import spent_plan
+
+    plan, essential = spent_plan(subject)
+    resets_at = _month_start_near(datetime.now(UTC) + timedelta(seconds=decision.reset_after))
+    restart = f"The count starts again on {resets_at.day} {resets_at:%B} at 00:00 UTC."
+    message = (
+        f"The {decision.limit:,} requests set aside this month for billing, exports and deletion are used up. "
+        f"{restart} Each owner and admin has their own when signed in, and everyone else shares one, "
+        "API keys included."
+        if essential
+        else f"This workspace has used its {decision.limit:,} API requests for this month. {restart} "
+        "Upgrading or adding seats in billing raises the limit, and workspace exports still work."
+    )
+    return JSONResponse(
+        status_code=429,
+        content={
+            "success": False,
+            "status": 429,
+            "error_code": MONTHLY_REQUEST_LIMIT_REACHED,
+            "message": message,
+            "details": {
+                "resource": "essential_requests" if essential else "requests",
+                "limit": decision.limit,
+                "plan": plan,
+                "resets_at": resets_at.isoformat().replace("+00:00", "Z"),
+            },
+        },
+        headers={**rate_limit_headers(decision), "Retry-After": str(decision.reset_after)},
+    )
+
+
+def _month_start_near(moment: datetime) -> datetime:
+    """The first midnight of the month closest to `moment`, which rounding can put just either side."""
+    return (moment + timedelta(hours=1)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
 def build_rate_limit_middleware(**kwargs: Any) -> Any:
     """The configured shared middleware: plan tiers first, then the per-IP classes.
 
@@ -195,10 +250,15 @@ def build_rate_limit_middleware(**kwargs: Any) -> Any:
     )
 
     async def middleware(request: Request, call_next: Any) -> Response:
-        """Pass an event source batch straight through and count everything else."""
+        """Pass an event source batch straight through, count everything else and explain a spent month."""
         if is_event_source_batch(request):
             return await call_next(request)
-        return await limited(request, call_next)
+        response = await limited(request, call_next)
+        decision: RateLimitDecision | None = getattr(request.state, "rate_limit_decision", None)
+        subject: RateLimitSubject | None = getattr(request.state, "rate_limit_subject", None)
+        if decision is None or subject is None or decision.allowed or decision.window != "month":
+            return response
+        return render_spent_month(decision, subject)
 
     return middleware
 

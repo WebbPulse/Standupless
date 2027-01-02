@@ -26,15 +26,18 @@ from typing import Any, Final, Iterable, Mapping
 from boto3.dynamodb.conditions import Attr, ConditionBase
 from webbpulse.dynamodb import ConditionFailed, Repository
 
-CLAIM_LEASE: Final = timedelta(seconds=90)
+from app.common.claim_lifetime import CLAIM_LIFETIME
+
+CLAIM_LEASE: Final = CLAIM_LIFETIME
 """How long a first claim holds.
 
-Longer than the consumer's 29 second timeout, so no live run ever loses its claim,
-and longer than the one minute schedule, so a marker whose work kills the run is
-passed over by the next tick and cannot hold up everything behind it.
+It runs from the start of the flush, not from the claim, and still outlasts the worker
+the flush runs on, so no live run ever loses its claim. It is also longer than the one
+minute schedule, so a marker whose work kills the run is passed over by the next tick
+and cannot hold up everything behind it.
 """
 
-RETRY_DELAYS: Final = tuple(timedelta(minutes=minutes) for minutes in (2, 4, 8, 16, 32, 64))
+RETRY_DELAYS: Final = tuple(timedelta(minutes=minutes) for minutes in (3, 5, 8, 16, 32, 64))
 """How long each claim between the first and the last holds, which is the wait before the next try.
 
 About two hours in all, so work outlives a short outage of a service it needs.

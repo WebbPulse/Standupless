@@ -43,7 +43,7 @@ from app.common.thread_resolution import reopen_on_reply
 from app.common.triage_wake import wake_on_activity
 from app.domains.integrations.channels.messages import clip, excerpt, slack_escape
 from app.domains.integrations.chat.people import NotLinked, member_context
-from app.domains.integrations.claims import PENDING_STALE
+from app.domains.integrations.claims import PENDING_STALE, ClaimHeld
 from app.domains.integrations.slack import install
 from app.domains.integrations.slack.api import SlackError
 from app.domains.integrations.slack.filters import thread_reply_wanted
@@ -401,7 +401,11 @@ def push_reply(repositories: Repositories, job: Mapping[str, Any]) -> None:
 
 
 def _post(repositories: Repositories, installation: SlackInstallation, comment: Comment, link: SlackThreadLink) -> None:
-    """Claim one reply's crossing, post it as the bot, and record Slack's `ts` for it."""
+    """Claim one reply's crossing, post it as the bot, and record Slack's `ts` for it.
+
+    Raises:
+        ClaimHeld: Another attempt holds a claim that is not stale yet.
+    """
     store = repositories.github.slack_threads
     claim = SlackMessageClaim(
         workspace_id=comment.workspace_id,
@@ -413,6 +417,8 @@ def _post(repositories: Repositories, installation: SlackInstallation, comment: 
         state="pending",
     )
     if not store.claim(claim, stale_before=utc_now() - PENDING_STALE):
+        if store.is_pending(claim.workspace_id, claim.github_key):
+            raise ClaimHeld("another attempt is posting this reply to Slack")
         return
     name = slack_escape(clip(_author_name(repositories, comment.author_id), NAME_LIMIT)) or "Someone"
     text = f"*{name}* commented in Standupless:\n{to_slack(comment.body)}"

@@ -35,7 +35,7 @@ from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.slack_threads import SlackThreadLink
 from app.common.issue_keys import current
 from app.domains.integrations.channels.messages import clip, slack_escape
-from app.domains.integrations.claims import PENDING_STALE
+from app.domains.integrations.claims import PENDING_STALE, ClaimHeld
 from app.domains.integrations.slack import install
 from app.domains.integrations.slack.api import SlackError
 from app.domains.integrations.slack.threads import RETRYABLE_ERRORS
@@ -216,6 +216,9 @@ def push_status(repositories: Repositories, job: Mapping[str, Any]) -> None:
     job posts nothing. A transient refusal hands the row back as scheduled and
     raises for the queue, keeping the threads already told, and a lasting one
     drops the post.
+
+    Raises:
+        ClaimHeld: Another attempt at this job holds a claim that is not stale yet.
     """
     workspace_id = str(job.get("workspace_id", ""))
     issue_id = str(job.get("issue_id", ""))
@@ -226,6 +229,9 @@ def push_status(repositories: Repositories, job: Mapping[str, Any]) -> None:
         return
     claimed = store.claim(row, stale_before=utc_now() - PENDING_STALE)
     if claimed is None:
+        latest = store.get_post(workspace_id, issue_id)
+        if latest is not None and latest.token == token and latest.state == "pending":
+            raise ClaimHeld("another attempt is posting this status change to Slack")
         return
     finished = claimed.model_copy(update={"state": "done", "posted_links": []})
     issue = repositories.issues.get(workspace_id, issue_id)

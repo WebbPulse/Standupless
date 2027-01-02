@@ -11,12 +11,19 @@ binary or a plan.
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from app.domains.integrations import claims, issue_sync, thread_sync
+from app.common.claim_lifetime import CLAIM_LIFETIME
+from app.common.db.dynamo.leased_markers import CLAIM_LEASE, RETRY_DELAYS
+from app.domains.integrations import issue_sync, thread_sync
+from app.domains.integrations.channels import delivery as channel_delivery
+from app.domains.integrations.discord import api as discord_api
+from app.domains.integrations.outbound import delivery, ssrf
+from app.domains.integrations.slack import api as slack_api
 from app.domains.integrations.slack import status_posts, threads
 from app.lambda_worker import WORKER_ROUTES
 
@@ -119,7 +126,7 @@ def test_a_write_claim_outlives_the_worker_and_frees_before_the_first_redelivery
 
     assert queue, f"sqs.tf declares no {QUEUE_MODULES[consumer]}"
     visibility = _number(queue.group(1), r"visibility_timeout_seconds\s+= (\d+)")
-    assert timeout < claims.PENDING_STALE.total_seconds() < visibility
+    assert timeout < CLAIM_LIFETIME.total_seconds() < visibility
 
 
 @pytest.mark.parametrize("module", [issue_sync, thread_sync, status_posts, threads])
@@ -129,7 +136,27 @@ def test_every_outbound_write_shares_one_claim_limit(module: ModuleType) -> None
     Args:
         module: A module that claims outbound writes.
     """
-    assert vars(module)["PENDING_STALE"] is claims.PENDING_STALE
+    assert vars(module)["PENDING_STALE"] is CLAIM_LIFETIME
+
+
+def test_a_scheduled_sweep_keeps_its_claim_while_it_runs() -> None:
+    """Every lease a digest, reminder or sweep takes outlasts the worker its schedule runs on.
+
+    The one minute schedule starts a new run while a slow one is still going, so a shorter
+    lease would let both send the same notification.
+    """
+    assert 'workers.events.extra_alias_arns["views-notify"]' in _source("notify_digest.tf")
+    timeout = _number(_source("lambda_backend.tf"), r"^    events = \{.*?^      timeout\s+= (\d+)$")
+
+    assert timeout < CLAIM_LEASE.total_seconds()
+    assert all(earlier < later for earlier, later in pairwise((CLAIM_LEASE, *RETRY_DELAYS)))
+
+
+def test_a_delivery_slot_outlasts_the_one_request_it_covers() -> None:
+    """A slot is held for one request, not for the run, so it follows the request timeouts."""
+    assert channel_delivery.SLOT_LEASE_SECONDS == delivery.SLOT_LEASE_SECONDS
+    for timeout in (ssrf.DELIVERY_TIMEOUT_SECONDS, slack_api.TIMEOUT_SECONDS, discord_api.TIMEOUT_SECONDS):
+        assert timeout < delivery.SLOT_LEASE_SECONDS
 
 
 def test_the_mappings_are_retargeted_in_place() -> None:
