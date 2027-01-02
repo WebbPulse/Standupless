@@ -1417,7 +1417,7 @@ def _write_issue(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
         stamp_reimport(repositories, existing, updated, _source_dates(node))
-        repositories.issues.replace(updated, keep_import_batch=True)
+        issue_usage.reimport(repositories, existing, updated)
         result.add("issues_updated")
         return issue_id
     creator = _member(context, node.get("creator")) or job.requested_by

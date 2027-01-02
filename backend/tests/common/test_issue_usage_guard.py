@@ -32,8 +32,21 @@ COUNTED_WRITES = frozenset(
         "soft_delete_action",
         "delete",
         "delete_live_action",
+        "reimport_action",
     }
 )
+
+
+def reimports(tree: ast.AST) -> list[int]:
+    """The lines that replace a row as an importer's re-run, which can archive an issue or bring one back."""
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "replace"
+        and any(keyword.arg == "keep_import_batch" for keyword in node.keywords)
+    ]
 
 
 def direct_writes(source: str) -> list[int]:
@@ -43,7 +56,7 @@ def direct_writes(source: str) -> list[int]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute) and node.value.attr == "issues":
             aliases.update(target.id for target in node.targets if isinstance(target, ast.Name))
-    return [
+    return reimports(tree) + [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute)
@@ -72,4 +85,6 @@ def test_the_guard_sees_a_direct_write_however_it_is_reached() -> None:
     assert direct_writes("repositories.issues.create(issue)") == [1]
     assert direct_writes("rows = repositories.issues\nrows.unarchive(issue)") == [2]
     assert direct_writes("write = self.repositories.issues.restore") == [1]
+    assert direct_writes("repositories.issues.replace(updated, keep_import_batch=True)") == [1]
     assert direct_writes("repositories.issues.get(workspace_id, issue_id)") == []
+    assert direct_writes("repositories.issues.replace(updated)") == []
