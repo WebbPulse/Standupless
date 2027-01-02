@@ -19,7 +19,7 @@ public final class AppModel {
         case signedOut
 
         /// Somebody is signed in.
-        case signedIn(SignedInSession)
+        case signedIn(AccountModel)
     }
 
     /// What the app shows now.
@@ -37,6 +37,9 @@ public final class AppModel {
     /// A session that is over but may still be stored on the device.
     public private(set) var leftoverSession: UUID?
 
+    /// The host the web app is served from, and the only one whose links open in the app.
+    @ObservationIgnored private let host: String
+
     /// Refreshes and ends sessions on the server.
     @ObservationIgnored private let api: SessionAPI
 
@@ -46,23 +49,35 @@ public final class AppModel {
     /// Sends the API requests, or `nil` to use the network.
     @ObservationIgnored private let transport: (any ClientTransport)?
 
+    /// Remembers the last workspace of each account.
+    @ObservationIgnored private let lastWorkspaces: LastWorkspaceStore
+
+    /// A link that waits for somebody to be signed in.
+    @ObservationIgnored private var pendingRoute: Route?
+
     /// The sessions that ended since the launch.
     @ObservationIgnored private var endedSessions: Set<UUID> = []
 
     /// Creates the model of an app that has not read its saved session yet.
     ///
     /// - Parameters:
+    ///   - host: The host the web app is served from.
     ///   - api: Refreshes and ends sessions on the server.
     ///   - vault: Where the session is kept between launches.
     ///   - transport: What sends the API requests. Leave it out to use the network.
+    ///   - defaults: Where the last workspace of each account is remembered.
     public init(
+        host: String,
         api: SessionAPI,
         vault: any SessionVault,
-        transport: (any ClientTransport)? = nil
+        transport: (any ClientTransport)? = nil,
+        defaults: UserDefaults = .standard
     ) {
+        self.host = host
         self.api = api
         self.vault = vault
         self.transport = transport
+        lastWorkspaces = LastWorkspaceStore(defaults: defaults)
     }
 
     /// Creates the model for the environment a build is made for.
@@ -70,6 +85,7 @@ public final class AppModel {
     /// - Parameter environment: The build's environment.
     public convenience init(environment: AppEnvironment) {
         self.init(
+            host: environment.host,
             api: SessionAPI(server: environment.apiServer),
             vault: KeychainSessionVault(environment: environment)
         )
@@ -85,7 +101,7 @@ public final class AppModel {
         }
         do {
             if let session = try SignedInSession.restore(services: services) {
-                phase = .signedIn(session)
+                show(session)
             } else {
                 phase = .signedOut
             }
@@ -102,18 +118,32 @@ public final class AppModel {
             return
         }
         leftoverSession = nil
-        phase = .signedIn(session)
+        show(session)
+    }
+
+    /// Opens a universal link. A link that leads nowhere in this app is ignored.
+    ///
+    /// - Parameter url: The link.
+    public func open(_ url: URL) async {
+        await open(Route(url: url, host: host))
+    }
+
+    /// Opens what a tapped notification is about. A path that leads nowhere is ignored.
+    ///
+    /// - Parameter pushPath: The path in the notification's payload.
+    public func open(pushPath: String) async {
+        await open(Route(pushPath: pushPath))
     }
 
     /// Signs out the account on screen. Sign-in shows at once, whatever the network does.
     public func signOut() async {
-        guard case .signedIn(let session) = phase else {
+        guard case .signedIn(let account) = phase else {
             return
         }
         do {
-            try await session.signOut(push: nil)
+            try await account.session.signOut(push: nil)
         } catch {
-            noteLeftover(session.id)
+            noteLeftover(account.id)
         }
     }
 
@@ -127,6 +157,34 @@ public final class AppModel {
             try vault.remove(id)
         } catch {
             leftoverSession = id
+        }
+    }
+
+    /// Opens a place now, or keeps it until somebody is signed in.
+    ///
+    /// - Parameter route: The place, or `nil` to do nothing.
+    private func open(_ route: Route?) async {
+        guard let route else {
+            return
+        }
+        if case .signedIn(let account) = phase {
+            await account.open(route)
+        } else {
+            pendingRoute = route
+        }
+    }
+
+    /// Shows an account, and hands it the link that waited for it.
+    ///
+    /// - Parameter session: The account's sign-in.
+    private func show(_ session: SignedInSession) {
+        let account = AccountModel(session: session, host: host, lastWorkspaces: lastWorkspaces)
+        phase = .signedIn(account)
+        if let route = pendingRoute {
+            pendingRoute = nil
+            Task {
+                await account.open(route)
+            }
         }
     }
 
@@ -145,7 +203,7 @@ public final class AppModel {
     /// - Parameter id: The session that is over.
     private func sessionEnded(_ id: UUID) {
         endedSessions.insert(id)
-        if case .signedIn(let session) = phase, session.id == id {
+        if case .signedIn(let account) = phase, account.id == id {
             phase = .signedOut
         }
     }

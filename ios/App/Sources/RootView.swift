@@ -17,6 +17,11 @@ struct RootView: View {
                     model.start()
                 }
             }
+            .onOpenURL { url in
+                Task {
+                    await model.open(url)
+                }
+            }
             .alert("Sign-out did not finish", isPresented: hasLeftover) {
                 Button("Try again") {
                     model.removeLeftoverSession()
@@ -45,13 +50,13 @@ struct RootView: View {
             SignInView(services: model.services) { session in
                 model.signedIn(session)
             }
-        case .signedIn(let session):
-            Button("Sign out") {
+        case .signedIn(let account):
+            AccountView(account: account) {
                 Task {
                     await model.signOut()
                 }
             }
-            .id(session.id)
+            .id(account.id)
         }
     }
 
