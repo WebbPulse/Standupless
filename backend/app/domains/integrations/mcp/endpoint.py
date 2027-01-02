@@ -324,8 +324,9 @@ def _call_tool(
 def _timed(tool_name: str, run: Callable[[], Any]) -> Any:
     """Run one tool's handler and log how long it took and how much of that was processor time.
 
-    The gap between the two is time spent waiting, nearly all of it on DynamoDB. The
-    processor time is this thread's own, which the handler runs on from start to end.
+    The processor time is this thread's own. The issue search runs on it from start to end,
+    so the gap between the two is its waiting, mostly on DynamoDB. A tool that reads on pool
+    threads does work there that this figure leaves out and the gap includes.
     The line holds the tool's name and the two figures, never an argument or a result.
 
     Args:
