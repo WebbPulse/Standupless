@@ -7,6 +7,8 @@ published document silently describes last month's API.
 
 from __future__ import annotations
 
+import re
+
 from scripts.export_openapi import TARGET, render
 
 
@@ -35,6 +37,30 @@ def test_the_document_carries_every_public_route() -> None:
     paths = document()["paths"]
     for path in ("/api/shared/target", "/api/shared/issue", "/api/shared/view", "/api/shared/{token}", "/api/mcp"):
         assert path in paths, f"{path} is missing from the exported document"
+
+
+def test_every_path_placeholder_is_a_declared_path_parameter() -> None:
+    """Each `{name}` in a path is a required path parameter of every operation on it.
+
+    A dependency that reads the raw request instead of declaring the parameter leaves
+    it out of the document, and a client generator then refuses the whole document.
+    """
+    from scripts.export_openapi import document
+
+    undeclared: list[str] = []
+    for path, item in document()["paths"].items():
+        for method, operation in item.items():
+            declared = {
+                parameter["name"]
+                for parameter in operation.get("parameters", [])
+                if parameter["in"] == "path" and parameter["required"]
+            }
+            undeclared.extend(
+                f"{method.upper()} {path}: {name}"
+                for name in re.findall(r"{([^}:]+)(?::[^}]+)?}", path)
+                if name not in declared
+            )
+    assert undeclared == []
 
 
 PUBLIC_OPERATIONS = {
