@@ -54,12 +54,11 @@ public class SessionApi(private val server: ApiServer) : SessionService {
         return reply.toAnswer()
     }
 
-    override suspend fun signOut(token: RefreshToken) {
-        try {
-            call(address("logout").build(), token, SIGN_OUT_TIMEOUT).answer { }
-        } catch (_: ApiException.Connection) {
-            return
-        }
+    override suspend fun signOut(token: RefreshToken): Boolean = try {
+        val call = call(address("logout").build(), token, SIGN_OUT_TIMEOUT)
+        call.answer { response -> response.isSuccessful }
+    } catch (_: ApiException.Connection) {
+        false
     }
 
     /**

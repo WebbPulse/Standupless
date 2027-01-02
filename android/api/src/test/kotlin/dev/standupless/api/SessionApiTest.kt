@@ -118,20 +118,25 @@ class SessionApiTest {
         assertFails<RefreshException.NoAnswer> { api.refresh(token, 200.milliseconds) }
     }
 
-    /** Signing out names the session, and a failure to reach the server is no error. */
+    /** Signing out names the session, and says whether the server confirmed it. */
     @Test
     fun signsOut() {
         server.enqueue(MockResponse(code = 204))
-        runBlocking { api.signOut(token) }
+        assertTrue(runBlocking { api.signOut(token) })
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/api/auth/logout", request.target)
         assertEquals(OLD_COOKIE, request.headers["Cookie"])
 
-        server.enqueue(
-            MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
-        )
-        runBlocking { api.signOut(token) }
+        val failures =
+            listOf(
+                MockResponse(code = 503, body = """{"error_code": "SIGN_OUT_INCOMPLETE"}"""),
+                MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
+            )
+        failures.forEach { answer ->
+            server.enqueue(answer)
+            assertFalse(runBlocking { api.signOut(token) })
+        }
     }
 
     /** Only the refresh cookie is a token, and only with characters a header can carry. */
