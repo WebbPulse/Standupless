@@ -29,7 +29,7 @@ locals {
   }
 
   backend_identity_write_tables = {
-    for role, names in local.backend_role_functions : role => sort(concat(
+    for role, names in local.backend_role_functions : role => contains(names, "identity") ? sort(keys(module.identity.table_arns)) : sort(concat(
       compact([length(setintersection(names, local.identity_api_key_writer_domains)) > 0 ? "api-keys" : ""]),
       compact([contains(names, "workspaces") ? "refresh-tokens" : ""]),
       compact([length(setintersection(names, local.identity_share_token_writer_domains)) > 0 ? "share-tokens" : ""]),
@@ -117,6 +117,14 @@ locals {
             Resource = [module.app_secrets.arns["app"]]
           },
         ] : item if anytrue([for name in names : local.lambda_domain_catalog[name].secrets])],
+        [for item in [
+          {
+            Sid      = "SignIdentityTokens"
+            Effect   = "Allow"
+            Action   = ["kms:Sign", "kms:GetPublicKey"]
+            Resource = module.identity.signing_key_arns
+          },
+        ] : item if contains(names, "identity")],
         [for item in [
           {
             Sid    = "WriteTheGitHubAppCredentials"

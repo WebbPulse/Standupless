@@ -149,3 +149,23 @@ def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() 
     assert 'contains(names, "integrations-realtime-consumer")' in grant.group(2)
     assert "local.staging_gate_enabled" in grant.group(2)
     assert "integrations-realtime-consumer" not in _local_list(roles, "backend_standalone_functions")
+
+
+def test_the_role_serving_identity_holds_its_tables_and_signing_keys() -> None:
+    """Only a role that runs identity writes every identity table and signs tokens.
+
+    The grants sit in the managed policies the function depends on, so they are in
+    place before a route can reach the function.
+    """
+    roles = _source("lambda_backend_roles.tf")
+    tables = _local_block(roles, "backend_identity_write_tables")
+    signing = re.search(r'"SignIdentityTokens"(.*?)\] : item if ([^\n]*)\]', roles, re.S)
+
+    assert 'contains(names, "identity") ? sort(keys(module.identity.table_arns))' in tables
+    assert signing, "no backend role may sign identity tokens"
+    assert '["kms:Sign", "kms:GetPublicKey"]' in signing.group(1)
+    assert "module.identity.signing_key_arns" in signing.group(1)
+    assert 'contains(names, "identity")' in signing.group(2)
+    worker = re.search(r"^\s*worker\s*=\s*\[(.*?)\]$", _local_block(roles, "backend_role_functions"), re.M)
+    assert worker, "backend_role_functions declares no worker role"
+    assert "!contains(local.backend_api_domains, name)" in worker.group(1)
