@@ -402,14 +402,18 @@ class TeamRepository:
                 grouped.setdefault(str(target), []).append(str(prefix))
         return {team_id: sorted(prefixes) for team_id, prefixes in grouped.items()}
 
-    def list_for_workspace(self, workspace_id: str, *, limit: int = 200) -> list[Team]:
-        """Every live team of this workspace, oldest first, skipping aliases and tombstones."""
+    def list_for_workspace(self, workspace_id: str, *, limit: int = 200, consistent: bool = False) -> list[Team]:
+        """Every live team of this workspace, oldest first, skipping aliases and tombstones.
+
+        `consistent` reads strongly consistently.
+        """
         if not workspace_id:
             return []
         items = self._repository.iter_query(
             Key("workspace_id").eq(workspace_id),
             filter_expression=Attr("alias_of").not_exists() & Attr("deleting_at").not_exists(),
             max_items=limit,
+            consistent=consistent,
         )
         return sorted((_as_team(item) for item in items), key=lambda row: row.created_at)
 

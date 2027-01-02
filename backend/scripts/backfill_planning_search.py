@@ -9,7 +9,13 @@ writes the marker that moves search off its read of every row.
 The stream posts only what an edit changed, so a word posted here from text that
 was edited in the meantime would never be taken away again. Every workspace is
 therefore read again once all of them are posted, and whatever no longer matches
-is corrected, until a read finds nothing to correct. Only then is the marker written.
+is corrected, until a read finds nothing to correct.
+
+Those reads may lag an edit, and they compare the rows with what this run posted
+rather than with what is stored. So the stored postings are then compared with the
+rows once more, every read strongly consistent, and the marker is written only when
+they match. A row edited moments before that check, whose postings the consumer has
+not moved yet, counts as a difference: the run exits 1 and is simply run again.
 
 What is already posted is read first, so a run also takes away the stale postings
 an earlier one left. A dry run counts them as `stale`, and the ones not posted yet
@@ -69,6 +75,8 @@ class Tally:
         stale: Stored postings that no row holds any more.
         corrected: Rows whose text changed while the run was posting, put right afterwards.
         settled: Whether the last read found every posted row current.
+        unposted: Postings the final check found missing from the index.
+        leftover: Postings the final check found stored that no row holds.
     """
 
     projects: int = 0
@@ -79,6 +87,13 @@ class Tally:
     stale: int = 0
     corrected: int = 0
     settled: bool = True
+    unposted: int = 0
+    leftover: int = 0
+
+    @property
+    def verified(self) -> bool:
+        """Whether the rows settled and the final check found the stored postings matching them."""
+        return self.settled and not self.unposted and not self.leftover
 
     def add(self, other: "Tally") -> None:
         """Fold another run's counts into this one.
@@ -117,12 +132,13 @@ class WorkspaceTerms:
         self.tally.postings += len(terms)
 
 
-def read_terms(repositories: Any, workspace_id: str) -> WorkspaceTerms:
+def read_terms(repositories: Any, workspace_id: str, *, consistent: bool = False) -> WorkspaceTerms:
     """Work out the postings of every project, initiative and document of one workspace.
 
     Args:
         repositories: A bundle carrying the planning, documents and teams repositories.
         workspace_id: The workspace to read.
+        consistent: Read every row strongly consistently.
 
     Returns:
         Each row's terms and the counts.
@@ -137,17 +153,21 @@ def read_terms(repositories: Any, workspace_id: str) -> WorkspaceTerms:
 
     found = WorkspaceTerms()
     names: dict[tuple[str, str], str] = {}
-    for project in repositories.planning.list_projects(workspace_id):
+    for project in repositories.planning.list_projects(workspace_id, consistent=consistent):
         names[("project", project.project_id)] = project.name
         found.add(project.project_id, project_terms(project.name, project.description))
         found.tally.projects += 1
-    for initiative in repositories.planning.list_initiatives(workspace_id, max_items=INITIATIVE_SCAN_MAX):
+    for initiative in repositories.planning.list_initiatives(
+        workspace_id, max_items=INITIATIVE_SCAN_MAX, consistent=consistent
+    ):
         names[("initiative", initiative.initiative_id)] = initiative.name
         found.add(initiative.initiative_id, initiative_terms(initiative.name, initiative.description))
         found.tally.initiatives += 1
-    for team in repositories.teams.list_for_workspace(workspace_id, limit=TEAM_SCAN_MAX):
+    for team in repositories.teams.list_for_workspace(workspace_id, limit=TEAM_SCAN_MAX, consistent=consistent):
         names[("team", team.team_id)] = team.name
-    for document in repositories.documents.list_for_workspace(workspace_id, max_items=DOCUMENT_SCAN_MAX):
+    for document in repositories.documents.list_for_workspace(
+        workspace_id, max_items=DOCUMENT_SCAN_MAX, consistent=consistent
+    ):
         name = names.get((document.parent_kind, document.parent_id))
         terms = document_own_terms(document.title, document.terms)
         if name is not None:
@@ -183,12 +203,13 @@ def post_terms(
     return written
 
 
-def stored_terms(repositories: Any, workspace_id: str) -> dict[str, set[str]]:
+def stored_terms(repositories: Any, workspace_id: str, *, consistent: bool = False) -> dict[str, set[str]]:
     """Read the terms posted now for every planning row of one workspace.
 
     Args:
         repositories: A bundle carrying the search index repository.
         workspace_id: The workspace to read.
+        consistent: Read the postings strongly consistently.
 
     Returns:
         Each posted name mapped to its terms.
@@ -196,9 +217,47 @@ def stored_terms(repositories: Any, workspace_id: str) -> dict[str, set[str]]:
     from app.common.db.dynamo.search_index import PLANNING
 
     stored: dict[str, set[str]] = {}
-    for term, doc in repositories.search_index.iter_team(workspace_id, PLANNING):
+    for term, doc in repositories.search_index.iter_team(workspace_id, PLANNING, consistent=consistent):
         stored.setdefault(doc, set()).add(term)
     return stored
+
+
+def count_differences(wanted: Mapping[str, set[str]], stored: Mapping[str, set[str]]) -> tuple[int, int]:
+    """Count where the stored postings and the rows disagree.
+
+    Args:
+        wanted: Each row's current terms.
+        stored: Each posted name's stored terms.
+
+    Returns:
+        How many postings the rows hold that are not stored, and how many are stored that no row holds.
+    """
+    missing = stale = 0
+    for doc in wanted.keys() | stored.keys():
+        now, before = wanted.get(doc, set()), stored.get(doc, set())
+        missing += len(now - before)
+        stale += len(before - now)
+    return missing, stale
+
+
+def check_stored(repositories: Any, workspaces: Sequence[str]) -> tuple[int, int]:
+    """Compare every workspace's stored postings with its rows, each read strongly consistent.
+
+    Args:
+        repositories: A bundle carrying the planning, documents, teams and search index repositories.
+        workspaces: The workspaces to compare.
+
+    Returns:
+        How many postings are not stored that should be, and how many are stored that should not.
+    """
+    missing = stale = 0
+    for workspace_id in workspaces:
+        stored = stored_terms(repositories, workspace_id, consistent=True)
+        wanted = read_terms(repositories, workspace_id, consistent=True).terms
+        unposted, leftover = count_differences(wanted, stored)
+        missing += unposted
+        stale += leftover
+    return missing, stale
 
 
 def index_workspace(repositories: Any, workspace_id: str, *, dry_run: bool = False) -> WorkspaceTerms:
@@ -214,10 +273,7 @@ def index_workspace(repositories: Any, workspace_id: str, *, dry_run: bool = Fal
     """
     stored = stored_terms(repositories, workspace_id)
     found = read_terms(repositories, workspace_id)
-    for doc in found.terms.keys() | stored.keys():
-        now, before = found.terms.get(doc, set()), stored.get(doc, set())
-        found.tally.missing += len(now - before)
-        found.tally.stale += len(before - now)
+    found.tally.missing, found.tally.stale = count_differences(found.terms, stored)
     if not dry_run:
         post_terms(repositories, workspace_id, found.terms, stored)
     return found
@@ -255,7 +311,7 @@ def workspace_ids() -> list[str]:
 
 
 def run(repositories: Any, workspaces: Sequence[str], *, dry_run: bool, mark_ready: bool) -> Tally:
-    """Post every named workspace, then write the marker when asked to and this is not a dry run.
+    """Post every named workspace, check what is stored, then write the marker when asked to and everything matches.
 
     Args:
         repositories: The bundle to read and write through.
@@ -274,7 +330,9 @@ def run(repositories: Any, workspaces: Sequence[str], *, dry_run: bool, mark_rea
         posted[workspace_id] = found
     if not dry_run:
         tally.corrected, tally.settled = settle(repositories, posted)
-    if mark_ready and not dry_run and tally.settled:
+        if tally.settled:
+            tally.unposted, tally.leftover = check_stored(repositories, workspaces)
+    if mark_ready and not dry_run and tally.verified:
         repositories.search_index.mark_planning_ready()
     return tally
 
@@ -286,7 +344,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         argv: The command line, the process's own when `None`.
 
     Returns:
-        0 on success, 1 when rows kept changing and search was not marked ready.
+        0 on success, 1 when rows kept changing or the final check found a difference, and search was not marked ready.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, help="The environment whose tables to read, such as staging")
@@ -310,10 +368,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         + f"workspaces={len(workspaces)} projects={tally.projects} initiatives={tally.initiatives}"
         + f" documents={tally.documents} postings={tally.postings}"
         + f" missing={tally.missing} stale={tally.stale} corrected={tally.corrected}"
-        + (" marked_ready" if tally.settled and not arguments.workspace and not arguments.dry_run else "")
+        + ("" if arguments.dry_run else f" check_missing={tally.unposted} check_stale={tally.leftover}")
+        + (" marked_ready" if tally.verified and not arguments.workspace and not arguments.dry_run else "")
     )
     if not tally.settled:
         print("rows kept changing: search not marked ready, rerun to finish them")
+        return 1
+    if not tally.verified:
+        print("stored postings do not match the rows: search not marked ready, rerun to finish them")
         return 1
     return 0
 

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from itertools import count
 from typing import Any
 
 import pytest
+from webbpulse.dynamodb import Repository
 
+from app.common.core.config import settings
 from app.common.db.dynamo import search_index
 from app.common.db.dynamo.documents import Document, DocumentBody
 from app.common.db.dynamo.planning import Initiative, Project, as_project_item, initiative_key, project_key
@@ -20,13 +23,17 @@ from app.common.db.dynamo.search_index import (
     planning_term,
     project_terms,
 )
-from scripts.backfill_planning_search import main, run
+from scripts import backfill_planning_search
+from scripts.backfill_planning_search import WorkspaceTerms, check_stored, main, run
 from tests.domains.helpers import OWNER
 from tests.domains.views.conftest import TEAM, WORKSPACE
 
 PROJECT = "01JB000000000000000000PJT1"
 INITIATIVE = "01JB000000000000000000INI1"
 DOCUMENT = "01JB000000000000000000DOC1"
+
+STAGE = settings.dynamodb_table_prefix.removeprefix("standupless-")
+"""The stage whose tables the tests create."""
 
 
 def _seed(repositories: Any) -> None:
@@ -62,6 +69,12 @@ def _seed(repositories: Any) -> None:
         ),
         DocumentBody(workspace_id=WORKSPACE, document_id=DOCUMENT, parent_kind="project", parent_id=PROJECT),
     )
+
+
+def _use_bundle(repositories: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the command line read through the test's bundle and cover its one workspace."""
+    monkeypatch.setattr("app.common.api.dependencies.repositories.build_bundle", lambda *_args, **_kwargs: repositories)
+    monkeypatch.setattr(backfill_planning_search, "workspace_ids", lambda: [WORKSPACE])
 
 
 def _posted(repositories: Any, namespace: str, term: str) -> list[str]:
@@ -151,12 +164,106 @@ def test_search_stays_unmarked_while_rows_keep_changing(
     assert not repositories.search_index.planning_ready()
 
 
+def _rename_after_read(repositories: Any, monkeypatch: pytest.MonkeyPatch, *, read: int) -> None:
+    """Rename the project just after one of the run's ordinary reads, before the stream has posted the new name.
+
+    Args:
+        repositories: The bundle the backfill reads through.
+        monkeypatch: Restores the repository afterwards.
+        read: Which of the run's ordinary project reads the edit follows, counted from 1.
+    """
+    list_projects = repositories.planning.list_projects
+    reads = count(1)
+
+    def edited_after(workspace_id: str, *, consistent: bool = False) -> list[Project]:
+        """Read the projects, then land the edit."""
+        rows = list_projects(workspace_id, consistent=consistent)
+        if not consistent and next(reads) == read:
+            renamed = repositories.planning.get_project(WORKSPACE, PROJECT).model_copy(update={"name": "Aurora"})
+            repositories.planning._repository.put(as_project_item(renamed))
+        return rows
+
+    monkeypatch.setattr(repositories.planning, "list_projects", edited_after)
+
+
+def test_a_row_edited_during_the_last_pass_keeps_the_index_off(
+    dynamo_tables: None, repositories: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The last pass reads the old name and finds nothing to correct, so only the final check sees the edit."""
+    _seed(repositories)
+    _rename_after_read(repositories, monkeypatch, read=2)
+    _use_bundle(repositories, monkeypatch)
+
+    assert main(["--stage", STAGE]) == 1
+
+    printed = capsys.readouterr().out
+    assert " corrected=0 " in printed
+    assert " check_missing=0 " not in printed
+    assert "marked_ready" not in printed
+    assert "search not marked ready" in printed
+    assert not {PROJECT, WORKSPACE, "aurora", "zephyr"} & set(printed.lower().replace("=", " ").split())
+    assert not repositories.search_index.planning_ready()
+
+
+def test_a_clean_run_checks_what_is_stored_and_turns_the_index_on(
+    dynamo_tables: None, repositories: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With nothing edited, the final check finds no difference and the marker is written."""
+    _seed(repositories)
+    _use_bundle(repositories, monkeypatch)
+
+    assert main(["--stage", STAGE]) == 0
+
+    assert " check_missing=0 check_stale=0 marked_ready" in capsys.readouterr().out
+    assert repositories.search_index.planning_ready()
+
+
+def test_a_posting_lost_after_it_was_written_keeps_the_index_off(
+    dynamo_tables: None, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The final check reads what is stored, so it sees a lost posting the passes over the rows cannot."""
+    _seed(repositories)
+    settle = backfill_planning_search.settle
+
+    def lose_one(bundle: Any, posted: "dict[str, WorkspaceTerms]") -> tuple[int, bool]:
+        """Settle, then drop one posting."""
+        outcome = settle(bundle, posted)
+        bundle.search_index.remove(WORKSPACE, PLANNING, planning_term(PROJECT_NAME, "zephyr"), PROJECT)
+        return outcome
+
+    monkeypatch.setattr(backfill_planning_search, "settle", lose_one)
+
+    tally = run(repositories, [WORKSPACE], dry_run=False, mark_ready=True)
+
+    assert (tally.settled, tally.unposted, tally.leftover) == (True, 1, 0)
+    assert not repositories.search_index.planning_ready()
+
+
+def test_the_final_check_reads_everything_strongly_consistently(
+    dynamo_tables: None, repositories: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows, team names and postings are all read from their tables, never from an index that may lag."""
+    _seed(repositories)
+    repositories.planning.mark_project_order_ready()
+    asked: list[tuple[bool, str | None]] = []
+    query = Repository.query
+
+    def recorded(self: Repository, *args: Any, **kwargs: Any) -> Any:
+        """Record how one query reads."""
+        asked.append((kwargs.get("consistent", False), kwargs.get("index_name")))
+        return query(self, *args, **kwargs)
+
+    monkeypatch.setattr(Repository, "query", recorded)
+
+    check_stored(repositories, [WORKSPACE])
+
+    assert asked == [(True, None)] * 5
+
+
 def test_a_workspace_limited_dry_run_counts_writes_nothing_and_leaves_search_unmarked(
     dynamo_tables: None, repositories: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The command line prints counts only, and a run limited to some workspaces never marks search ready."""
-    from app.common.core.config import settings
-
     _seed(repositories)
     stage = settings.dynamodb_table_prefix.removeprefix("standupless-")
 
