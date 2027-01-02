@@ -395,3 +395,99 @@ resource "aws_sqs_queue_policy" "email_intake" {
     ]
   })
 }
+
+module "upload_sweep_queue" {
+  count = local.backend_enabled ? 1 : 0
+
+  source  = "terraform.webbpulse.com/WebbPulse/platform-modules/aws//modules/sqs-queue"
+  version = "2.89.0"
+
+  name = "${local.prefix}-upload-sweep"
+
+  visibility_timeout_seconds = 5400
+  consumer_timeout_seconds   = 900
+
+  message_retention_seconds = 345600
+
+  max_receive_count = 3
+
+  tags = { Name = "${local.prefix}-upload-sweep" }
+}
+
+resource "aws_iam_role_policy" "upload_sweep_queue" {
+  count = local.backend_enabled && local.image_functions_enabled ? 1 : 0
+
+  name = "discussion-sweep-consumer-upload-sweep-queue"
+  role = module.lambda_domain["discussion-sweep-consumer"].role_id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "SendTheNextSweepPass"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = [module.upload_sweep_queue[0].queue_arn]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role" "upload_sweep_schedule" {
+  count = local.backend_enabled ? 1 : 0
+
+  name = "${local.prefix}-upload-sweep-schedule"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { Service = "scheduler.amazonaws.com" }
+        Action    = "sts:AssumeRole"
+        Condition = { StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id } }
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "upload_sweep_schedule" {
+  count = local.backend_enabled ? 1 : 0
+
+  name = "${local.prefix}-upload-sweep-schedule"
+  role = aws_iam_role.upload_sweep_schedule[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "StartTheUploadSweep"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = [module.upload_sweep_queue[0].queue_arn]
+      },
+    ]
+  })
+}
+
+resource "aws_scheduler_schedule" "upload_sweep" {
+  count = local.backend_enabled ? 1 : 0
+
+  name        = "${local.prefix}-upload-sweep"
+  description = "Daily report of attachment objects no row names. It deletes nothing."
+
+  schedule_expression = "cron(20 9 * * ? *)"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = module.upload_sweep_queue[0].queue_arn
+    role_arn = aws_iam_role.upload_sweep_schedule[0].arn
+    input = jsonencode({
+      name    = "attachments.sweep"
+      payload = {}
+    })
+  }
+}

@@ -118,6 +118,12 @@ CONSUMERS: Dict[str, ConsumerScope] = {
             read_repositories=("memberships", "workspaces", "teams", "api_keys"),
         ),
         ConsumerScope(
+            name="discussion-sweep-consumer",
+            domain="discussion",
+            repositories=(),
+            read_repositories=("attachments",),
+        ),
+        ConsumerScope(
             name="integrations-events-consumer",
             domain="integrations",
             repositories=("github", "idempotency", "issues", "comments", "counters", "activity", "releases", "inbox"),

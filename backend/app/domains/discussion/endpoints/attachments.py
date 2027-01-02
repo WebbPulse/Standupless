@@ -3,8 +3,9 @@
 The upload is three calls on purpose. The presign call mints a bounded PUT and
 stores nothing, the browser PUTs straight to S3, and only the commit call records
 the row that makes the object visible on the issue. An abandoned upload is
-therefore an orphaned object the bucket lifecycle rule collects, never a
-half-attached row a reader can see.
+therefore an orphaned object, never a half-attached row a reader can see. No
+lifecycle rule collects it, because its key looks like a committed one; the daily
+upload sweep in `consumers/sweep.py` finds and reports it.
 
 Bytes never pass through this function in either direction. The bucket is private,
 and the only path to an object is a presigned GET minted per request with a short

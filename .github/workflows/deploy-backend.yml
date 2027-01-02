@@ -131,7 +131,7 @@ jobs:
            "integrations-stream-consumer", "integrations-realtime-consumer",
            "integrations-purge-consumer", "integrations-import-consumer",
            "integrations-email-consumer", "integrations-slack-events"],
-         "discussion": ["discussion-purge-consumer"],
+         "discussion": ["discussion-purge-consumer", "discussion-sweep-consumer"],
          "issues": ["issues-purge-consumer"],
          "teams": ["teams-purge-consumer", "teams-escalation-consumer"],
          "workspaces": ["workspaces-purge-consumer", "workspaces-export-consumer",

@@ -30,6 +30,9 @@ from app.lambda_worker import (
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 FUNCTION = "arn:aws:lambda:us-west-2:212598081999:function:standupless-staging-events"
 
+STANDALONE_CONSUMERS = frozenset({"app.domains.discussion.consumers.sweep_entrypoint"})
+"""Consumers deployed as a function of their own, outside the shared worker and its role."""
+
 
 def _health_event(method: str = "GET", path: str = "/health") -> dict[str, Any]:
     """The HTTP API payload v2 event the deploy's invoke smoke sends."""
@@ -164,8 +167,15 @@ def test_every_consumer_entrypoint_has_an_alias() -> None:
     }
     routed = set(lambda_worker.WORKER_ROUTES.values())
     outside_consumers = {"app.domains.issues.entrypoint", "app.domains.workspaces.agents_entrypoint"}
-    assert on_disk | outside_consumers == routed
+    assert STANDALONE_CONSUMERS <= on_disk
+    assert (on_disk - STANDALONE_CONSUMERS) | outside_consumers == routed
     assert len(routed) == len(lambda_worker.WORKER_ROUTES)
+
+
+@pytest.mark.parametrize("module", sorted(STANDALONE_CONSUMERS))
+def test_a_standalone_consumer_is_never_routed_to_the_worker(module: str) -> None:
+    """The worker's role can delete attachment objects, which the upload sweep must not be able to do."""
+    assert module not in lambda_worker.WORKER_ROUTES.values()
 
 
 @pytest.mark.parametrize("module", sorted(lambda_worker.WORKER_ROUTES.values()))

@@ -276,7 +276,7 @@ def store_upload(
     """Store bytes already in hand under the rules a presigned upload meets.
 
     The size is the bytes' real length, and the object lands before its row, so a
-    failed record leaves an orphaned object the bucket lifecycle rule collects,
+    failed record leaves an orphaned object the upload sweep reports,
     never a row pointing at nothing, as an abandoned presigned upload does.
     """
     declared_type = content_type.strip()

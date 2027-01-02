@@ -15,7 +15,7 @@ byte it counts is committed or released next to an attachment row.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Iterable, Literal, Mapping
+from typing import Any, Iterable, Iterator, Literal, Mapping
 
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel, Field
@@ -175,9 +175,9 @@ class AttachmentRepository:
         The delete is conditional on the row existing, so two concurrent deletes of
         one row cannot both report it and release its bytes twice.
 
-        The S3 object is deliberately left behind for the bucket's lifecycle rule:
-        the row is what makes an object visible on the issue, so removing it is the
-        whole of the delete a reader can observe.
+        This removes the row alone. The caller deletes the S3 object afterwards: the
+        row is what makes an object visible on the issue, so removing it is the whole
+        of the delete a reader can observe.
         """
         existing = self.get(workspace_id, issue_id, attachment_id)
         if existing is None:
@@ -288,6 +288,35 @@ class AttachmentRepository:
             max_items=max_items,
         )
         return [Attachment.model_validate(dict(item)) for item in items]
+
+    def iter_object_keys(self, workspace_id: str, issue_id: str) -> Iterator[str]:
+        """Yield the S3 key of every uploaded file on one issue, however many there are.
+
+        Strongly consistent and never capped, because the upload sweep calls an
+        object abandoned when its key is missing here.
+
+        Args:
+            workspace_id: The workspace the issue belongs to.
+            issue_id: The issue whose attachment rows are read.
+
+        Yields:
+            Each stored `s3_key`, oldest attachment first.
+        """
+        start_key: dict[str, Any] | None = None
+        while True:
+            page = self._repository.query(
+                Key("ws_issue").eq(ws_issue(workspace_id, issue_id)),
+                limit=None,
+                start_key=start_key,
+                consistent=True,
+                projection="s3_key",
+            )
+            for item in page.items:
+                if item.get("s3_key"):
+                    yield str(item["s3_key"])
+            start_key = page.last_evaluated_key
+            if not start_key:
+                return
 
     def delete_many(self, workspace_id: str, issue_id: str, attachment_ids: list[str]) -> int:
         """Remove the named attachment rows of one issue, returning how many went."""
