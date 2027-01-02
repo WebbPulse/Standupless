@@ -167,3 +167,25 @@ def test_converting_a_mail_body_grows_linearly(convert: Callable[[str], str], un
     """One crafted mail cannot hold up the intake every workspace shares."""
     short = _best_seconds(convert, unit * count)
     assert _best_seconds(convert, unit * count * 4) / max(short, 0.0005) < 8
+
+
+@pytest.mark.parametrize("ticks", [3, 4, 5])
+def test_preformatted_text_holding_a_fence_stays_in_one_block(ticks: int) -> None:
+    """The fence written around the code is longer than the one inside it."""
+    inner = "`" * ticks
+    fence = "`" * (ticks + 1)
+    source = f"<p>before</p><pre>{inner}\nx\n{inner}</pre><p>after</p>"
+    assert html_to_markdown(source) == f"before\n\n{fence}\n{inner}\nx\n{inner}\n{fence}\n\nafter"
+
+
+def test_backticks_written_as_entities_count_towards_the_fence() -> None:
+    """Text is unescaped after the code is fenced, so entities are read before choosing the fence."""
+    assert html_to_markdown("<pre>&amp;#96;``</pre>") == "````\n```\n````"
+
+
+def test_plain_nested_and_unclosed_preformatted_text_is_one_closed_block() -> None:
+    """Code without backticks keeps a fence of three, written once however the tags are nested or left open."""
+    assert html_to_markdown("<pre>x</pre>") == "```\nx\n```"
+    assert html_to_markdown("<pre>a<pre>b</pre></pre>c") == "```\na\n\nb\n```\n\nc"
+    assert html_to_markdown("<pre>x") == "```\nx\n```"
+    assert html_to_markdown("a</pre>b") == "ab"

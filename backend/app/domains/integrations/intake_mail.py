@@ -19,6 +19,7 @@ from email.utils import getaddresses, parseaddr
 from html.parser import HTMLParser
 from typing import Iterable, Optional, cast
 
+from app.common.code_fence import code_fence
 from app.common.workspace_export import mask_email
 
 TITLE_MAX = 200
@@ -189,6 +190,7 @@ class _Markdown(HTMLParser):
         self._links: list[str] = []
         self._lists: list[list[int]] = []
         self._pre = 0
+        self._code_start = 0
         self._stack: list[bool] = []
 
     def _is_quote(self, tag: str, attrs: dict[str, str]) -> bool:
@@ -216,8 +218,9 @@ class _Markdown(HTMLParser):
         elif tag in self._BLOCKS:
             self.out.append("\n\n")
             if tag == "pre":
+                if not self._pre:
+                    self._code_start = len(self.out)
                 self._pre += 1
-                self.out.append("```\n")
             elif tag in {"ul", "ol"}:
                 self._lists.append([1 if tag == "ol" else 0])
         elif tag == "li":
@@ -254,8 +257,9 @@ class _Markdown(HTMLParser):
             href = self._links.pop() if self._links else ""
             self.out.append(f"]({href})" if href.startswith(("http://", "https://", "mailto:")) else "]")
         elif tag == "pre":
+            if self._pre == 1:
+                self._end_code()
             self._pre = max(self._pre - 1, 0)
-            self.out.append("\n```\n\n")
         elif tag in {"ul", "ol"}:
             if self._lists:
                 self._lists.pop()
@@ -268,6 +272,19 @@ class _Markdown(HTMLParser):
         if self._skip:
             return
         self.out.append(data if self._pre else re.sub(r"\s+", " ", data))
+
+    def _end_code(self) -> None:
+        """Fence everything kept since the outermost `pre` opened, now that its backticks are known."""
+        code = "".join(self.out[self._code_start :])
+        fence = code_fence(html.unescape(code))
+        self.out[self._code_start :] = [f"{fence}\n{code}\n{fence}\n\n"]
+
+    def close(self) -> None:
+        """Finish the document, ending code the mail left open."""
+        super().close()
+        if self._pre:
+            self._end_code()
+            self._pre = 0
 
 
 def html_to_markdown(source: str) -> str:
