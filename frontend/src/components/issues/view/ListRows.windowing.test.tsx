@@ -175,6 +175,20 @@ const nextFrame = () =>
       })
   );
 
+/** Lets a list paint, go idle and draw the rows past the screen. */
+const settled = async (): Promise<void> => {
+  await nextFrame();
+  await act(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      })
+  );
+};
+
+/** Lets the list record the row in view, as it does before any later render. */
+const recorded = (): Promise<void> => act(() => Promise.resolve());
+
 /**
  * The rows a list draws and the rows its gaps hold open.
  *
@@ -262,13 +276,19 @@ afterEach(() => {
 });
 
 describe('ListRows windowing', () => {
-  it('draws only the rows near the viewport from its first render', () => {
+  it('draws only the rows near the viewport, then fills in the rest with no scroll', async () => {
     const view = render(tree(todo(issues(60)), null));
 
     const { ids, gaps } = windowOf(view.container);
-    expect(ids).toHaveLength(40);
+    expect(ids).toHaveLength(24);
     expect(ids[0]).toBe('iss-1');
     expect(ids.length + gaps).toBe(60);
+
+    await settled();
+
+    const filled = windowOf(view.container);
+    expect(filled.ids).toHaveLength(40);
+    expect(filled.ids.length + filled.gaps).toBe(60);
   });
 
   it('follows the list as it scrolls', async () => {
@@ -288,7 +308,8 @@ describe('ListRows windowing', () => {
   it('draws the focused row however far it is from the viewport', async () => {
     const store = createRowFocusStore('iss-55', null);
     const view = render(tree(todo(issues(60)), store));
-    await nextFrame();
+    expect(windowOf(view.container).ids).toHaveLength(25);
+    await settled();
 
     const { ids, gaps } = windowOf(view.container);
     expect(ids).toHaveLength(41);
@@ -299,6 +320,7 @@ describe('ListRows windowing', () => {
 
   it('draws every row while one is dragged, and windows again after', async () => {
     const view = render(tree(todo(issues(60)), null, true));
+    await settled();
     await nextFrame();
     expect(windowOf(view.container).ids).toHaveLength(40);
     const row = view.container.querySelector('[data-row-id="iss-1"]');
@@ -387,7 +409,7 @@ describe('ListRows places', () => {
 });
 
 describe('ListRows scroll anchoring', () => {
-  it('keeps the row in view still when rows land above it', () => {
+  it('keeps the row in view still when rows land above it', async () => {
     const topOf = (row: HTMLElement): number => {
       const all = [...document.querySelectorAll('[data-row-id]')];
       return listTop + all.indexOf(row) * ROW;
@@ -401,6 +423,7 @@ describe('ListRows scroll anchoring', () => {
     );
     listTop = -ROW * 10;
     const view = render(tree(todo(issues(20).slice(5)), null));
+    await recorded();
 
     view.rerender(tree(todo(issues(20)), null));
 
@@ -496,15 +519,30 @@ describe('ListRows scroll anchoring below a longer group', () => {
       { timeout: 15_000 }
     );
 
-  it('keeps the row in view still when the group above loads its next page', () => {
+  it('keeps the row in view still when the group above loads its next page', async () => {
     const doing = { ...lower, issues: all.slice(140, 160) };
     listTop = -ROW * 45;
     const view = render(treeOf([upper(40), doing], null));
+    await recorded();
 
     view.rerender(treeOf([upper(140), doing], null));
 
     expect(topOf(146)).toBe(0);
     expect(scrolled).toHaveBeenCalledWith(0, ROW * 100);
+  });
+
+  it('keeps the row in view still when the list fills in after its first paint', async () => {
+    listTop = -ROW * 30;
+    const view = render(treeOf([upper(60)], null));
+    await recorded();
+    expect(windowOf(view.container).ids[0]).toBe('iss-27');
+    expect(topOf(31)).toBe(0);
+
+    await settled();
+
+    expect(windowOf(view.container).ids[0]).toBe('iss-11');
+    expect(topOf(31)).toBe(0);
+    expect(scrolled).not.toHaveBeenCalled();
   });
 
   it('opens at the top when a lower group lands before the one above it', () => {
@@ -524,6 +562,7 @@ describe('ListRows scroll anchoring below a longer group', () => {
       key === lower.key ? undefined : upperLoad;
     listTop = -ROW * 45 - FOOT;
     const view = render(treeOf([upper(40), doing], null, loadOf));
+    await recorded();
     expect(topOf(146)).toBe(0);
 
     view.rerender(treeOf([upper(140), doing], null, loadOf));
@@ -565,10 +604,11 @@ describe('ListRows scroll anchoring below a longer group', () => {
     expect(listTop).toBe(-ROW * 105);
   });
 
-  it('keeps the row in view still when a shrinking list pulls the scroll up', () => {
+  it('keeps the row in view still when a shrinking list pulls the scroll up', async () => {
     const doing = { ...lower, issues: all.slice(140, 180) };
     listTop = -ROW * 45;
     const view = render(treeOf([upper(40), doing], null));
+    await recorded();
     expect(topOf(146)).toBe(0);
 
     scrollEnd = ROW * 40;

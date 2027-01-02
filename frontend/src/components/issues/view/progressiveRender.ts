@@ -37,7 +37,7 @@ export const FILL_IDLE_TIMEOUT_MS = 200;
  * @param run - What to run.
  * @returns A call that cancels it.
  */
-const whenIdle = (run: () => void): (() => void) => {
+export const whenIdle = (run: () => void): (() => void) => {
   if ('requestIdleCallback' in globalThis) {
     const handle = globalThis.requestIdleCallback(run, {
       timeout: FILL_IDLE_TIMEOUT_MS,
