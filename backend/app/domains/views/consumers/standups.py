@@ -39,8 +39,9 @@ from app.common.standup import (
     queue_standup_announcement,
     resolve_zone,
 )
+from app.common.stream_deadline import DeadlineReached, Expiring
 from app.domains.views.consumers.notify import can_receive, notification_id
-from app.domains.views.consumers.sweeps import claim_pass
+from app.domains.views.consumers.sweeps import SweepWalk, run_pass
 from app.domains.views.email import STANDUP_DIGEST, render_standup_digest
 
 SWEEP_NAME = "standups"
@@ -67,9 +68,11 @@ class StandupSummary:
     announced: int = 0
 
 
-def sweep_due(repositories: Repositories, now: datetime) -> bool:
-    """Whether the flush tick at `now` also runs the standup sweep, claiming its window when it does."""
-    return claim_pass(repositories, SWEEP_NAME, SWEEP_INTERVAL, now)
+def sweep(repositories: Repositories, now: datetime, deadline: Expiring | None = None) -> bool:
+    """Run the standup sweep when the tick at `now` owes it any of a pass, answering whether it ran."""
+    return run_pass(
+        repositories, SWEEP_NAME, SWEEP_INTERVAL, now, lambda walk: run_standups(repositories, now, walk=walk), deadline
+    )
 
 
 def send_moment(settings: StandupSettings, day: date) -> datetime:
@@ -182,8 +185,14 @@ def deliver_team(
     settings: StandupSettings,
     now: datetime,
     summary: StandupSummary,
+    deadline: Expiring,
 ) -> None:
-    """Build and deliver one team's due digest once, recording it in `summary`."""
+    """Build and deliver one team's due digest once, recording it in `summary`.
+
+    Raises:
+        DeadlineReached: When time ran out between members. No marker is written, so
+            the next tick sends to the rest and skips those who have their row.
+    """
     day = due_date(settings, now)
     if day is None:
         return
@@ -205,6 +214,8 @@ def deliver_team(
             if member.user_id and member.user_id not in suspended
         ]
         for recipient_id in dict.fromkeys(member_ids):
+            if deadline.expired():
+                raise DeadlineReached
             summary.notified += int(
                 write_standup(
                     repositories,
@@ -220,18 +231,20 @@ def deliver_team(
         summary.announced += int(announce(workspace_id, settings.team_id, day))
 
 
-def run_standups(repositories: Repositories, now: datetime | None = None) -> StandupSummary:
+def run_standups(
+    repositories: Repositories, now: datetime | None = None, *, walk: SweepWalk | None = None
+) -> StandupSummary:
     """Deliver every team's standup digest across live workspaces whose send time has come.
 
     One team failing is logged and skipped, so it never holds up the rest; with
     no marker written it is tried again on the next pass.
     """
     moment = now or datetime.now(timezone.utc)
+    steps = walk or SweepWalk()
     summary = StandupSummary()
-    for workspace in repositories.workspaces.list_active():
-        if workspace.is_purging:
-            continue
-        for team in repositories.teams.list_for_workspace(workspace.id):
+    for workspace in steps.workspaces(repositories):
+        teams = repositories.teams.list_for_workspace(workspace.id)
+        for team in steps.units(workspace.id, teams, lambda item: item.team_id):
             stored = repositories.team_config.get_standup_settings(workspace.id, team.team_id)
             if stored is None or stored.cadence not in ("daily", "weekly"):
                 continue
@@ -244,7 +257,11 @@ def run_standups(repositories: Repositories, now: datetime | None = None) -> Sta
                     settings=stored,
                     now=moment,
                     summary=summary,
+                    deadline=steps,
                 )
+            except DeadlineReached:
+                steps.stop()
+                break
             except Exception:
                 _log.exception(
                     "A standup digest failed to deliver.",

@@ -26,7 +26,7 @@ from app.common.project_cadence import (
 )
 from app.domains.views.consumers.digest import NOTIFY_DIGEST_SOURCE
 from app.domains.views.consumers.notify import handle_record
-from app.domains.views.consumers.project_reminders import REMINDER_WINDOW, run_reminders, sweep_due
+from app.domains.views.consumers.project_reminders import REMINDER_WINDOW, run_reminders, sweep
 from app.domains.views.email import render_digest
 from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER
 from tests.domains.views.conftest import OTHER_TEAM, TEAM
@@ -370,23 +370,22 @@ def test_the_in_app_preference_is_honoured(repositories: Any, workspace: str, re
 def test_the_sweep_runs_every_quarter_hour(repositories: Any) -> None:
     """The minute flush runs the sweep on the first tick of each quarter hour alone."""
     hour = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
-    ran = [minute for minute in range(60) if sweep_due(repositories, hour.replace(minute=minute))]
+    ran = [minute for minute in range(60) if sweep(repositories, hour.replace(minute=minute))]
     assert ran == [0, 15, 30, 45]
 
 
 def test_a_late_tick_still_runs_the_sweep(repositories: Any) -> None:
     """A quarter hour whose first tick is late still gets its pass."""
     hour = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
-    assert sweep_due(repositories, hour)
+    assert sweep(repositories, hour)
 
-    assert sweep_due(repositories, hour.replace(minute=17))
-    assert not sweep_due(repositories, hour.replace(minute=18))
+    assert sweep(repositories, hour.replace(minute=17))
+    assert not sweep(repositories, hour.replace(minute=18))
 
 
 def test_the_schedule_record_runs_the_sweep(repositories: Any, workspace: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The flush schedule's synthetic record reaches the sweep on a quarter hour."""
     _project(repositories, workspace, created_at=datetime.now(timezone.utc) - timedelta(days=7, hours=1))
-    monkeypatch.setattr("app.domains.views.consumers.project_reminders.sweep_due", lambda repositories, now: True)
 
     handle_record(repositories, {"eventSource": NOTIFY_DIGEST_SOURCE, "eventName": "FLUSH", "eventID": "x"})
 

@@ -36,6 +36,7 @@ from app.common.project_cadence import (
     queue_update_due_announcement,
 )
 from app.common.push import deliver_push, wants_push
+from app.common.stream_deadline import Expiring
 from app.common.team_privacy import person_can_see_initiative
 from app.domains.views.consumers.chat_digest import hold_for_chat, wants_chat
 from app.domains.views.consumers.notify import (
@@ -44,7 +45,7 @@ from app.domains.views.consumers.notify import (
     notification_id,
     receiving_team,
 )
-from app.domains.views.consumers.sweeps import claim_pass
+from app.domains.views.consumers.sweeps import SweepWalk, run_pass
 
 PROJECT_UPDATE_DUE = "project_update_due"
 
@@ -75,9 +76,16 @@ class ReminderSummary:
     initiatives_notified: int = 0
 
 
-def sweep_due(repositories: Repositories, now: datetime) -> bool:
-    """Whether the flush tick at `now` also runs the reminder sweep, claiming its window when it does."""
-    return claim_pass(repositories, SWEEP_NAME, SWEEP_INTERVAL, now)
+def sweep(repositories: Repositories, now: datetime, deadline: Expiring | None = None) -> bool:
+    """Run the reminder sweep when the tick at `now` owes it any of a pass, answering whether it ran."""
+    return run_pass(
+        repositories,
+        SWEEP_NAME,
+        SWEEP_INTERVAL,
+        now,
+        lambda walk: run_reminders(repositories, now, walk=walk),
+        deadline,
+    )
 
 
 def write_reminder(
@@ -307,35 +315,67 @@ def remind_initiative(
     return written
 
 
-def run_reminders(repositories: Repositories, now: datetime | None = None) -> ReminderSummary:
+def _sweep_project(
+    repositories: Repositories, project: Project, default_days: int, now: datetime, summary: ReminderSummary
+) -> None:
+    """Send one project's owed reminders of both stages, counting them in `summary`."""
+    outcome = remind_project(repositories, project, default_days, now)
+    if outcome is not None:
+        summary.due += 1
+        summary.notified += int(outcome)
+    late = remind_project_overdue(repositories, project, default_days, now)
+    if late is not None:
+        summary.overdue += 1
+        summary.overdue_notified += int(late)
+
+
+def _log_failure(workspace_id: str, subject_id: str) -> None:
+    """Log the exception in hand against the project or initiative whose reminder raised it."""
+    _log.exception(
+        "An update reminder failed.",
+        extra={
+            "event": "views.notify.project_update_due.failed",
+            "workspace_id": workspace_id,
+            "subject_id": subject_id,
+        },
+    )
+
+
+def run_reminders(
+    repositories: Repositories, now: datetime | None = None, *, walk: SweepWalk | None = None
+) -> ReminderSummary:
     """Remind every project lead and initiative owner across live workspaces whose update has come due.
 
-    Archived projects are skipped: they keep their due date for the API, but nobody is reminded about them.
+    Archived projects are skipped: they keep their due date for the API, but nobody is
+    reminded about them. One project or initiative failing is logged and skipped, so it
+    never holds up the rest, and with no marker written the next pass tries it again.
     """
     moment = now or datetime.now(timezone.utc)
+    steps = walk or SweepWalk()
     summary = ReminderSummary()
-    for workspace in repositories.workspaces.list_active():
-        if workspace.is_purging:
-            continue
+    for workspace in steps.workspaces(repositories):
         summary.workspaces += 1
-        for project in repositories.planning.list_projects(workspace.id):
-            if project.archived_at is not None:
+        default_days = workspace.project_update_interval_days
+        projects = [
+            project for project in repositories.planning.list_projects(workspace.id) if project.archived_at is None
+        ]
+        for project in steps.units(workspace.id, projects, lambda item: f"1#{item.project_id}"):
+            try:
+                _sweep_project(repositories, project, default_days, moment, summary)
+            except Exception:
+                _log_failure(workspace.id, project.project_id)
+        if steps.stopped:
+            break
+        initiatives = repositories.planning.list_initiatives(workspace.id)
+        for initiative in steps.units(workspace.id, initiatives, lambda item: f"2#{item.initiative_id}"):
+            try:
+                outcome = remind_initiative(repositories, initiative, default_days, moment)
+            except Exception:
+                _log_failure(workspace.id, initiative.initiative_id)
                 continue
-            outcome = remind_project(repositories, project, workspace.project_update_interval_days, moment)
             if outcome is not None:
-                summary.due += 1
-                summary.notified += int(outcome)
-            late = remind_project_overdue(repositories, project, workspace.project_update_interval_days, moment)
-            if late is not None:
-                summary.overdue += 1
-                summary.overdue_notified += int(late)
-        for initiative in repositories.planning.list_initiatives(workspace.id):
-            outcome = remind_initiative(repositories, initiative, workspace.project_update_interval_days, moment)
-            if outcome is None:
-                continue
-            summary.initiatives_due += 1
-            if outcome:
-                summary.initiatives_notified += 1
+                summary.initiatives_due += 1
+                summary.initiatives_notified += int(outcome)
     if summary.due or summary.overdue or summary.initiatives_due:
         _log.info(
             "Sent project update reminders.",

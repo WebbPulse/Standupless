@@ -9,8 +9,9 @@ and workspaces tables and mails through the shared SES pipeline.
 
 A digest covers the period that ends at its send moment, so consecutive digests
 neither overlap nor leave a gap. A marker per person, workspace and send moment
-is claimed before the email goes, so a pass that overlaps another or a retried
-window sends it once, and an empty digest is marked without being sent. Entries
+is set once the email has gone, so a pass killed before then sends it on the next
+one, while the sweep's claim keeps two passes from overlapping. An empty digest is
+marked without being sent. Entries
 the reader made themselves are left out, and what they may read is decided the
 same way the Pulse page decides it.
 """
@@ -26,8 +27,9 @@ from app.common.api.dependencies.repositories import Repositories
 from app.common.db.dynamo.users import User
 from app.common.email import deliver
 from app.common.email_unsubscribe import PULSE_DIGEST_KIND, unsubscribe_links
+from app.common.stream_deadline import Expiring
 from app.domains.views.consumers.due_reminders import zone_named
-from app.domains.views.consumers.sweeps import claim_pass
+from app.domains.views.consumers.sweeps import SweepWalk, run_pass
 from app.domains.views.email import PULSE_DIGEST, PULSE_DIGEST_LINE_LIMIT, pulse_line, render_pulse_digest
 
 SWEEP_NAME = "pulse_digest"
@@ -60,9 +62,16 @@ class PulseDigestSummary:
     empty: int = 0
 
 
-def sweep_due(repositories: Repositories, now: datetime) -> bool:
-    """Whether the flush tick at `now` also runs the Pulse digest sweep, claiming its window when it does."""
-    return claim_pass(repositories, SWEEP_NAME, SWEEP_INTERVAL, now)
+def sweep(repositories: Repositories, now: datetime, deadline: Expiring | None = None) -> bool:
+    """Run the Pulse digest sweep when the tick at `now` owes it any of a pass, answering whether it ran."""
+    return run_pass(
+        repositories,
+        SWEEP_NAME,
+        SWEEP_INTERVAL,
+        now,
+        lambda walk: run_pulse_digests(repositories, now, walk=walk),
+        deadline,
+    )
 
 
 def send_moment(cadence: str, now: datetime, zone: tzinfo = timezone.utc) -> datetime | None:
@@ -126,9 +135,8 @@ def deliver_digest(
         until=moment,
         limit=PULSE_DIGEST_LINE_LIMIT,
     )
-    if not repositories.inbox.mark_reminded(workspace_id, subject, moment, now):
-        return None
     if not total:
+        repositories.inbox.mark_reminded(workspace_id, subject, moment, now)
         return "empty"
     names = _actor_names(repositories, {entry.event.actor_id for entry in entries if entry.event.actor_id}, cache)
     lines = [
@@ -156,6 +164,7 @@ def deliver_digest(
         ),
         event=f"views.notify.email.{PULSE_DIGEST}",
     )
+    repositories.inbox.mark_reminded(workspace_id, subject, moment, now)
     return "sent"
 
 
@@ -171,20 +180,26 @@ def wants_digest(user: User | None) -> bool:
     )
 
 
-def run_pulse_digests(repositories: Repositories, now: datetime | None = None) -> PulseDigestSummary:
+def run_pulse_digests(
+    repositories: Repositories, now: datetime | None = None, *, walk: SweepWalk | None = None
+) -> PulseDigestSummary:
     """Send every owed Pulse digest across live workspaces.
 
     One person's digest failing is logged and skipped, so it never holds up the
     rest.
     """
     moment = now or datetime.now(timezone.utc)
+    steps = walk or SweepWalk()
     summary = PulseDigestSummary()
     cache: dict[str, User | None] = {}
-    for workspace in repositories.workspaces.list_active():
-        if workspace.is_purging:
-            continue
-        for membership in repositories.memberships.list_members(workspace.id):
-            if not membership.user_id or membership.is_suspended:
+    for workspace in steps.workspaces(repositories):
+        members = [
+            membership
+            for membership in repositories.memberships.list_members(workspace.id)
+            if membership.user_id and not membership.is_suspended
+        ]
+        for membership in steps.units(workspace.id, members, lambda item: item.user_id or ""):
+            if not membership.user_id:
                 continue
             if membership.user_id not in cache:
                 cache[membership.user_id] = repositories.users.get(membership.user_id)
