@@ -13,6 +13,7 @@ import {
   createMemoryQueryCacheStore,
   getPolledQueryData,
   serializeQueryKey,
+  setPolledQueryData,
   type QueryCacheStore,
 } from '@webbpulse/api-client/react';
 import {
@@ -373,5 +374,152 @@ describe('queryPersistence', () => {
     );
 
     await expect(guarded.load(other)).resolves.toHaveLength(1);
+  });
+
+  describe('when a team is no longer visible', () => {
+    const namespace = persistedNamespace('u-1', 'ws-1');
+    const teamList = serializeQueryKey(teamsKey('ws-1'));
+    const ops = { team_id: 't-ops', key: 'OPS' };
+    const web = { team_id: 't-web', key: 'WEB' };
+    const opsList = list('t-ops');
+    const webList = list('t-web');
+    const mixedList = list('mine');
+    const opsStatuses = serializeQueryKey(statusesKey('t-ops'));
+
+    /** Stores what a person in both teams left on the device. */
+    const seed = (): Promise<void> =>
+      store.save(namespace, [
+        record(teamList, Date.now(), [ops, web]),
+        record(opsList, Date.now(), { issues: [{ title: 'Secret' }] }),
+        record(webList, Date.now(), { issues: [{ team_id: 't-web' }] }),
+        record(mixedList, Date.now(), {
+          issues: [{ team_id: 't-web' }, { team_id: 't-ops' }],
+        }),
+        record(opsStatuses, Date.now(), [{ status_id: 's-1' }]),
+        record(issue('OPS-1'), Date.now(), { title: 'Secret' }),
+        record(issue('WEB-1'), Date.now(), { team_id: 't-web' }),
+        record(issue('WEB-2'), Date.now(), { parent_key: 'OPS-1' }),
+      ]);
+
+    /** Opens the workspace, paints from the device, then reads a live team list. */
+    const reopenWith = async (teams: unknown[]): Promise<void> => {
+      const persistence = startQueryPersistence('u-1', 'ws-1', store);
+      await persistence?.ready;
+      setPolledQueryData(teamsKey('ws-1'), teams);
+      await persistence?.flush();
+    };
+
+    it('deletes that team’s records and keeps the others', async () => {
+      await seed();
+      await reopenWith([web]);
+
+      expect((await keysIn(store, namespace)).sort()).toEqual(
+        [teamList, webList, issue('WEB-1')].sort()
+      );
+      expect(JSON.stringify(await store.load(namespace))).not.toContain(
+        'Secret'
+      );
+    });
+
+    it('deletes a private team’s records once its owner or admin is no longer in it', async () => {
+      const inOps = { ...ops, private: true, is_member: true };
+      await seed();
+      await store.save(namespace, [record(teamList, Date.now(), [inOps, web])]);
+      await reopenWith([{ ...inOps, is_member: false }, web]);
+
+      expect((await keysIn(store, namespace)).sort()).toEqual(
+        [teamList, webList, issue('WEB-1')].sort()
+      );
+    });
+
+    it('deletes a team’s records when it is made private without the person', async () => {
+      await seed();
+      await reopenWith([{ ...ops, private: true, is_member: false }, web]);
+      expect(await keysIn(store, namespace)).not.toContain(opsList);
+    });
+
+    it('keeps the records of a private team the person is in', async () => {
+      await seed();
+      await reopenWith([{ ...ops, private: true, is_member: true }, web]);
+      expect(await keysIn(store, namespace)).toHaveLength(8);
+    });
+
+    it.each(['inbox', 'favorites', 'reviews', 'views', 'issue-context'])(
+      'deletes saved %s rows that name no team, and stores a later read',
+      async (head) => {
+        const key = [head, 'ws-1', 'all', ''];
+        const mixed = serializeQueryKey(key);
+        await seed();
+        await store.save(namespace, [
+          record(mixed, Date.now(), [{ team_id: '', summary: 'Secret' }]),
+        ]);
+        await reopenWith([web]);
+        expect(await keysIn(store, namespace)).not.toContain(mixed);
+
+        setPolledQueryData(key, [{ team_id: '', summary: 'Fresh' }]);
+        await startQueryPersistence('u-1', 'ws-1', store)?.flush();
+        expect(await keysIn(store, namespace)).toContain(mixed);
+      }
+    );
+
+    it('drops the copies already painted into memory', async () => {
+      await seed();
+      await reopenWith([web]);
+      expect(getPolledQueryData(issueKey('ws-1', 'OPS-1'))).toBeUndefined();
+    });
+
+    it('deletes nothing until a live team list is read', async () => {
+      await seed();
+      const persistence = startQueryPersistence('u-1', 'ws-1', store);
+      await persistence?.ready;
+      setPolledQueryData(issueKey('ws-1', 'WEB-1'), { team_id: 't-web' });
+      await persistence?.flush();
+      expect(await keysIn(store, namespace)).toHaveLength(8);
+    });
+
+    it('deletes nothing when the same teams are still visible', async () => {
+      await seed();
+      await reopenWith([ops, web, { team_id: 't-new', key: 'NEW' }]);
+      expect(await keysIn(store, namespace)).toHaveLength(8);
+    });
+
+    it('does not store a late read of the lost team', async () => {
+      await seed();
+      await reopenWith([web]);
+      const key = ['issue-collection', 'ws-1', 't-ops', '{}'];
+      setPolledQueryData(key, { issues: [] });
+      await startQueryPersistence('u-1', 'ws-1', store)?.flush();
+      expect(await keysIn(store, namespace)).not.toContain(opsList);
+    });
+
+    it('stores the team again once it is visible again', async () => {
+      await seed();
+      await reopenWith([web]);
+      await reopenWith([ops, web]);
+      const key = ['issue-collection', 'ws-1', 't-ops', '{}'];
+      setPolledQueryData(key, { issues: [] });
+      await startQueryPersistence('u-1', 'ws-1', store)?.flush();
+      expect(await keysIn(store, namespace)).toContain(opsList);
+    });
+
+    it('keeps the old team list when the delete fails, so the next visit retries', async () => {
+      await seed();
+      const remove = vi
+        .spyOn(store, 'remove')
+        .mockRejectedValue(new Error('blocked'));
+      await reopenWith([web]);
+      remove.mockRestore();
+      const held = await store.load(namespace);
+      expect(held.find((each) => each.key === teamList)?.data).toEqual([
+        ops,
+        web,
+      ]);
+    });
+
+    it('deletes records held with no team list to compare', async () => {
+      await store.save(namespace, [record(opsList)]);
+      await reopenWith([web]);
+      expect(await keysIn(store, namespace)).toEqual([teamList]);
+    });
   });
 });
