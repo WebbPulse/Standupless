@@ -57,7 +57,7 @@ jobs:
         run: >-
           ./gradlew --no-daemon --continue
           :app:testProductionDebugUnitTest :app:testStagingDebugUnitTest
-          :core:testDebugUnitTest :api:testDebugUnitTest
+          :core:testDebugUnitTest :api:testDebugUnitTest :api-generator:test
 
       - name: Build the debug APKs
         id: build
