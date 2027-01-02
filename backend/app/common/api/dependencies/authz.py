@@ -291,6 +291,7 @@ class AuthzContext:
     sign_in_method: Optional[str] = None
     sso_connection: Optional[str] = None
     auth_time: int = 0
+    session_id: str = ""
     key_team_ids: Optional[tuple[str, ...]] = None
 
     @property
@@ -626,6 +627,11 @@ def _actor(claims: Any) -> ActorKind:
     if _scopes(claims):
         return ActorKind.API_KEY
     return ActorKind.USER
+
+
+def session_id_of(claims: Any) -> str:
+    """The sign-in session an access token was minted for, or empty when it names none."""
+    return str(claims.get("sid", "") or "").strip()
 
 
 CLI_USER_AGENT_PREFIX = "standupless-cli/"
@@ -1233,6 +1239,7 @@ def require(
             sign_in_method=sign_in_method_of(claims) if actor is ActorKind.USER else None,
             sso_connection=sso_connection_of(claims) if actor is ActorKind.USER else None,
             auth_time=auth_time_of(claims) if actor is ActorKind.USER else 0,
+            session_id=session_id_of(claims) if actor is ActorKind.USER else "",
             key_team_ids=key_team_ids,
         )
         if needs_team:
@@ -1414,6 +1421,7 @@ def resolve_context(
         sign_in_method=sign_in_method_of(claims) if actor is ActorKind.USER else None,
         sso_connection=sso_connection_of(claims) if actor is ActorKind.USER else None,
         auth_time=auth_time_of(claims) if actor is ActorKind.USER else 0,
+        session_id=session_id_of(claims) if actor is ActorKind.USER else "",
         key_team_ids=key_team_ids,
     )
 

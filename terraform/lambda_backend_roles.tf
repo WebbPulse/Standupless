@@ -43,6 +43,7 @@ locals {
         concat(
           compact([length(setintersection(names, local.identity_api_key_reader_domains)) > 0 ? "api-keys" : ""]),
           compact([length(setintersection(names, local.identity_oauth_link_reader_domains)) > 0 ? "oauth-links" : ""]),
+          compact([length(setintersection(names, local.identity_session_reader_domains)) > 0 ? "refresh-tokens" : ""]),
         ),
         local.backend_identity_write_tables[role],
       ))

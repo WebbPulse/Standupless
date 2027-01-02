@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from app.common.db.dynamo.push_devices import device_partition
+
 TERRAFORM = Path(__file__).resolve().parents[2].parent / "terraform"
 
 
@@ -132,6 +134,26 @@ def test_terraform_refuses_a_users_write_on_a_role_running_integrations_code() -
     assert precondition, "backend_runtime carries no precondition"
     assert "local.backend_role_integrations_functions[each.key]" in precondition.group(1)
     assert 'contains(local.backend_role_write_tables[each.key], "users")' in precondition.group(1)
+
+
+def test_every_function_that_pushes_reads_the_sessions_it_checks() -> None:
+    """Push reads a phone's session before each send, so a sender without the grant sends nothing."""
+    identity = _source("identity.tf")
+    readers = _local_list(identity, "identity_session_reader_domains")
+    role_reads = _source("lambda_backend_roles.tf")
+
+    assert set(readers) == {"views", "views-notify-consumer", "integrations-events-consumer"}
+    assert '"refresh-tokens-read-${name}"' in identity
+    assert 'setintersection(names, local.identity_session_reader_domains)) > 0 ? "refresh-tokens"' in role_reads
+
+
+def test_every_function_that_ends_sessions_may_remove_their_phones_and_nothing_else() -> None:
+    """Sign-out runs in functions with no inbox grant, so theirs reaches the device rows only."""
+    assert _local_list(_source("identity.tf"), "identity_session_ender_domains") == ["identity", "workspaces"]
+    statement = _source("lambda_domains.tf").split('"RemovePhonesOfEndedSessions"')[1].split("},\n      ] : []")[0]
+
+    assert 'Action   = ["dynamodb:DeleteItem", "dynamodb:Query"]' in statement
+    assert f'"dynamodb:LeadingKeys" = ["{device_partition("*")}"]' in statement
 
 
 def test_the_worker_role_reads_the_staging_gate_key_its_realtime_alias_checks() -> None:

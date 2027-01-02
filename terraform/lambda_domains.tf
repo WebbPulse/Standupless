@@ -753,6 +753,17 @@ resource "aws_iam_role_policy" "lambda_domain" {
           Resource = local.lambda_domain_read_arns[each.key]
         },
       ] : [],
+      contains(local.identity_session_ender_domains, each.key) ? [
+        {
+          Sid      = "RemovePhonesOfEndedSessions"
+          Effect   = "Allow"
+          Action   = ["dynamodb:DeleteItem", "dynamodb:Query"]
+          Resource = [module.dynamodb.table_arns["inbox"]]
+          Condition = {
+            "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["pushdevice#*"] }
+          }
+        },
+      ] : [],
       each.key == "admin" ? [
         {
           Sid    = "WriteTheGitHubAppCredentials"
