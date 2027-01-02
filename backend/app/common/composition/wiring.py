@@ -185,6 +185,23 @@ def add_github_signature_gate(app: FastAPI) -> None:
     )
 
 
+def add_signed_delivery_check(app: FastAPI) -> None:
+    """Mark the GitHub deliveries whose signature verifies, so the rate limiter skips them.
+
+    Args:
+        app: The application serving the integrations domain.
+    """
+    from app.common.api.middleware import SignedDeliveryMiddleware
+    from app.domains.integrations.webhook_intake import GITHUB_WEBHOOK_PATH, MAX_BODY_BYTES
+
+    app.add_middleware(
+        SignedDeliveryMiddleware,
+        path=GITHUB_WEBHOOK_PATH,
+        secret=_github_webhook_secret,
+        max_body_bytes=MAX_BODY_BYTES,
+    )
+
+
 def add_shared_middleware(app: FastAPI, domains: "Sequence[composition.Domain]" = ()) -> None:
     """Team reference resolution, rate limiting and the GitHub signature gate, inside CORS and request id.
 
@@ -192,19 +209,23 @@ def add_shared_middleware(app: FastAPI, domains: "Sequence[composition.Domain]" 
     order added, so CORS wraps the request id middleware which wraps the rate
     limiter, team key prefixes are resolved next, and the GitHub signature gate,
     present only where the integrations domain is served, runs innermost, just
-    before routing.
+    before routing. There too, `SignedDeliveryMiddleware` runs just outside the rate
+    limiter, so a delivery GitHub signed is never counted and a forged one is.
 
     Args:
         app: The application being built.
         domains: The domains it serves.
     """
-    if any(domain.name == "integrations" for domain in domains):
+    serves_webhooks = any(domain.name == "integrations" for domain in domains)
+    if serves_webhooks:
         add_github_signature_gate(app)
 
     from app.common.api.middleware import TeamReferenceMiddleware, rate_limit_middleware
 
     app.add_middleware(TeamReferenceMiddleware)
     app.middleware("http")(rate_limit_middleware)
+    if serves_webhooks:
+        add_signed_delivery_check(app)
 
 
 def _build_identity_settings(current: Any) -> Any:
