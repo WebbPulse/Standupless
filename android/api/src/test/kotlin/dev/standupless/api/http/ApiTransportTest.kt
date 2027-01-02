@@ -2,6 +2,7 @@ package dev.standupless.api.http
 
 import dev.standupless.api.ApiException
 import dev.standupless.api.ApiServer
+import dev.standupless.api.ExtraCookies
 import dev.standupless.api.SESSION_ID
 import dev.standupless.api.StanduplessApi
 import dev.standupless.api.StubTokens
@@ -12,6 +13,8 @@ import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Headers.Companion.headersOf
+import okhttp3.Request
+import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -142,6 +145,19 @@ class ApiTransportTest {
         val client = api
         server.close()
         assertFails<ApiException.Connection> { client.listWorkspaces() }
+    }
+
+    /** The environment's cookies open web sockets too, and never go to another server. */
+    @Test
+    fun givesTheEnvironmentsCookiesOnlyToTheApi() {
+        val client = httpClient(ApiServer(server.url("/"), ExtraCookies { "gate=open" }))
+        listOf(server, otherServer).forEach { target ->
+            target.enqueue(MockResponse(code = 404))
+            val request = Request.Builder().url(target.url("/")).build()
+            client.newWebSocket(request, object : WebSocketListener() {})
+        }
+        assertEquals("gate=open", server.takeRequest().headers["Cookie"])
+        assertNull(otherServer.takeRequest().headers["Cookie"])
     }
 
     /** An id cannot lead a request to another route. */

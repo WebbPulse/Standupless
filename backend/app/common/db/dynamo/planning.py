@@ -2416,18 +2416,22 @@ class PlanningRepository:
             return None
         return as_initiative(item)
 
-    def list_initiatives(self, workspace_id: str, *, max_items: int = 1000) -> list[Initiative]:
+    def list_initiatives(
+        self, workspace_id: str, *, max_items: int = 1000, consistent: bool = False
+    ) -> list[Initiative]:
         """Every initiative of the workspace, by target date ascending, undated last.
 
         A bounded set a workspace plans by hand, read whole as projects are. The
         list route pages `workspace_id-initiative_order-index` through
         `page_initiatives` instead once the initiative order backfill has run.
+        `consistent` reads strongly consistently.
         """
         if not workspace_id:
             return []
         items = self._repository.iter_query(
             Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(INITIATIVE_KEY_PREFIX),
             max_items=max_items,
+            consistent=consistent,
         )
         rows = [as_initiative(item) for item in items if is_initiative(item)]
         return sorted(rows, key=lambda row: (row.target_date is None, row.target_date or "", row.initiative_id))
@@ -3368,7 +3372,7 @@ class PlanningRepository:
         rows = [as_cycle(item) for item in page.items if is_cycle(item)]
         return sorted(rows, key=lambda row: (row.start_date, row.cycle_id)), page.last_evaluated_key
 
-    def list_projects(self, workspace_id: str) -> list[Project]:
+    def list_projects(self, workspace_id: str, *, consistent: bool = False) -> list[Project]:
         """Every project of the workspace, by target date ascending, undated last.
 
         Once the project order backfill has run, one query of
@@ -3380,13 +3384,14 @@ class PlanningRepository:
 
         Args:
             workspace_id: The workspace whose projects are read.
+            consistent: Read strongly consistently, always from the project prefix, since an index cannot be.
 
         Returns:
             Every current project, archived ones included, in target date order.
         """
         if not workspace_id:
             return []
-        if self.project_order_ready():
+        if not consistent and self.project_order_ready():
             items = self._repository.iter_query(
                 Key("workspace_id").eq(workspace_id), index_name=PROJECT_ORDER_INDEX, page_size=None
             )
@@ -3394,6 +3399,7 @@ class PlanningRepository:
             items = self._repository.iter_query(
                 Key("workspace_id").eq(workspace_id) & Key("planning_key").begins_with(PROJECT_KEY_PREFIX),
                 page_size=None,
+                consistent=consistent,
             )
         rows = [as_project(item) for item in items if is_current_project(item)]
         return sorted(rows, key=lambda row: (row.target_date is None, row.target_date or "", row.project_id))

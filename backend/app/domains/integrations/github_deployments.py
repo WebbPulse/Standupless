@@ -125,6 +125,49 @@ def compare_status(
     return status if status in COMPARE_STATUSES else None
 
 
+def branch_contains(
+    token: str, repository_id: int | str, branch: str, sha: str, *, client: httpx.Client | None = None
+) -> bool:
+    """Whether a commit is the branch's head or already part of its history."""
+    if not _is_sha(sha) or not branch:
+        raise ValueError("a branch compare needs a branch and a commit sha")
+    path = f"{repository_path(repository_id)}/compare/{quote(branch, safe='')}...{sha}?per_page=1"
+    body = _object(_request("GET", path, token=token, client=client), "compare")
+    return body.get("status") in ("behind", "identical")
+
+
+@dataclass(frozen=True)
+class CheckRunRef:
+    """The newest run of one check on a commit: its conclusion, `None` until it completes, and its link."""
+
+    conclusion: str | None
+    url: str | None
+
+
+def latest_check_run(
+    token: str, repository_id: int | str, sha: str, name: str, *, client: httpx.Client | None = None
+) -> CheckRunRef | None:
+    """The newest run of the check named `name` on a commit, or `None` when it has none."""
+    if not _is_sha(sha) or not name:
+        raise ValueError("a check read needs a commit sha and a check name")
+    path = f"{repository_path(repository_id)}/commits/{sha}/check-runs?check_name={quote(name, safe='')}&per_page=100"
+    runs = _object(_request("GET", path, token=token, client=client), "check runs").get("check_runs")
+    newest: Mapping[str, Any] | None = None
+    newest_id = 0
+    for run in runs if isinstance(runs, list) else []:
+        run_id = run.get("id") if isinstance(run, Mapping) and run.get("name") == name else None
+        if isinstance(run_id, int) and run_id > newest_id:
+            newest, newest_id = run, run_id
+    if newest is None:
+        return None
+    conclusion = newest.get("conclusion") if newest.get("status") == "completed" else None
+    url = newest.get("html_url")
+    return CheckRunRef(
+        conclusion=conclusion if isinstance(conclusion, str) else None,
+        url=url if isinstance(url, str) and url.startswith("https://") else None,
+    )
+
+
 def pull_request(
     token: str, repository_id: int | str, number: int, *, client: httpx.Client | None = None
 ) -> PullRef | None:
@@ -244,6 +287,9 @@ def successful_deployment(
         return None
     return DeploymentRef(deployment_id, sha, _timestamp(body.get("created_at")), _ref(body.get("ref")))
 
+
+DEPLOY_NONE = "none"
+"""The commit opened no deployment of the environment."""
 
 DEPLOY_SETTLED = "settled"
 """Everything that deployed the commit to the environment has finished, and passed."""
@@ -370,12 +416,37 @@ def deploy_verdict(
     while it is the only deployment there is. So the workflow run behind each
     deployment is judged whole. Anything unfinished answers running, before any
     failure, since a re-run in progress may yet pass. A deployment whose Actions job
-    cannot be read counts as unfinished, since nothing shows its run has ended.
+    cannot be read counts as unfinished, since nothing shows its run has ended, and
+    so does a commit with no deployment.
+    """
+    state = deploy_state(token, repository_id, sha, environment, client=client)
+    return DEPLOY_RUNNING if state == DEPLOY_NONE else state
+
+
+def deploy_state(
+    token: str, repository_id: int | str, sha: str, environment: str, *, client: httpx.Client | None = None
+) -> str:
+    """How the deploy of a commit to an environment stands, told apart from there being none.
+
+    Args:
+        token: An installation token.
+        repository_id: The repository the commit is in.
+        sha: The commit.
+        environment: The GitHub environment.
+        client: The HTTP client to use, or `None` for one per call.
+
+    Returns:
+        `DEPLOY_NONE`, `DEPLOY_RUNNING`, `DEPLOY_FAILED` or `DEPLOY_SETTLED`.
+
+    Raises:
+        ValueError: When the sha is not a git object id.
     """
     if not _is_sha(sha):
         raise ValueError("a deploy verdict needs a commit sha")
     runs = _deployment_runs(token, repository_id, sha, environment, client=client)
-    if not runs or any(run.unreadable_job for run in runs):
+    if not runs:
+        return DEPLOY_NONE
+    if any(run.unreadable_job for run in runs):
         return DEPLOY_RUNNING
     verdicts = {
         _external_verdict([run for run in runs if run.job_id is None]),
