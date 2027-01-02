@@ -170,3 +170,10 @@ def test_the_command_line_grants_with_an_expiry(
     assert main(["--stage", stage, "--workspace", "acme", "--revoke"]) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1] == "revoke workspace=acme outcome=revoked"
     assert repositories.workspaces.get(workspace).comp_plan is None
+
+
+def test_the_command_line_grants_pro(repositories: Any, workspace: str) -> None:
+    """Pro can be granted by name, as the older plans can."""
+    stage = settings.dynamodb_table_prefix.removeprefix("standupless-")
+    assert main(["--stage", stage, "--workspace", "acme", "--plan", "pro", "--reason", REASON]) == 0
+    assert plan_of(repositories.workspaces.get(workspace)) == "pro"

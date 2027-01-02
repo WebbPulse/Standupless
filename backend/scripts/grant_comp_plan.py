@@ -113,7 +113,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--stage", required=True, help="The environment whose tables to write, such as staging")
     parser.add_argument("--workspace", required=True, help="The workspace slug, such as webbpulse")
-    parser.add_argument("--plan", choices=["standard", "business"], default="business", help="The plan to grant")
+    parser.add_argument("--plan", choices=["standard", "pro", "business"], default="business", help="The plan to grant")
     parser.add_argument("--reason", help="Why the workspace is comped; required to grant")
     parser.add_argument("--expires", type=_expiry, help="The UTC date the grant ends, YYYY-MM-DD; omit for none")
     parser.add_argument("--revoke", action="store_true", help="Remove the grant instead")

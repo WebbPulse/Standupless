@@ -293,8 +293,26 @@ class TestWorkspacesDomain:
         assert e2e_user_id in [str(row["user_id"]) for row in members]
 
 
+@pytest.fixture(scope="class")
+def checkout_workspace(
+    api: Any, e2e_env: Any, run_scope: RunScope, e2e_user_id: str, schedule_workspace_deletion: Any
+) -> "Any":
+    """A workspace for the checkout cases alone, because opening a checkout gives it a billing account.
+
+    Staging is the one stage whose Stripe account is in test mode and always reachable, so
+    every other stage skips. Staging itself must sell Pro: a switch left off fails here.
+    """
+    if e2e_env.environment != "staging":
+        pytest.skip("only staging sells plans through Stripe test mode")
+    del e2e_user_id
+    body = {"name": run_scope.name("checkout"), "slug": run_scope.slug("checkout")}
+    created = _created(api.post("/api/workspaces", json=body), "workspace")
+    yield created
+    schedule_workspace_deletion(created["id"])
+
+
 class TestBilling:
-    """The plan read and the billing entry points, driven without creating anything in Stripe."""
+    """The plan read and the billing entry points. Only the checkout case creates anything in Stripe."""
 
     @WRITES
     def test_a_new_workspace_reads_as_free(self, api: Any, workspace: "dict[str, Any]") -> None:
@@ -322,6 +340,43 @@ class TestBilling:
             json={"plan": "enterprise", "interval": "year"},
         )
         assert response.status_code == 422, response.text[:400]
+
+    @WRITES
+    @pytest.mark.parametrize("plan", ["standard", "business"])
+    def test_a_plan_off_sale_cannot_be_bought(self, api: Any, checkout_workspace: "dict[str, Any]", plan: str) -> None:
+        """The plans Pro replaced are refused before any Stripe call."""
+        response = api.post(
+            f"/api/workspaces/{checkout_workspace['id']}/billing/checkout-session",
+            json={"plan": plan, "interval": "year"},
+        )
+        assert response.status_code == 409, response.text[:400]
+        assert response.json()["error_code"] == "PLAN_UNAVAILABLE"
+
+    @WRITES
+    @pytest.mark.parametrize("interval", ["month", "year"])
+    def test_a_pro_checkout_opens_in_test_mode(
+        self, api: Any, checkout_workspace: "dict[str, Any]", interval: str
+    ) -> None:
+        """Both Pro prices exist, and the page Stripe answers belongs to a test mode session.
+
+        Nothing is paid, so the workspace stays on Free. Each run leaves one customer in the
+        test account.
+        """
+        billing = f"/api/workspaces/{checkout_workspace['id']}/billing"
+        before = api.get(billing)
+        assert before.status_code == 200, before.text[:400]
+        assert before.json()["pro_available"] is True
+
+        response = api.post(f"{billing}/checkout-session", json={"plan": "pro", "interval": interval})
+        assert response.status_code == 201, response.text[:400]
+        page = urlsplit(response.json()["url"])
+        assert (page.scheme, page.hostname) == ("https", "checkout.stripe.com")
+        assert "/cs_test_" in page.path
+
+        after = api.get(billing)
+        assert after.status_code == 200, after.text[:400]
+        assert after.json()["plan"] == "free"
+        assert after.json()["has_billing_account"] is True
 
     @WRITES
     def test_a_new_workspace_stores_nothing_yet(self, api: Any, workspace: "dict[str, Any]") -> None:
@@ -2397,7 +2452,7 @@ class TestShareLinks:
         assert anon.post("/api/shared/target", json={"token": token}).status_code == 404
 
     @WRITES
-    def test_a_view_share_needs_the_standard_plan(
+    def test_a_view_share_needs_a_paid_plan(
         self,
         api: Any,
         run_scope: RunScope,
@@ -2405,7 +2460,7 @@ class TestShareLinks:
         share_team: "dict[str, Any]",
         track: Any,
     ) -> None:
-        """On the run's Free workspace a team view link answers the public roadmap plan refusal.
+        """On the run's Free workspace a team view link is refused and names the plan on sale that has it.
 
         The anonymous view read itself runs in `e2e/test_view_share.py`, on the local
         stack alone, where the comp grant script can lift a workspace to Standard.
@@ -2426,7 +2481,10 @@ class TestShareLinks:
         )
         assert refused.status_code == 403, refused.text[:400]
         assert refused.json()["error_code"] == "PLAN_FEATURE_UNAVAILABLE"
-        assert refused.json()["details"]["required_plan"] == "standard"
+        billing = api.get(f"/api/workspaces/{workspace['id']}/billing")
+        assert billing.status_code == 200, billing.text[:400]
+        expected = "pro" if billing.json()["pro_available"] else "standard"
+        assert refused.json()["details"]["required_plan"] == expected
 
 
 IMPORT_TIMEOUT_SECONDS = 180.0
