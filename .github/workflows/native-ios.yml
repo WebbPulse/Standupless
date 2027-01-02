@@ -48,11 +48,19 @@ jobs:
       - name: Lint
         run: swiftlint lint --strict
 
+      - name: Restore the Swift package cache
+        id: swiftpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: native-swiftpm-${{ runner.os }}-${{ hashFiles('ios/Packages/*/Package.resolved') }}
+          restore-keys: native-swiftpm-${{ runner.os }}-
+
       - name: Test the packages
         run: |
           set -euo pipefail
           for package in Packages/*/; do
-            swift test --package-path "$package"
+            swift test --only-use-versions-from-resolved-file --package-path "$package"
           done
 
       - name: Generate the Xcode project
@@ -68,9 +76,10 @@ jobs:
               -project Standupless.xcodeproj \
               -scheme "$scheme" \
               -configuration "$configuration" \
-              -sdk iphonesimulator \
               -destination 'generic/platform=iOS Simulator' \
               -derivedDataPath build \
+              -onlyUsePackageVersionsFromResolvedFile \
+              -skipPackagePluginValidation \
               CODE_SIGNING_ALLOWED=NO
             local plist="build/Build/Products/${configuration}-iphonesimulator/Standupless.app/Info.plist"
             expect "$plist" CFBundleIdentifier "$bundle_id"
@@ -90,3 +99,10 @@ jobs:
             dev.standupless.app standupless.dev standupless
           build "Standupless Staging" "Staging Debug" \
             dev.standupless.app.staging staging.standupless.dev standupless-staging
+
+      - name: Save the Swift package cache
+        if: github.ref == 'refs/heads/staging' && steps.swiftpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}
