@@ -366,6 +366,7 @@ jobs:
       - name: Warn about backfills this environment still lacks
         if: matrix.zip == 'api'
         continue-on-error: true
+        timeout-minutes: 3
         env:
           TARGETS: ${{ vars[matrix.targets-variable] }}
         run: |
