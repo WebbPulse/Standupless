@@ -1,27 +1,65 @@
 import StanduplessKit
 import SwiftUI
 
-/// The placeholder first screen, shown until sign-in exists.
+/// The app's first view, which shows sign-in or the signed-in account.
 struct RootView: View {
-    /// The server this build talks to, or the reason its bundle does not name one.
-    let environment: Result<AppEnvironment, any Error>
+    /// The app's state.
+    let model: AppModel
 
-    /// The product name over the host this build uses.
+    /// Whether the app is in use, as opposed to in the background.
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The screen for the app's state.
     var body: some View {
-        switch environment {
-        case .success(let environment):
-            VStack(spacing: 8) {
-                Text("Standupless")
-                    .font(.largeTitle.bold())
-                Text(environment.host)
-                    .foregroundStyle(.secondary)
+        content
+            .onChange(of: scenePhase, initial: true) { _, scenePhase in
+                if scenePhase == .active {
+                    model.start()
+                }
             }
-        case .failure(let error):
-            ContentUnavailableView(
-                "This build is not set up correctly",
-                systemImage: "exclamationmark.triangle",
-                description: Text(error.localizedDescription)
-            )
+            .alert("Sign-out did not finish", isPresented: hasLeftover) {
+                Button("Try again") {
+                    model.removeLeftoverSession()
+                }
+            } message: {
+                Text("Your sign-in could not be removed from this device.")
+            }
+    }
+
+    /// The screen without the sign-out alert.
+    @ViewBuilder private var content: some View {
+        switch model.phase {
+        case .starting:
+            ProgressView()
+        case .unreadable:
+            ContentUnavailableView {
+                Label("Could not open your sign-in", systemImage: "lock")
+            } description: {
+                Text("You may still be signed in. Unlock your device and try again.")
+            } actions: {
+                Button("Try again") {
+                    model.start()
+                }
+            }
+        case .signedOut:
+            SignInView(services: model.services) { session in
+                model.signedIn(session)
+            }
+        case .signedIn(let session):
+            Button("Sign out") {
+                Task {
+                    await model.signOut()
+                }
+            }
+            .id(session.id)
+        }
+    }
+
+    /// Whether a signed-out session may still be stored on the device.
+    private var hasLeftover: Binding<Bool> {
+        Binding {
+            model.leftoverSession != nil
+        } set: { _ in
         }
     }
 }
