@@ -11,6 +11,7 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":api"))
+    api(project(":api"))
+    api(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
 }

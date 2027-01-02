@@ -24,12 +24,10 @@ struct AppModelTests {
 
     /// Without a saved session there is only sign-in.
     @Test("Shows sign-in when nobody is signed in")
-    func startsSignedOut() {
+    func startsSignedOut() async {
         app.model.start()
-        guard case .signedOut = app.model.phase else {
-            Issue.record("Sign-in does not show")
-            return
-        }
+        await app.finishClearing()
+        #expect(app.offersSignIn)
     }
 
     /// A locked device must not look like a sign-out.

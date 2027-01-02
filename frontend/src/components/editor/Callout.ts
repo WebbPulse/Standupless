@@ -206,20 +206,19 @@ export const Callout = Node.create({
       return found === null ? -1 : found.index;
     },
     tokenize: (src, _tokens, lexer) => {
-      const lines = src.split('\n');
       const body: string[] = [];
-      for (const line of lines) {
-        const quoted = QUOTE_LINE.exec(line);
+      let end = 0;
+      while (end < src.length) {
+        const newline = src.indexOf('\n', end);
+        const lineEnd = newline === -1 ? src.length : newline;
+        const quoted = QUOTE_LINE.exec(src.slice(end, lineEnd));
         if (quoted === null) break;
         body.push(quoted[1] ?? '');
+        end = Math.min(lineEnd + 1, src.length);
       }
       const callout = calloutFromQuote(body);
       if (callout === null) return undefined;
-      const consumed = lines.slice(0, body.length).join('\n');
-      const raw =
-        src.length > consumed.length && src[consumed.length] === '\n'
-          ? `${consumed}\n`
-          : consumed;
+      const raw = src.slice(0, end);
       const token: CalloutToken = {
         type: CALLOUT,
         raw,

@@ -5,7 +5,12 @@ import SwiftUI
 @main
 struct StanduplessApp: App {
     /// The app's state, or the reason this build cannot run.
-    @State private var model = Result { AppModel(environment: try AppEnvironment(bundle: .main)) }
+    @State private var model = Result {
+        AppModel(
+            environment: try AppEnvironment(bundle: .main),
+            clearWebData: WebPageData.clear
+        )
+    }
 
     /// The app's single window.
     var body: some Scene {
