@@ -66,6 +66,6 @@ struct SchemaNormalizerTests {
     /// - Throws: An error when the document is not valid JSON.
     private func normalize(_ document: String) throws -> String {
         let normalized = try SchemaNormalizer().normalize(Data(document.utf8))
-        return String(decoding: normalized, as: UTF8.self)
+        return try #require(String(bytes: normalized, encoding: .utf8))
     }
 }
