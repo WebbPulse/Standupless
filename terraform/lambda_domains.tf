@@ -319,6 +319,7 @@ locals {
 
         RATE_LIMITS_TABLE            = module.dynamodb.table_names["rate-limits"]
         PERSONAL_REQUEST_CAP_ENABLED = tostring(var.personal_request_cap_enabled)
+        MONTHLY_REQUEST_CAP_ENABLED  = tostring(var.monthly_request_cap_enabled)
 
         FRONTEND_URL = local.frontend_url
 

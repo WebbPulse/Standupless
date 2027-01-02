@@ -203,8 +203,8 @@ def plan_limits() -> dict[str, PlanLimits]:
 
     Returns:
         The limits by plan, plus `UNCAPPED_FREE_LIMITS`, each of `ESSENTIAL_LIMITS` and the two
-        personal ones. Free and Pro carry a monthly quota only while Pro is on sale, and a
-        person's daily quota always applies.
+        personal ones. Free and Pro carry a monthly quota only while
+        `Settings.monthly_request_cap_on`, whatever a person's daily quota does.
     """
     from app.common.plan_limits import PRO_ERA_FREE_MONTHLY_REQUESTS, PRO_MONTHLY_REQUESTS_PER_SEAT
 
@@ -212,7 +212,7 @@ def plan_limits() -> dict[str, PlanLimits]:
     free_per_minute = PREVIEW_FREE_TENANT_PER_MINUTE if previewing else FREE_TENANT_PER_MINUTE
     per_month: dict[str, int] = (
         {Plan.FREE: PRO_ERA_FREE_MONTHLY_REQUESTS, Plan.PRO: PRO_MONTHLY_REQUESTS_PER_SEAT}
-        if settings.pro_on_sale
+        if settings.monthly_request_cap_on
         else {}
     )
     limits = {
@@ -415,7 +415,7 @@ def allowance_of(workspace: Workspace | None) -> WorkspaceAllowance:
 
     plan = plan_of(workspace)
     capped = monthly_requests_of(workspace) is not None
-    if plan == DEFAULT_PLAN and settings.pro_on_sale and not capped:
+    if plan == DEFAULT_PLAN and settings.monthly_request_cap_on and not capped:
         return WorkspaceAllowance(limits=UNCAPPED_FREE_LIMITS)
     seats = paid_seats(workspace) if plan == Plan.PRO else 1
     return WorkspaceAllowance(limits=plan, seats=seats, capped=capped)

@@ -24,7 +24,7 @@ from starlette.requests import Request
 from webbpulse.ratelimit import Quota, ScopeLimits
 from webbpulse.testing import make_request_context_headers
 
-from app.common import plan_limits
+from app.common import billing, plan_limits
 from app.common.api.middleware import rate_limit_tiers, rate_limiter
 from app.common.core.config import settings
 from app.common.db.dynamo.workspaces import Plan, Workspace
@@ -351,6 +351,23 @@ def test_only_free_and_pro_have_a_month_and_only_while_pro_is_on_sale(monkeypatc
     monkeypatch.setattr(settings, "BILLING_ENABLED", True)
     monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
     assert months() == {Plan.FREE: 50_000, Plan.STANDARD: None, Plan.BUSINESS: None, Plan.PRO: 100_000}
+
+
+def test_the_monthly_quota_can_be_switched_off_with_pro_still_on_sale(
+    client: TestClient, clock: FrozenClock, pro_on_sale: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off, no plan has a month, Free keeps its own limits per minute, and Pro stays on sale."""
+    monkeypatch.setattr(settings, "MONTHLY_REQUEST_CAP_ENABLED", False)
+    rate_limiter.reset_rate_limit_middleware()
+    path = f"/api/workspaces/{WORKSPACE}/teams"
+    for _ in range(4):
+        assert client.get(path, headers=_headers(sub=MEMBER)).status_code == 200
+        clock.advance(60)
+    limits = rate_limit_tiers.plan_limits()
+    assert {limits[plan].tenant.read.per_month for plan in Plan} == {None}
+    free = rate_limit_tiers.allowance_of(None)
+    assert (free.limits, free.capped) == (Plan.FREE, False)
+    assert billing.pro_available()
 
 
 def test_pro_pools_its_month_over_the_paid_seats(pro_on_sale: None) -> None:
