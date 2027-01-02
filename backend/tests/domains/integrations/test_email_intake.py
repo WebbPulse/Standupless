@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 from email.message import EmailMessage
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import pytest
 from botocore.exceptions import ClientError
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from webbpulse.audit import AuditEvent, AuditQuery
 
@@ -25,6 +26,7 @@ from app.domains.integrations.consumers import email_intake as consumer
 from app.domains.integrations.mcp.tools import TOOLS_BY_NAME
 from tests.domains.helpers import ADMIN, MEMBER, OWNER, sign_in
 from tests.domains.integrations.conftest import TEAM, WORKSPACE
+from tests.domains.integrations.issue_cap_helpers import limit_sentence, notices
 from tests.domains.integrations.test_mcp import tool
 from tests.domains.integrations.test_mcp_tools import answer, mint_for, refusal
 
@@ -575,3 +577,47 @@ def test_sender_domains_are_lower_cased_and_need_an_at() -> None:
     assert sender_domain("a@b@acme.example.") == "acme.example"
     assert sender_domain("nobody") is None
     assert sender_domain("trailing@") is None
+
+
+def test_a_mail_past_the_issue_limit_is_not_filed_and_names_itself_in_a_notice(
+    repositories: Any, workspace: str, issue_cap: Callable[[int], None]
+) -> None:
+    """Each refused mail is told to the person behind the address, since nothing else holds it."""
+    address = _address(_enable(repositories))
+    issue_cap(1)
+    assert consumer.handle_mail(repositories, _mail(address)) is not None
+
+    for number in (2, 3):
+        mail = _mail(address, subject=f"Mail {number}", message_id=f"<m{number}@mail.example.com>")
+        assert consumer.handle_mail(repositories, mail) is None
+        assert consumer.handle_mail(repositories, mail) is None
+
+    assert len(_issues(repositories)) == 1
+    titles = [row["issue_title"] for row in notices(repositories)]
+    assert len(titles) == 2
+    assert all(limit_sentence(1) in title for title in titles)
+    assert {number for number in (2, 3) for title in titles if f"Mail {number}" in title} == {2, 3}
+    assert not any("alice@example.com" in title for title in titles)
+
+
+def test_a_mail_that_met_a_busy_count_is_filed_on_the_retry(
+    repositories: Any, workspace: str, issue_cap: Callable[[int], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Losing every try to other writes raises for the queue to retry, and the claim does not block the retry."""
+    from app.common import issue_usage
+    from app.common.plan_usage import busy
+
+    def lose(*args: Any, **kwargs: Any) -> Issue:
+        """Answer as a write that lost every try."""
+        raise busy()
+
+    address = _address(_enable(repositories))
+    issue_cap(5)
+    with monkeypatch.context() as patched:
+        patched.setattr(issue_usage, "create", lose)
+        with pytest.raises(HTTPException) as raised:
+            consumer.handle_mail(repositories, _mail(address))
+    assert raised.value.status_code == 409
+
+    assert consumer.handle_mail(repositories, _mail(address)) is not None
+    assert notices(repositories) == []

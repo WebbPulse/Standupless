@@ -1286,4 +1286,26 @@ describe('the issue import page', () => {
     ).toBeInTheDocument();
     expect(listIssueImports).not.toHaveBeenCalled();
   });
+
+  it('says why an import stopped at the issue limit in plain words', async () => {
+    const message =
+      'This workspace has reached its limit of 500 issues. Archive or delete issues to make room. Then run the import again to bring in the rest.';
+    listIssueImports.mockResolvedValue([
+      job({
+        status: 'failed',
+        created_count: 2,
+        error: 'PLAN_LIMIT_REACHED',
+        problems: [{ row: 0, field: 'limit', severity: 'error', message }],
+      }),
+    ]);
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        /Stopped at the workspace's issue limit after 2 issues/
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/PLAN_LIMIT_REACHED/)).not.toBeInTheDocument();
+  });
 });

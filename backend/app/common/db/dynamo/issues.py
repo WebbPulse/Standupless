@@ -922,6 +922,13 @@ class IssueRepository:
             raise
         return as_issue(stored) if stored is not None else issue
 
+    def reimport_action(self, issue: Issue) -> dict[str, Any]:
+        """The transaction Update `replace` would make for an importer's re-run, under the same conditions."""
+        return self._repository.update_action(
+            {"workspace_id": issue.workspace_id, "issue_id": issue.issue_id},
+            **self._replacement(issue, keep_import_batch=True),
+        )
+
     def _replacement(
         self, issue: Issue, *, condition: Any = None, keep_import_batch: bool = False, restoring: bool = False
     ) -> IssueUpdate:

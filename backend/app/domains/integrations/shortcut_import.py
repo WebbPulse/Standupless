@@ -64,6 +64,7 @@ from app.common.linear_import import (
     linear_row_id,
     open_key,
     seal_key,
+    stops_at_limit,
 )
 from app.domains.integrations.shortcut_api import (
     ShortcutAuthFailed,
@@ -293,6 +294,7 @@ def start_shortcut_import(
     now = utc_now()
     if any(job.is_active(now) for job in issue_import.list_jobs(context.workspace_id, limit=3)):
         raise issue_import.ImportInProgress("An import into this workspace is already running")
+    issue_import.require_import_room(repositories, context.workspace_id, KIND)
     import_id = new_ulid()
     seal_key(context.workspace_id, import_id, token, purpose=SEAL_PURPOSE)
     job = issue_import.save_job(
@@ -475,19 +477,22 @@ def _stories_step(
         ends = StoryEnds(client, job.workspace_id)
         for slim in page:
             ends.see(slim)
-        for slim in page:
-            if slim.get("id") is None:
-                continue
-            node = story(client, slim["id"])
-            ends.see(node)
-            issue_id = _write_story(repositories, job, mapping, context, node, states, members, cycles, epics, result)
-            if issue_id is None:
-                continue
-            comments = [entry for entry in node.get("comments") or [] if isinstance(entry, dict)]
-            created = {str(entry.get("id")): entry.get("created_at") for entry in comments}
-            for comment in sorted(comments, key=lambda entry: str(entry.get("created_at") or "")):
-                _write_comment(repositories, job, context, members, issue_id, comment, created, result)
-            _link_story(repositories, job, node, issue_id, ends, result)
+        with stops_at_limit(result):
+            for slim in page:
+                if slim.get("id") is None:
+                    continue
+                node = story(client, slim["id"])
+                ends.see(node)
+                issue_id = _write_story(
+                    repositories, job, mapping, context, node, states, members, cycles, epics, result
+                )
+                if issue_id is None:
+                    continue
+                comments = [entry for entry in node.get("comments") or [] if isinstance(entry, dict)]
+                created = {str(entry.get("id")): entry.get("created_at") for entry in comments}
+                for comment in sorted(comments, key=lambda entry: str(entry.get("created_at") or "")):
+                    _write_comment(repositories, job, context, members, issue_id, comment, created, result)
+                _link_story(repositories, job, node, issue_id, ends, result)
     result.next_after = str(offset + len(page)) if len(page) >= PAGE_SIZE else None
     return result
 
@@ -628,7 +633,7 @@ def _write_story(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
         stamp_reimport(repositories, existing, updated, _source_dates(node))
-        repositories.issues.replace(updated, keep_import_batch=True)
+        issue_usage.reimport(repositories, existing, updated)
         result.add("issues_updated")
         return issue_id
     creator = _member(context, members, node.get("requested_by_id")) or job.requested_by
@@ -790,6 +795,8 @@ def run_shortcut_page(repositories: Any, job: Any) -> Any:
     if current is not None and current.status not in ("queued", "running"):
         delete_key(job.workspace_id, job.import_id)
         return current
+    if result.limit_message is not None:
+        return issue_import.stop_at_limit(repositories, job, result)
     counts = dict(job.counts)
     for name, amount in result.counts.items():
         counts[name] = counts.get(name, 0) + amount

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import httpx
 import pytest
@@ -23,13 +23,13 @@ from app.common.core.config import settings
 from app.common.db.dynamo.base import as_item, utc_now
 from app.common.db.dynamo.comments import build_comment
 from app.common.db.dynamo.github import IssueBacklink, TeamSync, backlink_key, team_sync_key
-from app.common.db.dynamo.issues import Issue
+from app.common.db.dynamo.issues import Issue, IssueRepository
 from app.common.db.dynamo.team_config import Label, label_key
 from app.common.discussion_reads import authors_for
 from app.common.team_purge import Deadline, PurgeJob
 from app.domains.integrations import github_issues, issue_sync
 from app.domains.integrations.consumers import dispatch, events, purge, stream
-from tests.domains.helpers import ADMIN, GUEST, MEMBER, sign_in
+from tests.domains.helpers import ADMIN, GUEST, MEMBER, OWNER, sign_in
 from tests.domains.integrations.conftest import (
     APP_SLUG,
     INSTALLATION_ID,
@@ -40,6 +40,7 @@ from tests.domains.integrations.conftest import (
     WORKSPACE,
     sqs_record,
 )
+from tests.domains.integrations.issue_cap_helpers import limit_sentence, notices
 
 GITHUB_USER_ID = "5150"
 
@@ -1621,3 +1622,92 @@ def test_a_grouped_label_opens_on_github_as_its_path(
     dispatch.handle_record(repositories, sqs_record(issue_job(issue, created=True)))
 
     assert sorted(github.created[0]["labels"]) == ["Area/Frontend", "bug"]
+
+
+def test_a_github_issue_past_the_issue_limit_stays_on_github_and_says_so_once_a_day(
+    repositories: Any, synced: TeamSync, enqueued: list[tuple[str, Any]], issue_cap: Callable[[int], None]
+) -> None:
+    """Nothing is written or claimed, the delivery is not retried, and one notice covers the day."""
+    issue_cap(1)
+    open_issue(repositories, number=12)
+
+    for number in (13, 14):
+        events.handle_record(repositories, sqs_record(issues_delivery("opened", github_issue(number=number))))
+        assert repositories.github.issue_sync_for_github(WORKSPACE, REPOSITORY_ID, number) is None
+
+    assert repositories.issues.count_live(WORKSPACE) == 1
+    [notice] = notices(repositories)
+    assert limit_sentence(1) in notice["issue_title"]
+    assert REPOSITORY_FULL_NAME in notice["issue_title"]
+
+
+def test_a_synced_issue_keeps_following_github_in_a_full_workspace(
+    repositories: Any, synced: TeamSync, enqueued: list[tuple[str, Any]], issue_cap: Callable[[int], None]
+) -> None:
+    """The cap stops new issues only, so an edit on GitHub still reaches one already here."""
+    open_issue(repositories, number=12)
+    issue_cap(1)
+
+    events.handle_record(
+        repositories,
+        sqs_record(issues_delivery("edited", github_issue(number=12, title="Renamed", updated_at=at(5)))),
+    )
+
+    assert imported(repositories).title == "Renamed"
+    assert notices(repositories) == []
+
+
+def test_a_github_issue_that_loses_the_last_slot_keeps_no_claim(
+    repositories: Any,
+    synced: TeamSync,
+    enqueued: list[tuple[str, Any]],
+    issue_cap: Callable[[int], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slot lost between the check and the write drops the claim, so a later import starts clean."""
+    issue_cap(0)
+    monkeypatch.setattr(issue_sync.issue_usage, "require_room", lambda *args: True)
+
+    events.handle_record(repositories, sqs_record(issues_delivery("opened", github_issue(number=12))))
+
+    assert repositories.github.issue_sync_for_github(WORKSPACE, REPOSITORY_ID, 12) is None
+    assert repositories.issues.count_live(WORKSPACE) == 0
+    assert len(notices(repositories)) == 1
+
+
+def test_a_duplicate_delivery_that_misses_a_fresh_issue_keeps_its_link(
+    repositories: Any,
+    synced: TeamSync,
+    enqueued: list[tuple[str, Any]],
+    issue_cap: Callable[[int], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An issue created a moment ago may be missing from an ordinary read, and its link to GitHub must survive that."""
+    issue_cap(1)
+    issue = open_issue(repositories, number=12)
+    original = IssueRepository.get
+
+    def lagging(self: IssueRepository, workspace_id: str, issue_id: str, **options: Any) -> Issue | None:
+        """Miss the issue unless the read is strongly consistent."""
+        return original(self, workspace_id, issue_id, **options) if options.get("consistent") else None
+
+    with monkeypatch.context() as patched:
+        patched.setattr(IssueRepository, "get", lagging)
+        issue_sync.import_issue(repositories, WORKSPACE, synced, github_issue(number=12))
+
+    link = repositories.github.issue_sync_for_github(WORKSPACE, REPOSITORY_ID, 12)
+    assert link is not None and link.issue_id == issue.issue_id
+
+
+def test_the_limit_notice_reaches_the_admins_once_the_person_who_linked_it_is_gone(
+    repositories: Any, synced: TeamSync, enqueued: list[tuple[str, Any]], issue_cap: Callable[[int], None]
+) -> None:
+    """With nobody left who set the link up, every owner and admin hears instead, and no member does."""
+    issue_cap(0)
+    repositories.github.put_team_sync(synced.model_copy(update={"created_by": "01JB0000000000000000000GON"}))
+
+    events.handle_record(repositories, sqs_record(issues_delivery("opened", github_issue(number=12))))
+
+    assert len(notices(repositories, user_id=ADMIN)) == 1
+    assert len(notices(repositories, user_id=OWNER)) == 1
+    assert notices(repositories, user_id=MEMBER) == []

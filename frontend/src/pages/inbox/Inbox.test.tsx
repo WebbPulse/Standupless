@@ -1279,6 +1279,42 @@ describe('inbox', () => {
     );
   });
 
+  it('says an issue did not fit under the limit and opens the workspace', async () => {
+    const user = userEvent.setup();
+    const sentence =
+      'New GitHub issues in acme/app are not being added. This workspace has reached its limit of 500 issues.';
+    listInbox.mockResolvedValue({
+      notifications: [
+        notification({
+          notification_id: 'n-11',
+          kind: 'issue_limit_reached',
+          issue_id: '',
+          issue_key: '',
+          issue_title: sentence,
+          team_id: '',
+          actor_id: '',
+          actor_name: '',
+        }),
+      ],
+      next_cursor: null,
+    });
+    renderPage();
+
+    await user.click(
+      await screen.findByRole('button', { name: /^New GitHub issues/ })
+    );
+
+    const pane = await screen.findByRole('complementary', {
+      name: 'Issue limit notice',
+    });
+    expect(pane).toHaveTextContent(sentence);
+    expect(pane).not.toHaveTextContent('export');
+
+    await user.click(screen.getByRole('button', { name: 'Open workspace' }));
+
+    expect(screen.getByLabelText('location')).toHaveTextContent(/^\/w\/mine$/);
+  });
+
   it('shows a reminder on a project and opens the project', async () => {
     const user = userEvent.setup();
     listInbox.mockResolvedValue({

@@ -66,6 +66,7 @@ from app.common.linear_import import (
     linear_row_id,
     open_key,
     seal_key,
+    stops_at_limit,
 )
 from app.domains.integrations import asana_api
 from app.domains.integrations.asana_api import AsanaAuthFailed, AsanaClient, AsanaNotFound
@@ -328,6 +329,7 @@ def start_asana_import(repositories: Any, context: AuthzContext, token: str, cho
     now = utc_now()
     if any(job.is_active(now) for job in issue_import.list_jobs(context.workspace_id, limit=3)):
         raise issue_import.ImportInProgress("An import into this workspace is already running")
+    issue_import.require_import_room(repositories, context.workspace_id, KIND)
     import_id = new_ulid()
     seal_key(context.workspace_id, import_id, token, purpose=SEAL_PURPOSE)
     job = issue_import.save_job(
@@ -546,7 +548,7 @@ class TaskWriter:
                 update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
             )
             stamp_reimport(repositories, existing, updated, _source_dates(task))
-            repositories.issues.replace(updated, keep_import_batch=True)
+            issue_usage.reimport(repositories, existing, updated)
             result.add("issues_updated")
             return issue_id
         creator = _member(context, task.get("created_by")) or job.requested_by
@@ -661,12 +663,13 @@ def _tasks_step(
         result=result,
     )
     page = asana_api.task_page(client, mapping.project_gid, job.after, PAGE_SIZE)
-    for task in page.data:
-        issue_id = writer.write(task)
-        if issue_id is None:
-            continue
-        writer.comments(str(task["gid"]), issue_id)
-        writer.subtasks(task, issue_id, 1)
+    with stops_at_limit(result):
+        for task in page.data:
+            issue_id = writer.write(task)
+            if issue_id is None:
+                continue
+            writer.comments(str(task["gid"]), issue_id)
+            writer.subtasks(task, issue_id, 1)
     result.next_after = page.offset
     return result
 
@@ -704,6 +707,8 @@ def run_asana_page(repositories: Any, job: Any) -> Any:
     if current is not None and current.status not in ("queued", "running"):
         delete_key(job.workspace_id, job.import_id)
         return current
+    if result.limit_message is not None:
+        return issue_import.stop_at_limit(repositories, job, result)
     counts = dict(job.counts)
     for name, amount in result.counts.items():
         counts[name] = counts.get(name, 0) + amount

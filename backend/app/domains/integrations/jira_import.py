@@ -68,6 +68,7 @@ from app.common.linear_import import (
     linear_row_id,
     open_key,
     seal_key,
+    stops_at_limit,
 )
 from app.domains.integrations import jira_api
 from app.domains.integrations.jira_adf import to_markdown
@@ -407,6 +408,7 @@ def start_jira_import(
     now = utc_now()
     if any(job.is_active(now) for job in issue_import.list_jobs(context.workspace_id, limit=3)):
         raise issue_import.ImportInProgress("An import into this workspace is already running")
+    issue_import.require_import_room(repositories, context.workspace_id, KIND)
     import_id = new_ulid()
     seal_key(context.workspace_id, import_id, credentials.sealed(), purpose=SEAL_PURPOSE)
     job = issue_import.save_job(
@@ -737,7 +739,7 @@ class IssueWriter:
                 update={**values, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
             )
             stamp_reimport(repositories, existing, updated, _source_dates(fields))
-            repositories.issues.replace(updated, keep_import_batch=True)
+            issue_usage.reimport(repositories, existing, updated)
             result.add("issues_updated")
             return issue_id
         creator = _member(context, fields.get("reporter")) or _member(context, fields.get("creator"))
@@ -823,12 +825,13 @@ def _issues_step(
     )
     extra = tuple(mapping.estimate_fields) + ((mapping.sprint_field,) if mapping.sprint_field else ())
     page = jira_api.search(client, page_jql(mapping, job.after), jira_api.ISSUE_FIELDS + extra, PAGE_SIZE)
-    for issue in page.issues:
-        if mapping.epics_as == "projects" and _is_epic(issue):
-            continue
-        issue_id = writer.write(issue)
-        if issue_id is not None:
-            writer.comments(str(issue["id"]), issue_id)
+    with stops_at_limit(result):
+        for issue in page.issues:
+            if mapping.epics_as == "projects" and _is_epic(issue):
+                continue
+            issue_id = writer.write(issue)
+            if issue_id is not None:
+                writer.comments(str(issue["id"]), issue_id)
     result.next_after = _next_after(page)
     return result
 
@@ -964,6 +967,8 @@ def run_jira_page(repositories: Any, job: Any) -> Any:
     if current is not None and current.status not in ("queued", "running"):
         delete_key(job.workspace_id, job.import_id)
         return current
+    if result.limit_message is not None:
+        return issue_import.stop_at_limit(repositories, job, result)
     counts = dict(job.counts)
     for name, amount in result.counts.items():
         counts[name] = counts.get(name, 0) + amount

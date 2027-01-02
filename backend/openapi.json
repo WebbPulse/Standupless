@@ -32079,7 +32079,7 @@
                 "items": {
                   "type": "string"
                 },
-                "maxItems": 36,
+                "maxItems": 37,
                 "type": "array"
               },
               {
@@ -51305,7 +51305,7 @@
               "items": {
                 "type": "string"
               },
-              "maxItems": 36,
+              "maxItems": 37,
               "title": "Kind",
               "type": "array"
             }

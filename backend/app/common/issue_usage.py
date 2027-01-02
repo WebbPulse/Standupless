@@ -83,8 +83,11 @@ def create(repositories: Repositories, issue: Issue, *, capped: bool | None = No
 
     `capped` is `require_room`'s answer when the caller already asked. An id that
     is already stored is a conflict rather than a refusal even at the cap, so a
-    retried import page still finds the issue it wrote.
+    retried import page still finds the issue it wrote. An issue that arrives
+    already archived takes no slot, so a full workspace still accepts it.
     """
+    if issue.archived_at is not None:
+        return repositories.issues.create(issue)
     if capped is None:
         capped = is_capped(repositories, issue.workspace_id)
     if not capped:
@@ -96,6 +99,32 @@ def create(repositories: Repositories, issue: Issue, *, capped: bool | None = No
             raise _conflict(issue) from exc
         raise
     return issue
+
+
+def reimport(repositories: Repositories, existing: Issue, updated: Issue) -> Issue:
+    """Write a later import's `updated` over the `existing` issue it read, moving the count when its archive state did.
+
+    An import can archive an issue or bring one back, since the source's dates come
+    with it. Bringing one back takes a slot, so it is refused at the cap. The write is
+    conditioned on the revision `existing` was read at, so the two are compared safely.
+    """
+    issues = repositories.issues
+
+    def plain() -> Issue:
+        """The update on its own, with nothing counted."""
+        return issues.replace(updated, keep_import_batch=True)
+
+    archived = updated.archived_at is not None
+    if archived == (existing.archived_at is not None):
+        return plain()
+    if archived:
+        if not _is_counted(repositories, updated.workspace_id):
+            return plain()
+        return _free(repositories, updated, issues.reimport_action(updated), plain) or updated
+    if not is_capped(repositories, updated.workspace_id):
+        return plain()
+    _write(repositories, updated, issues.reimport_action(updated), TAKEN)
+    return _stored(repositories, updated) or updated
 
 
 def unarchive(

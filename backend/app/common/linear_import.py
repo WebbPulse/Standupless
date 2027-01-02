@@ -42,9 +42,10 @@ import hashlib
 import json
 import logging
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel
@@ -80,6 +81,7 @@ from app.common.linear_api import (
     LinearRateLimited,
     Page,
 )
+from app.common.plan_limits import is_plan_limit, refusal_text
 
 if TYPE_CHECKING:
     from webbpulse.identity.crypto import PurposeEnvelope
@@ -455,11 +457,15 @@ def _priority(value: Any) -> str:
 
 @dataclass
 class StepResult:
-    """What one step wrote: tallies to add, problems found, and where the connection goes next."""
+    """What one step wrote: tallies to add, problems found, and where the connection goes next.
+
+    `limit_message` is set when the step stopped early at the workspace's issue cap.
+    """
 
     counts: dict[str, int] = field(default_factory=dict)
     problems: list[RowProblem] = field(default_factory=list)
     next_after: Optional[str] = None
+    limit_message: Optional[str] = None
 
     def add(self, name: str, amount: int = 1) -> None:
         """Add to one tally."""
@@ -468,6 +474,21 @@ class StepResult:
     def warn(self, field_name: str, message: str) -> None:
         """Note one value that could not be carried over."""
         self.problems.append(RowProblem(row=0, field=field_name, message=message))
+
+
+@contextmanager
+def stops_at_limit(result: StepResult) -> Iterator[None]:
+    """End the block quietly when an issue is refused by the workspace's issue cap, keeping the reason on `result`.
+
+    The refused issue was never written and every one before it is whole, so the
+    step's tallies stand. Any other error is raised as it is.
+    """
+    try:
+        yield
+    except HTTPException as exc:
+        if not is_plan_limit(exc):
+            raise
+        result.limit_message = refusal_text(exc, "")
 
 
 @dataclass
@@ -1243,15 +1264,16 @@ def _issues_step(
     result = StepResult()
     page = _page(client, ISSUES_QUERY, ("team", "issues"), {"team": mapping.linear_team_id}, job.after)
     known: dict[tuple[str, str], bool] = {}
-    for node in page.nodes:
-        issue_id = _write_issue(repositories, job, mapping, context, node, known, result)
-        if issue_id is None:
-            continue
-        comments = _rest(
-            client, ISSUE_COMMENTS_QUERY, ("issue", "comments"), {"issue": str(node["id"])}, node.get("comments")
-        )
-        for comment in sorted(comments, key=lambda item: str(item.get("createdAt") or "")):
-            _write_comment(repositories, job, context, issue_id, comment, result)
+    with stops_at_limit(result):
+        for node in page.nodes:
+            issue_id = _write_issue(repositories, job, mapping, context, node, known, result)
+            if issue_id is None:
+                continue
+            comments = _rest(
+                client, ISSUE_COMMENTS_QUERY, ("issue", "comments"), {"issue": str(node["id"])}, node.get("comments")
+            )
+            for comment in sorted(comments, key=lambda item: str(item.get("createdAt") or "")):
+                _write_comment(repositories, job, context, issue_id, comment, result)
     result.next_after = page.end_cursor if page.has_next else None
     return result
 
@@ -1395,7 +1417,7 @@ def _write_issue(
             update={**fields, "updated_at": now, "updated_by": job.requested_by, "updated_source": job.source}
         )
         stamp_reimport(repositories, existing, updated, _source_dates(node))
-        repositories.issues.replace(updated, keep_import_batch=True)
+        issue_usage.reimport(repositories, existing, updated)
         result.add("issues_updated")
         return issue_id
     creator = _member(context, node.get("creator")) or job.requested_by
@@ -1791,7 +1813,7 @@ def run_linear_page(repositories: Any, job: Any) -> Any:
     while the step ran is kept rather than overwritten. A refused key fails the job
     at once, since no retry can fix it.
     """
-    from app.common.issue_import import MAX_PROBLEMS, fail, load_job, notify, save_job
+    from app.common.issue_import import MAX_PROBLEMS, fail, load_job, notify, save_job, stop_at_limit
 
     try:
         api_key = open_key(job.workspace_id, job.import_id)
@@ -1805,6 +1827,8 @@ def run_linear_page(repositories: Any, job: Any) -> Any:
     if current is not None and current.status not in ("queued", "running"):
         delete_key(job.workspace_id, job.import_id)
         return current
+    if result.limit_message is not None:
+        return stop_at_limit(repositories, job, result)
     counts = dict(job.counts)
     for name, amount in result.counts.items():
         counts[name] = counts.get(name, 0) + amount

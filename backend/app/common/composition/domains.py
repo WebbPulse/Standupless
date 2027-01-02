@@ -322,6 +322,7 @@ _ISSUES_REPOSITORIES = (
     "comments",
     "agent_sessions",
     "idempotency",
+    "inbox",
 )
 """What the issues image writes.
 
@@ -335,6 +336,9 @@ description, opening that agent's session.
 
 `idempotency` is for the rollup consumer claiming each stream record once as it
 moves the maintained issue counts.
+
+`inbox` is for the recurring issue sweep telling a schedule's creator that a run was
+skipped at the workspace's issue limit.
 """
 
 _ISSUES_READ_REPOSITORIES = (

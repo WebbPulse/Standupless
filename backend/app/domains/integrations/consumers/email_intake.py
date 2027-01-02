@@ -10,6 +10,10 @@ A mail to a `reply-<token>` address is a reply to a notification email rather
 than intake, and is handed to `app.domains.integrations.email_replies`, which
 posts it as a comment.
 
+A mail that reaches a workspace at its issue cap is not filed and not retried. The
+person who turned the address on gets an inbox notice naming its subject and masked
+sender, so they can ask for it again once there is room.
+
 A mail is dropped when SES's verdicts fail it, when no live address it was sent
 to resolves, when it replies to a mail already filed, when its address has
 passed its hourly ceiling, or when its Message-ID was already filed.
@@ -35,6 +39,7 @@ from fastapi import APIRouter, HTTPException
 from webbpulse.events import register_stream_consumer
 from webbpulse.ratelimit import RateLimiter
 
+from app.common import issue_limit_notice
 from app.common.api.dependencies.repositories import Repositories, build_bundle
 from app.common.api.schemas.issues import IssueCreate
 from app.common.change_source import EMAIL
@@ -47,7 +52,8 @@ from app.common.db.dynamo.issues import Issue, IssueRequester
 from app.common.email_replies import reply_tokens
 from app.common.issue_rules import triage_on
 from app.common.issue_writes import create_issue
-from app.common.plan_limits import storage_limit_of
+from app.common.plan_limits import is_plan_limit, refusal_text, storage_limit_of
+from app.common.plan_usage import is_busy
 from app.common.recurring_issues import creator_context
 from app.common.requesters import email_requester
 from app.common.upload_rules import ATTACHMENT_CONTENT_TYPES, normalized_content_type, upload_ceiling
@@ -193,6 +199,11 @@ def _file(repositories: Repositories, intake: EmailIntake, mail: IntakeMail, *, 
     try:
         issue = _create(repositories, intake, mail)
     except HTTPException as exc:
+        if is_busy(exc):
+            claims.release(workspace_id, INTAKE_SCOPE, message_key(mail.message_id))
+            raise
+        if is_plan_limit(exc):
+            _tell_not_filed(repositories, intake, mail, exc)
         _log.info(
             "An intake mail could not be filed.",
             extra={"event": "email_intake.refused", "status_code": exc.status_code},
@@ -206,6 +217,17 @@ def _file(repositories: Repositories, intake: EmailIntake, mail: IntakeMail, *, 
         _request(repositories, issue, mail)
         _log.info("An intake mail was filed.", extra={"event": "email_intake.filed", "issue_id": issue.issue_id})
     return issue
+
+
+def _tell_not_filed(repositories: Repositories, intake: EmailIntake, mail: IntakeMail, refusal: HTTPException) -> None:
+    """Tell the person behind the address which mail was not filed, since its sender hears nothing."""
+    sender = masked_sender(mail.sender_name, mail.sender_address)
+    issue_limit_notice.tell(
+        repositories,
+        intake.workspace_id,
+        intake.enabled_by,
+        f'An email from {sender} was not filed: "{title_of(mail.subject)}". {refusal_text(refusal, "")}',
+    )
 
 
 def _request(repositories: Repositories, issue: Issue, mail: IntakeMail) -> None:

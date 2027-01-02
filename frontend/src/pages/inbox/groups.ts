@@ -30,6 +30,7 @@ export const KIND_LABELS: Record<InboxKind, string> = {
   export_failed: 'Export failed',
   import_ready: 'Import finished',
   import_failed: 'Import failed',
+  issue_limit_reached: 'Issue limit reached',
   app_approval_requested: 'App approval requested',
   app_approval_decided: 'App approval decided',
   review_requested: 'Review requested',
@@ -73,6 +74,7 @@ const STANDALONE_KINDS: ReadonlySet<InboxKind> = new Set<InboxKind>([
   'export_failed',
   'import_ready',
   'import_failed',
+  'issue_limit_reached',
   'app_approval_requested',
   'app_approval_decided',
 ]);
@@ -226,6 +228,7 @@ export const INBOX_CATEGORIES: InboxCategory[] = [
       'export_failed',
       'import_ready',
       'import_failed',
+      'issue_limit_reached',
       'app_approval_requested',
       'app_approval_decided',
     ],

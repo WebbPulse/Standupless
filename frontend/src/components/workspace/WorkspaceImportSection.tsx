@@ -515,6 +515,9 @@ const jobSummary = (job: IssueImportRead): string => {
     if (job.status !== 'failed') return githubProgress(job);
   }
   if (job.status === 'failed') {
+    if (job.error === 'PLAN_LIMIT_REACHED') {
+      return `Stopped at the workspace's issue limit after ${count(job.created_count, 'issue')}`;
+    }
     return `Stopped after ${count(job.created_count, 'issue')}. ${job.error ?? ''}`.trim();
   }
   if (job.status === 'completed') {

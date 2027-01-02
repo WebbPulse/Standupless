@@ -14,15 +14,21 @@ from typing import Any
 
 import pytest
 
+from app.common import issue_usage, plan_limits
+from app.common.composition.domains import DOMAINS
+from app.common.composition.wiring import bundle_for
+from app.common.core.config import settings
 from app.common.db.dynamo.issues import Issue
 from app.common.db.dynamo.team_config import default_triage_settings
 from app.common.db.dynamo.team_recurring import RecurringIssue, recurring_key
 from app.common.db.dynamo.team_templates import IssueTemplate, template_key
+from app.common.plan_usage import busy
 from app.common.recurring_issues import CREATOR_GONE, TEMPLATE_GONE
 from app.domains.issues.consumers.rollup import handle_record
 from app.domains.issues.cycle_close import CYCLE_CLOSE_SOURCE
 from app.domains.issues.recurring import sweep
 from tests.domains.helpers import MEMBER, add_team_member, make_user
+from tests.domains.integrations.issue_cap_helpers import limit_sentence, notices
 from tests.domains.issues.conftest import TEAM, WORKSPACE
 
 NOW = datetime(2026, 10, 12, 9, 7, tzinfo=timezone.utc)
@@ -193,3 +199,48 @@ def test_the_hourly_trigger_runs_the_sweep(repositories: Any, schedule: Recurrin
     handle_record(repositories, {"eventSource": CYCLE_CLOSE_SOURCE, "eventName": "SWEEP", "eventID": "cycle-close"})
 
     assert len(_issues(repositories)) == 1
+
+
+def _cap(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
+    """Put Pro on sale with a free workspace holding `limit` unarchived issues."""
+    monkeypatch.setattr(settings, "BILLING_ENABLED", True)
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", True)
+    monkeypatch.setattr(plan_limits, "PRO_ERA_FREE_ISSUES", limit)
+
+
+def test_a_full_workspace_skips_the_run_keeps_the_schedule_and_tells_its_creator_once(
+    repositories: Any, schedule: RecurringIssue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deployed function's own table grants carry the notice, and the next run with room creates again."""
+    _cap(monkeypatch, 0)
+    granted = bundle_for([DOMAINS["issues"]])
+
+    assert sweep(granted, now=NOW).created == 0
+    assert sweep(granted, now=NOW).due == 0
+
+    stored = _stored(repositories)
+    assert (stored.paused, stored.next_run_at) == (False, datetime(2026, 10, 13, 9, 0, tzinfo=timezone.utc))
+    [notice] = notices(repositories, user_id=MEMBER)
+    assert notice["issue_title"] == f'The recurring issue "Triage the inbox" was not created. {limit_sentence(0)}'
+
+    _cap(monkeypatch, 1)
+    assert sweep(granted, now=NOW + timedelta(days=1)).created == 1
+
+
+def test_a_run_that_met_a_busy_count_is_tried_by_the_next_sweep(
+    repositories: Any, schedule: RecurringIssue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Losing to other writes puts the run back rather than skipping or pausing it."""
+    _cap(monkeypatch, 5)
+
+    def lose(*args: Any, **kwargs: Any) -> Issue:
+        """Answer as a write that lost every try."""
+        raise busy()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(issue_usage, "create", lose)
+        assert sweep(repositories, now=NOW).created == 0
+    assert _stored(repositories).next_run_at == schedule.next_run_at
+
+    assert sweep(repositories, now=NOW).created == 1
+    assert notices(repositories, user_id=MEMBER) == []

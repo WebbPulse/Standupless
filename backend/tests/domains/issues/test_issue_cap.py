@@ -394,6 +394,56 @@ def test_a_copy_with_sub_issues_is_all_or_nothing(signed_in: TestClient, reposit
     assert repositories.issues.count_live(capped) == 2
 
 
+def test_a_re_import_of_a_stale_issue_changes_neither_it_nor_the_count(repositories: Any, capped: str) -> None:
+    """An issue edited after the import read it keeps the edit, whichever way the import would move its slot."""
+    live, other = fill(repositories, capped, 2)
+    plan_usage.usage(repositories, capped, IssueResource.ISSUES)
+    shelved = issue_usage.archive(repositories, other, utc_now(), actor_id=OWNER)
+    assert shelved is not None
+    for issue, archived_at in ((live, utc_now()), (shelved, None)):
+        read = repositories.issues.get(capped, issue.issue_id)
+        repositories.issues.replace(read.model_copy(update={"title": "Edited"}))
+        with pytest.raises(ConditionFailed):
+            issue_usage.reimport(repositories, read, read.model_copy(update={"archived_at": archived_at}))
+        kept = repositories.issues.get(capped, issue.issue_id)
+        assert (kept.title, kept.archived_at) == ("Edited", read.archived_at)
+
+    assert used(repositories, capped) == repositories.issues.count_live(capped) == 1
+
+
+def test_a_re_import_archives_even_while_the_count_is_contended(
+    repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the count cannot be moved the import still archives the issue, and the count is taken afresh."""
+    issue = fill(repositories, capped, LIMIT)[0]
+    plan_usage.usage(repositories, capped, IssueResource.ISSUES)
+
+    def always_busy(*args: Any, **kwargs: Any) -> None:
+        """Lose every retry."""
+        raise plan_usage.busy()
+
+    monkeypatch.setattr(issue_usage, "commit", always_busy)
+    archived = issue_usage.reimport(repositories, issue, issue.model_copy(update={"archived_at": utc_now()}))
+
+    assert archived.archived_at is not None
+    assert row(repositories, capped) is None
+
+
+def test_a_re_import_counts_nothing_while_the_switch_is_off(
+    repositories: Any, capped: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With Pro off sale an import archives and brings back an issue without touching a count."""
+    monkeypatch.setattr(settings, "BILLING_PRO_ENABLED", False)
+    _forbid_counting(monkeypatch)
+    issue = fill(repositories, capped, LIMIT + 1)[0]
+
+    archived = issue_usage.reimport(repositories, issue, issue.model_copy(update={"archived_at": utc_now()}))
+    back = issue_usage.reimport(repositories, archived, archived.model_copy(update={"archived_at": None}))
+
+    assert archived.archived_at is not None
+    assert back.archived_at is None
+
+
 def _never(*args: Any, **kwargs: Any) -> Any:
     """Fail the test when something touches the count."""
     raise AssertionError("an uncapped workspace must not touch the issue count")
