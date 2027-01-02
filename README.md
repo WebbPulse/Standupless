@@ -185,6 +185,13 @@ cd ios && xcodegen generate && open Standupless.xcodeproj
 
 The `Standupless` scheme builds for production and `Standupless Staging` for staging.
 
+To see the app's screens on iPhone and iPad without a simulator, add the
+`ios-screenshots` label to a pull request. The Native iOS screenshots workflow then
+runs the screens on sample data and keeps the pictures as an artifact for a week.
+Remove the label and add it again for new pictures. Merges to `staging` that touch
+`ios/` take them too. The sample data is a separate app, in `ios/Screenshots/` and
+`ios/screenshots.yml`.
+
 The native Android app in `android/` will replace the Capacitor one in the same way.
 Open that directory in Android Studio, or build both environments from it with
 `./gradlew assembleProductionDebug assembleStagingDebug`. Every dependency is checked

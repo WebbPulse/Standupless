@@ -46,7 +46,7 @@ jobs:
       - name: Check formatting
         id: format
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        run: swift format lint --strict --recursive --configuration .swift-format App Packages
+        run: swift format lint --strict --recursive --configuration .swift-format App Packages Screenshots
 
       - name: Lint
         id: lint
@@ -116,6 +116,20 @@ jobs:
           build "Standupless Staging" "Staging Debug" \
             dev.standupless.app.staging staging.standupless.dev standupless-staging
 
+      - name: Check that no build holds the screenshot samples
+        id: samples
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for configuration in "Production Debug" "Staging Debug"; do
+            app="build/Build/Products/${configuration}-iphonesimulator/Standupless.app"
+            test -d "$app"
+            if grep -rlE 'SampleBackend|SCREENSHOT_SIGNED_OUT' "$app"; then
+              echo "::error::The $configuration build holds the screenshot samples"
+              exit 1
+            fi
+          done
+
       - name: Save the Swift package cache
         if: github.ref == 'refs/heads/staging' && steps.swiftpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -133,6 +147,7 @@ jobs:
             ${{ steps.unit.outcome }} Test the packages
             ${{ steps.generate.outcome }} Generate the Xcode project
             ${{ steps.build.outcome }} Build for the simulator
+            ${{ steps.samples.outcome }} Check that no build holds the screenshot samples
         run: |
           set -euo pipefail
           failed=$(sed -n 's/^failure /- /p' <<< "$OUTCOMES")
