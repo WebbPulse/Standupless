@@ -69,6 +69,7 @@ import { DocumentLinkSuggestion } from './DocumentLinkSuggestion';
 import { EmojiSuggestion } from './EmojiSuggestion';
 import { EmoticonConversion } from './emoticons';
 import { BlockMath, InlineMath, inlineMathTokenizer } from './mathNodes';
+import { MarkdownSource, sourceDocument } from './markdownSource';
 import { MediaImage, MediaUpload } from './mediaNodes';
 import { SpreadsheetPaste } from './tablePaste';
 import { TableShortcut } from './tableShortcut';
@@ -192,9 +193,20 @@ const preferVerbatimText = (
 /** The Markdown extension with the Standupless dialect applied. */
 const StanduplessMarkdown = Markdown.extend({
   onBeforeCreate(event) {
+    const { options } = this.editor;
+    const opened =
+      options.contentType === 'markdown' && typeof options.content === 'string'
+        ? sourceDocument(options.content)
+        : null;
+    if (opened !== null) {
+      options.content = opened;
+      options.contentType = 'json';
+    }
     this.parent?.(event);
     const manager = this.editor.markdown;
     if (manager !== undefined) {
+      const parse = manager.parse.bind(manager);
+      manager.parse = (markdown) => sourceDocument(markdown) ?? parse(markdown);
       preferVerbatimText(manager, manager.instance as unknown as Marked);
     }
   },
@@ -674,6 +686,7 @@ export const markdownExtensions = (
     CollapsingParagraph,
     NewlineBreak,
     HighlightedCodeBlock,
+    MarkdownSource,
     LinearOrderedList,
     FocusedTrailingNode,
     BoundedLink.configure({
