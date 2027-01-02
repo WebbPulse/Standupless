@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getIdentityClient } from '../api/identityClient';
 import { useDeviceSession } from '../hooks/useDeviceSession';
+import { usePhoneAccount } from '../hooks/usePhoneAccount';
 import {
   endDeviceSession,
   expireDrafts,
@@ -252,6 +253,11 @@ const AuthExtrasProvider: React.FC<{ children: ReactNode }> = ({
   useSignedInHint(isAuthenticated, isLoading);
   useSignedOutPersistenceClear(isAuthenticated, isLoading, error !== null);
   useDeviceSession(isAuthenticated ? user?.id : undefined);
+  usePhoneAccount(
+    isAuthenticated ? user?.id : undefined,
+    isLoading,
+    error !== null
+  );
   useTimezoneCapture(isAuthenticated ? user : null, setUser);
   usePreferenceSync(isAuthenticated ? user : null);
   useThemeSync(isAuthenticated ? user : null, setUser);
