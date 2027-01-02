@@ -269,7 +269,7 @@ const AuditLogSection: React.FC<{ workspace: WorkspaceRead }> = ({
 
       {!available ? (
         <EmptyState
-          message="The audit log is available on a paid plan. Events are already being recorded, so upgrading shows the past year."
+          message="The audit log is not included in this workspace's plan. Events are already being recorded, so upgrading shows the past year."
           action={
             <TextLink to={`/w/${workspace.slug}/settings/billing`}>
               View plans

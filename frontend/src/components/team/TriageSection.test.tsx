@@ -157,7 +157,7 @@ describe('TriageSection', () => {
     const toggle = await screen.findByRole('switch', {
       name: 'Use a triage inbox',
     });
-    expect(screen.queryByText(/Available on a paid plan/)).toBeNull();
+    expect(screen.queryByText(/Not included in this workspace/)).toBeNull();
     await user.click(toggle);
 
     await waitFor(() => {
@@ -172,7 +172,9 @@ describe('TriageSection', () => {
       name: 'Use a triage inbox',
     });
     expect(toggle).toBeDisabled();
-    expect(screen.getByText(/Available on a paid plan/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Not included in this workspace/)
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View plans' })).toHaveAttribute(
       'href',
       '/w/acme/settings/billing'

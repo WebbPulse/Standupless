@@ -159,7 +159,7 @@ export const WorkspaceSecuritySection: React.FC<
               </p>
               {!required && !available && (
                 <p className="text-xs text-text-muted">
-                  Available on a paid plan.{' '}
+                  Not included in this workspace&apos;s plan.{' '}
                   <TextLink to={`/w/${workspace.slug}/settings/billing`}>
                     View plans
                   </TextLink>
@@ -217,7 +217,7 @@ export const WorkspaceSecuritySection: React.FC<
               </p>
               {!restricted && !available && (
                 <p className="text-xs text-text-muted">
-                  Available on a paid plan.{' '}
+                  Not included in this workspace&apos;s plan.{' '}
                   <TextLink to={`/w/${workspace.slug}/settings/billing`}>
                     View plans
                   </TextLink>

@@ -179,7 +179,7 @@ describe('the single sign-on section', () => {
     renderSection();
 
     expect(
-      await screen.findByText(/Available on a paid plan/)
+      await screen.findByText(/Not included in this workspace/)
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View plans' })).toHaveAttribute(
       'href',

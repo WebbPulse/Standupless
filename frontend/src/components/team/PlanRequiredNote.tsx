@@ -17,7 +17,7 @@ export interface PlanRequiredNoteProps {
 /** Says the feature needs a paid plan and links to where to upgrade. */
 export const PlanRequiredNote: React.FC<PlanRequiredNoteProps> = ({ slug }) => (
   <p className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-text-muted">
-    Available on a paid plan.{' '}
+    Not included in this workspace&apos;s plan.{' '}
     <TextLink to={billingSettingsPath(slug)}>View plans</TextLink>
   </p>
 );

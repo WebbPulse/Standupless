@@ -158,3 +158,26 @@ describe('error messages', () => {
     expect(errorMessage('boom', 'Offline.')).toBe('Offline.');
   });
 });
+
+describe('monthly request refusals', () => {
+  it('shows the server sentence, which names the reset and the way out', () => {
+    const message =
+      'This workspace has used its 50,000 API requests for this month. The count starts again on 1 February at 00:00 UTC. Upgrading or adding seats in billing raises the limit, and workspace exports still work.';
+    expect(
+      errorMessage(
+        refusal(429, {
+          success: false,
+          status: 429,
+          message,
+          error_code: 'MONTHLY_REQUEST_LIMIT_REACHED',
+          details: {
+            resource: 'requests',
+            limit: 50_000,
+            resets_at: '2027-02-01T00:00:00Z',
+          },
+        }),
+        'Could not load issues.'
+      )
+    ).toBe(message);
+  });
+});
