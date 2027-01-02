@@ -59,10 +59,12 @@ public sealed class ApiException(message: String, cause: Throwable? = null) :
     /**
      * The access token could not be read or refreshed, which does not mean the session is over.
      *
-     * @param cause the error from the token source.
+     * The token source's own error is left out, because it may quote an answer with a token in it.
+     *
+     * @param reason the class of the token source's error.
      */
-    public class TokenUnavailable(cause: Throwable) :
-        ApiException("Could not get an access token", cause)
+    public class TokenUnavailable(reason: String) :
+        ApiException("Could not get an access token: $reason")
 
     /** Another session took the place of the one this client belongs to. */
     public class SessionReplaced : ApiException("The client's session is no longer the current one")
@@ -77,10 +79,12 @@ public sealed class ApiException(message: String, cause: Throwable? = null) :
     /**
      * The request succeeded, but its answer was not what the schema promises.
      *
-     * @param cause the error from reading it.
+     * The parser's own error is left out, because it may quote the answer.
+     *
+     * @param model the type the answer should have had.
      */
-    public class UnreadableAnswer(cause: IllegalArgumentException) :
-        ApiException("Could not read the API's answer", cause)
+    public class UnreadableAnswer(model: String) :
+        ApiException("Could not read the API's answer as $model")
 }
 
 /**

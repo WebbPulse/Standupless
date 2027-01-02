@@ -82,8 +82,8 @@ internal class ApiTransport(
             val answer = exchange(request)
             try {
                 apiJson.decodeFromString(deserializer, answer.body)
-            } catch (error: IllegalArgumentException) {
-                throw ApiException.UnreadableAnswer(error)
+            } catch (_: IllegalArgumentException) {
+                throw ApiException.UnreadableAnswer(deserializer.descriptor.serialName)
             }
         }
 

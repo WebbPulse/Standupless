@@ -3,8 +3,8 @@ package dev.standupless.api
 /**
  * Where the client gets access tokens.
  *
- * Errors thrown here reach the caller as the cause of [ApiException.TokenUnavailable], so they must
- * not contain a token.
+ * An error thrown here reaches the caller as [ApiException.TokenUnavailable], which keeps only the
+ * error's class.
  */
 public interface AccessTokenSource {
     /**

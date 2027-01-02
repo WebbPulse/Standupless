@@ -14,8 +14,8 @@ import mockwebserver3.MockWebServer
 import okhttp3.Headers.Companion.headersOf
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -108,12 +108,32 @@ class ApiTransportTest {
         assertEquals("Private text", failure.error?.message)
     }
 
-    /** An answer that breaks the schema is an error of its own. */
+    /** An unreadable answer is an error of its own, and no part of the answer is in it. */
     @Test
-    fun reportsAnUnreadableAnswer() {
-        server.enqueue(MockResponse(body = """{"workspaces":"Private text"}"""))
-        val failure = assertFails<ApiException.UnreadableAnswer> { api.listWorkspaces() }
-        assertTrue("Private text" !in failure.stackTraceToString())
+    fun keepsAnUnreadableAnswerOutOfTheError() {
+        listOf(
+            """{"workspaces":"$MARKER"}""",
+            """{"workspaces":[{"id":"$MARKER"}]}""",
+            """{"workspaces":[{"id":"1","created_at":"$MARKER"}]}""",
+            """{"workspaces":[],"$MARKER""",
+            MARKER,
+        ).forEach { body ->
+            server.enqueue(MockResponse(body = body))
+            val failure = assertFails<ApiException.UnreadableAnswer> { api.listWorkspaces() }
+            assertFalse(body, MARKER in failure.stackTraceToString())
+        }
+    }
+
+    /** An error answer that is not the API's JSON stays out of the error too. */
+    @Test
+    fun keepsAnUnreadableErrorAnswerOutOfTheError() {
+        listOf(401, 404, 429, 500).forEach { status ->
+            server.enqueue(MockResponse(code = status, body = """{"message":"$MARKER"""))
+            val client =
+                StanduplessApi(ApiServer(server.url("/")), SESSION_ID, StubTokens(null))
+            val failure = assertFails<ApiException> { client.listWorkspaces() }
+            assertFalse("HTTP $status", MARKER in failure.stackTraceToString())
+        }
     }
 
     /** No connection is an error of its own. */
@@ -144,6 +164,9 @@ class ApiTransportTest {
     private companion object {
         /** An empty list of workspaces. */
         const val NO_WORKSPACES: String = """{"workspaces":[]}"""
+
+        /** Text that stands for private contents. */
+        const val MARKER: String = "private-marker"
 
         /** An error as the API writes it. */
         const val ERROR: String =

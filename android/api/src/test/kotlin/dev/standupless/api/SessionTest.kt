@@ -103,10 +103,10 @@ class SessionTest {
     /** A failed refresh is its own error, so nobody is signed out for having no network. */
     @Test
     fun reportsAFailedRefreshAsUnavailable() {
-        val tokens = StubTokens(ownToken("old")) { error("No network") }
+        val tokens = StubTokens(ownToken("old")) { error("Bearer private") }
         val failure =
             assertFails<ApiException.TokenUnavailable> { api(tokens).listWorkspaces() }
-        assertFalse(failure.stackTraceToString().contains("Bearer"))
+        assertFalse("Bearer private" in failure.stackTraceToString())
         assertEquals(1, server.requestCount)
     }
 

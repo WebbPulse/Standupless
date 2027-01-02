@@ -97,7 +97,7 @@ internal class SessionTokens(
                 read()
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
-                throw ApiException.TokenUnavailable(error)
+                throw ApiException.TokenUnavailable(error.javaClass.name)
             }
         if (token != null && token.sessionId != sessionId) throw ApiException.SessionReplaced()
         return token
