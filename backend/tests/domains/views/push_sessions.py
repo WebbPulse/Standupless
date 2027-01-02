@@ -5,11 +5,44 @@ from __future__ import annotations
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
 from webbpulse.dynamodb import Repository
-from webbpulse.identity import REFRESH_TOKENS_TABLE, DynamoRefreshTokenStore, RefreshTokenRecord
+from webbpulse.identity import (
+    REFRESH_TOKENS_TABLE,
+    DynamoRefreshTokenStore,
+    IdentitySettings,
+    IdentityStores,
+    RefreshTokenRecord,
+    TokenService,
+    signing_client,
+)
+from webbpulse.identity.flows import IdentityFlows
 
 from app.common.core.config import settings
 from app.common.db.dynamo.base import utc_now
+from app.common.session_audit import refresh_token_store
+from app.domains.identity.identity_hooks import StanduplessIdentityHooks
+
+IDENTITY_ENVIRONMENT = {
+    "IDENTITY_ISSUER": "http://identity.test/api/auth",
+    "IDENTITY_AUDIENCE": "standupless",
+    "IDENTITY_ENVIRONMENT": "test",
+    "IDENTITY_SIGNER": "local",
+    "IDENTITY_SIGNING_KEY_ARNS": '["arn:aws:kms:us-west-2:000000000000:key/test-signing-key"]',
+}
+
+
+def identity_flows(monkeypatch: pytest.MonkeyPatch) -> IdentityFlows:
+    """The identity package's own sign-out code over the store the product gives it."""
+    for key, value in IDENTITY_ENVIRONMENT.items():
+        monkeypatch.setenv(key, value)
+    identity_settings = IdentitySettings()  # pyright: ignore[reportCallIssue]
+    return IdentityFlows(
+        identity_settings,
+        StanduplessIdentityHooks(),
+        IdentityStores(refresh_tokens=refresh_token_store(settings)),
+        TokenService(identity_settings, signing_client(identity_settings)),
+    )
 
 
 def refresh_token_rows() -> DynamoRefreshTokenStore:

@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from webbpulse.identity import DynamoRefreshTokenStore
+from webbpulse.identity.flows import LoginRejected
 
 from app.common import push as push_module
 from app.common.core.config import settings
@@ -19,11 +21,11 @@ from app.common.db.dynamo.push_devices import MAX_DEVICES_PER_USER, device_id_fo
 from app.common.push import SESSION_SETTLE, deliver_push, sync_push_badge, wants_push
 from app.common.push_senders import PushMessage, PushOutcome
 from app.common.session_audit import refresh_token_store
-from app.common.sessions import SessionState
+from app.common.sessions import SessionState, session_state
 from app.domains.views.consumers.notify import handle_record
 from tests.domains.helpers import MEMBER, OWNER, add_member, sign_in
 from tests.domains.views.conftest import seed_issue
-from tests.domains.views.push_sessions import end_session, start_session
+from tests.domains.views.push_sessions import end_session, identity_flows, start_session
 from tests.domains.views.test_notify_email import assignment
 
 TOKEN = "ab" * 32
@@ -502,6 +504,73 @@ def test_ending_a_session_removes_its_phone(repositories: Any, workspace: str, s
 
     assert repositories.inbox.push_devices.for_user(MEMBER) == []
     assert len(repositories.inbox.push_devices.for_user(OWNER)) == 1
+
+
+@pytest.mark.parametrize("ending", ["cookie", "access_token", "everywhere", "password_reset", "password_change"])
+def test_every_way_a_session_ends_silences_its_phone(
+    issues_client: TestClient,
+    repositories: Any,
+    workspace: str,
+    sender: RecordingSender,
+    monkeypatch: pytest.MonkeyPatch,
+    ending: str,
+) -> None:
+    """Driven through the identity package, so a change in what it ends shows up here.
+
+    A password change spares the session that made it, so the phone there keeps hearing.
+    """
+    flows = identity_flows(monkeypatch)
+    phone = flows.sessions.start_family(MEMBER, device="mobile", ip="203.0.113.8")
+    desktop = flows.sessions.start_family(MEMBER, device="desktop", ip="203.0.113.7")
+    _register(repositories, workspace, session_id=phone.family_id)
+    _register(repositories, workspace, token=OTHER_TOKEN, session_id=desktop.family_id)
+
+    if ending == "cookie":
+        flows.logout(phone.token, account=MEMBER, session_id=phone.family_id)
+    elif ending == "access_token":
+        flows.logout("", account=MEMBER, session_id=phone.family_id)
+    elif ending == "everywhere":
+        flows.logout_all(MEMBER, family_ids=[desktop.family_id], presented=desktop.token)
+    elif ending == "password_reset":
+        flows.sessions.sign_out_everywhere(MEMBER)
+    else:
+        flows.sessions.sign_out_everywhere(MEMBER, except_family_id=desktop.family_id)
+
+    still_hearing = [] if ending in ("everywhere", "password_reset") else [OTHER_TOKEN]
+    assert [device.token for device in repositories.inbox.push_devices.for_user(MEMBER)] == still_hearing
+    _assign(issues_client, repositories, workspace)
+    assert [token for token, _ in sender.sent] == still_hearing
+
+
+def test_a_sign_out_that_could_not_finish_keeps_the_phone_until_it_does(
+    issues_client: TestClient,
+    repositories: Any,
+    workspace: str,
+    sender: RecordingSender,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 503 leaves the session alive, so its phone still hears, and trying again ends both."""
+    flows = identity_flows(monkeypatch)
+    phone = flows.sessions.start_family(MEMBER, device="mobile", ip="203.0.113.8")
+    _register(repositories, workspace, session_id=phone.family_id)
+
+    def refuse(_store: DynamoRefreshTokenStore, _items: object) -> int:
+        """Fail as the table does when it cannot be written."""
+        raise RuntimeError("the table cannot be written")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(DynamoRefreshTokenStore, "_revoke", refuse)
+        with pytest.raises(LoginRejected) as unfinished:
+            flows.logout(phone.token, account=MEMBER, session_id=phone.family_id)
+
+    assert unfinished.value.status_code == 503
+    assert session_state(MEMBER, phone.family_id) is SessionState.LIVE
+    _assign(issues_client, repositories, workspace)
+    assert [token for token, _ in sender.sent] == [TOKEN]
+
+    flows.logout(phone.token, account=MEMBER, session_id=phone.family_id)
+
+    assert repositories.inbox.push_devices.for_user(MEMBER) == []
 
 
 def test_ending_an_earlier_session_keeps_a_phone_signed_in_again(repositories: Any, workspace: str) -> None:
