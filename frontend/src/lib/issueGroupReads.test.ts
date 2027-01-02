@@ -17,6 +17,7 @@ import {
   readPageRun,
   recountUnread,
   withGroupRun,
+  withListPage,
   type GroupedRows,
   type GroupsRead,
 } from './issueGroupReads';
@@ -586,5 +587,77 @@ describe('readPageRun', () => {
     );
 
     expect(run.paging).not.toHaveProperty('unread');
+  });
+});
+
+describe('withListPage', () => {
+  it('takes a page off the Focus counts held when it lands', async () => {
+    const focus: IssueListFilters = { assignee_id: 'me', totals_by: 'focus' };
+    const from = {
+      cursor: 'c1',
+      pages: 1,
+      total: 5,
+      totalIsLowerBound: false,
+      unread: { urgent: 3, active: 1 },
+      counted: { urgent: 4, active: 1 },
+    };
+    listIssues.mockResolvedValueOnce({
+      issues: [issue('b', 'todo'), issue('c', 'todo'), issue('d', 'todo')],
+      next_cursor: 'c2',
+      focus_sections: { b: 'urgent', c: 'urgent', d: 'active' },
+    });
+    const run = await readPageRun(
+      'ws-1',
+      focus,
+      from,
+      1,
+      100,
+      new AbortController().signal
+    );
+
+    const landed = withListPage(
+      {
+        issues: [issue('a', 'todo'), issue('b', 'todo')],
+        more: {
+          ...from,
+          total: 4,
+          unread: { urgent: 2, active: 1 },
+          counted: { urgent: 3, active: 1 },
+        },
+      },
+      run,
+      focus
+    );
+
+    expect(landed.issues.map(({ id }) => id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(landed.more).toEqual({
+      cursor: 'c2',
+      pages: 2,
+      total: 4,
+      totalIsLowerBound: false,
+      unread: { urgent: 1, active: 0 },
+      counted: { urgent: 3, active: 1 },
+    });
+  });
+
+  it('leaves a list whose groups are not counted uncounted', () => {
+    const more = {
+      cursor: 'c1',
+      pages: 1,
+      total: null,
+      totalIsLowerBound: false,
+    };
+
+    expect(
+      withListPage(
+        { issues: [issue('a', 'todo')], more },
+        {
+          issues: [issue('b', 'todo')],
+          paging: { ...more, cursor: null, pages: 2 },
+          syncedAt: null,
+        },
+        {}
+      ).more
+    ).toEqual({ ...more, cursor: null, pages: 2 });
   });
 });

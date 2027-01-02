@@ -64,8 +64,8 @@ import {
   readGroups,
   readPageRun,
   recountUnread,
+  withListPage,
   withGroupRun,
-  withMoreRows,
   type ClosedTotals,
   type GroupCursor,
   type GroupCursors,
@@ -981,9 +981,10 @@ export const useIssueCollection = (
     if (fetchingRef.current.has(WHOLE_LIST)) return;
     markActivity(WHOLE_LIST, true, null);
     try {
+      const query = JSON.parse(queryJson) as IssueListFilters;
       const run = await readPageRun(
         workspaceId,
-        JSON.parse(queryJson) as IssueListFilters,
+        query,
         from,
         1,
         PAGE_SIZE,
@@ -1001,8 +1002,11 @@ export const useIssueCollection = (
       }
       const next: CollectionRead = {
         ...current,
-        issues: withMoreRows(current.issues, run.issues),
-        more: run.paging,
+        ...withListPage(
+          { issues: current.issues, more: current.more },
+          run,
+          query
+        ),
       };
       heldRef.current = { key, read: next };
       setPolledQueryData(queryKey, next);

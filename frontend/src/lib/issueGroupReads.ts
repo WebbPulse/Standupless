@@ -92,6 +92,8 @@ export interface PageRun {
   paging: GroupCursor;
   /** The delta cursor page one answered, or null when the run began later. */
   syncedAt: string | null;
+  /** The Focus section of each issue read, for a list counted by Focus. */
+  focusSections?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -198,6 +200,7 @@ export const readPageRun = async (
   let unread = from?.unread ?? null;
   let counted = from?.counted;
   let syncedAt: string | null = null;
+  let focusSections: Readonly<Record<string, string>> | undefined;
   const run = (): PageRun => ({
     issues: [...issues],
     paging: {
@@ -209,6 +212,7 @@ export const readPageRun = async (
       ...(counted === undefined ? {} : { counted }),
     },
     syncedAt,
+    ...(focusSections === undefined ? {} : { focusSections }),
   });
   // eslint-disable-next-line webbpulse-perf/no-full-drain -- bounded: reads one page when paging on, and on a resync only as many pages as the list already showed, so the rows scrolled to stay (STUP-1143, STUP-1134)
   for (let count = 0; count < pages; count += 1) {
@@ -225,6 +229,8 @@ export const readPageRun = async (
       signal
     );
     issues.push(...page.issues);
+    if (page.focus_sections != null)
+      focusSections = { ...focusSections, ...page.focus_sections };
     cursor = page.next_cursor;
     read += 1;
     if (first) {
@@ -289,6 +295,43 @@ export const withMoreRows = (
   const fresh = new Map(more.map((issue) => [issue.id, issue]));
   const kept = held.filter((issue) => !fresh.has(issue.id));
   return [...kept, ...fresh.values()];
+};
+
+/**
+ * Lays a later page of a list read as one query over the rows held when it
+ * lands. A poll can count the list again while the page is on its way, so the
+ * page's rows are taken off the counts held now, not the ones it set out with.
+ *
+ * @param held - The rows and paging held now.
+ * @param run - The page just read.
+ * @param query - The list's filters, naming the grouping counted.
+ * @returns The combined rows, and the paging with the page's cursor.
+ */
+export const withListPage = (
+  held: { issues: readonly OrderedIssueRead[]; more: GroupCursor },
+  run: PageRun,
+  query: IssueListFilters
+): { issues: OrderedIssueRead[]; more: GroupCursor } => {
+  const { cursor, pages } = run.paging;
+  const unread = held.more.unread ?? null;
+  return {
+    issues: withMoreRows(held.issues, run.issues),
+    more: {
+      ...held.more,
+      cursor,
+      pages,
+      ...(unread === null
+        ? {}
+        : {
+            unread: readOff(
+              unread,
+              { issues: run.issues, focus_sections: run.focusSections ?? null },
+              query,
+              new Set(held.issues.map((issue) => issue.id))
+            ),
+          }),
+    },
+  };
 };
 
 /**
