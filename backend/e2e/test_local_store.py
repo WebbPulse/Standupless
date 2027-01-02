@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from webbpulse.e2e.browser import sign_in
 from webbpulse.e2e.gate import GateCookies
 from webbpulse.e2e.xdist import worker_id
@@ -499,6 +500,25 @@ def _rename(api: Any, workspace: SeededWorkspace, title: str) -> dict[str, objec
     return {"teamIds": [workspace.team_id], "titles": {workspace.issue.issue_id: title}}
 
 
+def _wait_for_rename(
+    page: Page, workspace: SeededWorkspace, renamed: dict[str, object], label: str, samples: list[float]
+) -> None:
+    """Wait until a rename is stored, or fail saying which one was lost and what came before it.
+
+    Args:
+        page: The page whose origin holds the store.
+        workspace: The seeded workspace.
+        renamed: The store check's argument, from `_rename`.
+        label: What to call the rename in the failure.
+        samples: The seconds each earlier timed rename took.
+    """
+    try:
+        _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, renamed)
+    except PlaywrightTimeoutError:
+        socket = "open" if page.evaluate(SOCKET_OPEN_SCRIPT) else "closed"
+        pytest.fail(f"{label} never reached the store; the realtime socket is {socket}; earlier seconds: {samples}")
+
+
 def test_another_sessions_change_reaches_the_store_within_two_seconds(
     api: Any,
     e2e_env: Any,
@@ -507,8 +527,9 @@ def test_another_sessions_change_reaches_the_store_within_two_seconds(
 ) -> None:
     """Renames made in another session reach IndexedDB within two seconds by the median.
 
-    A first rename proves the socket delivers notices end to end and warms the path. Each
-    later one is timed from its answered PATCH until the store holds the new title.
+    A first rename only warms the path, because the store also pulls when the socket
+    connects. The timed renames are the proof: each is timed from its answered PATCH until
+    the store holds the new title.
 
     Args:
         api: The signed-in API client, a session other than the page's.
@@ -521,14 +542,14 @@ def test_another_sessions_change_reaches_the_store_within_two_seconds(
     page = store_page
     _open_list(page, workspace, [workspace.team_id], [workspace.issue])
     page.wait_for_function(SOCKET_OPEN_SCRIPT)
-    _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, _rename(api, workspace, "Renamed to warm up"))
-
     samples: list[float] = []
+    _wait_for_rename(page, workspace, _rename(api, workspace, "Renamed to warm up"), "the warm-up rename", samples)
+
     for number in range(1, TIMED_RENAMES + 1):
         assert page.evaluate(SOCKET_OPEN_SCRIPT), f"the realtime socket closed before rename {number}: {samples}"
         renamed = _rename(api, workspace, f"Renamed {number}")
         answered = time.monotonic()
-        _wait_for_store(page, workspace.workspace_id, HOLDS_ISSUES_CHECK, renamed)
+        _wait_for_rename(page, workspace, renamed, f"rename {number} of {TIMED_RENAMES}", samples)
         samples.append(round(time.monotonic() - answered, 2))
 
     _row(page, workspace.issue).get_by_text(f"Renamed {TIMED_RENAMES}", exact=True).wait_for(state="visible")
